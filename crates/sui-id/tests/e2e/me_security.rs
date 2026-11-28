@@ -243,6 +243,8 @@ async fn me_security_cannot_revoke_someone_elses_session() {
         .await
         .expect("bob");
     let s_bob = sui_id_shared::ids::SessionId::new();
+    // One clock read: a session is never signed in after it was created.
+    let now = chrono::Utc::now();
     // RFC 102 A4: bob's session is created by signing in (L01).
     sui_id_store::commands::sign_in_with_password(
         &state.db,
@@ -250,12 +252,12 @@ async fn me_security_cannot_revoke_someone_elses_session() {
             id: s_bob,
             user_id: bob.id,
             expires_at: chrono::Utc::now() + chrono::Duration::hours(12),
-            created_at: chrono::Utc::now(),
+            created_at: now,
             revoked_at: None,
             auth_methods: vec![sui_id_shared::AuthMethod::Pwd],
             last_step_up_at: None,
             last_used_at: None,
-            authenticated_at: chrono::Utc::now(),
+            authenticated_at: now,
         },
     )
     .await

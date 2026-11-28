@@ -1437,12 +1437,12 @@ class = "A"
 status = "implemented"  # implemented | target-absent | target-legacy
 sealed = true
 owner = "An app's empty scope list made explicit at upgrade"
-rationale = "`client.scope_list.explicited`, RFC 152 D9 (Q6a): migration `0056`'s own Rust step, run before its SQL rebuilds `clients` with a `CHECK` that refuses an empty `allowed_scopes` from then on. Each app whose list trims to empty is given `openid`, then every other scope `scope_definition` defines, by name."
+rationale = "`client.scope_list.made_explicit`, RFC 152 D9 (Q6a): migration `0056`'s own Rust step, run before its SQL rebuilds `clients` with a `CHECK` that refuses an empty `allowed_scopes` from then on. Each app whose list trims to empty is given `openid`, then every other scope `scope_definition` defines, by name."
 mutation_surface = "a raw `UPDATE clients SET allowed_scopes = ...` (via `commands::explicit_scope_list_at_migration`, called only from `commands::migration_0056_before_sql`)"
 files = ["crates/sui-id-store/src/commands.rs", "crates/sui-id-store/src/migrations.rs", "crates/sui-id-store/src/migrations/0056_rfc152_sign_in_time_and_scope_lists.sql"]
 test_id = "`migration_0056_converts_scope_lists_ends_old_tokens_and_backfills_sign_in_time`, `migration_0056_is_atomic_the_rust_step_and_the_sql_share_one_rollback`"
-event = ["client.scope_list.explicited"]
-descriptor = ["C27_EXPLICITED"]
+event = ["client.scope_list.made_explicit"]
+descriptor = ["C27_MADE_EXPLICIT"]
 
 [[command]]
 id = "T10"

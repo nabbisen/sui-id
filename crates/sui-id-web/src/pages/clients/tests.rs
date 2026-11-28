@@ -64,7 +64,6 @@ fn default_form(action_url: &str, submit_label: &'static str, cancel_url: &str) 
             ("email", true),
             ("offline_access", false),
         ],
-        scopes_notice: None,
         additional_scopes: String::new(),
         additional_scopes_error: None,
         consent_policy: "first_time".into(),

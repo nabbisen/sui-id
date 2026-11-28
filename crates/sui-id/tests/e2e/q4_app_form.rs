@@ -428,60 +428,6 @@ async fn c01_records_the_consent_policy_chosen_at_creation() {
     );
 }
 
-/// Q4's review: an app whose stored scope list is empty permits *any*
-/// scope (`enforce_scope_policy`). The checkboxes cannot show that, and
-/// a save always writes a list, so the edit page must say so before an
-/// unrelated edit restricts the app. It starts from the new-app default
-/// (`profile` and `email`), and the stored row is untouched by viewing.
-///
-/// **Ignored since RFC 152 D9 (Q6a).** An empty `allowed_scopes` no
-/// longer means "permits any": `0056`'s `CHECK` refuses one outright, on
-/// both insert and update, so `seed_client_with_scopes(.., "")` — this
-/// test's own fixture — now fails before the page under test is ever
-/// reached. Migration `0056` converts every row this notice was written
-/// for; on a server that has run it, no such row can exist. Flagged in
-/// the Q6a return for the architect: the notice this test checks, and
-/// the edit-page code path that renders it, are very likely dead from
-/// here on and worth a removal pass this stage did not scope.
-#[tokio::test]
-#[ignore = "RFC 152 D9 (Q6a) retires the empty-scope-list state this test seeds; see the test's own doc comment"]
-async fn an_empty_stored_scope_list_is_named_before_a_save_can_restrict_it() {
-    let state = test_app();
-    let session = complete_setup_and_login(&state).await;
-    let id = seed_client_with_scopes(&state, "permit-any-app", "").await;
-
-    let html = html_of(get(&state, &format!("/admin/clients/{id}/edit"), &session).await).await;
-    let ja = sui_id_i18n::Locale::Ja.strings();
-    assert!(
-        html.contains(ja.clients_scopes_empty_notice),
-        "the edit page must say the stored list is empty and permits any scope: {html}"
-    );
-    for scope in ["profile", "email"] {
-        let marker = format!("id=\"scope-{scope}\"");
-        let at = html
-            .find(&marker)
-            .expect("the standard checkbox is rendered");
-        let tag_start = html[..at].rfind('<').expect("tag start");
-        let tag_end = at + html[at..].find('>').expect("tag end");
-        assert!(
-            html[tag_start..tag_end].contains("checked"),
-            "{scope} starts ticked, as for a new app"
-        );
-    }
-    let row = sui_id_store::repos::clients::get(&state.db, ClientId::from_str(&id).unwrap())
-        .await
-        .expect("get");
-    assert_eq!(row.allowed_scopes, "", "viewing the page changes nothing");
-
-    // A list that is not empty gets no such notice.
-    let other = seed_client_with_scopes(&state, "listed-app", "openid email").await;
-    let html = html_of(get(&state, &format!("/admin/clients/{other}/edit"), &session).await).await;
-    assert!(
-        !html.contains(ja.clients_scopes_empty_notice),
-        "only an empty list gets the notice"
-    );
-}
-
 /// A finding sent by a relying party's team (planeter, 2026-11-27,
 /// measured against `0.92.0`): with *Confidential client* unchecked,
 /// the console still created a confidential app, because a browser sends

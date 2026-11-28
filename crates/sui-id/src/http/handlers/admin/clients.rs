@@ -155,7 +155,6 @@ fn form_data_from_parsed(
         post_logout_uris: parsed.post_logout_uris.clone(),
         post_logout_uri_errors,
         standard_scopes: parsed.standard_scopes_checked.clone(),
-        scopes_notice: None,
         additional_scopes: parsed.additional_scopes.clone(),
         additional_scopes_error: e.additional_scopes.clone(),
         consent_policy: if parsed.consent_policy.is_empty() {
@@ -198,7 +197,6 @@ pub async fn clients_new_get(
         post_logout_uris: vec![],
         post_logout_uri_errors: vec![],
         standard_scopes: new_app_default_scopes(),
-        scopes_notice: None,
         additional_scopes: String::new(),
         additional_scopes_error: None,
         consent_policy: "none".into(),
@@ -447,8 +445,8 @@ pub async fn clients_delete(
 
 /// The standard scopes a new app starts with (RFC 027, RFC 149 Q4):
 /// `profile` and `email` checked, covering what most basic OIDC
-/// integrations need beyond the always-included `openid`. One place,
-/// used by the create form and by an app whose stored list is empty.
+/// integrations need beyond the always-included `openid`. Used by the
+/// create form.
 fn new_app_default_scopes() -> Vec<(&'static str, bool)> {
     sui_id_core::discovery::STANDARD_SCOPES
         .iter()
@@ -466,21 +464,9 @@ fn new_app_default_scopes() -> Vec<(&'static str, bool)> {
 /// scopes* with the same message it would get on a fresh save — not
 /// silently dropped, and not silently accepted either.
 ///
-/// **An empty stored list is not "no scopes"**: `enforce_scope_policy`
-/// lets a request name any scope at all (`oidc/authorize.rs`). The
-/// checkboxes cannot show that, and a save always writes a list, so
-/// an unrelated edit would silently restrict the app. So the form
-/// says so in a notice, and starts from the new-app default, labelled
-/// as such (Q4's review).
+/// A stored list is never empty: migration 0056 made every empty list
+/// explicit, and its `CHECK` refuses one (RFC 152 D9).
 fn split_stored_scopes(stored: &str, t: &'static sui_id_i18n::Strings) -> SplitScopes {
-    if stored.trim().is_empty() {
-        return SplitScopes {
-            standard: new_app_default_scopes(),
-            additional_scopes: String::new(),
-            additional_scopes_error: None,
-            scopes_notice: Some(t.clients_scopes_empty_notice.to_owned()),
-        };
-    }
     let mut standard: Vec<(&'static str, bool)> = sui_id_core::discovery::STANDARD_SCOPES
         .iter()
         .skip(1)
@@ -506,17 +492,15 @@ fn split_stored_scopes(stored: &str, t: &'static sui_id_i18n::Strings) -> SplitS
         standard,
         additional_scopes,
         additional_scopes_error,
-        scopes_notice: None,
     }
 }
 
 /// What [`split_stored_scopes`] returns: the form's scope fields for one
-/// stored list, and a notice when the list cannot be shown as checkboxes.
+/// stored list.
 struct SplitScopes {
     standard: Vec<(&'static str, bool)>,
     additional_scopes: String,
     additional_scopes_error: Option<String>,
-    scopes_notice: Option<String>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -535,7 +519,6 @@ fn row_to_edit_data(
         standard: standard_scopes,
         additional_scopes,
         additional_scopes_error,
-        scopes_notice,
     } = split_stored_scopes(&row.allowed_scopes, t);
     let id = row.id.to_string();
     let redirect_uris = if row.redirect_uris.is_empty() {
@@ -552,7 +535,6 @@ fn row_to_edit_data(
         post_logout_uri_errors: vec![None; row.post_logout_redirect_uris.len()],
         post_logout_uris: row.post_logout_redirect_uris,
         standard_scopes,
-        scopes_notice,
         additional_scopes,
         additional_scopes_error,
         consent_policy: row.consent_policy.as_str().to_string(),

@@ -51,6 +51,17 @@ pub(crate) async fn insert(db: &Database, s: &SessionRow) -> StoreResult<()> {
 /// Same as [`insert`], for a sign-in command that already holds its Class-A
 /// transaction. Crate-private for the same reason (RFC 102 A4).
 pub(crate) fn insert_within_tx(conn: &rusqlite::Connection, s: &SessionRow) -> StoreResult<()> {
+    // RFC 152 D2: `auth_time` may be older than the truth, never newer. A
+    // sign-in cannot have happened after the session it created, so a row
+    // whose `authenticated_at` is later than its own `created_at` is a
+    // caller's mistake. Every session is inserted here, so this is the one
+    // place that catches it, whichever sign-in path built the row.
+    if s.authenticated_at > s.created_at {
+        return Err(StoreError::Integrity(format!(
+            "session {}: authenticated_at {} is later than created_at {}",
+            s.id, s.authenticated_at, s.created_at
+        )));
+    }
     let methods_json = serde_json::to_string(&s.auth_methods)?;
     conn.execute(
         "INSERT INTO sessions(id, user_id, expires_at, created_at, revoked_at, \

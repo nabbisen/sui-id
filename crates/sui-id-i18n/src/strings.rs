@@ -1091,7 +1091,6 @@ pub struct Strings {
     pub clients_section_scopes: &'static str,
     /// RFC 149 Q4's review: an app whose stored scope list is empty
     /// permits any scope; the form cannot show that as checkboxes.
-    pub clients_scopes_empty_notice: &'static str,
     /// "Redirect URI {n}" — the row's own accessible name; `n` is
     /// 1-based, recomputed from the row's position every render.
     pub clients_uri_redirect_label: fn(usize) -> String,

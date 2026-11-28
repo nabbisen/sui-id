@@ -9095,9 +9095,9 @@ pub async fn update_federation_provider_display_name(
 // trims to empty is given `openid`, then every other scope `scope_
 // definition` defines, by name.
 
-static C27_EXPLICITED: EventDescriptor = EventDescriptor {
-    kind: AuditEventKind::ClientScopeListExplicited,
-    name: "client.scope_list.explicited",
+static C27_MADE_EXPLICIT: EventDescriptor = EventDescriptor {
+    kind: AuditEventKind::ClientScopeListMadeExplicit,
+    name: "client.scope_list.made_explicit",
     class: AuditClass::Atomic,
     actor: ActorRequirement::None,
     target: TargetRequirement::Required,
@@ -9114,7 +9114,7 @@ crate::declare_write_command! {
     command C27 = "C27" {
         system_principal: permitted;
         enum C27Event {
-            Explicited {
+            MadeExplicit {
                 // A bare `TEXT PRIMARY KEY`, not a parsed `ClientId`: a
                 // migration's own fixtures (this crate's own RFC 142
                 // corpus among them) are free to give `clients.id` any
@@ -9122,14 +9122,14 @@ crate::declare_write_command! {
                 // than that string back.
                 client_id: String,
                 scopes: String,
-            } => &C27_EXPLICITED,
+            } => &C27_MADE_EXPLICIT,
         }
     }
 }
 
 impl SealedCommandEvent<C27> for C27Event {
     fn target(&self) -> Option<AuditTarget> {
-        let Self::Explicited { client_id, .. } = self;
+        let Self::MadeExplicit { client_id, .. } = self;
         Some(AuditTarget(client_id.clone()))
     }
 
@@ -9138,7 +9138,7 @@ impl SealedCommandEvent<C27> for C27Event {
     }
 
     fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
-        let Self::Explicited { scopes, .. } = self;
+        let Self::MadeExplicit { scopes, .. } = self;
         AuditAttributes::builder()
             .attribute("scopes", scopes.clone())
             .build()
@@ -9164,7 +9164,7 @@ fn explicit_scope_list_at_migration(
                 "migration 0056: expected exactly one client at id {client_id:?}, affected {n}"
             )));
         }
-        Ok(((), C27Event::Explicited { client_id, scopes }))
+        Ok(((), C27Event::MadeExplicit { client_id, scopes }))
     })
     .map(crate::registry::Audited::into_inner)
 }
@@ -9179,9 +9179,10 @@ fn explicit_scope_list_at_migration(
 //
 // RFC 152 Q6a's dispatch settles this stage's rows with no knowable
 // sign-in time (every row from before this migration): every refresh
-// token is revoked, and every outstanding authorization code is deleted
-// outright — a code's lifetime is under a minute, so none issued before
-// this transaction could still be exchanged after it.
+// token is revoked, and every authorization code, used or not, is deleted
+// outright. A code is valid for 60 seconds (`AUTH_CODE_LIFETIME_SECS`), so
+// deleting the unused ones costs at most a sign-in that was in progress
+// during the upgrade, which the user starts again.
 
 static T10_ENDED_AT_UPGRADE: EventDescriptor = EventDescriptor {
     kind: AuditEventKind::AuthTokensEndedAtUpgrade,
@@ -9197,7 +9198,7 @@ static T10_ENDED_AT_UPGRADE: EventDescriptor = EventDescriptor {
         },
         AttributeSpec {
             name: "codes_deleted",
-            description: "outstanding authorization codes deleted for the same reason",
+            description: "authorization codes deleted, used or not, for the same reason",
             required: true,
         },
     ],
@@ -9300,10 +9301,20 @@ pub(crate) fn migration_0056_before_sql(tx: &rusqlite::Transaction<'_>) -> Store
         scopes.join(" ")
     };
 
+    // "Empty" is the meaning `enforce_scope_policy` gave the list before
+    // this migration: no whitespace-separated token at all. SQLite's own
+    // `trim()` strips only spaces, so a list holding just a tab or a
+    // newline would otherwise stay unconverted and, with the empty branch
+    // gone, refuse every scope. So the rows are read here and judged by
+    // Rust's rule, the one the old branch used.
     let empty_clients: Vec<String> = {
-        let mut stmt = tx.prepare("SELECT id FROM clients WHERE trim(allowed_scopes) = ''")?;
-        stmt.query_map([], |r| r.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<String>>>()?
+        let mut stmt = tx.prepare("SELECT id, allowed_scopes FROM clients")?;
+        stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<rusqlite::Result<Vec<(String, String)>>>()?
+            .into_iter()
+            .filter(|(_, scopes)| scopes.split_whitespace().next().is_none())
+            .map(|(id, _)| id)
+            .collect()
     };
     for client_id in empty_clients {
         explicit_scope_list_at_migration(tx, client_id, explicit_list.clone())?;

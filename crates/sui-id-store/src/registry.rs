@@ -571,14 +571,14 @@ pub enum AuditEventKind {
     /// by RFC 094 invariant 5's own rule — moved from a bare `audit::append`
     /// onto `emit_must_attempt`.
     TokenRevoke,
-    /// `client.scope_list.explicited` — C27 (RFC 152 D9, Q6a). Migration
+    /// `client.scope_list.made_explicit` — C27 (RFC 152 D9, Q6a). Migration
     /// `0056`'s Rust step gives an app whose `allowed_scopes` trimmed to
     /// empty an explicit list (`openid`, then every other defined scope),
     /// one record per converted app, naming the list it was given. `T05`
     /// was already taken (`TokenRevoke`, RFC 7009) when this stage's own
     /// dispatch named this command `T05` for a different reason — see
     /// `T10`, two entries below, for the correction.
-    ClientScopeListExplicited,
+    ClientScopeListMadeExplicit,
     /// `auth.tokens.ended_at_upgrade` — T10 (RFC 152 D2, Q6a; named `T10`
     /// here, not the `T05` the dispatch first wrote, because `T05` already
     /// names `TokenRevoke` above). Migration `0056`'s Rust step revokes

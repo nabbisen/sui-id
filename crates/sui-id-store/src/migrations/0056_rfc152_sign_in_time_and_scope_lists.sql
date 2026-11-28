@@ -19,7 +19,8 @@
 --                        never get one; see tokens.rs's own read-side
 --                        fail-closed guard for why that is safe).
 -- § 4  clients         — allowed_scopes loses its DEFAULT '' and gains
---                        CHECK (trim(allowed_scopes) <> ''), so the empty
+--                        CHECK (trim(allowed_scopes, ' ' || char(9, 10, 13))
+--                        <> ''), so the empty
 --                        list's old meaning cannot return. Rebuilt from the
 --                        live schema (migrated here through 0055), not
 --                        from migration 0022's or 0002's own copy of it.
@@ -52,8 +53,10 @@ CREATE TABLE _clients_new (
                                             CHECK (is_deleted   IN (0, 1)),
     -- DEFAULT '' is removed, and the CHECK below refuses an empty list:
     -- RFC 152 D9 ends "empty means permit any" for good.
+    -- trim() strips only spaces unless told otherwise; tab, newline and
+    -- carriage return are named so that none of them alone passes.
     allowed_scopes              TEXT    NOT NULL
-                                            CHECK (trim(allowed_scopes) <> ''),
+                                            CHECK (trim(allowed_scopes, ' ' || char(9, 10, 13)) <> ''),
     post_logout_redirect_uris   TEXT    NOT NULL DEFAULT '[]',
     created_at                  TEXT    NOT NULL,
     updated_at                  TEXT    NOT NULL,

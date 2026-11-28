@@ -58,40 +58,42 @@ before upgrading across more than one or two of them.
 
 ### v0.96.x (unreleased)
 
-**One migration.** Starting runs migration `0056`, which stores a
-sign-in time on every session, code and refresh token, and ends the
-empty scope list's old meaning. Two things to check *before* upgrading:
+**One migration, `0056`.** The first start of the new version runs
+it. It stores a sign-in time on every session, code and refresh
+token, and ends the empty scope list's old meaning. Before upgrading,
+see what it will change:
 
 ```sql
--- Apps that will be converted (an explicit list replaces the empty one):
-SELECT id, name FROM clients WHERE trim(allowed_scopes) = '';
--- Refresh tokens that will be revoked (no sign-in time was ever recorded):
+-- Apps with no scope in their list; each will be given an explicit one:
+SELECT id, name FROM clients WHERE trim(allowed_scopes, ' ' || char(9, 10, 13)) = '';
+-- Refresh tokens that will be revoked, because no sign-in time was recorded:
 SELECT count(*) FROM refresh_tokens WHERE revoked_at IS NULL;
 ```
 
 **For the operator:**
 
-- each converted app is given `openid`, then every other scope this
-  deployment defines, by name — the same list a brand-new app's form
-  already ticks by default, widened to include anything you added to
-  the scope catalog;
-- each conversion is one audit record naming the list the app was
-  given (`client.scope_list.explicited`); one further record
-  (`auth.tokens.ended_at_upgrade`) names both counts below;
+- each app with an empty list is given `openid`, then every other
+  scope this deployment defines, by name. That is wider than a new
+  app's default (`profile` and `email`), so that no relying party that
+  worked before is refused. Narrow it on the app's page if it should
+  allow less;
+- each such app gets one audit record, `client.scope_list.made_explicit`,
+  naming the list it was given;
 - every refresh token active before the upgrade is revoked, and every
-  outstanding authorization code is deleted — both had no recorded
-  sign-in time, and a code is under a minute old regardless.
+  authorization code is deleted. One audit record,
+  `auth.tokens.ended_at_upgrade`, gives both counts.
 
 **For a relying party's developer:**
 
-- the first refresh after the upgrade gets `invalid_grant`; a normal
-  sign-in follows, same as any other revoked refresh token;
-- from then on, every ID token carries `auth_time` — the moment the
-  user presented a credential, or sui-id confirmed a federated provider
-  did — and a refresh repeats the original value, never a later one;
-- a request for a scope the app's own page does not list is
-  `invalid_scope`, naming the console page — unchanged, except that an
-  app can no longer have an empty list that accepted anything.
+- the first refresh after the upgrade gets `invalid_grant`. Send the
+  user through a normal sign-in, as for any revoked refresh token;
+- from then on, every ID token carries `auth_time`: when the user last
+  presented a credential to sui-id. For a federated sign-in, it is when
+  sui-id accepted the provider's answer. A refresh repeats the original
+  value, never a later one;
+- a scope the app's page does not list is refused with `invalid_scope`,
+  as before. What changes is that no app is left with an empty list
+  that accepted any scope.
 
 ### v0.95.x
 

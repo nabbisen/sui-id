@@ -627,7 +627,6 @@ pub static STRINGS_JA: Strings = Strings {
     clients_section_redirect_uris: "サインイン後に戻る先",
     clients_label_post_logout_uris: "Post-logout redirect URIs（任意）",
     clients_section_scopes: "アプリが要求できる情報",
-    clients_scopes_empty_notice: "このアプリのスコープ一覧は空で、要求されたどのスコープも許可される状態です。下のチェックは新しいアプリの既定値です。保存するとチェックしたものだけが許可されるため、保存の前に確認してください。",
     clients_uri_redirect_label: |n| format!("Redirect URI {n}"),
     clients_uri_post_logout_label: |n| format!("Post-logout URI {n}"),
     clients_uri_redirect_label_template: "Redirect URI {n}",

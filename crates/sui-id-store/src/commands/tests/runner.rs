@@ -91,18 +91,20 @@ async fn audit_rows(db: &Database) -> i64 {
 
 async fn seed_active_session(db: &Database, user_id: UserId) -> sui_id_shared::ids::SessionId {
     let id = sui_id_shared::ids::SessionId::new();
+    // One clock read: a session is never signed in after it was created.
+    let now = Utc::now();
     repos::sessions::insert(
         db,
         &SessionRow {
             id,
             user_id,
             expires_at: Utc::now() + TimeDelta::hours(1),
-            created_at: Utc::now(),
+            created_at: now,
             revoked_at: None,
             auth_methods: vec![],
             last_step_up_at: None,
             last_used_at: None,
-            authenticated_at: Utc::now(),
+            authenticated_at: now,
         },
     )
     .await

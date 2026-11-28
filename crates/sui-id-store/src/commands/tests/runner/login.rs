@@ -17,16 +17,18 @@ fn a_shadow() -> crate::repos::users::LdapShadowData {
 }
 
 fn a_pending_session(user_id: UserId) -> crate::models::SessionRow {
+    // One clock read: a session is never signed in after it was created.
+    let now = Utc::now();
     crate::models::SessionRow {
         id: SessionId::new(),
         user_id,
         expires_at: Utc::now() + TimeDelta::hours(1),
-        created_at: Utc::now(),
+        created_at: now,
         revoked_at: None,
         auth_methods: vec![],
         last_step_up_at: None,
         last_used_at: None,
-        authenticated_at: Utc::now(),
+        authenticated_at: now,
     }
 }
 

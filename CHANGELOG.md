@@ -9,18 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Every ID token now carries `auth_time`** — the moment the end-user
-  presented a credential, or sui-id confirmed a federated provider did
-  — and a refresh repeats the original sign-in's `auth_time`, never a
-  later one.
-- **An app's empty scope list, which permitted any scope, is replaced
-  at upgrade by an explicit list** (`openid`, plus every scope this
-  deployment defines), **and can no longer be stored** — a save that
-  would empty it is refused, the same way a request for a scope outside
-  the list already was.
-- **Refresh tokens issued before the upgrade are revoked**, so each
-  user signs in again once per app; the same upgrade also clears every
-  outstanding authorization code, each already under a minute old.
+- **Every ID token now carries `auth_time`**: when the user last
+  presented a credential to sui-id, at sign-in or at a step-up. For a
+  federated sign-in, it is when sui-id accepted the provider's answer.
+  An ID token from a refresh repeats the original `auth_time`, never a
+  later one (RFC 152 D2).
+- **An app's empty scope list no longer permits any scope.** At
+  upgrade, each such app is given an explicit list: `openid`, then
+  every other scope this deployment defines. The database then refuses
+  an empty list (RFC 152 D9).
+- **Refresh tokens issued before the upgrade are revoked**, because
+  their sign-in time was never recorded. Each user signs in again once
+  per app. Every authorization code is deleted too. A code is valid
+  for 60 seconds, so at most a sign-in in progress during the upgrade
+  is lost.
 
 ## [0.95.0] — 2026-11-28
 

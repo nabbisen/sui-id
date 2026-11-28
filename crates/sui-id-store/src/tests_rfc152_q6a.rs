@@ -96,6 +96,48 @@ async fn l03_directory_sign_in_preserves_authenticated_at_through_insert() {
     assert_eq!(row.authenticated_at, row.created_at);
 }
 
+/// D2's rule at the one insert every sign-in path shares: a session whose
+/// `authenticated_at` is later than its own `created_at` is refused, and
+/// nothing is written. An earlier one is the safe direction, and is kept
+/// (Q6b stores a provider's earlier `auth_time` this way). The handlers
+/// build the row, so this guard is what catches a wrong value from any of
+/// them, the directory and federated paths included.
+#[tokio::test]
+async fn a_session_signed_in_after_it_was_created_is_refused_at_insert() {
+    let db = fresh_db();
+    let now = Utc::now();
+    for (offset, should_insert) in [(Duration::seconds(1), false), (-Duration::hours(1), true)] {
+        let user_id = UserId::new();
+        let mut session = a_session(user_id, now);
+        session.authenticated_at = now + offset;
+        let session_id = session.id;
+        let shadow = crate::repos::users::LdapShadowData {
+            username: format!("ldap-{user_id}"),
+            display_name: None,
+            email: None,
+            external_stable_id: format!("dn-{user_id}"),
+        };
+        let result =
+            crate::commands::sign_in_from_directory(&db, shadow, "corp".into(), session).await;
+        let stored = crate::repos::sessions::get(&db, session_id).await;
+        if should_insert {
+            assert!(
+                result.is_ok(),
+                "an earlier sign-in time is allowed: {:?}",
+                result.as_ref().err()
+            );
+            assert_eq!(stored.expect("stored").authenticated_at, now + offset);
+        } else {
+            assert!(
+                matches!(result, Err(crate::errors::StoreError::Integrity(_))),
+                "a later sign-in time must be refused: {:?}",
+                result.as_ref().err()
+            );
+            assert!(stored.is_err(), "and no session may be written");
+        }
+    }
+}
+
 #[tokio::test]
 async fn l04_federated_sign_in_preserves_authenticated_at_through_insert() {
     use crate::repos::federation_login_attempt;
@@ -235,7 +277,7 @@ fn seed_rfc152_fixture(conn: &Connection) -> FixtureIds {
              VALUES('{client_empty}', 'Empty-scoped app', 0, NULL, '[]', '', datetime('now'), datetime('now'));
              INSERT INTO clients(id, name, confidential, secret_hash, redirect_uris, \
                  allowed_scopes, created_at, updated_at) \
-             VALUES('{client_blank}', 'Whitespace-scoped app', 0, NULL, '[]', '   ', datetime('now'), datetime('now'));
+             VALUES('{client_blank}', 'Whitespace-scoped app', 0, NULL, '[]', ' ' || char(9, 10) || ' ', datetime('now'), datetime('now'));
              INSERT INTO clients(id, name, confidential, secret_hash, redirect_uris, \
                  allowed_scopes, created_at, updated_at) \
              VALUES('{client_listed}', 'Listed app', 0, NULL, '[]', 'openid profile', datetime('now'), datetime('now'));
@@ -317,7 +359,7 @@ async fn migration_0056_converts_scope_lists_ends_old_tokens_and_backfills_sign_
     assert_eq!(
         count(
             &conn,
-            "SELECT COUNT(*) FROM audit_log WHERE action = 'client.scope_list.explicited'"
+            "SELECT COUNT(*) FROM audit_log WHERE action = 'client.scope_list.made_explicit'"
         ),
         2,
         "one C27 record per converted app, none for the already-listed one"
@@ -325,7 +367,7 @@ async fn migration_0056_converts_scope_lists_ends_old_tokens_and_backfills_sign_
     for target in [&ids.client_empty, &ids.client_blank] {
         let note: String = conn
             .query_row(
-                "SELECT note FROM audit_log WHERE action = 'client.scope_list.explicited' \
+                "SELECT note FROM audit_log WHERE action = 'client.scope_list.made_explicit' \
                  AND target = ?1",
                 [target],
                 |r| r.get(0),
@@ -411,7 +453,7 @@ async fn the_check_refuses_an_empty_or_whitespace_allowed_scopes_after_0056() {
         .expect("enable FK");
     migrations::run_up_to(&mut conn, MAX_SCHEMA_VERSION).expect("migrate to head");
 
-    for bad in ["", "   "] {
+    for bad in ["", "   ", "\t", " \n\r "] {
         let err = conn
             .execute(
                 "INSERT INTO clients(id, name, confidential, secret_hash, redirect_uris, \
@@ -431,7 +473,7 @@ async fn the_check_refuses_an_empty_or_whitespace_allowed_scopes_after_0056() {
     )
     .expect("a non-empty list is still permitted");
 
-    for bad in ["", "   "] {
+    for bad in ["", "   ", "\t", " \n\r "] {
         let err = conn
             .execute(
                 "UPDATE clients SET allowed_scopes = ?1 WHERE id = 'c-ok'",
@@ -452,6 +494,8 @@ async fn clients_schema_after_0056_matches_before_apart_from_the_check_and_defau
     let before = open_raw_at(&before_path, 55);
     let before_columns = table_info(&before, "clients");
     let before_indices = index_list(&before, "clients");
+    let before_checks = check_clauses(&before, "clients");
+    let before_triggers = trigger_names(&before, "clients");
     drop(before);
 
     let after_path = dir.path().join("after.sqlite");
@@ -459,6 +503,8 @@ async fn clients_schema_after_0056_matches_before_apart_from_the_check_and_defau
     migrations::run_up_to(&mut after, 56).expect("migrate to 56");
     let after_columns = table_info(&after, "clients");
     let after_indices = index_list(&after, "clients");
+    let after_checks = check_clauses(&after, "clients");
+    let after_triggers = trigger_names(&after, "clients");
 
     // Every column, same name/type/notnull/default/pk, except
     // `allowed_scopes`'s own default (removed) -- checked separately.
@@ -497,6 +543,25 @@ async fn clients_schema_after_0056_matches_before_apart_from_the_check_and_defau
     assert_eq!(
         before_indices, after_indices,
         "indices must be unchanged (none, either side)"
+    );
+
+    // `table_info` does not show `CHECK` constraints, so they are compared
+    // from the stored `CREATE TABLE` text: every one from before survives,
+    // and the only one added is D9's.
+    let mut expected_checks = before_checks.clone();
+    expected_checks.push("CHECK (trim(allowed_scopes, ' ' || char(9, 10, 13)) <> '')".to_string());
+    expected_checks.sort();
+    assert!(
+        before_checks.len() >= 5,
+        "sanity: the 0055 table carries its CHECKs: {before_checks:?}"
+    );
+    assert_eq!(
+        after_checks, expected_checks,
+        "CHECK constraints: all kept, one added"
+    );
+    assert_eq!(
+        before_triggers, after_triggers,
+        "triggers must be unchanged"
     );
 
     // `PRAGMA foreign_key_check` returns one row per violation -- zero
@@ -540,6 +605,65 @@ fn table_info(conn: &Connection, table: &str) -> Vec<ColumnInfo> {
     .expect("query table_info")
     .collect::<rusqlite::Result<Vec<_>>>()
     .expect("collect table_info")
+}
+
+/// Every `CHECK (...)` clause in `table`'s stored `CREATE TABLE`, with its
+/// whitespace collapsed, sorted. Parentheses are balanced by hand because a
+/// clause nests them.
+fn check_clauses(conn: &Connection, table: &str) -> Vec<String> {
+    let sql: String = conn
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            [table],
+            |r| r.get(0),
+        )
+        .expect("read CREATE TABLE");
+    let sql: String = sql
+        .lines()
+        .map(|l| l.split("--").next().unwrap_or(""))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut out = Vec::new();
+    let mut rest = sql.as_str();
+    while let Some(at) = rest.find("CHECK") {
+        let tail = &rest[at..];
+        let open = tail.find('(').expect("CHECK has a parenthesis");
+        let mut depth = 0usize;
+        let mut end = open;
+        for (i, ch) in tail[open..].char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = open + i;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let clause = tail[..=end]
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        out.push(clause.replace("( ", "(").replace(" )", ")"));
+        rest = &tail[end + 1..];
+    }
+    out.sort();
+    out
+}
+
+fn trigger_names(conn: &Connection, table: &str) -> Vec<String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = ?1 ORDER BY name",
+        )
+        .expect("prepare triggers");
+    stmt.query_map([table], |r| r.get::<_, String>(0))
+        .expect("query triggers")
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .expect("collect triggers")
 }
 
 fn index_list(conn: &Connection, table: &str) -> Vec<String> {
@@ -603,13 +727,13 @@ async fn migration_0056_is_atomic_the_rust_step_and_the_sql_share_one_rollback()
         count(
             &conn,
             "SELECT COUNT(*) FROM audit_log WHERE action IN \
-             ('client.scope_list.explicited', 'auth.tokens.ended_at_upgrade')"
+             ('client.scope_list.made_explicit', 'auth.tokens.ended_at_upgrade')"
         ),
         0,
         "the Rust step's own writes must roll back with the failed SQL"
     );
     assert_eq!(allowed_scopes_of(&conn, &ids.client_empty), "");
-    assert_eq!(allowed_scopes_of(&conn, &ids.client_blank), "   ");
+    assert_eq!(allowed_scopes_of(&conn, &ids.client_blank), " \t\n ");
     assert_eq!(
         count(
             &conn,

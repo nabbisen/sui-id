@@ -627,7 +627,6 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     clients_section_redirect_uris: "登录后返回的位置",
     clients_label_post_logout_uris: "Post-logout redirect URIs（可选）",
     clients_section_scopes: "应用可以请求的信息",
-    clients_scopes_empty_notice: "此应用的范围列表为空，这意味着请求可以使用任何范围。下方勾选的是新应用的默认值：保存后只会允许勾选的范围，请在保存前确认。",
     clients_uri_redirect_label: |n| format!("Redirect URI {n}"),
     clients_uri_post_logout_label: |n| format!("Post-logout URI {n}"),
     clients_uri_redirect_label_template: "Redirect URI {n}",

@@ -632,7 +632,6 @@ pub static STRINGS_EN: Strings = Strings {
     clients_section_redirect_uris: "Where users return after signing in",
     clients_label_post_logout_uris: "Post-logout redirect URIs (optional)",
     clients_section_scopes: "What the app may ask for",
-    clients_scopes_empty_notice: "This app's scope list is empty, which lets a request name any scope at all. The boxes below show the default for a new app: saving sets exactly what is ticked, so check them before you save.",
     clients_uri_redirect_label: |n| format!("Redirect URI {n}"),
     clients_uri_post_logout_label: |n| format!("Post-logout URI {n}"),
     clients_uri_redirect_label_template: "Redirect URI {n}",

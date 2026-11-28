@@ -211,9 +211,6 @@ pub struct AppFormData {
     /// constant, so they cannot drift) -- the caller builds this list
     /// from it; this struct only renders whatever it is given.
     pub standard_scopes: Vec<(&'static str, bool)>,
-    /// A warning above the scopes, when what is stored cannot be shown
-    /// as checkboxes (an empty list, which permits any scope).
-    pub scopes_notice: Option<String>,
     pub additional_scopes: String,
     pub additional_scopes_error: Option<String>,
     /// "none", "first_time", or "always".
@@ -336,7 +333,6 @@ fn render_app_form(data: AppFormData, t: &'static sui_id_i18n::Strings) -> impl 
         post_logout_uris,
         post_logout_uri_errors,
         standard_scopes,
-        scopes_notice,
         additional_scopes,
         additional_scopes_error,
         consent_policy,
@@ -553,9 +549,6 @@ fn render_app_form(data: AppFormData, t: &'static sui_id_i18n::Strings) -> impl 
 
             <div class="card">
                 <h3 class="card__title">{t.clients_section_scopes}</h3>
-                {scopes_notice.map(|n| view! {
-                    <p class="callout callout--warning" role="note">{n}</p>
-                })}
                 <div class="stack-tight">
                     {scope_check_view("scope-openid".to_owned(), None, true, true, "openid", t.clients_scope_openid_desc)}
                     {scope_rows}
