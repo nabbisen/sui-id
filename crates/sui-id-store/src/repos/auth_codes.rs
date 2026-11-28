@@ -34,6 +34,7 @@ fn map(row: &rusqlite::Row<'_>) -> rusqlite::Result<AuthorizationCodeRow> {
         consumed: row.get::<_, i64>(9)? != 0,
         created_at: row.get::<_, DateTime<Utc>>(10)?,
         auth_methods,
+        auth_time: row.get::<_, DateTime<Utc>>(12)?,
     })
 }
 
@@ -43,8 +44,8 @@ pub async fn insert(db: &Database, row: &AuthorizationCodeRow) -> StoreResult<()
     let row = row.clone();
     db.with_conn(move |conn| {
         conn.execute(
-            "INSERT INTO auth_codes(code_hash, client_id, user_id, redirect_uri, scope, nonce, code_challenge, code_challenge_method, expires_at, consumed, created_at, auth_methods) \
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            "INSERT INTO auth_codes(code_hash, client_id, user_id, redirect_uri, scope, nonce, code_challenge, code_challenge_method, expires_at, consumed, created_at, auth_methods, auth_time) \
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 code_hash,
                 row.client_id.to_string(),
@@ -58,6 +59,7 @@ pub async fn insert(db: &Database, row: &AuthorizationCodeRow) -> StoreResult<()
                 row.consumed as i64,
                 row.created_at,
                 methods_json,
+                row.auth_time,
             ],
         )?;
         Ok(())
@@ -100,7 +102,7 @@ pub async fn consume(
         }
         // The row is now consumed; read it back within the same transaction.
         tx.query_row(
-            "SELECT code_hash, client_id, user_id, redirect_uri, scope, nonce,              code_challenge, code_challenge_method, expires_at, consumed, created_at,              auth_methods FROM auth_codes WHERE code_hash = ?1",
+            "SELECT code_hash, client_id, user_id, redirect_uri, scope, nonce,              code_challenge, code_challenge_method, expires_at, consumed, created_at,              auth_methods, auth_time FROM auth_codes WHERE code_hash = ?1",
             [hash_str.as_str()],
             map,
         )

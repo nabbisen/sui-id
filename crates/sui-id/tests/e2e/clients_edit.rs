@@ -107,7 +107,13 @@ async fn client_edit_then_authorize_uses_new_scope_policy() {
             name: "rp",
             redirect_uris: &["https://rp.test/cb".into()],
             confidential: true,
-            allowed_scopes: "", // initially permissive
+            // RFC 152 D9 (Q6a): an empty list no longer means "permit
+            // any" (the live schema refuses one outright), so the
+            // "initially permissive" state this test needs is spelled
+            // out explicitly instead -- still wide enough for the
+            // `scope=openid+email` request below to succeed before the
+            // edit-page save tightens it to `openid` alone.
+            allowed_scopes: "openid email",
             post_logout_redirect_uris: &[],
             consent_policy: sui_id_store::models::ConsentPolicy::default(),
             homepage_uri: None,

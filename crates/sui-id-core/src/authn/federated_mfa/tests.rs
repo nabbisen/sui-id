@@ -1179,3 +1179,35 @@ async fn promote_webauthn_with_no_ceremony_is_rejected_still_pending_through_f03
 /// fixture instead, added alongside this file.
 #[allow(dead_code)]
 fn _valid_webauthn_has_no_public_constructor_is_proven_in_compile_fail() {}
+
+// RFC 152 D2 (Q6a), test 1 (`promote`): a federated sign-in completing a
+// local second factor stamps the new session's `authenticated_at` to the
+// same `now` as `created_at` -- the same rule every other sign-in path
+// follows.
+#[tokio::test]
+async fn promote_sets_authenticated_at_equal_to_created_at() {
+    let f = fixture().await;
+    let verify_clock = clock_at(fixed_now() + ChronoDuration::seconds(30));
+    let step = verify_clock.now().timestamp().div_euclid(30);
+    let totp_row = user_totp::get(&f.db, f.user_id).await.unwrap().unwrap();
+    let secret = user_totp::decrypt_secret(&f.db, &totp_row).await.unwrap();
+    let code = totp::code_for_step(&secret, step).await;
+
+    let outcome = promote(
+        &f.db,
+        &verify_clock,
+        &f.pending_id.to_string(),
+        &f.browser_binding_raw,
+        &f.csrf_raw,
+        &code.to_string(),
+    )
+    .await
+    .expect("verify and F03 both succeed");
+    let sui_id_store::commands::F03Outcome::Promoted { session, .. } = outcome else {
+        panic!("expected Promoted, got {outcome:?}");
+    };
+    assert_eq!(
+        session.authenticated_at, session.created_at,
+        "promote must stamp authenticated_at to the same now as created_at"
+    );
+}

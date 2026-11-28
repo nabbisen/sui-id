@@ -122,7 +122,7 @@ async fn consents_empty_granted_scopes_rejected() {
                 "INSERT INTO clients(id, name, confidential, secret_hash, redirect_uris, \
                                      is_disabled, is_deleted, allowed_scopes, \
                                      post_logout_redirect_uris, created_at, updated_at) \
-                 VALUES('c1', 'rp', 1, 'hash', '[]', 0, 0, '', '[]', \
+                 VALUES('c1', 'rp', 1, 'hash', '[]', 0, 0, 'openid', '[]', \
                         datetime('now'), datetime('now'))",
                 [],
             )?;

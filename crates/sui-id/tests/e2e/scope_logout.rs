@@ -107,10 +107,14 @@ async fn authorize_rejects_scope_outside_client_policy() {
     );
 }
 
+// RFC 152 D9 (Q6a) retired the "empty policy permits any scope" shortcut
+// this test used to prove: `allowed_scopes = ""` is no longer a legal
+// client row at all (the `clients` CHECK migration 0056 added refuses it),
+// and `enforce_scope_policy` would refuse every scope against it even if
+// one existed. The replacement proves the DB-level refusal; the pure
+// function's own refusal is `sui_id_core::authorize::scope_policy_tests`.
 #[tokio::test]
-async fn authorize_with_empty_policy_permits_any_scope() {
-    // Backwards-compatibility path: legacy clients (with allowed_scopes
-    // = "") behave as before — any scope is accepted.
+async fn an_empty_scope_policy_can_no_longer_be_created() {
     use sui_id_core::admin::CreateClientSpec;
 
     let state = test_app();
@@ -119,7 +123,7 @@ async fn authorize_with_empty_policy_permits_any_scope() {
         .await
         .expect("admin")
         .id;
-    let created = sui_id_core::admin::create_client(
+    let result = sui_id_core::admin::create_client(
         &state.db,
         &state.clock,
         &admin_actor_for(admin_id),
@@ -127,7 +131,7 @@ async fn authorize_with_empty_policy_permits_any_scope() {
             name: "legacy-rp",
             redirect_uris: &["https://rp.test/cb".into()],
             confidential: true,
-            allowed_scopes: "", // permit any
+            allowed_scopes: "",
             post_logout_redirect_uris: &[],
             consent_policy: sui_id_store::models::ConsentPolicy::default(),
             homepage_uri: None,
@@ -136,32 +140,12 @@ async fn authorize_with_empty_policy_permits_any_scope() {
         },
         &state.caches,
     )
-    .await
-    .expect("create");
-    let client_id = created.row.id.to_string();
-    let (_v, challenge) = pkce_pair();
-    let auth_url = format!(
-        "/oauth2/authorize?client_id={client_id}&redirect_uri=https%3A%2F%2Frp.test%2Fcb\
-         &response_type=code&scope=openid+email+anything_else\
-         &code_challenge={challenge}&code_challenge_method=S256"
-    );
-    let router = build_router(state.clone());
-    let req = Request::builder()
-        .method(Method::GET)
-        .uri(&auth_url)
-        .header(header::COOKIE, format!("sui_id_session={session}"))
-        .body(Body::empty())
-        .expect("req");
-    let resp = router.oneshot(req).await.expect("authorize");
-    let loc = resp
-        .headers()
-        .get(header::LOCATION)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
+    .await;
     assert!(
-        loc.starts_with("https://rp.test/cb?code="),
-        "expected code, got: {loc}"
+        result.is_err(),
+        "an empty allowed_scopes must be refused outright, not stored as \"permit any\""
     );
+    let _ = session; // unused once the create itself is refused
 }
 
 #[tokio::test]

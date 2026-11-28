@@ -174,6 +174,7 @@ async fn old_session(state: &AppState, user: UserId) -> SessionId {
         auth_methods: vec![sui_id_shared::AuthMethod::Pwd],
         last_step_up_at: None,
         last_used_at: None,
+        authenticated_at: at,
     };
     sui_id_store::commands::sign_in_with_password(&state.db, row.clone())
         .await
@@ -473,6 +474,7 @@ async fn l01_for(state: &AppState, user: UserId) -> Result<(), sui_id_store::Sto
             auth_methods: vec![sui_id_shared::AuthMethod::Pwd],
             last_step_up_at: None,
             last_used_at: None,
+            authenticated_at: now,
         },
     )
     .await

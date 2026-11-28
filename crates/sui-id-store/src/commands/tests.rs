@@ -310,7 +310,7 @@ fn event_names_match_command_inventory() {
 // just that the descriptor tables are internally consistent.
 
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-mod runner;
+pub(crate) mod runner;
 
 // ── RFC 102 stage 5a: bounded upstream identifiers on L03 and L04 ──────
 

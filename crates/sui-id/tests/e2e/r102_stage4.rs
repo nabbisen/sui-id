@@ -444,6 +444,7 @@ async fn r102_l03_rereads_the_user_and_rolls_back_when_inactive() {
                 auth_methods: vec![sui_id_shared::AuthMethod::Fed],
                 last_step_up_at: None,
                 last_used_at: None,
+                authenticated_at: now,
             },
         )
         .await;
@@ -688,6 +689,7 @@ async fn r102_l04_rereads_the_user_and_rolls_back_when_inactive() {
                 auth_methods: vec![sui_id_shared::AuthMethod::Fed],
                 last_step_up_at: None,
                 last_used_at: None,
+                authenticated_at: now,
             },
         )
         .await;

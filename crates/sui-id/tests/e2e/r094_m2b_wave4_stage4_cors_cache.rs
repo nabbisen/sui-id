@@ -31,7 +31,7 @@ async fn create_client_makes_its_redirect_origin_visible_to_cors_without_a_resta
             name: "new-rp",
             redirect_uris: &[format!("{origin}/cb")],
             confidential: false,
-            allowed_scopes: "",
+            allowed_scopes: "openid",
             post_logout_redirect_uris: &[],
             consent_policy: sui_id_store::models::ConsentPolicy::default(),
             homepage_uri: None,

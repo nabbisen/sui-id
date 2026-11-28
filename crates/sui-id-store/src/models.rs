@@ -537,6 +537,13 @@ pub struct AuthorizationCodeRow {
     /// can be revoked between authorize and token without affecting
     /// the validity of an already-issued auth code.
     pub auth_methods: Vec<sui_id_shared::AuthMethod>,
+    /// The originating session's `authenticated_at` at the moment this
+    /// code was issued (RFC 152 D2, Q6a). Carried into the access-token
+    /// exchange's `auth_time`, and from there into the refresh token and
+    /// every ID token. Not an `Option`: migration `0056` deletes every
+    /// `auth_codes` row before adding this column, so no row this type
+    /// describes is ever read without one.
+    pub auth_time: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone)]
@@ -571,6 +578,19 @@ pub struct SessionRow {
     /// application treats `NULL` as "as old as `created_at`",
     /// which is the conservative choice.
     pub last_used_at: Option<DateTime<Utc>>,
+    /// The moment this session's user last presented a credential to
+    /// sui-id itself, or that sui-id confirmed a federated provider did
+    /// (RFC 152 D2, Q6a). Set to `created_at` by every insert, moved to
+    /// `now` by a completed step-up (L05), never moved by B7's password
+    /// re-check. Carried, unchanged, into every authorization code's and
+    /// refresh token's own `auth_time`, and from there into every ID
+    /// token's `auth_time` claim.
+    ///
+    /// Not an `Option`: migration `0056` backfills every pre-existing row
+    /// to its own `created_at` (older than the truth, never newer — D2's
+    /// rule), so this is always present. A row read with it missing is
+    /// `StoreError::Integrity`, not a silent default.
+    pub authenticated_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone)]
@@ -596,6 +616,19 @@ pub struct RefreshTokenRow {
     /// revoke every row in the same family — see the refresh-grant
     /// flow in `sui_id_core::authorize`.
     pub family_id: FamilyId,
+    /// The originating session's `authenticated_at`, propagated from the
+    /// authorization code at issuance and forward through every rotation,
+    /// never re-stamped (RFC 152 D2, Q6a) — the same rule `auth_methods`
+    /// already follows, for the same reason.
+    ///
+    /// An `Option`, unlike [`AuthorizationCodeRow::auth_time`] and
+    /// [`SessionRow::authenticated_at`]: every row from before migration
+    /// `0056` is revoked, not deleted (so that a replay of one still hits
+    /// the theft-detection path), and migration `0056` cannot invent a
+    /// sign-in time for a row that never recorded one. `None` only ever
+    /// reaches an *unrevoked* row if something has gone wrong — the read
+    /// side treats that as `invalid_grant`, never as `now`.
+    pub auth_time: Option<DateTime<Utc>>,
 }
 
 /// The result of issuing a new refresh token.

@@ -1410,6 +1410,7 @@ pub async fn federated_callback(
                 auth_methods: vec![sui_id_shared::AuthMethod::Fed],
                 last_step_up_at: None,
                 last_used_at: None,
+                authenticated_at: validation_now,
             };
             let session_id = session_row.id;
             // `provision_federated_user` is about to move `user` -- its role
@@ -1713,6 +1714,7 @@ async fn complete_federated_signin(
         auth_methods: vec![sui_id_shared::AuthMethod::Fed],
         last_step_up_at: None,
         last_used_at: None,
+        authenticated_at: now,
     };
     // RFC 102 L04 (RFC 094 `:548`, amended 2026-10-15 -- F01 folded in):
     // the attempt's own `exchanging -> completed` transition, the

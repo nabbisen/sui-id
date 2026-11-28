@@ -25,11 +25,18 @@ fn map(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRow> {
         auth_methods,
         last_step_up_at: row.get::<_, Option<DateTime<Utc>>>(6)?,
         last_used_at: row.get::<_, Option<DateTime<Utc>>>(7)?,
+        authenticated_at: row.get::<_, Option<DateTime<Utc>>>(8)?.ok_or_else(|| {
+            rusqlite::Error::FromSqlConversionFailure(
+                8,
+                rusqlite::types::Type::Text,
+                "sessions.authenticated_at is missing".into(),
+            )
+        })?,
     })
 }
 
-const SELECT_COLS: &str =
-    "id, user_id, expires_at, created_at, revoked_at, auth_methods, last_step_up_at, last_used_at";
+const SELECT_COLS: &str = "id, user_id, expires_at, created_at, revoked_at, auth_methods, \
+    last_step_up_at, last_used_at, authenticated_at";
 
 /// Insert a session row. **Crate-private (RFC 102 A4):** a session for a
 /// sign-in is created only through the sign-in commands L01-L04, each of
@@ -47,8 +54,8 @@ pub(crate) fn insert_within_tx(conn: &rusqlite::Connection, s: &SessionRow) -> S
     let methods_json = serde_json::to_string(&s.auth_methods)?;
     conn.execute(
         "INSERT INTO sessions(id, user_id, expires_at, created_at, revoked_at, \
-         auth_methods, last_step_up_at, last_used_at) \
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+         auth_methods, last_step_up_at, last_used_at, authenticated_at) \
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             s.id.to_string(),
             s.user_id.to_string(),
@@ -58,6 +65,7 @@ pub(crate) fn insert_within_tx(conn: &rusqlite::Connection, s: &SessionRow) -> S
             methods_json,
             s.last_step_up_at,
             s.last_used_at,
+            s.authenticated_at,
         ],
     )?;
     Ok(())
@@ -83,12 +91,12 @@ pub async fn get_with_user_active(db: &Database, id: SessionId) -> StoreResult<(
     db.with_read(move |conn| {
         conn.prepare(
             "SELECT s.id, s.user_id, s.expires_at, s.created_at, s.revoked_at, \
-             s.auth_methods, s.last_step_up_at, s.last_used_at, \
+             s.auth_methods, s.last_step_up_at, s.last_used_at, s.authenticated_at, \
              u.is_disabled = 0 AND u.is_deleted = 0 \
              FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?1",
         )?
         .query_row([id.to_string()], |row| {
-            Ok((map(row)?, row.get::<_, bool>(8)?))
+            Ok((map(row)?, row.get::<_, bool>(9)?))
         })
         .map_err(|e| match e {
             rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
@@ -299,7 +307,10 @@ pub fn require_live_session_within_tx(
 
 /// RFC 102 L05: record a successful step-up on the session — freshness,
 /// the method, and the end of the run of failures L06 counts — inside the
-/// caller's transaction.
+/// caller's transaction. RFC 152 D2 (Q6a): also moves `authenticated_at`
+/// to `at`, in the same write — a completed step-up through L05 (a TOTP
+/// code or a passkey) is itself a fresh sign-in, so `auth_time` moves
+/// with it.
 pub(crate) fn record_step_up_within_tx(
     conn: &rusqlite::Connection,
     id: SessionId,
@@ -308,7 +319,7 @@ pub(crate) fn record_step_up_within_tx(
 ) -> StoreResult<()> {
     conn.execute(
         "UPDATE sessions SET last_step_up_at = ?1, last_step_up_method = ?2, \
-         step_up_failure_count = 0 WHERE id = ?3",
+         step_up_failure_count = 0, authenticated_at = ?1 WHERE id = ?3",
         params![at, method, id.to_string()],
     )?;
     Ok(())

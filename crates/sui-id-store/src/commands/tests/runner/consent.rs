@@ -37,6 +37,7 @@ async fn seed_refresh_token(db: &Database, user_id: UserId, client_id: ClientId)
         created_at: Utc::now(),
         auth_methods: vec![],
         family_id: sui_id_shared::FamilyId::root_of(&id),
+        auth_time: Some(Utc::now()),
     };
     let token = sui_id_shared::RawRefreshToken::from_untrusted(uuid::Uuid::new_v4().to_string());
     repos::refresh_tokens::insert(db, &row, &token)

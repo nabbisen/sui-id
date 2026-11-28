@@ -145,6 +145,7 @@ async fn fresh_session(db: &Database, clock: &SharedClock, uid: UserId) -> Sessi
             auth_methods: vec![sui_id_shared::AuthMethod::Pwd],
             last_step_up_at: None,
             last_used_at: None,
+            authenticated_at: now,
         },
     )
     .await
@@ -397,5 +398,84 @@ async fn finish_webauthn_refuses_pending_for_other_user() {
             .await
             .expect("query")
             .is_some()
+    );
+}
+
+// ── RFC 152 D2 (Q6a): the sign-in time moves with a step-up, never with B7 ──
+
+#[tokio::test]
+async fn step_up_moves_authenticated_at_to_the_step_ups_own_now() {
+    use crate::time::MockClock;
+    use crate::totp;
+    let db = fresh_db();
+    let login_now = Utc::now() - Duration::hours(1);
+    let login_clock: SharedClock = std::sync::Arc::new(MockClock::at(login_now));
+    let uid = create_user(&db).await;
+    let secret = b"\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09";
+    user_totp::upsert_pending(&db, uid, secret)
+        .await
+        .expect("pending");
+    user_totp::confirm_with_recovery(&db, uid, b"[]")
+        .await
+        .expect("confirm");
+
+    let session_id = fresh_session(&db, &login_clock, uid).await;
+    let before = sui_id_store::repos::sessions::get(&db, session_id)
+        .await
+        .expect("get");
+    assert_eq!(
+        before.authenticated_at, before.created_at,
+        "sanity: L01 sets authenticated_at == created_at"
+    );
+
+    let step_up_now = login_now + Duration::minutes(30);
+    let step_up_clock: SharedClock = std::sync::Arc::new(MockClock::at(step_up_now));
+    let step = step_up_now.timestamp() / 30;
+    let code = totp::code_for_step(secret, step).await;
+    verify_totp_code(
+        &db,
+        &step_up_clock,
+        uid,
+        session_id,
+        &code.to_string(),
+        "/me/security/mfa",
+    )
+    .await
+    .expect("verify ok");
+
+    let after = sui_id_store::repos::sessions::get(&db, session_id)
+        .await
+        .expect("get");
+    assert_eq!(
+        after.authenticated_at, step_up_now,
+        "a completed step-up must move authenticated_at to its own now"
+    );
+    assert_ne!(after.authenticated_at, before.authenticated_at);
+}
+
+#[tokio::test]
+async fn b7_password_recheck_never_touches_the_session() {
+    let db = fresh_db();
+    let clock = crate::time::system_clock();
+    let uid = create_user(&db).await;
+    let session_id = fresh_session(&db, &clock, uid).await;
+    let before = sui_id_store::repos::sessions::get(&db, session_id)
+        .await
+        .expect("get");
+
+    // B7: re-check the current password. `verify_current_password` takes
+    // no session at all -- it cannot move `authenticated_at`, by
+    // construction, unlike L05's `complete_step_up` above.
+    let ok = super::verify_current_password(&db, uid, "the-tester-password")
+        .await
+        .expect("verify");
+    assert!(ok, "the real password must verify");
+
+    let after = sui_id_store::repos::sessions::get(&db, session_id)
+        .await
+        .expect("get");
+    assert_eq!(
+        after.authenticated_at, before.authenticated_at,
+        "B7's password re-check must never move authenticated_at"
     );
 }

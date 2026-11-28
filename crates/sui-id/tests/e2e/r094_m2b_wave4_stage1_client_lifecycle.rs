@@ -30,6 +30,7 @@ async fn disable_client_through_the_admin_handler_revokes_tokens_and_is_audited(
         created_at: chrono::Utc::now(),
         auth_methods: vec![],
         family_id: sui_id_shared::FamilyId::root_of(&token_id),
+        auth_time: Some(chrono::Utc::now()),
     };
     sui_id_store::repos::refresh_tokens::insert(&state.db, &row, &token)
         .await

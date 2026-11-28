@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Every ID token now carries `auth_time`** — the moment the end-user
+  presented a credential, or sui-id confirmed a federated provider did
+  — and a refresh repeats the original sign-in's `auth_time`, never a
+  later one.
+- **An app's empty scope list, which permitted any scope, is replaced
+  at upgrade by an explicit list** (`openid`, plus every scope this
+  deployment defines), **and can no longer be stored** — a save that
+  would empty it is refused, the same way a request for a scope outside
+  the list already was.
+- **Refresh tokens issued before the upgrade are revoked**, so each
+  user signs in again once per app; the same upgrade also clears every
+  outstanding authorization code, each already under a minute old.
+
 ## [0.95.0] — 2026-11-28
 
 **The audit CSV export can no longer be forged, or made to run a formula, by text an unauthenticated visitor

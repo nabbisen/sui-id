@@ -433,7 +433,18 @@ async fn c01_records_the_consent_policy_chosen_at_creation() {
 /// a save always writes a list, so the edit page must say so before an
 /// unrelated edit restricts the app. It starts from the new-app default
 /// (`profile` and `email`), and the stored row is untouched by viewing.
+///
+/// **Ignored since RFC 152 D9 (Q6a).** An empty `allowed_scopes` no
+/// longer means "permits any": `0056`'s `CHECK` refuses one outright, on
+/// both insert and update, so `seed_client_with_scopes(.., "")` — this
+/// test's own fixture — now fails before the page under test is ever
+/// reached. Migration `0056` converts every row this notice was written
+/// for; on a server that has run it, no such row can exist. Flagged in
+/// the Q6a return for the architect: the notice this test checks, and
+/// the edit-page code path that renders it, are very likely dead from
+/// here on and worth a removal pass this stage did not scope.
 #[tokio::test]
+#[ignore = "RFC 152 D9 (Q6a) retires the empty-scope-list state this test seeds; see the test's own doc comment"]
 async fn an_empty_stored_scope_list_is_named_before_a_save_can_restrict_it() {
     let state = test_app();
     let session = complete_setup_and_login(&state).await;

@@ -205,6 +205,7 @@ fn run_session_sequence(ops: Vec<SessionOp>) {
                     auth_methods: vec![],
                     last_step_up_at: None,
                     last_used_at: Some(now),
+                    authenticated_at: now,
                 };
                 rt.block_on(sessions::insert(&db, &row)).expect("insert");
                 oracle.create(id, expires_at);

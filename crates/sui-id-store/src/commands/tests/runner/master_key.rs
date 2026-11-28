@@ -96,6 +96,7 @@ async fn k08_reseals_every_one_of_the_six_tables() {
         created_at: Utc::now(),
         auth_methods: vec![],
         family_id: sui_id_shared::FamilyId::root_of(&token_id),
+        auth_time: Some(Utc::now()),
     };
     let raw = sui_id_shared::RawRefreshToken::from_untrusted(uuid::Uuid::new_v4().to_string());
     repos::refresh_tokens::insert(&db, &refresh_row, &raw)

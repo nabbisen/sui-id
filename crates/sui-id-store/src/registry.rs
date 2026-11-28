@@ -571,6 +571,22 @@ pub enum AuditEventKind {
     /// by RFC 094 invariant 5's own rule — moved from a bare `audit::append`
     /// onto `emit_must_attempt`.
     TokenRevoke,
+    /// `client.scope_list.explicited` — C27 (RFC 152 D9, Q6a). Migration
+    /// `0056`'s Rust step gives an app whose `allowed_scopes` trimmed to
+    /// empty an explicit list (`openid`, then every other defined scope),
+    /// one record per converted app, naming the list it was given. `T05`
+    /// was already taken (`TokenRevoke`, RFC 7009) when this stage's own
+    /// dispatch named this command `T05` for a different reason — see
+    /// `T10`, two entries below, for the correction.
+    ClientScopeListExplicited,
+    /// `auth.tokens.ended_at_upgrade` — T10 (RFC 152 D2, Q6a; named `T10`
+    /// here, not the `T05` the dispatch first wrote, because `T05` already
+    /// names `TokenRevoke` above). Migration `0056`'s Rust step revokes
+    /// every refresh token with `revoked_at IS NULL` and deletes every row
+    /// of `auth_codes` — the rows from before this stage, which have no
+    /// knowable sign-in time. One record for the whole migration, carrying
+    /// both counts.
+    AuthTokensEndedAtUpgrade,
 }
 
 /// The registry entry for one [`AuditEventKind`]. `descriptor()` on a
@@ -1209,60 +1225,20 @@ impl Database {
         // The event type is computed and consumed entirely inside the
         // closure (it feeds `append_within_tx` here, not the caller), so it
         // never has to cross the `with_tx` boundary and never needs `Send`.
+        //
+        // The body itself is factored into `class_a_body` below — RFC 152
+        // Q6a's migration step calls that same function synchronously, on
+        // a transaction it is given rather than one this runner opens. One
+        // copy, never two: see `class_a_body`'s own doc comment.
         let work = move |tx: &rusqlite::Transaction<'_>| -> StoreResult<T> {
-            let mut class_a_tx = ClassATx {
-                write: WriteTx::new(tx),
-                context: &context_for_closure,
-            };
-            let (value, event) = match build(&mut class_a_tx) {
-                Ok(pair) => pair,
-                Err(e) => {
-                    #[allow(clippy::expect_used)]
-                    domain_error_for_closure
-                        .lock()
-                        .expect("domain_error mutex poisoned")
-                        .replace(e);
-                    return Err(StoreError::Integrity(
-                        "class_a: build failed, rolling back".into(),
-                    ));
-                }
-            };
-            let descriptor = C::descriptor(&event);
-            let target = event.target();
-            let audit_result = event.result();
-            let attributes = match event.attributes().and_then(|a| {
-                match descriptor
-                    .attributes
-                    .iter()
-                    .find(|spec| spec.required && !a.iter().any(|(k, _)| k == spec.name))
-                {
-                    Some(missing) => Err(AuditBuildError::MissingRequiredAttribute(missing.name)),
-                    None => Ok(a),
-                }
-            }) {
-                Ok(a) => a,
-                Err(build_err) => {
-                    #[allow(clippy::expect_used)]
-                    domain_error_for_closure
-                        .lock()
-                        .expect("domain_error mutex poisoned")
-                        .replace(E::from(StoreError::Integrity(build_err.to_string())));
-                    return Err(StoreError::Integrity(
-                        "class_a: event-attribute build failed, rolling back".into(),
-                    ));
-                }
-            };
-            let row = build_audit_row(descriptor, &context, target, audit_result, &attributes);
-            #[cfg(test)]
-            if fault_injector.take_before_append() {
-                return Err(StoreError::Integrity("injected: before append".into()));
-            }
-            crate::repos::audit::append_within_tx(tx, &row)?;
-            #[cfg(test)]
-            if fault_injector.take_after_append() {
-                return Err(StoreError::Integrity("injected: after append".into()));
-            }
-            Ok(value)
+            class_a_body(
+                tx,
+                &context_for_closure,
+                build,
+                &domain_error_for_closure,
+                #[cfg(test)]
+                Some(&fault_injector),
+            )
         };
         let result = match mode {
             TxMode::Deferred => self.with_tx(work).await,
@@ -1282,6 +1258,128 @@ impl Database {
                     .take();
                 Err(stashed.unwrap_or_else(|| E::from(store_err)))
             }
+        }
+    }
+}
+
+/// The Class-A audit-and-append body. Shared by [`Database::class_a_in`]
+/// (async, opens its own transaction) and [`run_sealed_command_in_tx`]
+/// (sync, given a transaction already open — a migration's Rust step,
+/// before a [`Database`] exists to open one). One copy, never two: this is
+/// the history [`Database::class_a_in`]'s own doc comment names, so a bug
+/// found and fixed here can never be left behind in a near-duplicate.
+///
+/// `fault_injector` is only ever `Some` from [`Database::class_a_in`]
+/// itself, under `#[cfg(test)]` — the migration entry has no `Database` to
+/// hold one, and passes `None`.
+fn class_a_body<C, T, E, F>(
+    tx: &rusqlite::Transaction<'_>,
+    context: &AuthorizedCommandContext<C>,
+    build: F,
+    domain_error: &std::sync::Mutex<Option<E>>,
+    #[cfg(test)] fault_injector: Option<&crate::backend::FaultInjector>,
+) -> StoreResult<T>
+where
+    C: CommandSpec,
+    E: From<StoreError>,
+    F: FnOnce(&mut ClassATx<'_, C>) -> Result<(T, C::Event), E>,
+{
+    let mut class_a_tx = ClassATx {
+        write: WriteTx::new(tx),
+        context,
+    };
+    let (value, event) = match build(&mut class_a_tx) {
+        Ok(pair) => pair,
+        Err(e) => {
+            #[allow(clippy::expect_used)]
+            domain_error
+                .lock()
+                .expect("domain_error mutex poisoned")
+                .replace(e);
+            return Err(StoreError::Integrity(
+                "class_a: build failed, rolling back".into(),
+            ));
+        }
+    };
+    let descriptor = C::descriptor(&event);
+    let target = event.target();
+    let audit_result = event.result();
+    let attributes = match event.attributes().and_then(|a| {
+        match descriptor
+            .attributes
+            .iter()
+            .find(|spec| spec.required && !a.iter().any(|(k, _)| k == spec.name))
+        {
+            Some(missing) => Err(AuditBuildError::MissingRequiredAttribute(missing.name)),
+            None => Ok(a),
+        }
+    }) {
+        Ok(a) => a,
+        Err(build_err) => {
+            #[allow(clippy::expect_used)]
+            domain_error
+                .lock()
+                .expect("domain_error mutex poisoned")
+                .replace(E::from(StoreError::Integrity(build_err.to_string())));
+            return Err(StoreError::Integrity(
+                "class_a: event-attribute build failed, rolling back".into(),
+            ));
+        }
+    };
+    let row = build_audit_row(descriptor, context, target, audit_result, &attributes);
+    #[cfg(test)]
+    if fault_injector.is_some_and(|f| f.take_before_append()) {
+        return Err(StoreError::Integrity("injected: before append".into()));
+    }
+    crate::repos::audit::append_within_tx(tx, &row)?;
+    #[cfg(test)]
+    if fault_injector.is_some_and(|f| f.take_after_append()) {
+        return Err(StoreError::Integrity("injected: after append".into()));
+    }
+    Ok(value)
+}
+
+/// Run a `system_principal: permitted` command synchronously, on a
+/// transaction the caller already holds — a migration's Rust step
+/// (RFC 152 Q6a), run by `migrations::apply_migration` before its SQL, in
+/// the same transaction. There is no [`Database`] at that point to open one
+/// with, so this cannot go through [`Database::class_a`]; it shares that
+/// runner's own body ([`class_a_body`]) instead of re-implementing it.
+///
+/// The step and the migration's SQL share one transaction: a failure here
+/// rolls both back, the same atomicity [`Database::class_a`] gives every
+/// other sealed command.
+pub(crate) fn run_sealed_command_in_tx<C, T, E, F>(
+    tx: &rusqlite::Transaction<'_>,
+    context: &AuthorizedCommandContext<C>,
+    build: F,
+) -> Result<Audited<T>, E>
+where
+    C: CommandSpec,
+    E: From<StoreError>,
+    F: FnOnce(&mut ClassATx<'_, C>) -> Result<(T, C::Event), E>,
+{
+    let domain_error: std::sync::Mutex<Option<E>> = std::sync::Mutex::new(None);
+    let result = class_a_body(
+        tx,
+        context,
+        build,
+        &domain_error,
+        #[cfg(test)]
+        None,
+    );
+    match result {
+        Ok(value) => Ok(Audited {
+            value,
+            receipt: AuditReceipt { _private: () },
+        }),
+        Err(store_err) => {
+            #[allow(clippy::expect_used)]
+            let stashed = domain_error
+                .lock()
+                .expect("domain_error mutex poisoned")
+                .take();
+            Err(stashed.unwrap_or_else(|| E::from(store_err)))
         }
     }
 }

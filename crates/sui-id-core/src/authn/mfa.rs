@@ -329,6 +329,7 @@ async fn complete(
         // session fresh; a recovery code does not (RFC 102 N5).
         last_step_up_at: None,
         last_used_at: None,
+        authenticated_at: now,
     };
     let audited = sui_id_store::commands::complete_second_factor(db, pending_id, session, proof)
         .await

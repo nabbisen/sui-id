@@ -9,8 +9,14 @@ use crate::errors::{StoreError, StoreResult};
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 use std::path::Path;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct Migration {
+    // `PartialEq`/`Eq` below are hand-written, not derived: `before_sql`
+    // is a function pointer, and comparing those by derive triggers
+    // `unpredictable_function_pointer_comparisons` (their addresses are
+    // not a sound identity — see the lint's own docs). `version`, `name`
+    // and `sql` already identify a `Migration` uniquely; `before_sql`
+    // adds nothing a derived comparison would need to look at.
     pub version: i32,
     /// The file stem (`"0049_client_auth_method_and_grant_types"`), asserted
     /// equal to this entry's `sql` and numeric `version` by
@@ -18,258 +24,324 @@ pub struct Migration {
     /// stage 4 §4). Printed verbatim by `preview-upgrade`.
     pub name: &'static str,
     pub(crate) sql: &'static str,
+    /// A step run inside this migration's own transaction, **before** its
+    /// `sql` — for a mutation `sql` alone cannot express, such as writing
+    /// sealed audit records through the command registry (RFC 152 Q6a).
+    /// `None` for every migration but one: only `0056` carries a step, and
+    /// most migrations never will. The step and `sql` share one
+    /// transaction (`apply_migration`), so a failure in either rolls back
+    /// both.
+    pub(crate) before_sql: Option<fn(&rusqlite::Transaction<'_>) -> StoreResult<()>>,
 }
+
+impl PartialEq for Migration {
+    fn eq(&self, other: &Self) -> bool {
+        self.version == other.version && self.name == other.name && self.sql == other.sql
+    }
+}
+
+impl Eq for Migration {}
 
 const MIGRATIONS: &[Migration] = &[
     Migration {
         version: 1,
         name: "0001_initial",
         sql: include_str!("./migrations/0001_initial.sql"),
+        before_sql: None,
     },
     Migration {
         version: 2,
         name: "0002_client_scope_and_logout_uris",
         sql: include_str!("./migrations/0002_client_scope_and_logout_uris.sql"),
+        before_sql: None,
     },
     Migration {
         version: 3,
         name: "0003_totp_mfa",
         sql: include_str!("./migrations/0003_totp_mfa.sql"),
+        before_sql: None,
     },
     Migration {
         version: 4,
         name: "0004_webauthn",
         sql: include_str!("./migrations/0004_webauthn.sql"),
+        before_sql: None,
     },
     Migration {
         version: 5,
         name: "0005_revoked_access_tokens",
         sql: include_str!("./migrations/0005_revoked_access_tokens.sql"),
+        before_sql: None,
     },
     Migration {
         version: 6,
         name: "0006_session_auth_methods",
         sql: include_str!("./migrations/0006_session_auth_methods.sql"),
+        before_sql: None,
     },
     Migration {
         version: 7,
         name: "0007_user_lockout",
         sql: include_str!("./migrations/0007_user_lockout.sql"),
+        before_sql: None,
     },
     Migration {
         version: 8,
         name: "0008_refresh_token_family",
         sql: include_str!("./migrations/0008_refresh_token_family.sql"),
+        before_sql: None,
     },
     Migration {
         version: 9,
         name: "0009_audit_hash_chain",
         sql: include_str!("./migrations/0009_audit_hash_chain.sql"),
+        before_sql: None,
     },
     Migration {
         version: 10,
         name: "0010_session_step_up",
         sql: include_str!("./migrations/0010_session_step_up.sql"),
+        before_sql: None,
     },
     Migration {
         version: 11,
         name: "0011_audit_log_at_action_index",
         sql: include_str!("./migrations/0011_audit_log_at_action_index.sql"),
+        before_sql: None,
     },
     Migration {
         version: 12,
         name: "0012_users_email",
         sql: include_str!("./migrations/0012_users_email.sql"),
+        before_sql: None,
     },
     Migration {
         version: 13,
         name: "0013_webauthn_step_up",
         sql: include_str!("./migrations/0013_webauthn_step_up.sql"),
+        before_sql: None,
     },
     Migration {
         version: 14,
         name: "0014_smtp_config",
         sql: include_str!("./migrations/0014_smtp_config.sql"),
+        before_sql: None,
     },
     Migration {
         version: 15,
         name: "0015_password_reset_tokens",
         sql: include_str!("./migrations/0015_password_reset_tokens.sql"),
+        before_sql: None,
     },
     Migration {
         version: 16,
         name: "0016_i18n",
         sql: include_str!("./migrations/0016_i18n.sql"),
+        before_sql: None,
     },
     Migration {
         version: 17,
         name: "0017_hibp_mode",
         sql: include_str!("./migrations/0017_hibp_mode.sql"),
+        before_sql: None,
     },
     Migration {
         version: 18,
         name: "0018_session_limits",
         sql: include_str!("./migrations/0018_session_limits.sql"),
+        before_sql: None,
     },
     Migration {
         version: 19,
         name: "0019_auth_flow_integrity",
         sql: include_str!("./migrations/0019_auth_flow_integrity.sql"),
+        before_sql: None,
     },
     Migration {
         version: 20,
         name: "0020_user_identity_invariants",
         sql: include_str!("./migrations/0020_user_identity_invariants.sql"),
+        before_sql: None,
     },
     Migration {
         version: 21,
         name: "0021_schema_invariants",
         sql: include_str!("./migrations/0021_schema_invariants.sql"),
+        before_sql: None,
     },
     Migration {
         version: 22,
         name: "0022_boolean_checks",
         sql: include_str!("./migrations/0022_boolean_checks.sql"),
+        before_sql: None,
     },
     Migration {
         version: 23,
         name: "0023_email_outbox",
         sql: include_str!("./migrations/0023_email_outbox.sql"),
+        before_sql: None,
     },
     Migration {
         version: 24,
         name: "0024_email_outbox_locale",
         sql: include_str!("./migrations/0024_email_outbox_locale.sql"),
+        before_sql: None,
     },
     Migration {
         version: 25,
         name: "0025_consent",
         sql: include_str!("./migrations/0025_consent.sql"),
+        before_sql: None,
     },
     Migration {
         version: 26,
         name: "0026_me_security_index",
         sql: include_str!("./migrations/0026_me_security_index.sql"),
+        before_sql: None,
     },
     Migration {
         version: 27,
         name: "0027_users_role",
         sql: include_str!("./migrations/0027_users_role.sql"),
+        before_sql: None,
     },
     Migration {
         version: 28,
         name: "0028_audit_actor_role",
         sql: include_str!("./migrations/0028_audit_actor_role.sql"),
+        before_sql: None,
     },
     Migration {
         version: 29,
         name: "0029_user_consent_last_used",
         sql: include_str!("./migrations/0029_user_consent_last_used.sql"),
+        before_sql: None,
     },
     Migration {
         version: 30,
         name: "0030_users_last_login",
         sql: include_str!("./migrations/0030_users_last_login.sql"),
+        before_sql: None,
     },
     Migration {
         version: 31,
         name: "0031_auth_code_index",
         sql: include_str!("./migrations/0031_auth_code_index.sql"),
+        before_sql: None,
     },
     Migration {
         version: 32,
         name: "0032_pending_settings_change",
         sql: include_str!("./migrations/0032_pending_settings_change.sql"),
+        before_sql: None,
     },
     Migration {
         version: 33,
         name: "0033_server_settings_metrics_token",
         sql: include_str!("./migrations/0033_server_settings_metrics_token.sql"),
+        before_sql: None,
     },
     Migration {
         version: 34,
         name: "0034_users_source",
         sql: include_str!("./migrations/0034_users_source.sql"),
+        before_sql: None,
     },
     Migration {
         version: 35,
         name: "0035_clients_app_identity",
         sql: include_str!("./migrations/0035_clients_app_identity.sql"),
+        before_sql: None,
     },
     Migration {
         version: 36,
         name: "0036_scope_definition_and_reg_token",
         sql: include_str!("./migrations/0036_scope_definition_and_reg_token.sql"),
+        before_sql: None,
     },
     Migration {
         version: 37,
         name: "0037_federation_provider",
         sql: include_str!("./migrations/0037_federation_provider.sql"),
+        before_sql: None,
     },
     Migration {
         version: 38,
         name: "0038_federation_link",
         sql: include_str!("./migrations/0038_federation_link.sql"),
+        before_sql: None,
     },
     Migration {
         version: 39,
         name: "0039_step_up_failure_accounting",
         sql: include_str!("./migrations/0039_step_up_failure_accounting.sql"),
+        before_sql: None,
     },
     Migration {
         version: 40,
         name: "0040_mfa_failure_count",
         sql: include_str!("./migrations/0040_mfa_failure_count.sql"),
+        before_sql: None,
     },
     Migration {
         version: 41,
         name: "0041_recovery_link_tokens",
         sql: include_str!("./migrations/0041_recovery_link_tokens.sql"),
+        before_sql: None,
     },
     Migration {
         version: 42,
         name: "0042_recovery_link_provisioning",
         sql: include_str!("./migrations/0042_recovery_link_provisioning.sql"),
+        before_sql: None,
     },
     Migration {
         version: 43,
         name: "0043_drop_credentials_must_change",
         sql: include_str!("./migrations/0043_drop_credentials_must_change.sql"),
+        before_sql: None,
     },
     Migration {
         version: 44,
         name: "0044_forgot_password_requests",
         sql: include_str!("./migrations/0044_forgot_password_requests.sql"),
+        before_sql: None,
     },
     Migration {
         version: 45,
         name: "0045_federation_provider_allowed_origins",
         sql: include_str!("./migrations/0045_federation_provider_allowed_origins.sql"),
+        before_sql: None,
     },
     Migration {
         version: 46,
         name: "0046_federation_login_attempt",
         sql: include_str!("./migrations/0046_federation_login_attempt.sql"),
+        before_sql: None,
     },
     Migration {
         version: 47,
         name: "0047_federation_mfa_pending",
         sql: include_str!("./migrations/0047_federation_mfa_pending.sql"),
+        before_sql: None,
     },
     Migration {
         version: 48,
         name: "0048_federation_mfa_pending_one_active_per_user",
         sql: include_str!("./migrations/0048_federation_mfa_pending_one_active_per_user.sql"),
+        before_sql: None,
     },
     Migration {
         version: 49,
         name: "0049_client_auth_method_and_grant_types",
         sql: include_str!("./migrations/0049_client_auth_method_and_grant_types.sql"),
+        before_sql: None,
     },
     Migration {
         version: 50,
         name: "0050_federation_provider_validation_schema",
         sql: include_str!("./migrations/0050_federation_provider_validation_schema.sql"),
+        before_sql: None,
     },
     Migration {
         version: 51,
@@ -277,26 +349,37 @@ const MIGRATIONS: &[Migration] = &[
         sql: include_str!(
             "./migrations/0051_federation_provider_id_token_algs_and_enabled_check.sql"
         ),
+        before_sql: None,
     },
     Migration {
         version: 52,
         name: "0052_master_key_sentinel",
         sql: include_str!("./migrations/0052_master_key_sentinel.sql"),
+        before_sql: None,
     },
     Migration {
         version: 53,
         name: "0053_master_key_rotation_full_shape",
         sql: include_str!("./migrations/0053_master_key_rotation_full_shape.sql"),
+        before_sql: None,
     },
     Migration {
         version: 54,
         name: "0054_master_key_rotation_backup_removed_at",
         sql: include_str!("./migrations/0054_master_key_rotation_backup_removed_at.sql"),
+        before_sql: None,
     },
     Migration {
         version: 55,
         name: "0055_server_settings_password_min_len",
         sql: include_str!("./migrations/0055_server_settings_password_min_len.sql"),
+        before_sql: None,
+    },
+    Migration {
+        version: 56,
+        name: "0056_rfc152_sign_in_time_and_scope_lists",
+        sql: include_str!("./migrations/0056_rfc152_sign_in_time_and_scope_lists.sql"),
+        before_sql: Some(crate::commands::migration_0056_before_sql),
     },
 ];
 
@@ -693,6 +776,9 @@ fn apply_migration(conn: &mut Connection, m: &Migration) -> StoreResult<()> {
         check_supported(stored)?;
         if stored.number() >= i64::from(m.version) {
             return Ok(false);
+        }
+        if let Some(before_sql) = m.before_sql {
+            before_sql(&tx)?;
         }
         tx.execute_batch(m.sql).map_err(failed)?;
         tx.execute(

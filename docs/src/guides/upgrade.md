@@ -56,6 +56,43 @@ before upgrading across more than one or two of them.
 
 ## Version-specific notes
 
+### v0.96.x (unreleased)
+
+**One migration.** Starting runs migration `0056`, which stores a
+sign-in time on every session, code and refresh token, and ends the
+empty scope list's old meaning. Two things to check *before* upgrading:
+
+```sql
+-- Apps that will be converted (an explicit list replaces the empty one):
+SELECT id, name FROM clients WHERE trim(allowed_scopes) = '';
+-- Refresh tokens that will be revoked (no sign-in time was ever recorded):
+SELECT count(*) FROM refresh_tokens WHERE revoked_at IS NULL;
+```
+
+**For the operator:**
+
+- each converted app is given `openid`, then every other scope this
+  deployment defines, by name — the same list a brand-new app's form
+  already ticks by default, widened to include anything you added to
+  the scope catalog;
+- each conversion is one audit record naming the list the app was
+  given (`client.scope_list.explicited`); one further record
+  (`auth.tokens.ended_at_upgrade`) names both counts below;
+- every refresh token active before the upgrade is revoked, and every
+  outstanding authorization code is deleted — both had no recorded
+  sign-in time, and a code is under a minute old regardless.
+
+**For a relying party's developer:**
+
+- the first refresh after the upgrade gets `invalid_grant`; a normal
+  sign-in follows, same as any other revoked refresh token;
+- from then on, every ID token carries `auth_time` — the moment the
+  user presented a credential, or sui-id confirmed a federated provider
+  did — and a refresh repeats the original value, never a later one;
+- a request for a scope the app's own page does not list is
+  `invalid_scope`, naming the console page — unchanged, except that an
+  app can no longer have an empty list that accepted anything.
+
 ### v0.95.x
 
 **No migration, and no configuration change.** The database's schema is

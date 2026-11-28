@@ -48,7 +48,11 @@ fn a_client() -> crate::models::ClientRow {
         confidential: false,
         secret_hash: None,
         redirect_uris: vec!["https://example.com/cb".into()],
-        allowed_scopes: String::new(),
+        // RFC 152 D9 (Q6a): an empty list no longer means "permit any"
+        // (and the live schema now refuses one outright) -- broad
+        // enough that no existing test relying on an unrestricted
+        // client needs its own scope list.
+        allowed_scopes: "openid profile email offline_access".into(),
         post_logout_redirect_uris: vec![],
         is_disabled: false,
         is_deleted: false,
@@ -98,6 +102,7 @@ async fn seed_active_session(db: &Database, user_id: UserId) -> sui_id_shared::i
             auth_methods: vec![],
             last_step_up_at: None,
             last_used_at: None,
+            authenticated_at: Utc::now(),
         },
     )
     .await

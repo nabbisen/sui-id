@@ -23,7 +23,7 @@
 use crate::errors::{CoreError, CoreResult, ProtocolError};
 use crate::time::SharedClock;
 use crate::tokens::{self, TokenLifetimes, TokenSet};
-use chrono::Duration;
+use chrono::{DateTime, Duration, Utc};
 use ed25519_dalek::SigningKey;
 use sui_id_shared::ids::{ClientId, UserId};
 use sui_id_shared::{CodeHash, FamilyId, RawRefreshToken, RefreshTokenHash, RefreshTokenId};
@@ -306,11 +306,14 @@ fn is_numeric_loopback_http_str(uri: &str) -> bool {
 /// The error description (RFC 027) names the offending scope and the
 /// client's current allowed list so operators can identify and fix the
 /// configuration without consulting the server logs.
+/// RFC 152 D9 (Q6a): an empty `allowed` no longer means "permit any" — it
+/// permits nothing, the same as a defined list with no matching entry.
+/// Migration `0056` gives every app an explicit list (`openid`, plus every
+/// scope `scope_definition` defines) and a `CHECK` refuses an empty one
+/// from then on, so this function's own empty-list branch is now the fail
+/// path, not a bypass of it.
 fn enforce_scope_policy(allowed: &str, requested: &str, client_name: &str) -> CoreResult<()> {
     let allowed_trimmed = allowed.trim();
-    if allowed_trimmed.is_empty() {
-        return Ok(());
-    }
     let allowed_set: std::collections::HashSet<&str> = allowed_trimmed.split_whitespace().collect();
     for tok in requested.split_whitespace() {
         if !allowed_set.contains(tok) {
@@ -342,6 +345,11 @@ pub async fn complete_authorization(
     clock: &SharedClock,
     user_id: UserId,
     auth_methods: &[sui_id_shared::AuthMethod],
+    // The originating session's `authenticated_at` (RFC 152 D2, Q6a) —
+    // snapshotted here for the same reason `auth_methods` is: the session
+    // can be revoked between authorize and token without affecting an
+    // already-issued code.
+    auth_time: DateTime<Utc>,
     accepted: AcceptedAuthorize,
 ) -> CoreResult<AuthorizationResponseRedirect> {
     let now = clock.now();
@@ -367,6 +375,7 @@ pub async fn complete_authorization(
         // token, which keeps an issued auth code valid as long as
         // it's within its single-use lifetime.
         auth_methods: auth_methods.to_vec(),
+        auth_time,
     };
     auth_codes::insert(db, &row).await?;
     Ok(AuthorizationResponseRedirect {
@@ -548,6 +557,7 @@ pub async fn exchange_code(
         &issuable.row.scope,
         issuable.row.nonce.as_deref(),
         &issuable.row.auth_methods,
+        issuable.row.auth_time,
         issuable.email.as_ref().map(|(addr, v)| (addr.as_str(), *v)),
     )
     .await
@@ -701,6 +711,12 @@ pub async fn exchange_refresh(
     if preliminary.client_id != req.client_id {
         return Err(invalid_grant());
     }
+    // RFC 152 D2 (Q6a), read side, fail closed: an unrevoked refresh token
+    // with no recorded sign-in time is refused rather than falling back to
+    // `now` — by construction, migration `0056` leaves no such row active,
+    // so this guards a state that should never reach here, not a normal
+    // case.
+    let auth_time = preliminary.auth_time.ok_or_else(invalid_grant)?;
 
     // ── RFC 095 M3 stage 4b §6: grant and scope policy ───────────────────
     // Two independent checks, not one. Both are exempt for a client whose
@@ -760,6 +776,7 @@ pub async fn exchange_refresh(
         &preliminary.scope,
         None,
         &preliminary.auth_methods,
+        auth_time,
         email_arg,
     )
     .await?;
@@ -775,6 +792,10 @@ pub async fn exchange_refresh(
         created_at: now,
         auth_methods: preliminary.auth_methods.clone(),
         family_id: preliminary.family_id.clone(),
+        // Never `now`: the original sign-in time travels forward through
+        // every rotation (RFC 152 D2), the same rule `auth_methods` above
+        // already follows.
+        auth_time: Some(auth_time),
     };
     let prepared = refresh_tokens::prepare_refresh_token(db.key(), successor_row)?;
 
@@ -1014,6 +1035,7 @@ async fn issue_jwt_pair(
     scope: &str,
     nonce: Option<&str>,
     auth_methods: &[sui_id_shared::AuthMethod],
+    auth_time: DateTime<Utc>,
     user_email: Option<(&str, bool)>,
 ) -> CoreResult<(String, Option<String>, i64)> {
     let key_row = signing_keys::active(db).await.map_err(|e| match e {
@@ -1040,6 +1062,7 @@ async fn issue_jwt_pair(
         ctx.lifetimes,
         clock,
         auth_methods,
+        auth_time,
         user_email,
     )
     .await?;
@@ -1065,6 +1088,7 @@ async fn issue_for(
     scope: &str,
     nonce: Option<&str>,
     auth_methods: &[sui_id_shared::AuthMethod],
+    auth_time: DateTime<Utc>,
     user_email: Option<(&str, bool)>,
 ) -> CoreResult<TokenSet> {
     let (access_token, id_token, access_expires_in) = issue_jwt_pair(
@@ -1076,6 +1100,7 @@ async fn issue_for(
         scope,
         nonce,
         auth_methods,
+        auth_time,
         user_email,
     )
     .await?;
@@ -1093,6 +1118,7 @@ async fn issue_for(
         created_at: now,
         auth_methods: auth_methods.to_vec(),
         family_id: family,
+        auth_time: Some(auth_time),
     };
     let prepared = refresh_tokens::prepare_refresh_token(db.key(), row)?;
     let raw_token = prepared.raw_token.clone();
@@ -1106,6 +1132,10 @@ async fn issue_for(
         user_id: Some(user_id),
     })
 }
+
+#[cfg(test)]
+#[path = "authorize/scope_policy_tests.rs"]
+mod scope_policy_tests;
 
 #[cfg(test)]
 #[path = "authorize/redirect_uri_tests.rs"]

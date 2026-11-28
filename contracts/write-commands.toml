@@ -1430,3 +1430,29 @@ rationale = "dev-only, unreachable in production mode; dev warning/summary"
 mutation_surface = "`runtime::dev_mode` writes"
 files = ["crates/sui-id/src/runtime/dev_mode.rs"]
 test_id = "`dev_mode_default_seed_creates_admin_users_and_client`"
+
+[[command]]
+id = "C27"
+class = "A"
+status = "implemented"  # implemented | target-absent | target-legacy
+sealed = true
+owner = "An app's empty scope list made explicit at upgrade"
+rationale = "`client.scope_list.explicited`, RFC 152 D9 (Q6a): migration `0056`'s own Rust step, run before its SQL rebuilds `clients` with a `CHECK` that refuses an empty `allowed_scopes` from then on. Each app whose list trims to empty is given `openid`, then every other scope `scope_definition` defines, by name."
+mutation_surface = "a raw `UPDATE clients SET allowed_scopes = ...` (via `commands::explicit_scope_list_at_migration`, called only from `commands::migration_0056_before_sql`)"
+files = ["crates/sui-id-store/src/commands.rs", "crates/sui-id-store/src/migrations.rs", "crates/sui-id-store/src/migrations/0056_rfc152_sign_in_time_and_scope_lists.sql"]
+test_id = "`migration_0056_converts_scope_lists_ends_old_tokens_and_backfills_sign_in_time`, `migration_0056_is_atomic_the_rust_step_and_the_sql_share_one_rollback`"
+event = ["client.scope_list.explicited"]
+descriptor = ["C27_EXPLICITED"]
+
+[[command]]
+id = "T10"
+class = "A"
+status = "implemented"  # implemented | target-absent | target-legacy
+sealed = true
+owner = "Tokens with no sign-in time ended at upgrade"
+rationale = "`auth.tokens.ended_at_upgrade`, RFC 152 D2 (Q6a): migration `0056`'s own Rust step, once per migration. Named `T10`, not the `T05` the dispatch first asked for -- `T05` already names `TokenRevoke` (RFC 7009's `/oauth2/revoke`, this file's own row); `T10` is the next free id, measured against this file before building, not assumed from the dispatch. Revokes every refresh token with no recorded sign-in time (`revoked_at IS NULL`, every row from before the migration) and deletes every outstanding authorization code, on the owner's decision (`0.96.0` Q6a dispatch, \"Revoke them (Recommended)\")."
+mutation_surface = "an `UPDATE refresh_tokens SET revoked_at = ...` and a `DELETE FROM auth_codes` (via `commands::end_tokens_without_a_sign_in_time_at_migration`, called only from `commands::migration_0056_before_sql`)"
+files = ["crates/sui-id-store/src/commands.rs", "crates/sui-id-store/src/migrations.rs", "crates/sui-id-store/src/migrations/0056_rfc152_sign_in_time_and_scope_lists.sql"]
+test_id = "`migration_0056_converts_scope_lists_ends_old_tokens_and_backfills_sign_in_time`, `migration_0056_is_atomic_the_rust_step_and_the_sql_share_one_rollback`"
+event = ["auth.tokens.ended_at_upgrade"]
+descriptor = ["T10_ENDED_AT_UPGRADE"]

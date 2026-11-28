@@ -38,6 +38,7 @@ fn map(row: &rusqlite::Row<'_>) -> rusqlite::Result<RefreshTokenRow> {
         created_at: row.get::<_, DateTime<Utc>>(7)?,
         auth_methods,
         family_id: FamilyId::from_stored(row.get::<_, String>(9)?),
+        auth_time: row.get::<_, Option<DateTime<Utc>>>(10)?,
     })
 }
 
@@ -69,8 +70,8 @@ pub async fn insert(
     db.with_conn(move |conn| {
         conn.execute(
             "INSERT INTO refresh_tokens(id, token_enc, token_hash, user_id, client_id, scope, \
-             expires_at, revoked_at, created_at, auth_methods, family_id) \
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+             expires_at, revoked_at, created_at, auth_methods, family_id, auth_time) \
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 id,
                 sealed,
@@ -83,6 +84,7 @@ pub async fn insert(
                 row.created_at,
                 methods_json,
                 family_id,
+                row.auth_time,
             ],
         )?;
         Ok(())
@@ -112,7 +114,7 @@ pub async fn find_active(db: &Database, token: &RawRefreshToken) -> StoreResult<
         .with_read(move |conn| {
             let mut stmt = conn.prepare(
                 "SELECT id, token_enc, user_id, client_id, scope, expires_at, revoked_at, \
-             created_at, auth_methods, family_id \
+             created_at, auth_methods, family_id, auth_time \
              FROM refresh_tokens \
              WHERE token_hash = ?1 AND revoked_at IS NULL AND expires_at > ?2",
             )?;
@@ -132,7 +134,7 @@ pub async fn find_active(db: &Database, token: &RawRefreshToken) -> StoreResult<
         .with_read(move |conn| {
             let mut stmt = conn.prepare(
                 "SELECT id, token_enc, user_id, client_id, scope, expires_at, revoked_at, \
-             created_at, auth_methods, family_id \
+             created_at, auth_methods, family_id, auth_time \
              FROM refresh_tokens \
              WHERE token_hash IS NULL AND revoked_at IS NULL AND expires_at > ?1",
             )?;
@@ -258,7 +260,7 @@ pub async fn find_any(db: &Database, token: &RawRefreshToken) -> StoreResult<Ref
         .with_read(move |conn| {
             let mut stmt = conn.prepare(
                 "SELECT id, token_enc, user_id, client_id, scope, expires_at, revoked_at, \
-             created_at, auth_methods, family_id \
+             created_at, auth_methods, family_id, auth_time \
              FROM refresh_tokens \
              WHERE token_hash = ?1",
             )?;
@@ -278,7 +280,7 @@ pub async fn find_any(db: &Database, token: &RawRefreshToken) -> StoreResult<Ref
         .with_read(move |conn| {
             let mut stmt = conn.prepare(
                 "SELECT id, token_enc, user_id, client_id, scope, expires_at, revoked_at, \
-             created_at, auth_methods, family_id \
+             created_at, auth_methods, family_id, auth_time \
              FROM refresh_tokens \
              WHERE token_hash IS NULL",
             )?;
@@ -395,7 +397,7 @@ pub fn begin_rotation_within_tx(
     // Step 1: fetch the row by hash (including revoked / expired rows so
     // we can distinguish every outcome).
     let row: Option<RefreshTokenRow> = match tx.query_row(
-        "SELECT id, token_enc, user_id, client_id, scope, expires_at, revoked_at,          created_at, auth_methods, family_id          FROM refresh_tokens WHERE token_hash = ?1",
+        "SELECT id, token_enc, user_id, client_id, scope, expires_at, revoked_at,          created_at, auth_methods, family_id, auth_time          FROM refresh_tokens WHERE token_hash = ?1",
         [hash_bytes],
         map,
     ) {
@@ -500,8 +502,8 @@ pub fn insert_prepared_within_tx(
     let methods_json = serde_json::to_string(&prepared.row.auth_methods)?;
     tx.execute(
         "INSERT INTO refresh_tokens(id, token_enc, token_hash, user_id, client_id, scope, \
-         expires_at, revoked_at, created_at, auth_methods, family_id) \
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+         expires_at, revoked_at, created_at, auth_methods, family_id, auth_time) \
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             prepared.row.id.as_str(),
             prepared.sealed,
@@ -514,6 +516,7 @@ pub fn insert_prepared_within_tx(
             prepared.row.created_at,
             methods_json,
             prepared.row.family_id.as_str(),
+            prepared.row.auth_time,
         ],
     )?;
     Ok(())

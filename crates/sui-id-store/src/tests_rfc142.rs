@@ -135,6 +135,21 @@ const RESOLVED_CHECKS: &[ResolvedCheck] = &[
            rejected by this rebuild: the rebuilt row never carries the \
            seed's own `enabled` value through unexamined. Not a boundary.",
     },
+    ResolvedCheck {
+        migration: 56,
+        opens_boundary: false,
+        note: "clients rebuild, RFC 152 D9 (Q6a): the new `CHECK` \
+           (`trim(allowed_scopes) <> ''`) is satisfied by *construction*, \
+           the same shape migration 51 already uses -- not by any property \
+           of existing data. The migration's own Rust step \
+           (`commands::migration_0056_before_sql`) runs first, inside the \
+           same transaction, and rewrites every row whose `allowed_scopes` \
+           trims to empty to an explicit list before the SQL below ever \
+           reads it; the `INSERT ... SELECT` that follows copies \
+           `allowed_scopes` through unexamined, but by then no row can \
+           hold an empty one. No seed, past or future, could ever be \
+           rejected by this rebuild. Not a boundary.",
+    },
 ];
 
 /// A migration that drops a column from a seeded table must be recorded
@@ -563,7 +578,17 @@ fn derive_ranges_matches_the_accepted_stage1_table() {
         // established, on a table every existing row already has
         // (the singleton), so the default satisfies every row and the
         // check is self-referential, not a property of prior data.
-        vec![2, 3, 4, 13, 15, 21, 24, 35, 36, 37, 55],
+        // RFC 152 D9 (Q6a, migration 0056): extends it again, to 56.
+        // 0056 rebuilds `clients` with a `CHECK` on `allowed_scopes`
+        // spanning existing data -- the same ambiguous shape 0051's
+        // rebuild was, so `RESOLVED_CHECKS` records the human answer:
+        // not a boundary, because the migration's own Rust step
+        // (`commands::migration_0056_before_sql`) rewrites every empty
+        // `allowed_scopes` to an explicit list first, inside the same
+        // transaction, before the rebuild's `INSERT ... SELECT` ever
+        // reads it -- satisfied by construction, never by a property
+        // of existing seed data.
+        vec![2, 3, 4, 13, 15, 21, 24, 35, 36, 37, 56],
         "range ends changed -- full ranges: {ranges:#?}"
     );
 

@@ -108,7 +108,7 @@ pub async fn authorize(
         })?;
 
     // ── Phase 2: ensure the user is authenticated.
-    let (session_id, session_user, session_auth_methods) =
+    let (session_id, session_user, session_auth_methods, session_authenticated_at) =
         match resolve_session(&app, &headers).await {
             Some(state) => state,
             None => {
@@ -246,6 +246,7 @@ pub async fn authorize(
         &app.clock,
         session_user,
         &session_auth_methods,
+        session_authenticated_at,
         accepted,
     )
     .await
@@ -270,6 +271,7 @@ async fn resolve_session(
     sui_id_shared::ids::SessionId,
     sui_id_shared::ids::UserId,
     Vec<sui_id_shared::AuthMethod>,
+    chrono::DateTime<chrono::Utc>,
 )> {
     use axum_extra::extract::cookie::CookieJar;
     use sui_id_shared::ids::SessionId;
@@ -286,7 +288,12 @@ async fn resolve_session(
     if session.revoked_at.is_some() || session.expires_at < app.clock.now() {
         return None;
     }
-    Some((session.id, session.user_id, session.auth_methods))
+    Some((
+        session.id,
+        session.user_id,
+        session.auth_methods,
+        session.authenticated_at,
+    ))
 }
 
 /// Build an RFC 6749 §4.1.2.1 error redirect response.
@@ -913,10 +920,11 @@ pub async fn consent_post(
     }
 
     // The methods the code will describe are the ones this session recorded.
-    let auth_methods = sui_id_store::repos::sessions::get(&app.db, session_id)
+    let session_for_consent = sui_id_store::repos::sessions::get(&app.db, session_id)
         .await
-        .map_err(|e| HttpError::html(CoreError::from(e)))?
-        .auth_methods;
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+    let auth_methods = session_for_consent.auth_methods;
+    let auth_time = session_for_consent.authenticated_at;
 
     // Store the consent grant.
     sui_id_store::commands::grant_consent(
@@ -959,6 +967,7 @@ pub async fn consent_post(
         &app.clock,
         user_id,
         &auth_methods,
+        auth_time,
         accepted,
     )
     .await

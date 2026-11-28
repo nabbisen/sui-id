@@ -63,6 +63,11 @@ pub struct IdTokenClaims {
     /// when two or more distinct factors were used.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub amr: Option<Vec<String>>,
+    /// Time the end-user presented a credential, or sui-id confirmed a
+    /// federated provider did (OIDC Core §2; RFC 152 D2, Q6a). Always
+    /// present — a refresh's ID token repeats the original sign-in's
+    /// value, never a later one.
+    pub auth_time: i64,
     /// Email address of the user (OIDC Core §5.1).
     ///
     /// Included in the ID token when **all** of the following hold:
@@ -126,6 +131,10 @@ pub async fn issue_token_set(
     lifetimes: TokenLifetimes,
     clock: &SharedClock,
     auth_methods: &[sui_id_shared::AuthMethod],
+    // The originating session's `authenticated_at` (RFC 152 D2, Q6a) —
+    // always supplied, even when `include_id_token` is false, so every
+    // caller threads one value through regardless of branch.
+    auth_time: chrono::DateTime<chrono::Utc>,
     // user_email: The user's email address and verified status. Only embedded in
     // the ID token when (a) this is `Some` **and** (b) the granted
     // `scope` contains `"email"`. Callers that don't have the user
@@ -179,6 +188,7 @@ pub async fn issue_token_set(
             jti: random_token(16),
             acr,
             amr,
+            auth_time: auth_time.timestamp(),
             email: email_claim,
             email_verified: email_verified_claim,
         };

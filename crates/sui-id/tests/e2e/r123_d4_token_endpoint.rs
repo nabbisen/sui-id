@@ -41,7 +41,7 @@ async fn seed_client(
         confidential,
         secret_hash,
         redirect_uris: vec!["https://rp.test/cb".into()],
-        allowed_scopes: String::new(),
+        allowed_scopes: "openid".into(),
         post_logout_redirect_uris: vec![],
         is_disabled,
         is_deleted,

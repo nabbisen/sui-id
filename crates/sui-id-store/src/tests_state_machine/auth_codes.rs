@@ -81,7 +81,7 @@ fn make_seeded_db() -> SeededDb {
                 confidential: false,
                 secret_hash: None,
                 redirect_uris: vec!["https://example.com/cb".into()],
-                allowed_scopes: String::new(),
+                allowed_scopes: "openid profile email offline_access".into(),
                 post_logout_redirect_uris: vec![],
                 is_disabled: false,
                 is_deleted: false,
@@ -225,6 +225,7 @@ fn run_code_sequence(ops: Vec<CodeOp>) {
                     consumed: false,
                     created_at: now,
                     auth_methods: vec![],
+                    auth_time: now,
                 };
                 rt.block_on(auth_codes::insert(&db, &row)).expect("insert");
                 oracle.issue(&code, expires_at);

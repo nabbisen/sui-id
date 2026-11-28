@@ -24,6 +24,7 @@ async fn seed_family(
         created_at: Utc::now(),
         auth_methods: vec![],
         family_id: family.clone(),
+        auth_time: Some(Utc::now()),
     };
     let prepared =
         repos::refresh_tokens::prepare_refresh_token(db.key(), row).expect("prepare root token");
@@ -49,6 +50,7 @@ fn a_successor(
         created_at: Utc::now(),
         auth_methods: vec![],
         family_id: family,
+        auth_time: Some(Utc::now()),
     }
 }
 

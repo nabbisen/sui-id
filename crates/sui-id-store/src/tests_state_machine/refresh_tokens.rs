@@ -77,7 +77,7 @@ fn make_db() -> Seed {
                 confidential: false,
                 secret_hash: None,
                 redirect_uris: vec!["https://example.com/cb".into()],
-                allowed_scopes: String::new(),
+                allowed_scopes: "openid profile email offline_access".into(),
                 post_logout_redirect_uris: vec![],
                 is_disabled: false,
                 is_deleted: false,
@@ -294,6 +294,7 @@ fn run_refresh_sequence(ops: Vec<RefreshOp>) {
                     created_at: now,
                     auth_methods: vec![],
                     family_id: family,
+                    auth_time: Some(now),
                 };
                 rt.block_on(refresh_tokens::insert(&db, &row, &token))
                     .expect("insert");
@@ -344,6 +345,7 @@ fn run_refresh_sequence(ops: Vec<RefreshOp>) {
                             created_at: now,
                             auth_methods: vec![],
                             family_id: row.family_id,
+                            auth_time: Some(now),
                         };
                         rt.block_on(refresh_tokens::insert(&db, &new_row, &successor))
                             .expect("insert successor");

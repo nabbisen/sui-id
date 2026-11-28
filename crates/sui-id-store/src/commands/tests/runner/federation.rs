@@ -140,6 +140,7 @@ fn a_fed_session(user_id: UserId) -> SessionRow {
         auth_methods: vec![sui_id_shared::AuthMethod::Fed],
         last_step_up_at: None,
         last_used_at: None,
+        authenticated_at: Utc::now(),
     }
 }
 

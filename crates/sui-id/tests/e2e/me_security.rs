@@ -255,6 +255,7 @@ async fn me_security_cannot_revoke_someone_elses_session() {
             auth_methods: vec![sui_id_shared::AuthMethod::Pwd],
             last_step_up_at: None,
             last_used_at: None,
+            authenticated_at: chrono::Utc::now(),
         },
     )
     .await

@@ -3262,6 +3262,7 @@ fn promote(
         auth_methods: vec![sui_id_shared::AuthMethod::Fed, method],
         last_step_up_at: (method != sui_id_shared::AuthMethod::RecoveryCode).then_some(now),
         last_used_at: None,
+        authenticated_at: now,
     };
     crate::repos::sessions::insert_within_tx(tx, &session)?;
     // The same vocabulary `SecondFactorProof::method()` (L02) already
@@ -9086,5 +9087,239 @@ pub async fn update_federation_provider_display_name(
     .await
 }
 
+// ── C27 — an app's empty scope list made explicit (RFC 152 D9, Q6a) ──────
+//
+// Migration 0056's own Rust step (`migration_0056_before_sql`, below),
+// run before the migration's SQL rebuilds `clients` with the `CHECK` that
+// refuses an empty list from then on. Each app whose `allowed_scopes`
+// trims to empty is given `openid`, then every other scope `scope_
+// definition` defines, by name.
+
+static C27_EXPLICITED: EventDescriptor = EventDescriptor {
+    kind: AuditEventKind::ClientScopeListExplicited,
+    name: "client.scope_list.explicited",
+    class: AuditClass::Atomic,
+    actor: ActorRequirement::None,
+    target: TargetRequirement::Required,
+    attributes: &[AttributeSpec {
+        name: "scopes",
+        description: "the explicit scope list this app was given, space-separated",
+        required: true,
+    }],
+};
+
+crate::declare_write_command! {
+    /// C27 — migration 0056's Rust step gives an app whose
+    /// `allowed_scopes` trimmed to empty an explicit list.
+    command C27 = "C27" {
+        system_principal: permitted;
+        enum C27Event {
+            Explicited {
+                // A bare `TEXT PRIMARY KEY`, not a parsed `ClientId`: a
+                // migration's own fixtures (this crate's own RFC 142
+                // corpus among them) are free to give `clients.id` any
+                // string, and the SQL this step runs needs nothing more
+                // than that string back.
+                client_id: String,
+                scopes: String,
+            } => &C27_EXPLICITED,
+        }
+    }
+}
+
+impl SealedCommandEvent<C27> for C27Event {
+    fn target(&self) -> Option<AuditTarget> {
+        let Self::Explicited { client_id, .. } = self;
+        Some(AuditTarget(client_id.clone()))
+    }
+
+    fn result(&self) -> AuditResult {
+        AuditResult::Ok
+    }
+
+    fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
+        let Self::Explicited { scopes, .. } = self;
+        AuditAttributes::builder()
+            .attribute("scopes", scopes.clone())
+            .build()
+    }
+}
+
+/// Run C27 on the migration's own transaction (`migrations::
+/// apply_migration` opens it; this never opens one of its own — there is
+/// no `Database` yet for `Database::class_a` to use).
+fn explicit_scope_list_at_migration(
+    tx: &rusqlite::Transaction<'_>,
+    client_id: String,
+    scopes: String,
+) -> StoreResult<()> {
+    let context = AuthorizedCommandContext::<C27>::for_system_actor(None);
+    crate::registry::run_sealed_command_in_tx(tx, &context, move |tx: &mut ClassATx<'_, C27>| {
+        let n = tx.tx().execute(
+            "UPDATE clients SET allowed_scopes = ?1 WHERE id = ?2",
+            rusqlite::params![scopes, client_id],
+        )?;
+        if n != 1 {
+            return Err(StoreError::Integrity(format!(
+                "migration 0056: expected exactly one client at id {client_id:?}, affected {n}"
+            )));
+        }
+        Ok(((), C27Event::Explicited { client_id, scopes }))
+    })
+    .map(crate::registry::Audited::into_inner)
+}
+
+// ── T10 — tokens with no sign-in time ended at upgrade (RFC 152 D2, Q6a) ─
+//
+// Migration 0056's own Rust step. **Named `T10`, not the `T05` this
+// stage's own dispatch first asked for**: `T05` already names `T04`'s
+// sibling `TokenRevoke` (RFC 7009's `/oauth2/revoke`,
+// `contracts/write-commands.toml`'s own row), measured before building
+// this, not assumed from the dispatch. `T10` is the next free id.
+//
+// RFC 152 Q6a's dispatch settles this stage's rows with no knowable
+// sign-in time (every row from before this migration): every refresh
+// token is revoked, and every outstanding authorization code is deleted
+// outright — a code's lifetime is under a minute, so none issued before
+// this transaction could still be exchanged after it.
+
+static T10_ENDED_AT_UPGRADE: EventDescriptor = EventDescriptor {
+    kind: AuditEventKind::AuthTokensEndedAtUpgrade,
+    name: "auth.tokens.ended_at_upgrade",
+    class: AuditClass::Atomic,
+    actor: ActorRequirement::None,
+    target: TargetRequirement::None,
+    attributes: &[
+        AttributeSpec {
+            name: "refresh_tokens_revoked",
+            description: "refresh tokens revoked for having no recorded sign-in time",
+            required: true,
+        },
+        AttributeSpec {
+            name: "codes_deleted",
+            description: "outstanding authorization codes deleted for the same reason",
+            required: true,
+        },
+    ],
+};
+
+crate::declare_write_command! {
+    /// T10 — migration 0056's Rust step ends every refresh token and
+    /// authorization code that predates a stored sign-in time.
+    command T10 = "T10" {
+        system_principal: permitted;
+        enum T10Event {
+            EndedAtUpgrade {
+                refresh_tokens_revoked: usize,
+                codes_deleted: usize,
+            } => &T10_ENDED_AT_UPGRADE,
+        }
+    }
+}
+
+impl SealedCommandEvent<T10> for T10Event {
+    fn target(&self) -> Option<AuditTarget> {
+        None
+    }
+
+    fn result(&self) -> AuditResult {
+        AuditResult::Ok
+    }
+
+    fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
+        let Self::EndedAtUpgrade {
+            refresh_tokens_revoked,
+            codes_deleted,
+        } = self;
+        AuditAttributes::builder()
+            .attribute("refresh_tokens_revoked", refresh_tokens_revoked.to_string())
+            .attribute("codes_deleted", codes_deleted.to_string())
+            .build()
+    }
+}
+
+/// Run T10 on the migration's own transaction, for the same reason
+/// [`explicit_scope_list_at_migration`] does. Writes no record at all
+/// when there is nothing to report (`StoreError::NoChange`, the same
+/// non-committing-guarded-result shape C25's own early exit uses) — a
+/// database that reaches `0056` with no refresh token and no code
+/// outstanding (every fresh database, and this crate's own migration
+/// corpus) must not gain an audit row for ending nothing.
+fn end_tokens_without_a_sign_in_time_at_migration(
+    tx: &rusqlite::Transaction<'_>,
+    now: DateTime<Utc>,
+) -> StoreResult<()> {
+    let context = AuthorizedCommandContext::<T10>::for_system_actor(None);
+    let result = crate::registry::run_sealed_command_in_tx(
+        tx,
+        &context,
+        move |tx: &mut ClassATx<'_, T10>| {
+            let refresh_tokens_revoked = tx.tx().execute(
+                "UPDATE refresh_tokens SET revoked_at = ?1 WHERE revoked_at IS NULL",
+                rusqlite::params![now],
+            )?;
+            let codes_deleted = tx.tx().execute("DELETE FROM auth_codes", [])?;
+            if refresh_tokens_revoked == 0 && codes_deleted == 0 {
+                return Err(StoreError::NoChange);
+            }
+            Ok((
+                (),
+                T10Event::EndedAtUpgrade {
+                    refresh_tokens_revoked,
+                    codes_deleted,
+                },
+            ))
+        },
+    );
+    match result {
+        Ok(_) | Err(StoreError::NoChange) => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Migration `0056`'s Rust step (RFC 152 D2/D9, Q6a): run inside the
+/// migration's own transaction, **before** its SQL (`migrations::
+/// apply_migration`). C27 first, for each client whose `allowed_scopes`
+/// trims to empty; then T10, once, for every refresh token and
+/// authorization code the migration is about to make unreadable by
+/// adding a column neither ever received a value for. Both write their
+/// audit records through this file's own sealed commands, never by
+/// calling `repos::audit::append_within_tx` directly, per the dispatch's
+/// own rule for this step.
+pub(crate) fn migration_0056_before_sql(tx: &rusqlite::Transaction<'_>) -> StoreResult<()> {
+    let now = chrono::Utc::now();
+
+    let defined_scopes: Vec<String> = {
+        let mut stmt = tx.prepare("SELECT name FROM scope_definition ORDER BY name ASC")?;
+        stmt.query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let explicit_list = {
+        let mut scopes: Vec<String> = vec!["openid".to_string()];
+        scopes.extend(defined_scopes.into_iter().filter(|s| s != "openid"));
+        scopes.join(" ")
+    };
+
+    let empty_clients: Vec<String> = {
+        let mut stmt = tx.prepare("SELECT id FROM clients WHERE trim(allowed_scopes) = ''")?;
+        stmt.query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?
+    };
+    for client_id in empty_clients {
+        explicit_scope_list_at_migration(tx, client_id, explicit_list.clone())?;
+    }
+
+    end_tokens_without_a_sign_in_time_at_migration(tx, now)?;
+    Ok(())
+}
+
+// `pub(crate)`, not plain `mod`: RFC 152 Q6a's own migration-step tests
+// (`crate::tests_rfc152_q6a`, outside this module's subtree — they open a
+// raw connection at a prior schema version, which no `Database`
+// constructor can do) need `tests::runner::record_rollback_coverage` and
+// `record_exactly_once_coverage` to register C27's and T10's evidence;
+// those two commands cannot be exercised through `fresh_db()` at all,
+// since the live schema's own `CHECK` forbids the empty `allowed_scopes`
+// row C27 looks for.
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

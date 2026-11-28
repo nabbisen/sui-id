@@ -91,3 +91,34 @@ async fn disable_then_re_enroll_works() {
         .await
         .expect("re-start");
 }
+
+// RFC 152 D2 (Q6a), test 1 (L02): a password-ok, MFA-pending record
+// promoted by a correct TOTP code stamps the new session's
+// `authenticated_at` to the same `now` as `created_at`.
+#[tokio::test]
+async fn l02_verify_pending_sets_authenticated_at_equal_to_created_at() {
+    let (db, uid) = fresh_db_with_user().await;
+    let clock = system_clock();
+    let ticket = start_enrollment(&db, "sui-id", uid, "alice")
+        .await
+        .expect("start");
+    let now = clock.now().timestamp();
+    let step = now / 30;
+    let code = crate::totp::code_for_step(&ticket.secret, step).await;
+    confirm_enrollment(&db, &clock, uid, code)
+        .await
+        .expect("confirm");
+
+    let pending = issue_pending_mfa(&db, &clock, uid).await.expect("pending");
+    // A step after the one `confirm_enrollment` already consumed -- TOTP
+    // anti-replay refuses the same step twice; the verify window still
+    // accepts the next one.
+    let second_code = crate::totp::code_for_step(&ticket.secret, step + 1).await;
+    let session = verify_pending(&db, &clock, pending.id, &second_code.to_string(), 60)
+        .await
+        .expect("L02 succeeds");
+    assert_eq!(
+        session.authenticated_at, session.created_at,
+        "L02 must stamp authenticated_at to the same now as created_at"
+    );
+}

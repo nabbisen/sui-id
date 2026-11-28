@@ -332,6 +332,7 @@ async fn gc_purges_expired_auth_codes() {
         consumed: false,
         created_at: Utc::now() - Duration::minutes(2),
         auth_methods: vec![],
+        auth_time: Utc::now() - Duration::minutes(2),
     };
     auth_codes::insert(&state.db, &row).await.expect("insert");
 

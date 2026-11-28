@@ -169,3 +169,33 @@ async fn password_sign_in_succeeds_once_unlinked() {
         "an unlinked user's own password succeeds"
     );
 }
+
+// RFC 152 D2 (Q6a), test 1 (L01): a plain password sign-in with no MFA
+// enrolled stamps the new session's `authenticated_at` to the same `now`
+// as `created_at`.
+#[tokio::test]
+async fn l01_password_only_login_sets_authenticated_at_equal_to_created_at() {
+    let db = fresh_db();
+    let clock = system_clock();
+    let username = "t-l01";
+    let password = "a-long-enough-password-123";
+    let user_id = make_local_user(&db, username).await;
+    credentials::upsert(
+        &db,
+        &CredentialRow {
+            user_id,
+            password_hash: hash_password(password).await.expect("hash"),
+            updated_at: Utc::now(),
+        },
+    )
+    .await
+    .expect("credential");
+
+    let row = login(&db, &clock, username, password, 24 * 60 * 60)
+        .await
+        .expect("L01 succeeds");
+    assert_eq!(
+        row.authenticated_at, row.created_at,
+        "L01 must stamp authenticated_at to the same now as created_at"
+    );
+}

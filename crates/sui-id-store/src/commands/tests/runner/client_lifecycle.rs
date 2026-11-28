@@ -26,6 +26,7 @@ async fn seed_client_with_tokens(db: &Database, n: usize, initially_disabled: bo
             created_at: Utc::now(),
             auth_methods: vec![],
             family_id: sui_id_shared::FamilyId::root_of(&id),
+            auth_time: Some(Utc::now()),
         };
         let token =
             sui_id_shared::RawRefreshToken::from_untrusted(uuid::Uuid::new_v4().to_string());

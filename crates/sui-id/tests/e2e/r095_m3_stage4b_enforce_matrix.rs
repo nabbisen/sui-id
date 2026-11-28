@@ -41,7 +41,9 @@ async fn seed_client(
         confidential,
         secret_hash,
         redirect_uris: vec![REDIRECT.to_string()],
-        allowed_scopes: String::new(),
+        // RFC 152 D9 (Q6a): an empty list no longer means "permit any",
+        // and the live schema now refuses one outright.
+        allowed_scopes: "openid profile email offline_access".into(),
         post_logout_redirect_uris: vec![],
         is_disabled: false,
         is_deleted: false,

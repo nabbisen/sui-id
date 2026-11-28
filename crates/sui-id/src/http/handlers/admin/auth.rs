@@ -406,6 +406,7 @@ async fn directory_session(
         auth_methods: vec![sui_id_shared::AuthMethod::Fed],
         last_step_up_at: None,
         last_used_at: None,
+        authenticated_at: now,
     };
     // RFC 102 L03. A failure is never counted (A9); `login_post` logs it and
     // returns the uniform 401. A lost re-read (the user was disabled,
