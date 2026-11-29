@@ -1,6 +1,9 @@
 # Cycles Q and R: `0.95.0` and `0.96.0`, the plan
 
 > ## Whose turn it is: **the implementation role's, on Q6b for `0.96.0`** ([dispatch](../152-what-a-relying-party-can-rely-on/0.96.0-q6b-a-federated-sign-in-proves-it-is-new-2026-11-30.md)). Q6a (`2790d98`) and Q6 (`30d4654`) landed 2026-11-29.
+> **After Q6b lands, Q6c, Q7 and Q8 go as one series** (`@nabbisen`, 2026-11-30: *"One series, one review (Recommended)"*):
+> one dispatch, worked in order, each stage its own commit and CI run, one return and one review. Q6a, Q6 and Q6b were
+> reviewed one by one, because each built on what the one before stored.
 > **`0.95.0` was released 2026-11-28** (tag at `93cc6a5`, publish run `46136922636`). RFCs 148, 149 and 151 moved to `done/`
 > ([closure assessment](closure-assessment-0.95.0-2026-11-28.md)).
 > Q2 (`57c80d1`), Q3 (`420001b`), Q3b (`18615bd`), Q4 (`14a0422`) and Q5 (`38f99f0`) have landed. **RFC 149's four closure
