@@ -248,7 +248,9 @@ pub async fn authorize(
     };
 
     // ── Phase 2: ensure the user is authenticated, and fresh enough.
-    let now_ts = app.clock.now().timestamp();
+    // Read once (two reads can disagree), and kept at full precision: a
+    // sign-in earlier in the same second as this request is earlier.
+    let now = app.clock.now();
     let session = resolve_session(&app, &headers).await;
     let reauth_request_now = crate::reauth_state::ReauthRequest {
         client_id: q.client_id.clone(),
@@ -257,11 +259,12 @@ pub async fn authorize(
         nonce: q.nonce.clone(),
         code_challenge: q.code_challenge.clone(),
     };
-    let matched_marker_t: Option<i64> = q.sui_id_reauth.as_deref().and_then(|v| {
-        crate::reauth_state::open(app.db.key(), now_ts, v)
-            .filter(|(_, req)| req == &reauth_request_now)
-            .map(|(t, _)| t)
-    });
+    let matched_marker_t: Option<chrono::DateTime<chrono::Utc>> =
+        q.sui_id_reauth.as_deref().and_then(|v| {
+            crate::reauth_state::open(app.db.key(), now, v)
+                .filter(|(_, req)| req == &reauth_request_now)
+                .map(|(t, _)| t)
+        });
     // RFC 152 D1: the moment a sign-in must be at or after, if freshness
     // is being asked for at all. Once a marker is in flight for this
     // exact request, its own `T` governs — that is what keeps this a
@@ -269,16 +272,20 @@ pub async fn authorize(
     // checked against the live session's own `authenticated_at`
     // (satisfied without ever minting a marker, if already within the
     // window); `prompt=login` is deliberately *not* checked this way —
-    // comparing against `now_ts` here would let a session authenticated
+    // comparing against `now` here would let a session authenticated
     // in the same second trivially satisfy it, when `prompt=login`
     // means "ask again", unconditionally, not "ask again unless already
     // fresh this instant". `fresh_needed_without_marker_yet` below is
     // what actually forces it.
     let fresh_needed_without_marker_yet =
         matched_marker_t.is_none() && prompt_values.contains(&"login");
-    let required_t: Option<i64> = match matched_marker_t {
+    // A `max_age` too large to subtract from `now` covers all of time, so
+    // it asks for nothing: checked arithmetic, never a panic on a request.
+    let required_t: Option<chrono::DateTime<chrono::Utc>> = match matched_marker_t {
         Some(t) => Some(t),
-        None => max_age.map(|ma| now_ts - ma),
+        None => max_age.and_then(|ma| {
+            chrono::Duration::try_seconds(ma).and_then(|d| now.checked_sub_signed(d))
+        }),
     };
     let (session_id, session_user, session_auth_methods, session_authenticated_at) =
         if fresh_needed_without_marker_yet {
@@ -287,10 +294,10 @@ pub async fn authorize(
                     "prompt=none forbids the fresh sign-in this request needs",
                 ));
             }
-            return Ok(send_to_login(&app, &q, now_ts));
+            return Ok(send_to_login(&app, &q, now));
         } else if let Some(t) = required_t {
             match &session {
-                Some((sid, uid, methods, authed_at)) if authed_at.timestamp() >= t => {
+                Some((sid, uid, methods, authed_at)) if *authed_at >= t => {
                     // RFC 152 D2 (Q6): until Q6b proves a federated
                     // sign-in fresh upstream, a session whose only
                     // factor is federation can never satisfy an
@@ -309,7 +316,7 @@ pub async fn authorize(
                             "prompt=none forbids the fresh sign-in this request needs",
                         ));
                     }
-                    return Ok(send_to_login(&app, &q, now_ts));
+                    return Ok(send_to_login(&app, &q, now));
                 }
             }
         } else {
@@ -502,7 +509,11 @@ pub async fn authorize(
 /// [`crate::reauth_state::QUERY_PARAM`], and `reauth=1` tells
 /// `/admin/login`'s `GET` handler to show the sign-in form rather than
 /// forward a session straight through, even if one is already live.
-fn send_to_login(app: &crate::AppState, q: &AuthorizeQuery, now_ts: i64) -> Response {
+fn send_to_login(
+    app: &crate::AppState,
+    q: &AuthorizeQuery,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Response {
     let req = crate::reauth_state::ReauthRequest {
         client_id: q.client_id.clone(),
         redirect_uri: q.redirect_uri.clone(),
@@ -510,7 +521,7 @@ fn send_to_login(app: &crate::AppState, q: &AuthorizeQuery, now_ts: i64) -> Resp
         nonce: q.nonce.clone(),
         code_challenge: q.code_challenge.clone(),
     };
-    let marker = crate::reauth_state::seal(app.db.key(), now_ts, now_ts, &req);
+    let marker = crate::reauth_state::seal(app.db.key(), now, now, &req);
     let mut qs = build_query_string(q);
     qs.push('&');
     qs.push_str(crate::reauth_state::QUERY_PARAM);

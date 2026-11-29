@@ -263,12 +263,7 @@ async fn a_marker_that_does_not_verify_or_match_or_has_expired_is_ignored() {
         nonce: None,
         code_challenge: challenge.clone(),
     };
-    let marker = sui_id::reauth_state::seal(
-        state.db.key(),
-        t0.timestamp(),
-        later.timestamp(),
-        &mismatched,
-    );
+    let marker = sui_id::reauth_state::seal(state.db.key(), t0, later, &mismatched);
     let resp = get(
         &state,
         &format!("{base}&sui_id_reauth={}", utf8_encode(&marker)),
@@ -286,8 +281,7 @@ async fn a_marker_that_does_not_verify_or_match_or_has_expired_is_ignored() {
         nonce: None,
         code_challenge: challenge.clone(),
     };
-    let marker =
-        sui_id::reauth_state::seal(state.db.key(), t0.timestamp(), t0.timestamp(), &matching);
+    let marker = sui_id::reauth_state::seal(state.db.key(), t0, t0, &matching);
     let expired_at = t0 + chrono::Duration::seconds(sui_id::reauth_state::LIFETIME_SECS + 1);
     state.clock = Arc::new(MockClock::at(expired_at));
     let resp = get(
@@ -731,8 +725,7 @@ async fn a_federated_only_session_cannot_satisfy_prompt_login_until_q6b() {
         nonce: None,
         code_challenge: challenge.clone(),
     };
-    let marker =
-        sui_id::reauth_state::seal(state.db.key(), t0.timestamp(), later.timestamp(), &req);
+    let marker = sui_id::reauth_state::seal(state.db.key(), t0, later, &req);
     let url = authorize_url(
         &client_id,
         &challenge,
@@ -891,4 +884,40 @@ async fn next_keeps_prompt_max_age_id_token_hint_and_the_marker_across_sign_in()
     // unrelated to and unchanged by Q6.
     let (mfa_session, _secrets) = (session.clone(), ());
     let _ = mfa_session;
+}
+
+// ── The marker compares instants, not whole seconds (architect's review) ──
+
+/// `prompt=login` asks for a sign-in after the request, so a session that
+/// signed in *before* it, even earlier in the same second, must not satisfy
+/// the marker on return. Whole-second comparison let it: the old session's
+/// `authenticated_at` and the marker's `T` truncate to the same second.
+/// Here the browser simply opens the marker's `next` URL without signing
+/// in. It must be sent to sign in again, never handed a code.
+#[tokio::test]
+async fn a_sign_in_earlier_in_the_same_second_does_not_satisfy_the_marker() {
+    use std::sync::Arc;
+    use sui_id_core::time::MockClock;
+
+    let mut state = test_app();
+    let t0: chrono::DateTime<chrono::Utc> =
+        "2024-01-01T00:00:00.200Z".parse().expect("fixed instant");
+    state.clock = Arc::new(MockClock::at(t0));
+    let session = complete_setup_and_login(&state).await;
+    let (client_id, _secret) = create_client(&state, &session).await;
+    let (_verifier, challenge) = pkce_pair();
+
+    // The request arrives 600 ms later, in the same second.
+    state.clock = Arc::new(MockClock::at(t0 + chrono::Duration::milliseconds(600)));
+    let url = authorize_url(&client_id, &challenge, "&prompt=login");
+    let login = assert_sent_to_reauth_login(&get(&state, &url, Some(&session)).await);
+    let next = qp(&login, "next").expect("next");
+    assert!(
+        next.contains("sui_id_reauth="),
+        "the marker must be in next: {next}"
+    );
+
+    // No sign-in happens. The same old session opens `next` directly.
+    let resp = get(&state, &next, Some(&session)).await;
+    assert_sent_to_reauth_login(&resp);
 }

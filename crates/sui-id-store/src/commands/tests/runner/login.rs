@@ -252,6 +252,53 @@ async fn l01_replaces_ends_the_old_session_atomically_with_the_new_one() {
         switched.user_id, user.id,
         "the issued session belongs to the user who actually signed in"
     );
+    // The revocation is recorded against the person whose session ended,
+    // not the one signing in (architect's review of Q6).
+    let target: String = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT target FROM audit_log WHERE action = 'auth.session.revoked' \
+                 AND note LIKE '%replaced_by_sign_in%' ORDER BY seq DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .expect("the switch's U18 record");
+    assert_eq!(
+        target,
+        other.id.to_string(),
+        "U18 must name the old session's owner on an account switch"
+    );
+}
+
+/// A session that has already expired is not "live": replacing it runs
+/// nothing and records nothing (architect's review of Q6).
+#[tokio::test]
+async fn l01_replacing_an_expired_session_records_nothing() {
+    let db = fresh_db();
+    let user = a_user();
+    repos::users::create(&db, &user).await.expect("create user");
+    let expired = seed_active_session(&db, user.id).await;
+    let past = Utc::now() - TimeDelta::hours(1);
+    db.with_conn(move |c| {
+        c.execute(
+            "UPDATE sessions SET expires_at = ?1 WHERE id = ?2",
+            rusqlite::params![past, expired.to_string()],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("expire it");
+    let before = replaced_by_sign_in_rows(&db).await;
+    sign_in_with_password(&db, a_pending_session(user.id), Some(expired))
+        .await
+        .expect("sign-in");
+    assert_eq!(
+        replaced_by_sign_in_rows(&db).await,
+        before,
+        "an expired session is not replaced, and no U18 record is written"
+    );
 }
 
 // ── L02 — second-factor sign-in ──────────────────────────────────────

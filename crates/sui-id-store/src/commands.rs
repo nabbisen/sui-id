@@ -2060,7 +2060,7 @@ pub async fn sign_in_with_password(
         crate::repos::users::record_password_login_within_tx(tx.tx(), user_id, now)?;
         crate::repos::sessions::insert_within_tx(tx.tx(), &session)?;
         if let Some(old) = replaces {
-            replace_session_within_tx(tx.tx(), user_id, old, now)?;
+            replace_session_within_tx(tx.tx(), old, now)?;
         }
         let evicted = evict_over_cap_within_tx(tx.tx(), user_id, now)?;
         Ok((evicted, L01Event::Success { user_id, evicted }))
@@ -2133,7 +2133,7 @@ pub async fn sign_in_from_directory(
         crate::repos::users::record_password_login_within_tx(tx.tx(), user_id, now)?;
         crate::repos::sessions::insert_within_tx(tx.tx(), &session)?;
         if let Some(old) = replaces {
-            replace_session_within_tx(tx.tx(), user_id, old, now)?;
+            replace_session_within_tx(tx.tx(), old, now)?;
         }
         let evicted = evict_over_cap_within_tx(tx.tx(), user_id, now)?;
         Ok((
@@ -2367,7 +2367,7 @@ pub async fn sign_in_federated(
         crate::repos::users::record_federated_login_within_tx(tx.tx(), user_id, now)?;
         crate::repos::sessions::insert_within_tx(tx.tx(), &session)?;
         if let Some(old) = replaces {
-            replace_session_within_tx(tx.tx(), user_id, old, now)?;
+            replace_session_within_tx(tx.tx(), old, now)?;
         }
         let evicted = evict_over_cap_within_tx(tx.tx(), user_id, now)?;
         Ok((
@@ -2484,7 +2484,7 @@ pub async fn provision_federated_user(
         crate::repos::federation_link::insert_within_tx(tx.tx(), &link)?;
         crate::repos::sessions::insert_within_tx(tx.tx(), &session)?;
         if let Some(old) = replaces {
-            replace_session_within_tx(tx.tx(), user_id, old, now)?;
+            replace_session_within_tx(tx.tx(), old, now)?;
         }
         let evicted = evict_over_cap_within_tx(tx.tx(), user_id, now)?;
         Ok((
@@ -3303,7 +3303,7 @@ fn promote(
     };
     crate::repos::sessions::insert_within_tx(tx, &session)?;
     if let Some(old) = replaces {
-        replace_session_within_tx(tx, row.user_id, old, now)?;
+        replace_session_within_tx(tx, old, now)?;
     }
     // The same vocabulary `SecondFactorProof::method()` (L02) already
     // writes here — "totp"/"recovery_code", not the RFC 8176 `amr`
@@ -3563,7 +3563,7 @@ pub async fn complete_second_factor(
             crate::repos::sessions::set_step_up_method_within_tx(tx.tx(), session.id, method)?;
         }
         if let Some(old) = replaces {
-            replace_session_within_tx(tx.tx(), user_id, old, now)?;
+            replace_session_within_tx(tx.tx(), old, now)?;
         }
         let evicted = evict_over_cap_within_tx(tx.tx(), user_id, now)?;
         Ok((
@@ -4483,22 +4483,33 @@ pub async fn revoke_session_idle_timeout(
 /// authorization check on the session being replaced.
 fn replace_session_within_tx(
     tx: &rusqlite::Transaction<'_>,
-    user_id: UserId,
     old_session: SessionId,
     now: DateTime<Utc>,
 ) -> StoreResult<()> {
     use rusqlite::OptionalExtension;
-    let is_live: bool = tx
+    // The old session's own owner, read from its row: on an account switch
+    // the signing-in user is someone else, and U18's record must name the
+    // person whose session ended.
+    let row: Option<(String, Option<DateTime<Utc>>, DateTime<Utc>)> = tx
         .query_row(
-            "SELECT revoked_at IS NULL FROM sessions WHERE id = ?1",
+            "SELECT user_id, revoked_at, expires_at FROM sessions WHERE id = ?1",
             rusqlite::params![old_session.to_string()],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
-        .optional()?
-        .unwrap_or(false);
-    if !is_live {
+        .optional()?;
+    // Live: not revoked and not expired. Anything else has already ended,
+    // so nothing is run and nothing is recorded.
+    let Some((owner, None, expires_at)) = row else {
+        return Ok(());
+    };
+    if expires_at <= now {
         return Ok(());
     }
+    let user_id: UserId = owner.parse().map_err(|_| {
+        StoreError::Integrity(format!(
+            "session {old_session}: user_id {owner:?} is not an id"
+        ))
+    })?;
     let context = AuthorizedCommandContext::<U18>::for_system_actor(None);
     crate::registry::run_sealed_command_in_tx(tx, &context, move |tx: &mut ClassATx<'_, U18>| {
         let _ = crate::repos::sessions::revoke_within_tx(tx.tx(), old_session, now)?;

@@ -24,6 +24,7 @@
 //!   both the opened [`ReauthRequest`] and the live query to compare).
 
 use base64ct::{Base64UrlUnpadded, Encoding};
+use chrono::{DateTime, Utc};
 use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -57,8 +58,10 @@ pub struct ReauthRequest {
 
 #[derive(Serialize, Deserialize)]
 struct Payload {
-    /// The moment `T`: a sign-in at or after this satisfies the request.
-    t: i64,
+    /// The instant `T`, in microseconds since the epoch: a sign-in at or
+    /// after it satisfies the request. Whole seconds would let a sign-in
+    /// made earlier in the same second satisfy it.
+    t_us: i64,
     /// Unix time after which the marker does not verify.
     exp: i64,
     req: ReauthRequest,
@@ -76,13 +79,12 @@ fn mac(key: &MasterKey) -> HmacSha256 {
     HmacSha256::new_from_slice(&subkey).expect("HMAC accepts any key length")
 }
 
-/// Produce the marker's value for `req`, recording `t` as the moment a
-/// sign-in must be at or after, valid from `now` (unix seconds) for
-/// [`LIFETIME_SECS`].
-pub fn seal(key: &MasterKey, t: i64, now: i64, req: &ReauthRequest) -> String {
+/// Produce the marker's value for `req`, recording `t` as the instant a
+/// sign-in must be at or after, valid from `now` for [`LIFETIME_SECS`].
+pub fn seal(key: &MasterKey, t: DateTime<Utc>, now: DateTime<Utc>, req: &ReauthRequest) -> String {
     let payload = Payload {
-        t,
-        exp: now + LIFETIME_SECS,
+        t_us: t.timestamp_micros(),
+        exp: now.timestamp() + LIFETIME_SECS,
         req: req.clone(),
     };
     // Serialising plain strings, options and integers cannot fail.
@@ -100,7 +102,11 @@ pub fn seal(key: &MasterKey, t: i64, now: i64, req: &ReauthRequest) -> String {
 /// in a value that fails verification is parsed. The caller still has to
 /// check the request matches the one presented — this function only
 /// proves the value is genuine and current.
-pub fn open(key: &MasterKey, now: i64, value: &str) -> Option<(i64, ReauthRequest)> {
+pub fn open(
+    key: &MasterKey,
+    now: DateTime<Utc>,
+    value: &str,
+) -> Option<(DateTime<Utc>, ReauthRequest)> {
     let (body, tag) = value.split_once('.')?;
     let tag = Base64UrlUnpadded::decode_vec(tag).ok()?;
     let mut m = mac(key);
@@ -109,10 +115,10 @@ pub fn open(key: &MasterKey, now: i64, value: &str) -> Option<(i64, ReauthReques
     m.verify_slice(&tag).ok()?;
     let json = Base64UrlUnpadded::decode_vec(body).ok()?;
     let payload: Payload = serde_json::from_slice(&json).ok()?;
-    if now > payload.exp {
+    if now.timestamp() > payload.exp {
         return None;
     }
-    Some((payload.t, payload.req))
+    Some((DateTime::from_timestamp_micros(payload.t_us)?, payload.req))
 }
 
 #[cfg(test)]

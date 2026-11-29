@@ -40,16 +40,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Discovery's `prompt_values_supported`**, generated from the one
   list `/oauth2/authorize` itself honours.
 
-### Fixed
-
-- **Logout's `id_token_hint` failed to identify a user from an ID
-  token issued before `auth_time` existed** (a regression introduced
-  by `auth_time`'s own addition above, within this `Unreleased`
-  section — never shipped). Every reader of a *presented* token now
-  decodes into a shape holding only `sub`, `aud` and `exp`, so a claim
-  added to newly issued tokens can never again break reading an older
-  one.
-
 ## [0.95.0] — 2026-11-28
 
 **The audit CSV export can no longer be forged, or made to run a formula, by text an unauthenticated visitor
