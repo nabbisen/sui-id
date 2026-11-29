@@ -177,6 +177,7 @@ pub static STRINGS_JA: Strings = Strings {
     login_fed_contact_admin: "このアカウントまたはプロバイダーでサインインを完了できませんでした。管理者にお問い合わせください。",
     login_fed_link_required: "このサインインをローカルアカウントに自動的にリンクできませんでした。管理者にお問い合わせください。",
     login_fed_no_verified_email: "ID プロバイダーから確認済みのメールアドレスが届かなかったため、ここでアカウントを作成できませんでした。管理者にお問い合わせください。",
+    login_fed_not_confirmed_fresh: "サインインプロバイダーが新しいサインインを確認できませんでした。別の方法でサインインするか、もう一度お試しください。",
     login_federation_divider: "または",
     login_federation_button: "{name} でサインイン",
     login_reauth_notice: "{name} がもう一度サインインするよう求めています。",

@@ -326,6 +326,8 @@ pub async fn login_with_mfa(
         last_step_up_at: None,
         last_used_at: None,
         authenticated_at: now,
+        // A password was just checked, at `now` (RFC 152 D2, Q6b).
+        authenticated_by: sui_id_store::models::SignInTimeSource::Credential,
     };
     // RFC 102 L01: the session, its `auth.login.success` event, the
     // counter and stale-lock reset, `last_login_at` and cap eviction

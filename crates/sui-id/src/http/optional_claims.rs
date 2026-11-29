@@ -15,11 +15,19 @@
 //! before a `VerifiedIdTokenClaims` exists for this module to read -- the
 //! same note `time_claims.rs` makes for `iat`.
 //!
-//! Four of the eight (`amr`, `acr`, `auth_time`, `at_hash`) are validated
-//! and then discarded: RFC 096 `:668-671` says each is "ignored for
-//! authority and not persisted". This module still rejects a malformed one
-//! -- that is the deterministic-rejection rule above -- it just has nothing
-//! to hand the caller afterwards.
+//! Three of the eight (`amr`, `acr`, `at_hash`) are validated and then
+//! discarded: RFC 096 `:668-671` says each is "ignored for authority and
+//! not persisted". This module still rejects a malformed one -- that is
+//! the deterministic-rejection rule above -- it just has nothing to hand
+//! the caller afterwards.
+//!
+//! **`auth_time` is the one exception (RFC 152 D2, Q6b).** RFC 096
+//! `:668-671`'s "ignored for authority and not persisted" no longer holds
+//! for `auth_time` alone, superseded by RFC 152 D2 (approved
+//! 2026-11-28): a validated `auth_time` is carried forward on
+//! [`ValidatedOptionalClaims`] and may, under `handlers/federation.rs`'s
+//! own rule (RFC 152 Q6b §3), let a federated sign-in satisfy a fresh
+//! requirement. `amr`, `acr` and `at_hash` are unaffected.
 //!
 //! **Note (RFC 096-B1 stage 12a):** this was already stale before stage 12a
 //! touched anything -- `handlers/federation.rs` has called this module since
@@ -29,6 +37,7 @@
 //! tests, since before this stage.
 
 use crate::id_token::{NumericDateError, VerifiedIdTokenClaims, numeric_date};
+use chrono::{DateTime, Utc};
 
 /// RFC 096 `:665-666`'s "no control or bidi override/isolate", for
 /// `preferred_username` and `name`. Confirmed empirically, not cited: none
@@ -343,16 +352,23 @@ fn validate_acr(claims: &VerifiedIdTokenClaims) -> Result<(), OptionalClaimsErro
     Ok(())
 }
 
-/// Validated and then discarded, same as [`validate_amr`]. Shares
-/// `id_token::numeric_date` rather than a second parser; its own bound
-/// (representable clock range) is exactly what that function already
-/// checks, so there is nothing further to add here.
-fn validate_auth_time(claims: &VerifiedIdTokenClaims) -> Result<(), OptionalClaimsError> {
+/// RFC 152 D2 (Q6b): unlike `amr`/`acr`/`at_hash`, validated and then
+/// *carried forward* — see this module's own doc comment for why.
+/// Shares `id_token::numeric_date` rather than a second parser; its own
+/// bound (representable clock range) is exactly what that function
+/// already checks, and is also what makes the direct
+/// `DateTime::from_timestamp` below infallible.
+fn validate_auth_time(
+    claims: &VerifiedIdTokenClaims,
+) -> Result<Option<DateTime<Utc>>, OptionalClaimsError> {
     let Some(value) = claims.claim("auth_time") else {
-        return Ok(());
+        return Ok(None);
     };
-    numeric_date(value)?;
-    Ok(())
+    let secs = numeric_date(value)?;
+    #[allow(clippy::expect_used)]
+    Ok(Some(
+        DateTime::from_timestamp(secs, 0).expect("numeric_date already confirmed representable"),
+    ))
 }
 
 /// Validated and then discarded -- but *why* it is validated at all despite
@@ -397,6 +413,7 @@ pub struct ValidatedOptionalClaims {
     verified_email: Option<String>,
     preferred_username: Option<String>,
     name: Option<String>,
+    auth_time: Option<DateTime<Utc>>,
 }
 
 impl ValidatedOptionalClaims {
@@ -410,6 +427,11 @@ impl ValidatedOptionalClaims {
 
     pub fn name(&self) -> Option<&str> {
         self.name.as_deref()
+    }
+
+    /// RFC 152 D2 (Q6b): the provider's own `auth_time`, if it sent one.
+    pub fn auth_time(&self) -> Option<DateTime<Utc>> {
+        self.auth_time
     }
 }
 
@@ -425,7 +447,7 @@ pub fn validate_optional_claims(
     let name = validate_name(claims)?;
     validate_amr(claims)?;
     validate_acr(claims)?;
-    validate_auth_time(claims)?;
+    let auth_time = validate_auth_time(claims)?;
     validate_at_hash(claims)?;
 
     let verified_email = if email_verified { email } else { None };
@@ -434,6 +456,7 @@ pub fn validate_optional_claims(
         verified_email,
         preferred_username,
         name,
+        auth_time,
     })
 }
 

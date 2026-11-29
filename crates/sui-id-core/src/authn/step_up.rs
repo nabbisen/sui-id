@@ -375,7 +375,9 @@ pub enum FirstFactorProof {
     /// verified by re-binding.
     DirectoryPassword,
     /// A federated account. Upstream re-authentication (`prompt=login`,
-    /// `max_age=0`) is not built yet, so enrolment is refused.
+    /// `max_age=0`) exists since RFC 152 Q6b, but whether a federated
+    /// user may enrol a first factor through it is a separate decision,
+    /// not yet made — enrolment stays refused here until it is.
     Unavailable,
 }
 

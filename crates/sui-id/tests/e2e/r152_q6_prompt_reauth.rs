@@ -653,87 +653,9 @@ async fn id_token_hint_checks_the_sub_against_whoever_is_signed_in() {
     );
 }
 
-// ── Test 15: a federated-only session cannot yet satisfy prompt=login ──
-
-#[tokio::test]
-async fn a_federated_only_session_cannot_satisfy_prompt_login_until_q6b() {
-    use std::sync::Arc;
-    use sui_id_core::time::MockClock;
-
-    let mut state = test_app();
-    let t0: chrono::DateTime<chrono::Utc> = "2024-01-01T00:00:00Z".parse().expect("fixed instant");
-    state.clock = Arc::new(MockClock::at(t0));
-    let session = complete_setup_and_login(&state).await;
-    let (client_id, _secret) = create_client(&state, &session).await;
-    let (_verifier, challenge) = pkce_pair();
-
-    // A federated-only session, hand-seeded: the store-level commands
-    // that create one need a real federation_login_attempt row and a
-    // mock upstream to drive honestly, which is disproportionate to
-    // what this test actually needs -- a live session row whose
-    // `auth_methods` is exactly `["fed"]`. `authorize` reads that
-    // column exactly the same way regardless of how the row got there.
-    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
-        .await
-        .expect("admin user");
-    let fed_user = create_user_with_password(
-        &state.db,
-        &sui_id_core::time::system_clock(),
-        &admin_actor_for(admin.id),
-        sui_id_core::admin::CreateUserSpec {
-            username: "carol",
-            display_name: None,
-            email: None,
-            is_admin: false,
-        },
-        "carols-password-also-long-enough",
-    )
-    .await
-    .expect("create carol")
-    .id;
-    let fed_session_id = sui_id_shared::ids::SessionId::new();
-    let later = t0 + chrono::Duration::seconds(120);
-    let user_id = fed_user;
-    state
-        .db
-        .with_conn(move |conn| {
-            conn.execute(
-                "INSERT INTO sessions (id, user_id, expires_at, created_at, revoked_at, \
-                 auth_methods, last_step_up_at, last_used_at, authenticated_at) \
-                 VALUES (?1, ?2, ?3, ?4, NULL, '[\"fed\"]', NULL, NULL, ?3)",
-                rusqlite::params![
-                    fed_session_id.to_string(),
-                    user_id.to_string(),
-                    later + chrono::Duration::hours(12),
-                    later,
-                ],
-            )?;
-            Ok(())
-        })
-        .await
-        .expect("seed federated session");
-    state.clock = Arc::new(MockClock::at(later));
-    let fed_session = fed_session_id.to_string();
-
-    // Build the reauth marker directly, as if authorize had already
-    // sent this session through the dance once, with T at or before
-    // the federated session's own authenticated_at.
-    let req = sui_id::reauth_state::ReauthRequest {
-        client_id: client_id.clone(),
-        redirect_uri: "https://rp.test/cb".into(),
-        state: Some("xyz".into()),
-        nonce: None,
-        code_challenge: challenge.clone(),
-    };
-    let marker = sui_id::reauth_state::seal(state.db.key(), t0, later, &req);
-    let url = authorize_url(
-        &client_id,
-        &challenge,
-        &format!("&prompt=login&sui_id_reauth={}", utf8_encode(&marker)),
-    );
-    let resp = get(&state, &url, Some(&fed_session)).await;
-    assert_rp_error_redirect(&resp, "login_required");
-}
+// Test 15 (RFC 152 Q6's own list) is gone: it proved the interim refusal
+// Q6b replaces. RFC 152 Q6b's own `r152_q6b_federated_freshness.rs` tests
+// the real rule in its place.
 
 // ── Test 16: phase "D1" runs after phase 1, never before ────────────────
 
@@ -920,4 +842,112 @@ async fn a_sign_in_earlier_in_the_same_second_does_not_satisfy_the_marker() {
     // No sign-in happens. The same old session opens `next` directly.
     let resp = get(&state, &next, Some(&session)).await;
     assert_sent_to_reauth_login(&resp);
+}
+
+// ── RFC 152 Q6b, tests 7 + 8: only the marker path checks the source ──
+
+/// A live session hand-seeded with a specific `authenticated_by`, at a
+/// given `authenticated_at` -- the store-level commands that create a
+/// federated session need a real federation round trip (RFC 152 Q6b's
+/// own `r152_q6b_federated_freshness.rs` drives that); `authorize`
+/// reads the `sessions` row exactly the same way regardless of how it
+/// got there.
+async fn seed_session_with_source(
+    state: &AppState,
+    user_id: sui_id_shared::ids::UserId,
+    authenticated_at: chrono::DateTime<chrono::Utc>,
+    authenticated_by: &str,
+) -> sui_id_shared::ids::SessionId {
+    let session_id = sui_id_shared::ids::SessionId::new();
+    let authenticated_by = authenticated_by.to_owned();
+    state
+        .db
+        .with_conn(move |conn| {
+            conn.execute(
+                "INSERT INTO sessions (id, user_id, expires_at, created_at, revoked_at, \
+                 auth_methods, last_step_up_at, last_used_at, authenticated_at, authenticated_by) \
+                 VALUES (?1, ?2, ?3, ?4, NULL, '[\"fed\"]', NULL, NULL, ?4, ?5)",
+                rusqlite::params![
+                    session_id.to_string(),
+                    user_id.to_string(),
+                    authenticated_at + chrono::Duration::hours(12),
+                    authenticated_at,
+                    authenticated_by,
+                ],
+            )?;
+            Ok(())
+        })
+        .await
+        .expect("seed session");
+    session_id
+}
+
+#[tokio::test]
+async fn test7_a_provider_unreported_session_after_t_does_not_meet_the_marker() {
+    use std::sync::Arc;
+    use sui_id_core::time::MockClock;
+
+    let mut state = test_app();
+    let t0: chrono::DateTime<chrono::Utc> = "2024-01-01T00:00:00Z".parse().expect("fixed instant");
+    state.clock = Arc::new(MockClock::at(t0));
+    let session = complete_setup_and_login(&state).await;
+    let (client_id, _secret) = create_client(&state, &session).await;
+    let (_verifier, challenge) = pkce_pair();
+    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin user");
+
+    // T = t0. A provider_unreported session made *after* T.
+    let later = t0 + chrono::Duration::seconds(60);
+    let fed_session_id =
+        seed_session_with_source(&state, admin.id, later, "provider_unreported").await;
+    state.clock = Arc::new(MockClock::at(later));
+
+    let req = sui_id::reauth_state::ReauthRequest {
+        client_id: client_id.clone(),
+        redirect_uri: "https://rp.test/cb".into(),
+        state: Some("xyz".into()),
+        nonce: None,
+        code_challenge: challenge.clone(),
+    };
+    let marker = sui_id::reauth_state::seal(state.db.key(), t0, later, &req);
+    let url = authorize_url(
+        &client_id,
+        &challenge,
+        &format!("&prompt=login&sui_id_reauth={}", utf8_encode(&marker)),
+    );
+    let resp = get(&state, &url, Some(&fed_session_id.to_string())).await;
+    // Not a loop into login_required: sent to sign in again, with a new
+    // marker (RFC 152 Q6b §4 -- the behavior that replaces Q6's own
+    // interim refusal).
+    assert_sent_to_reauth_login(&resp);
+}
+
+#[tokio::test]
+async fn test8_max_age_accepts_a_provider_unreported_session_within_its_window() {
+    use std::sync::Arc;
+    use sui_id_core::time::MockClock;
+
+    let mut state = test_app();
+    let t0: chrono::DateTime<chrono::Utc> = "2024-01-01T00:00:00Z".parse().expect("fixed instant");
+    state.clock = Arc::new(MockClock::at(t0));
+    let session = complete_setup_and_login(&state).await;
+    let (client_id, _secret) = create_client(&state, &session).await;
+    let (_verifier, challenge) = pkce_pair();
+    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin user");
+
+    let fed_session_id =
+        seed_session_with_source(&state, admin.id, t0, "provider_unreported").await;
+    // 30s later, within a max_age=60 window -- no marker at all.
+    let later = t0 + chrono::Duration::seconds(30);
+    state.clock = Arc::new(MockClock::at(later));
+    let url = authorize_url(&client_id, &challenge, "&max_age=60");
+    let resp = get(&state, &url, Some(&fed_session_id.to_string())).await;
+    assert!(
+        resp.status().is_redirection() && location(&resp).starts_with("https://rp.test/cb"),
+        "max_age accepts any source within its window: {}",
+        location(&resp)
+    );
 }

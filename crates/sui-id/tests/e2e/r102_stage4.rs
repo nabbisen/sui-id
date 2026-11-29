@@ -445,6 +445,7 @@ async fn r102_l03_rereads_the_user_and_rolls_back_when_inactive() {
                 last_step_up_at: None,
                 last_used_at: None,
                 authenticated_at: now,
+                authenticated_by: sui_id_store::models::SignInTimeSource::Credential,
             },
             None,
         )
@@ -645,6 +646,7 @@ async fn r102_l04_rereads_the_user_and_rolls_back_when_inactive() {
         b"verifier",
         "https://example.com/cb".into(),
         None,
+        None,
         chrono::Utc::now(),
     )
     .await
@@ -691,6 +693,7 @@ async fn r102_l04_rereads_the_user_and_rolls_back_when_inactive() {
                 last_step_up_at: None,
                 last_used_at: None,
                 authenticated_at: now,
+                authenticated_by: sui_id_store::models::SignInTimeSource::ProviderUnreported,
             },
             None,
         )

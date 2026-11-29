@@ -71,6 +71,7 @@ async fn an_exchanging_attempt(
         b"verifier",
         "https://example.com/cb".into(),
         None,
+        None,
         now,
     )
     .await
@@ -143,6 +144,7 @@ fn a_fed_session(user_id: UserId) -> SessionRow {
         last_step_up_at: None,
         last_used_at: None,
         authenticated_at: now,
+        authenticated_by: crate::models::SignInTimeSource::ProviderUnreported,
     }
 }
 

@@ -1,4 +1,4 @@
-use super::{HibpMode, HibpModeChange, classify_hibp_mode_change};
+use super::{HibpMode, HibpModeChange, SignInTimeSource, classify_hibp_mode_change};
 
 /// RFC 149 Q3b §2: every pair, both directions, including the
 /// diagonal — the chooser itself, not just one call site's use of
@@ -23,5 +23,22 @@ fn every_pair_classifies_as_its_own_direction() {
             };
             assert_eq!(got, expected, "{old:?} -> {new:?}");
         }
+    }
+}
+
+/// RFC 152 D2 (Q6b), test 1: exactly `Credential` and `ProviderConfirmed`
+/// meet a fresh-sign-in requirement; `ProviderReported` and
+/// `ProviderUnreported` never do, however recent `authenticated_at` is —
+/// both can read newer than the truth.
+#[test]
+fn meets_a_fresh_requirement_is_exactly_credential_and_provider_confirmed() {
+    let expected = [
+        (SignInTimeSource::Credential, true),
+        (SignInTimeSource::ProviderConfirmed, true),
+        (SignInTimeSource::ProviderReported, false),
+        (SignInTimeSource::ProviderUnreported, false),
+    ];
+    for (source, meets) in expected {
+        assert_eq!(source.meets_a_fresh_requirement(), meets, "{source:?}");
     }
 }

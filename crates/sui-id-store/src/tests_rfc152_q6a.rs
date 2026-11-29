@@ -67,6 +67,7 @@ fn a_session(user_id: UserId, now: chrono::DateTime<Utc>) -> crate::models::Sess
         last_step_up_at: None,
         last_used_at: None,
         authenticated_at: now,
+        authenticated_by: crate::models::SignInTimeSource::ProviderUnreported,
     }
 }
 
@@ -203,6 +204,7 @@ async fn l04_federated_sign_in_preserves_authenticated_at_through_insert() {
         [9u8; 32],
         b"verifier",
         "https://example.com/cb".into(),
+        None,
         None,
         now,
     )

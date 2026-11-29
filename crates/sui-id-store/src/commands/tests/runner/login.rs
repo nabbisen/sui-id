@@ -29,6 +29,7 @@ fn a_pending_session(user_id: UserId) -> crate::models::SessionRow {
         last_step_up_at: None,
         last_used_at: None,
         authenticated_at: now,
+        authenticated_by: crate::models::SignInTimeSource::Credential,
     }
 }
 
@@ -548,6 +549,7 @@ async fn an_exchanging_federation_attempt(
         b"verifier",
         "https://example.com/cb".into(),
         None,
+        None,
         now,
     )
     .await
@@ -772,6 +774,58 @@ async fn l05_injected_failure_before_append_rolls_back_everything() {
     assert_eq!(audit_rows(&db).await, before_count + 1, "exactly one event");
     record_rollback_coverage("L05");
     record_exactly_once_coverage("L05");
+}
+
+/// RFC 152 D2 (Q6b), test 10: L05 moves `authenticated_at` *and*
+/// `authenticated_by` together, in the same write -- a completed step-up
+/// is a credential sui-id itself just checked, whatever the session's
+/// prior source was.
+#[tokio::test]
+async fn l05_moves_authenticated_at_and_authenticated_by_together() {
+    let db = fresh_db();
+    let user_id = user_with_confirmed_totp(&db).await;
+    // Seeded as `ProviderUnreported`, deliberately *not* `Credential` --
+    // the point of this test is that L05 overwrites whatever the
+    // session's prior source was, which a session already `Credential`
+    // could not distinguish from L05 simply never writing the column.
+    let session_id = SessionId::new();
+    let seed_now = Utc::now();
+    repos::sessions::insert(
+        &db,
+        &SessionRow {
+            id: session_id,
+            user_id,
+            expires_at: seed_now + TimeDelta::hours(1),
+            created_at: seed_now,
+            revoked_at: None,
+            auth_methods: vec![sui_id_shared::AuthMethod::Fed],
+            last_step_up_at: None,
+            last_used_at: None,
+            authenticated_at: seed_now,
+            authenticated_by: crate::models::SignInTimeSource::ProviderUnreported,
+        },
+    )
+    .await
+    .expect("seed session");
+
+    let now = Utc::now();
+    complete_step_up(
+        &db,
+        user_id,
+        session_id,
+        StepUpProof::Totp { step: 1 },
+        "/me/security".into(),
+        now,
+    )
+    .await
+    .expect("step up");
+
+    let after = repos::sessions::get(&db, session_id).await.expect("get");
+    assert_eq!(after.authenticated_at, now);
+    assert_eq!(
+        after.authenticated_by,
+        crate::models::SignInTimeSource::Credential
+    );
 }
 
 // ── L06 — step-up failure ────────────────────────────────────────────

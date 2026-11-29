@@ -287,6 +287,16 @@ pub async fn authorize(
             chrono::Duration::try_seconds(ma).and_then(|d| now.checked_sub_signed(d))
         }),
     };
+    // RFC 152 D2 (Q6b) §4: on the marker path (returning from a sign-in
+    // *this* request specifically asked for), a session also needs a
+    // trusted source -- `authenticated_at >= T` alone is not enough,
+    // because a federated sign-in whose provider sent no `auth_time`
+    // (`authenticated_by` is `provider_reported`/`provider_unreported`)
+    // can read newer than the truth. The plain `max_age` path (no
+    // marker, within its own window) accepts any source, as D2 says --
+    // that case never reaches this check at all, since nothing here
+    // reads `session.4` unless `on_marker_path` is true.
+    let on_marker_path = matched_marker_t.is_some();
     let (session_id, session_user, session_auth_methods, session_authenticated_at) =
         if fresh_needed_without_marker_yet {
             if prompt_values.contains(&"none") {
@@ -297,17 +307,9 @@ pub async fn authorize(
             return Ok(send_to_login(&app, &q, now));
         } else if let Some(t) = required_t {
             match &session {
-                Some((sid, uid, methods, authed_at)) if *authed_at >= t => {
-                    // RFC 152 D2 (Q6): until Q6b proves a federated
-                    // sign-in fresh upstream, a session whose only
-                    // factor is federation can never satisfy an
-                    // on-demand freshness requirement, no matter how
-                    // recent `authenticated_at` is.
-                    if methods.as_slice() == [sui_id_shared::AuthMethod::Fed] {
-                        return Ok(login_required_redirect(
-                            "a federated sign-in cannot yet be confirmed as new",
-                        ));
-                    }
+                Some((sid, uid, methods, authed_at, by))
+                    if *authed_at >= t && (!on_marker_path || by.meets_a_fresh_requirement()) =>
+                {
                     (*sid, *uid, methods.clone(), *authed_at)
                 }
                 _ => {
@@ -321,7 +323,7 @@ pub async fn authorize(
             }
         } else {
             match session {
-                Some(state) => state,
+                Some((sid, uid, methods, authed_at, _by)) => (sid, uid, methods, authed_at),
                 None => {
                     if prompt_values.contains(&"none") {
                         return Ok(login_required_redirect("no session"));
@@ -540,6 +542,7 @@ async fn resolve_session(
     sui_id_shared::ids::UserId,
     Vec<sui_id_shared::AuthMethod>,
     chrono::DateTime<chrono::Utc>,
+    sui_id_store::models::SignInTimeSource,
 )> {
     use axum_extra::extract::cookie::CookieJar;
     use sui_id_shared::ids::SessionId;
@@ -561,6 +564,7 @@ async fn resolve_session(
         session.user_id,
         session.auth_methods,
         session.authenticated_at,
+        session.authenticated_by,
     ))
 }
 

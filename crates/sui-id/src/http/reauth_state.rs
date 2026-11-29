@@ -121,6 +121,22 @@ pub fn open(
     Some((DateTime::from_timestamp_micros(payload.t_us)?, payload.req))
 }
 
+/// Whether `next` (a same-site path, as `authorize`'s own `send_to_login`
+/// builds it) carries an unexpired [`QUERY_PARAM`] marker that opens
+/// under `key` (RFC 152 Q6b §3). Used by `federated_start` to decide
+/// whether *this* federated sign-in should ask the upstream provider for
+/// a fresh one — not whether the marker matches `next`'s own request,
+/// which is `authorize`'s own check on return, not this one's to repeat.
+pub fn requested_in(key: &MasterKey, now: DateTime<Utc>, next: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(&format!("https://localhost{next}")) else {
+        return false;
+    };
+    let Some((_, value)) = parsed.query_pairs().find(|(k, _)| k == QUERY_PARAM) else {
+        return false;
+    };
+    open(key, now, &value).is_some()
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 #[path = "reauth_state/tests.rs"]

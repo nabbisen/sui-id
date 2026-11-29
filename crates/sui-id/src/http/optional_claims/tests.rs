@@ -529,7 +529,7 @@ fn an_acr_of_exactly_256_bytes_is_accepted() {
 
 #[test]
 fn an_absent_auth_time_is_not_an_error() {
-    assert_eq!(validate_auth_time(&verified("{}")), Ok(()));
+    assert_eq!(validate_auth_time(&verified("{}")), Ok(None));
 }
 
 #[test]
@@ -569,9 +569,14 @@ fn an_auth_time_past_u64_is_refused() {
 }
 
 #[test]
-fn a_well_formed_auth_time_is_accepted() {
+fn a_well_formed_auth_time_is_accepted_and_carried_forward() {
     let p = r#"{"auth_time":1700000000}"#;
-    assert_eq!(validate_auth_time(&verified(p)), Ok(()));
+    assert_eq!(
+        validate_auth_time(&verified(p)),
+        Ok(Some(
+            chrono::DateTime::from_timestamp(1_700_000_000, 0).expect("in range")
+        ))
+    );
 }
 
 // ---- at_hash -----------------------------------------------------------

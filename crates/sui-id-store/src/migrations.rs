@@ -381,6 +381,12 @@ const MIGRATIONS: &[Migration] = &[
         sql: include_str!("./migrations/0056_rfc152_sign_in_time_and_scope_lists.sql"),
         before_sql: Some(crate::commands::migration_0056_before_sql),
     },
+    Migration {
+        version: 57,
+        name: "0057_rfc152_sign_in_time_source",
+        sql: include_str!("./migrations/0057_rfc152_sign_in_time_source.sql"),
+        before_sql: None,
+    },
 ];
 
 /// The highest schema version this build of sui-id-store knows how to

@@ -456,6 +456,11 @@ async fn directory_session(
         last_step_up_at: None,
         last_used_at: None,
         authenticated_at: now,
+        // A directory password was just checked, at `now` (RFC 152 D2,
+        // Q6b) -- `Fed` above names the directory as the auth source,
+        // never a federation provider; this is still a credential sui-id
+        // itself verified.
+        authenticated_by: sui_id_store::models::SignInTimeSource::Credential,
     };
     // RFC 102 L03. A failure is never counted (A9); `login_post` logs it and
     // returns the uniform 401. A lost re-read (the user was disabled,

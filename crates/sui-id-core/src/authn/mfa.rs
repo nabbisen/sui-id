@@ -343,6 +343,9 @@ async fn complete(
         last_step_up_at: None,
         last_used_at: None,
         authenticated_at: now,
+        // A credential (a password, then this second factor) was just
+        // checked, at `now` (RFC 152 D2, Q6b).
+        authenticated_by: sui_id_store::models::SignInTimeSource::Credential,
     };
     let audited = sui_id_store::commands::complete_second_factor(
         db,

@@ -11,9 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Every ID token now carries `auth_time`**: when the user last
   presented a credential to sui-id, at sign-in or at a step-up. For a
-  federated sign-in, it is when sui-id accepted the provider's answer.
-  An ID token from a refresh repeats the original `auth_time`, never a
-  later one (RFC 152 D2).
+  federated sign-in, it is the provider's own `auth_time` when it sends
+  one, and otherwise the moment sui-id accepted its answer. An ID
+  token from a refresh repeats the original `auth_time`, never a later
+  one (RFC 152 D2).
 - **An app's empty scope list no longer permits any scope.** At
   upgrade, each such app is given an explicit list: `openid`, then
   every other scope this deployment defines. The database then refuses
@@ -30,6 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   specification's own error, where it was silently ignored before.
   `prompt=none` answers `login_required` or `consent_required`
   instead of showing a page (RFC 152 D1, D2, D3).
+- **When a relying party asks for a fresh sign-in, a federated sign-in
+  now asks the provider for one too** (`prompt=login`, `max_age=0`)
+  and checks its `auth_time`. A provider that does not confirm it is
+  refused, and the user can sign in another way (RFC 152 D2).
 
 ### Added
 

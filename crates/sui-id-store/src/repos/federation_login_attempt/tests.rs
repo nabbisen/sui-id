@@ -89,6 +89,7 @@ async fn insert_attempt(
         b"the-pkce-verifier",
         "https://rp.example/cb".to_owned(),
         None,
+        None,
         now,
     )
     .await
@@ -109,6 +110,7 @@ async fn a_pending_row_is_inserted_and_readable() {
         hash32(3),
         b"pkce-verifier-plaintext",
         "https://rp.example/cb".to_owned(),
+        None,
         None,
         fixed_now(),
     )
@@ -146,6 +148,7 @@ async fn the_inserted_row_satisfies_the_pending_claimed_at_check() {
         b"v",
         "https://rp.example/cb".to_owned(),
         None,
+        None,
         fixed_now(),
     )
     .await
@@ -168,6 +171,7 @@ async fn expires_at_is_exactly_600_seconds_after_created_at() {
         hash32(3),
         b"v",
         "https://rp.example/cb".to_owned(),
+        None,
         None,
         now,
     )
@@ -200,6 +204,7 @@ async fn opening_the_verifier_fails_if_any_bound_value_changes() {
         hash32(3),
         plaintext,
         "https://rp.example/cb".to_owned(),
+        None,
         None,
         fixed_now(),
     )
@@ -876,6 +881,7 @@ async fn an_attempt_is_found_by_its_own_state_hash() {
         b"v",
         "https://rp.example/cb".to_owned(),
         None,
+        None,
         now,
     )
     .await
@@ -912,6 +918,7 @@ async fn a_second_attempt_cannot_reuse_a_state_hash_already_in_use() {
         b"v",
         "https://rp.example/cb".to_owned(),
         None,
+        None,
         now,
     )
     .await
@@ -927,6 +934,7 @@ async fn a_second_attempt_cannot_reuse_a_state_hash_already_in_use() {
         hash32(30),
         b"v2",
         "https://rp.example/cb".to_owned(),
+        None,
         None,
         now,
     )
@@ -998,6 +1006,7 @@ async fn insert_with_expires_at(
         hash32(tag.wrapping_add(200)),
         b"the-pkce-verifier",
         "https://rp.example/cb".to_owned(),
+        None,
         None,
         created_at,
     )

@@ -175,6 +175,7 @@ async fn old_session(state: &AppState, user: UserId) -> SessionId {
         last_step_up_at: None,
         last_used_at: None,
         authenticated_at: at,
+        authenticated_by: sui_id_store::models::SignInTimeSource::Credential,
     };
     sui_id_store::commands::sign_in_with_password(&state.db, row.clone(), None)
         .await
@@ -475,6 +476,7 @@ async fn l01_for(state: &AppState, user: UserId) -> Result<(), sui_id_store::Sto
             last_step_up_at: None,
             last_used_at: None,
             authenticated_at: now,
+            authenticated_by: sui_id_store::models::SignInTimeSource::Credential,
         },
         None,
     )

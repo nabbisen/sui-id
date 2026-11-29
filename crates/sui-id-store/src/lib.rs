@@ -93,6 +93,8 @@ mod tests_rfc142_stage4;
 mod tests_rfc151;
 #[cfg(test)]
 mod tests_rfc152_q6a;
+#[cfg(test)]
+mod tests_rfc152_q6b;
 
 #[cfg(test)]
 mod tests_state_machine;

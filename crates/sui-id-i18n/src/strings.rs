@@ -279,6 +279,12 @@ pub struct Strings {
     /// only that no verified email arrived, not that the provider said
     /// anything about verification (N2d, 2026-11-18).
     pub login_fed_no_verified_email: &'static str,
+    /// RFC 152 D2 (Q6b) §3: a relying party asked for a fresh sign-in,
+    /// sui-id asked this provider for one, and it did not confirm it.
+    /// Unlike every other federated-failure bucket, this points at
+    /// another way to sign in or trying again, not at an administrator
+    /// — the provider itself is not necessarily misconfigured.
+    pub login_fed_not_confirmed_fresh: &'static str,
     /// RFC 096-B2 S5b: the divider label above the federation-provider
     /// buttons group, same `divider-with-label` shape the passkey option
     /// already uses above the password form.

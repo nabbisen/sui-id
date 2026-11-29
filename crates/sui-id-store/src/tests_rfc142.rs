@@ -588,7 +588,11 @@ fn derive_ranges_matches_the_accepted_stage1_table() {
         // transaction, before the rebuild's `INSERT ... SELECT` ever
         // reads it -- satisfied by construction, never by a property
         // of existing seed data.
-        vec![2, 3, 4, 13, 15, 21, 24, 35, 36, 37, 56],
+        // RFC 152 D2 (Q6b, migration 0057): extends it again, to 57.
+        // `sessions` and `federation_login_attempt` are both excluded
+        // tables (neither seeded data), so this opens no new boundary
+        // either; same mechanical move.
+        vec![2, 3, 4, 13, 15, 21, 24, 35, 36, 37, 57],
         "range ends changed -- full ranges: {ranges:#?}"
     );
 

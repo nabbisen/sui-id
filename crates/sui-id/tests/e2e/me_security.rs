@@ -258,6 +258,7 @@ async fn me_security_cannot_revoke_someone_elses_session() {
             last_step_up_at: None,
             last_used_at: None,
             authenticated_at: now,
+            authenticated_by: sui_id_store::models::SignInTimeSource::Credential,
         },
         None,
     )

@@ -105,6 +105,7 @@ async fn seed_active_session(db: &Database, user_id: UserId) -> sui_id_shared::i
             last_step_up_at: None,
             last_used_at: None,
             authenticated_at: now,
+            authenticated_by: crate::models::SignInTimeSource::Credential,
         },
     )
     .await

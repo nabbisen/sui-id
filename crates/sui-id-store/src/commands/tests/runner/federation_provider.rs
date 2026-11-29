@@ -332,6 +332,7 @@ async fn replacing_one_providers_policy_invalidates_only_that_providers_flows() 
         b"pkce-verifier",
         "https://rp.example/cb".into(),
         None,
+        None,
         Utc::now(),
     )
     .await
@@ -346,6 +347,7 @@ async fn replacing_one_providers_policy_invalidates_only_that_providers_flows() 
         [6u8; 32],
         b"pkce-verifier",
         "https://rp.example/cb".into(),
+        None,
         None,
         Utc::now(),
     )
@@ -743,6 +745,7 @@ async fn c25_injected_failure_before_append_rolls_back_everything() {
         [9u8; 32],
         b"pkce-verifier",
         "https://rp.example/cb".into(),
+        None,
         None,
         Utc::now(),
     )
@@ -1505,6 +1508,7 @@ async fn c17_disable_disables_an_enabled_provider_and_invalidates_its_flows() {
         [3u8; 32],
         b"pkce-verifier",
         "https://rp.example/cb".into(),
+        None,
         None,
         Utc::now(),
     )

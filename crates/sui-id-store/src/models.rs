@@ -592,6 +592,76 @@ pub struct SessionRow {
     /// rule), so this is always present. A row read with it missing is
     /// `StoreError::Integrity`, not a silent default.
     pub authenticated_at: DateTime<Utc>,
+    /// Where `authenticated_at` came from (RFC 152 D2, Q6b): whether it
+    /// can meet a fresh-sign-in requirement at all. See
+    /// [`SignInTimeSource::meets_a_fresh_requirement`].
+    ///
+    /// Not an `Option`, for the same reason as `authenticated_at`:
+    /// migration `0057` backfills every pre-existing row, and a row read
+    /// with it missing is `StoreError::Integrity`. No `DEFAULT` in SQL
+    /// either — an insert that forgets the column would otherwise claim
+    /// a checked credential by default, which fails open.
+    pub authenticated_by: SignInTimeSource,
+}
+
+/// Where a session's `authenticated_at` came from (RFC 152 D2, Q6b).
+/// `auth_time` may be older than the truth; it may never be newer — so
+/// only a source this type trusts to have actually checked something at
+/// that moment may satisfy a fresh-sign-in requirement (`prompt=login`,
+/// an exceeded `max_age`, on the re-authentication marker's own path).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignInTimeSource {
+    /// L01, L03, L02 (any second factor), `promote` (a federated
+    /// sign-in finished with a local second factor), or L05 step-up: a
+    /// credential sui-id itself checked, at this moment.
+    Credential,
+    /// A federated sign-in where sui-id asked the provider for a fresh
+    /// one, and the provider's `auth_time` confirmed it.
+    ProviderConfirmed,
+    /// A federated sign-in whose provider sent `auth_time`, but sui-id
+    /// did not ask it to be fresh (or the provider did not confirm it
+    /// was). The value may be older than the truth, but is not proof of
+    /// a sign-in at this particular moment.
+    ProviderReported,
+    /// A federated sign-in whose provider sent no `auth_time` at all:
+    /// the moment sui-id accepted the provider's answer, which can be
+    /// newer than the truth.
+    ProviderUnreported,
+}
+
+impl SignInTimeSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Credential => "credential",
+            Self::ProviderConfirmed => "provider_confirmed",
+            Self::ProviderReported => "provider_reported",
+            Self::ProviderUnreported => "provider_unreported",
+        }
+    }
+
+    /// Whether `authenticated_at` on a session with this source may
+    /// satisfy a fresh-sign-in requirement (RFC 152 D1/D2): only a
+    /// credential sui-id itself checked, or a federated sign-in the
+    /// provider confirmed fresh on request — never a value that could
+    /// be newer than the truth without that confirmation.
+    pub fn meets_a_fresh_requirement(self) -> bool {
+        matches!(self, Self::Credential | Self::ProviderConfirmed)
+    }
+}
+
+impl std::str::FromStr for SignInTimeSource {
+    type Err = crate::errors::StoreError;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "credential" => Ok(Self::Credential),
+            "provider_confirmed" => Ok(Self::ProviderConfirmed),
+            "provider_reported" => Ok(Self::ProviderReported),
+            "provider_unreported" => Ok(Self::ProviderUnreported),
+            other => Err(crate::errors::StoreError::InvalidData(format!(
+                "unknown sessions.authenticated_by: {other:?}"
+            ))),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1094,6 +1164,12 @@ pub struct FederationLoginAttemptRow {
     pub expires_at: DateTime<Utc>,
     pub status: FederationLoginAttemptStatus,
     pub claimed_at: Option<DateTime<Utc>>,
+    /// Set by `federated_start` (RFC 152 Q6b, §3) when `next` carried an
+    /// unexpired re-authentication marker matching this exact request:
+    /// the moment sui-id asked the upstream provider for a fresh
+    /// sign-in (`prompt=login&max_age=0`). `None` for an ordinary
+    /// federated sign-in that was not asked to be fresh.
+    pub fresh_requested_at: Option<DateTime<Utc>>,
 }
 
 /// `federation_mfa_pending.status` (RFC 096 :731-732, migration 0047).

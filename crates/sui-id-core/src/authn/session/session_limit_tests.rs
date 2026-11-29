@@ -68,6 +68,7 @@ async fn insert_session(
             last_step_up_at: None,
             last_used_at,
             authenticated_at: created_at,
+            authenticated_by: sui_id_store::models::SignInTimeSource::Credential,
         },
         None,
     )
@@ -188,6 +189,7 @@ async fn sign_in(db: &Database, uid: UserId) -> SessionId {
         last_step_up_at: None,
         last_used_at: None,
         authenticated_at: now,
+        authenticated_by: sui_id_store::models::SignInTimeSource::Credential,
     };
     sui_id_store::commands::sign_in_with_password(db, row.clone(), None)
         .await

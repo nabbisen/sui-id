@@ -35,7 +35,7 @@ use sui_id_shared::ids::{FederationLoginAttemptId, FederationProviderId};
 const SELECT_COLUMNS: &str = "id, provider_id, provider_config_version, \
     provider_activation_generation, state_sha256, nonce_sha256, browser_binding_sha256, \
     pkce_verifier_sealed, exact_redirect_uri, next_path, created_at, expires_at, status, \
-    claimed_at";
+    claimed_at, fresh_requested_at";
 
 fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FederationLoginAttemptRow> {
     let id_str: String = row.get(0)?;
@@ -78,6 +78,7 @@ fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FederationLoginAttemptRo
             )
         })?,
         claimed_at: row.get(13)?,
+        fresh_requested_at: row.get(14)?,
     })
 }
 
@@ -135,6 +136,7 @@ pub async fn insert(
     pkce_verifier_plain: &[u8],
     exact_redirect_uri: String,
     next_path: Option<String>,
+    fresh_requested_at: Option<DateTime<Utc>>,
     now: DateTime<Utc>,
 ) -> StoreResult<FederationLoginAttemptRow> {
     let id = FederationLoginAttemptId::new();
@@ -163,6 +165,7 @@ pub async fn insert(
         expires_at: now + Duration::seconds(ATTEMPT_LIFETIME_SECS),
         status: FederationLoginAttemptStatus::Pending,
         claimed_at: None,
+        fresh_requested_at,
     };
 
     let insert_row = row.clone();
@@ -171,8 +174,9 @@ pub async fn insert(
             "INSERT INTO federation_login_attempt( \
                 id, provider_id, provider_config_version, provider_activation_generation, \
                 state_sha256, nonce_sha256, browser_binding_sha256, pkce_verifier_sealed, \
-                exact_redirect_uri, next_path, created_at, expires_at, status, claimed_at \
-            ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+                exact_redirect_uri, next_path, created_at, expires_at, status, claimed_at, \
+                fresh_requested_at \
+            ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
             params![
                 insert_row.id.to_string(),
                 insert_row.provider_id.to_string(),
@@ -188,6 +192,7 @@ pub async fn insert(
                 insert_row.expires_at,
                 insert_row.status.as_str(),
                 insert_row.claimed_at,
+                insert_row.fresh_requested_at,
             ],
         )?;
         Ok(())

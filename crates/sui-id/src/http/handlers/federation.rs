@@ -267,6 +267,64 @@ fn sha256_32(bytes: &[u8]) -> [u8; 32] {
     Sha256::digest(bytes).into()
 }
 
+/// RFC 152 D2 (Q6b) §3's table, rows 2-5: where a federated sign-in's time
+/// comes from, and whether it may be issued at all, when no local second
+/// factor is going to follow. Row 1 (a second factor follows) is never
+/// reached through this function at all — `promote` (`sui-id-store`)
+/// always sets `Credential` on its own, regardless of `fresh_requested_at`
+/// or `auth_time`, since a local credential was just checked there.
+///
+/// `None` means refused: `fresh_requested_at` was set (sui-id asked the
+/// provider for a fresh sign-in) but `auth_time` does not confirm one
+/// happened at or after it, allowing for the same clock skew `iat`'s own
+/// check already tolerates.
+fn resolve_federated_sign_in_time(
+    fresh_requested_at: Option<chrono::DateTime<chrono::Utc>>,
+    auth_time: Option<chrono::DateTime<chrono::Utc>>,
+    accepted: chrono::DateTime<chrono::Utc>,
+) -> Option<(
+    chrono::DateTime<chrono::Utc>,
+    sui_id_store::models::SignInTimeSource,
+)> {
+    use sui_id_store::models::SignInTimeSource;
+    match (fresh_requested_at, auth_time) {
+        (Some(sent), Some(at))
+            if at >= sent - chrono::Duration::seconds(crate::time_claims::SKEW_SECONDS) =>
+        {
+            // `max(sent, ...)`: the provider's clock may run behind ours
+            // by up to the same skew, so `at` can read earlier than
+            // `sent` even though the sign-in truly happened at or after
+            // it -- `sent` is never newer than the truth, because the
+            // sign-in is sui-id's own answer to a request it sent at
+            // `sent`. `min(..., accepted)`: never later than the
+            // session's own `created_at`, matching the insert guard's
+            // own rule.
+            Some((
+                sent.max(at.min(accepted)),
+                SignInTimeSource::ProviderConfirmed,
+            ))
+        }
+        (Some(_), _) => None,
+        (None, Some(at)) => Some((at.min(accepted), SignInTimeSource::ProviderReported)),
+        (None, None) => Some((accepted, SignInTimeSource::ProviderUnreported)),
+    }
+}
+
+/// RFC 152 D2 (Q6b) §3's refusal: the provider did not confirm a fresh
+/// sign-in sui-id asked it for. `next_path` is kept (unlike every other
+/// federated failure's redirect) so the user stays in the relying
+/// party's own flow -- `reauth=1` shows the sign-in form rather than
+/// forwarding, the same as `authorize`'s own `send_to_login`.
+fn not_confirmed_fresh_redirect(next_path: Option<&str>) -> Redirect {
+    use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
+    let mut url = "/admin/login?fed_error=not_confirmed_fresh&reauth=1".to_owned();
+    if let Some(n) = next_path {
+        url.push_str("&next=");
+        url.push_str(&utf8_percent_encode(n, NON_ALPHANUMERIC).to_string());
+    }
+    Redirect::to(&url)
+}
+
 /// Lowercase hex, matching `sui_id_core::tokens::sha256_hex`'s own output
 /// shape exactly -- `validate_nonce` compares digests, not nonces, and
 /// `nonce_sha256` is a 32-byte `BLOB`, not hex `TEXT` (RFC 096
@@ -477,6 +535,14 @@ pub async fn federated_start(
     // did not already carry durably (measured field-by-field in the
     // review package this dispatch was built against).
     let now = app.clock.now();
+    // RFC 152 D2 (Q6b) §3: `next` carrying an unexpired re-authentication
+    // marker means `authorize` specifically needs a fresh sign-in from
+    // this federated attempt -- ask the provider for one too, and record
+    // when, so the callback can check its `auth_time` against it.
+    let fresh_requested = next_path
+        .as_deref()
+        .is_some_and(|n| crate::reauth_state::requested_in(app.db.key(), now, n));
+    let fresh_requested_at = fresh_requested.then_some(now);
     let (provider_config_version, provider_activation_generation) =
         (provider.config_version, provider.activation_generation);
     let redirect_uri = format!(
@@ -494,6 +560,7 @@ pub async fn federated_start(
         pkce_verifier.as_bytes(),
         redirect_uri.clone(),
         next_path,
+        fresh_requested_at,
         now,
     )
     .await
@@ -529,7 +596,7 @@ pub async fn federated_start(
     use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
     let enc = |s: &str| utf8_percent_encode(s, NON_ALPHANUMERIC).to_string();
 
-    let _upstream_url = format!(
+    let mut upstream_url = format!(
         "{}?response_type=code&client_id={}&redirect_uri={}&scope={}&state={}&nonce={}\
          &code_challenge={}&code_challenge_method=S256",
         discovery.authorization_endpoint(),
@@ -540,7 +607,11 @@ pub async fn federated_start(
         enc(&nonce),
         enc(&pkce_challenge_b64),
     );
-    let upstream_url = _upstream_url;
+    // RFC 152 D2 (Q6b) §3: ask the provider for a fresh sign-in whenever
+    // this attempt itself was asked for one.
+    if fresh_requested {
+        upstream_url.push_str("&prompt=login&max_age=0");
+    }
 
     Ok((jar.add(browser_binding_cookie), Redirect::to(&upstream_url)).into_response())
 }
@@ -1184,6 +1255,17 @@ pub async fn federated_callback(
         }
     };
 
+    // RFC 152 D2 (Q6b) §3: resolved once, here, from the attempt's own
+    // `fresh_requested_at` and the provider's own `auth_time` -- used by
+    // `ProvisionEligible` directly below (which can never have a local
+    // second factor follow) and threaded into `complete_federated_signin`
+    // for `ExistingLink` (which decides, once it knows whether one will).
+    let freshness = resolve_federated_sign_in_time(
+        claimed.fresh_requested_at,
+        optional.auth_time(),
+        validation_now,
+    );
+
     let capability = construct_identity_capability(
         &identity,
         &optional,
@@ -1352,6 +1434,21 @@ pub async fn federated_callback(
 
         // ── No local account is linked; eligible for first-login provisioning ──
         IdentityResolution::ProvisionEligible => {
+            // RFC 152 D2 (Q6b) §3: a brand-new user has no local second
+            // factor to complete, so `freshness` applies unconditionally
+            // here -- unlike `complete_federated_signin`'s own
+            // `ExistingLink` path, there is no "a second factor follows"
+            // case to defer to.
+            let Some((authenticated_at, authenticated_by)) = freshness else {
+                federation_login_attempt::terminalize_failed(&app.db, claimed.id, validation_now)
+                    .await
+                    .ok();
+                return Ok(terminal(
+                    jar,
+                    not_confirmed_fresh_redirect(claimed.next_path.as_deref()),
+                ));
+            };
+
             // P7: derive username from the validated capability, never
             // trust upstream directly.
             let proposed = derive_username(&capability);
@@ -1410,7 +1507,8 @@ pub async fn federated_callback(
                 auth_methods: vec![sui_id_shared::AuthMethod::Fed],
                 last_step_up_at: None,
                 last_used_at: None,
-                authenticated_at: validation_now,
+                authenticated_at,
+                authenticated_by,
             };
             let session_id = session_row.id;
             // `provision_federated_user` is about to move `user` -- its role
@@ -1476,6 +1574,7 @@ pub async fn federated_callback(
         provider.id,
         &provider.slug,
         validation_now,
+        freshness,
     )
     .await
 }
@@ -1502,6 +1601,15 @@ async fn complete_federated_signin(
     provider_id: FederationProviderId,
     provider_slug: &str,
     now: chrono::DateTime<chrono::Utc>,
+    // RFC 152 D2 (Q6b) §3: `None` means refused -- but only once this
+    // function itself knows no local second factor is going to follow
+    // (the `!mfa_enabled` branch, below). The `mfa_enabled` branch never
+    // reads this at all: `promote` (`sui-id-store`) decides that
+    // session's own `authenticated_by` unconditionally.
+    freshness: Option<(
+        chrono::DateTime<chrono::Utc>,
+        sui_id_store::models::SignInTimeSource,
+    )>,
 ) -> Result<Terminal, HttpError> {
     let attempt_id = claimed.id;
     // Refuse an inactive user before any pending-MFA or session row. The
@@ -1706,7 +1814,18 @@ async fn complete_federated_signin(
         return Ok(terminal(jar, Redirect::to("/admin/login/mfa")));
     }
 
-    // No MFA — create session directly.
+    // No MFA — create session directly. RFC 152 D2 (Q6b) §3: no local
+    // second factor is going to follow, so `freshness` applies here,
+    // unlike the `mfa_enabled` branch above (already returned by now).
+    let Some((authenticated_at, authenticated_by)) = freshness else {
+        federation_login_attempt::terminalize_failed(&app.db, attempt_id, now)
+            .await
+            .ok();
+        return Ok(terminal(
+            jar,
+            not_confirmed_fresh_redirect(claimed.next_path.as_deref()),
+        ));
+    };
     let session_row = SessionRow {
         id: SessionId::new(),
         user_id,
@@ -1716,7 +1835,8 @@ async fn complete_federated_signin(
         auth_methods: vec![sui_id_shared::AuthMethod::Fed],
         last_step_up_at: None,
         last_used_at: None,
-        authenticated_at: now,
+        authenticated_at,
+        authenticated_by,
     };
     // RFC 102 L04 (RFC 094 `:548`, amended 2026-10-15 -- F01 folded in):
     // the attempt's own `exchanging -> completed` transition, the
@@ -1826,10 +1946,15 @@ pub(crate) fn post_signin_target(next_path: Option<&str>, role: Role) -> String 
 // distinguished from a known one.
 
 /// Every distinct `fed_error` value this module's handlers can produce, as
-/// measured directly against this file (not assumed): 26 values, 19 of
+/// measured directly against this file (not assumed): 27 values, 19 of
 /// them collapsing into [`Self::Retry`] below. `claim_fed_error`'s own six
 /// named `StoreError` arms plus its wildcard account for seven of the
 /// nineteen; the rest are this file's static `Redirect::to(...)` literals.
+/// RFC 152 D2 (Q6b) added the twenty-seventh, `not_confirmed_fresh`, the
+/// only one built outside a literal `"/admin/login?fed_error=..."` string
+/// (`not_confirmed_fresh_redirect`'s own `&str` concatenation) — still
+/// found by `every_fed_error_the_handler_emits_is_in_the_census`'s scan,
+/// since the literal it starts from still contains the needle.
 ///
 /// RFC 096-B1 stage 12a recounted this from the 28/21 the comment
 /// previously stated: `userinfo`, `no_id_token`, and `no_sub` are gone with
@@ -1882,6 +2007,13 @@ enum FedErrorBucket {
     /// now to contact the administrator, like every other bucket but
     /// [`Self::LinkRequired`].
     UnverifiedEmail,
+    /// RFC 152 D2 (Q6b) §3: `not_confirmed_fresh` alone — a relying
+    /// party asked for a fresh sign-in, sui-id asked this provider for
+    /// one, and it did not confirm it. Unlike every other bucket, the
+    /// user can likely still succeed: a different sign-in method, or
+    /// trying again, so the message says so rather than pointing at an
+    /// administrator.
+    NotConfirmedFresh,
 }
 
 impl FedErrorBucket {
@@ -1891,6 +2023,7 @@ impl FedErrorBucket {
             "unverified_email" => Self::UnverifiedEmail,
             "disabled" | "config_drift" | "no_usable_policy" | "discovery_origin"
             | "signin_failed" => Self::ContactAdmin,
+            "not_confirmed_fresh" => Self::NotConfirmedFresh,
             _ => Self::Retry,
         }
     }
@@ -1907,6 +2040,7 @@ pub fn fed_error_message(fed_error: &str, t: &'static sui_id_i18n::Strings) -> s
         FedErrorBucket::ContactAdmin => t.login_fed_contact_admin,
         FedErrorBucket::LinkRequired => t.login_fed_link_required,
         FedErrorBucket::UnverifiedEmail => t.login_fed_no_verified_email,
+        FedErrorBucket::NotConfirmedFresh => t.login_fed_not_confirmed_fresh,
     };
     sui_id_web::Flash {
         kind: sui_id_web::FlashKind::Error,

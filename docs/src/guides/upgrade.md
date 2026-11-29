@@ -58,10 +58,12 @@ before upgrading across more than one or two of them.
 
 ### v0.96.x (unreleased)
 
-**One migration, `0056`.** The first start of the new version runs
-it. It stores a sign-in time on every session, code and refresh
-token, and ends the empty scope list's old meaning. Before upgrading,
-see what it will change:
+**Two migrations, `0056` and `0057`.** The first start of the new
+version runs both. `0056` stores a sign-in time on every session, code
+and refresh token, and ends the empty scope list's old meaning. `0057`
+adds where that sign-in time came from, backfilled from each
+session's own recorded factors. Before upgrading, see what `0056` will
+change:
 
 ```sql
 -- Apps with no scope in their list; each will be given an explicit one:
@@ -88,8 +90,9 @@ SELECT count(*) FROM refresh_tokens WHERE revoked_at IS NULL;
 - the first refresh after the upgrade gets `invalid_grant`. Send the
   user through a normal sign-in, as for any revoked refresh token;
 - from then on, every ID token carries `auth_time`: when the user last
-  presented a credential to sui-id. For a federated sign-in, it is when
-  sui-id accepted the provider's answer. A refresh repeats the original
+  presented a credential to sui-id. For a federated sign-in, it is the
+  provider's own `auth_time` when it sends one, and otherwise the
+  moment sui-id accepted its answer. A refresh repeats the original
   value, never a later one;
 - a scope the app's page does not list is refused with `invalid_scope`,
   as before. What changes is that no app is left with an empty list
@@ -115,13 +118,22 @@ SELECT count(*) FROM refresh_tokens WHERE revoked_at IS NULL;
 - `request` and `request_uri` are refused with `request_not_supported`
   and `request_uri_not_supported`; `claims` is refused with
   `invalid_request`. All three were silently ignored before.
-- **A federated user cannot yet satisfy `prompt=login` or an exceeded
-  `max_age`**: sui-id cannot yet confirm a federated sign-in happened
-  just now, only that it accepted the provider's answer earlier. Such
-  a request gets `login_required` instead. A later stage removes this
-  line.
 - signing in again in the same browser ends whatever session that
   browser held, under any account — never two sessions at once.
+- **A federated sign-in can now satisfy `prompt=login` and `max_age`**
+  (RFC 152 D2): sui-id asks the provider for a fresh sign-in
+  (`prompt=login`, `max_age=0`) and checks the `auth_time` it sends
+  back. A provider that ignores the request, or sends no `auth_time`
+  at all, cannot satisfy it — its users must sign in another way when
+  a relying party asks for a fresh one.
+
+**For the operator, on `0.96.x`:** check whether each configured
+federation provider's own authorization endpoint honours `prompt=
+login`/`max_age` and returns `auth_time` in its ID token (its own
+documentation, or a test sign-in with `prompt=login` appended to the
+authorize URL, checking the ID token's `auth_time` claim). A provider
+that does not is not broken by this upgrade — its users simply cannot
+yet satisfy a relying party's own fresh-sign-in request through it.
 
 ### v0.95.x
 

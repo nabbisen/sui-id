@@ -79,7 +79,12 @@ impl From<NumericDateError> for TimeClaimsError {
 
 /// RFC 096 `:675`: the 60-second skew, fixed and not provider-controlled.
 /// Named once; both of `iat`'s bounds use it.
-const SKEW_SECONDS: i64 = 60;
+///
+/// `pub(crate)` since RFC 152 Q6b: `handlers/federation.rs`'s own
+/// freshness check (§3) allows the same skew against a provider's
+/// `auth_time`, rather than defining a second constant for the same
+/// clock-skew tolerance.
+pub(crate) const SKEW_SECONDS: i64 = 60;
 
 /// Validates `iat` against `created_at` (the lower bound, the substitution
 /// defence) and `now` (the upper bound, ordinary clock skew). Both are

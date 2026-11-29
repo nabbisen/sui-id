@@ -3300,6 +3300,10 @@ fn promote(
         last_step_up_at: (method != sui_id_shared::AuthMethod::RecoveryCode).then_some(now),
         last_used_at: None,
         authenticated_at: now,
+        // RFC 152 D2 (Q6b) §2: a local second factor was just checked,
+        // here, regardless of whether a fresh federated sign-in was
+        // ever asked for -- `promote` only runs once one succeeds.
+        authenticated_by: crate::models::SignInTimeSource::Credential,
     };
     crate::repos::sessions::insert_within_tx(tx, &session)?;
     if let Some(old) = replaces {
