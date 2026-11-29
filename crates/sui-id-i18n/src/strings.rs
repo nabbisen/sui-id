@@ -288,6 +288,12 @@ pub struct Strings {
     /// overview.rs:75`'s own `.replace` precedent) filled in with the
     /// provider's `display_name`.
     pub login_federation_button: &'static str,
+    /// RFC 152 D2 (Q6): shown on `/admin/login` when `reauth=1` means a
+    /// pre-existing session is not being forwarded straight through — a
+    /// `{name}`-templated string, filled in with the requesting
+    /// client's validated name, the same `.replace` precedent as
+    /// [`Self::login_federation_button`].
+    pub login_reauth_notice: &'static str,
 
     // ---- Setup wizard ----
     pub setup_step_welcome: &'static str,

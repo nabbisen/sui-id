@@ -126,6 +126,7 @@ async fn password_sign_in_refuses_a_linked_federated_user_with_a_password_row() 
         password,
         24 * 60 * 60,
         SessionAudience::Any,
+        None,
     )
     .await;
     assert!(
@@ -162,6 +163,7 @@ async fn password_sign_in_succeeds_once_unlinked() {
         password,
         24 * 60 * 60,
         SessionAudience::Any,
+        None,
     )
     .await;
     assert!(

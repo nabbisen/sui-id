@@ -95,6 +95,34 @@ SELECT count(*) FROM refresh_tokens WHERE revoked_at IS NULL;
   as before. What changes is that no app is left with an empty list
   that accepted any scope.
 
+**Also in `0.96.x`, for a relying party's developer (RFC 152 D1-D3):**
+
+- `prompt=login` always sends the user through sign-in again, even if
+  their session is already fresh. `max_age=N` does the same once
+  `N` seconds have passed since they last signed in; `max_age=0` does
+  it on every request. Either way, the ID token that follows carries
+  an `auth_time` at or after the moment the request was made.
+- `prompt=none` never shows a page: no session is `login_required`;
+  a fresh sign-in `prompt=login`/`max_age` needs but doesn't have is
+  also `login_required`; consent the app's policy would otherwise
+  show is `consent_required`.
+- `prompt=consent` shows the consent screen unconditionally, even
+  under a policy that would otherwise skip it.
+- `id_token_hint` is verified and checked against whoever actually
+  signs in: a token that doesn't verify is `invalid_request`; one
+  for a different user is `login_required`. It is never itself used
+  to sign anyone in.
+- `request` and `request_uri` are refused with `request_not_supported`
+  and `request_uri_not_supported`; `claims` is refused with
+  `invalid_request`. All three were silently ignored before.
+- **A federated user cannot yet satisfy `prompt=login` or an exceeded
+  `max_age`**: sui-id cannot yet confirm a federated sign-in happened
+  just now, only that it accepted the provider's answer earlier. Such
+  a request gets `login_required` instead. A later stage removes this
+  line.
+- signing in again in the same browser ends whatever session that
+  browser held, under any account — never two sessions at once.
+
 ### v0.95.x
 
 **No migration, and no configuration change.** The database's schema is

@@ -259,6 +259,7 @@ async fn me_security_cannot_revoke_someone_elses_session() {
             last_used_at: None,
             authenticated_at: now,
         },
+        None,
     )
     .await
     .expect("sign bob in");

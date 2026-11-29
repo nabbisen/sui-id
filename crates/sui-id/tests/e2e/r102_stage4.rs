@@ -446,6 +446,7 @@ async fn r102_l03_rereads_the_user_and_rolls_back_when_inactive() {
                 last_used_at: None,
                 authenticated_at: now,
             },
+            None,
         )
         .await;
         assert!(
@@ -691,6 +692,7 @@ async fn r102_l04_rereads_the_user_and_rolls_back_when_inactive() {
                 last_used_at: None,
                 authenticated_at: now,
             },
+            None,
         )
         .await;
         // RFC 094 `:548`'s amendment folded the same-active-link/user

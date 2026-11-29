@@ -83,6 +83,17 @@ pub const PENDING_MFA_COOKIE: &str = "sui_id_pending_mfa";
 /// password → MFA challenge gap.
 pub const PENDING_MFA_NEXT_COOKIE: &str = "sui_id_pending_mfa_next";
 
+/// The session the browser already presented, if its cookie parses as
+/// one -- not validated as live (RFC 152 D2, Q6): a sign-in command's
+/// own `replaces` parameter only ever revokes a session found live
+/// inside its transaction, so presenting a stale, forged, or already-
+/// revoked id here is simply a no-op there, never a reason to reject
+/// the sign-in itself.
+pub fn presented_session_id(jar: &CookieJar) -> Option<SessionId> {
+    jar.get(SESSION_COOKIE)
+        .and_then(|c| SessionId::from_str(c.value()).ok())
+}
+
 /// Build a session cookie. `secure` is configured by the operator.
 pub fn session_cookie<'a>(value: String, secure: bool) -> Cookie<'a> {
     let mut c = Cookie::new(SESSION_COOKIE, value);

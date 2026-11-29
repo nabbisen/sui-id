@@ -423,6 +423,7 @@ async fn r102_l05_race_one_totp_code_on_two_step_ups_gives_one_success() {
             last_used_at: None,
             authenticated_at: now,
         },
+        None,
     )
     .await
     .expect("second session");

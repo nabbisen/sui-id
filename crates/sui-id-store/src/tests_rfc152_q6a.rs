@@ -87,7 +87,7 @@ async fn l03_directory_sign_in_preserves_authenticated_at_through_insert() {
         email: None,
         external_stable_id: format!("dn-{user_id}"),
     };
-    crate::commands::sign_in_from_directory(&db, shadow, "corp".into(), session)
+    crate::commands::sign_in_from_directory(&db, shadow, "corp".into(), session, None)
         .await
         .expect("L03");
     let row = crate::repos::sessions::get(&db, session_id)
@@ -118,7 +118,8 @@ async fn a_session_signed_in_after_it_was_created_is_refused_at_insert() {
             external_stable_id: format!("dn-{user_id}"),
         };
         let result =
-            crate::commands::sign_in_from_directory(&db, shadow, "corp".into(), session).await;
+            crate::commands::sign_in_from_directory(&db, shadow, "corp".into(), session, None)
+                .await;
         let stored = crate::repos::sessions::get(&db, session_id).await;
         if should_insert {
             assert!(
@@ -218,6 +219,7 @@ async fn l04_federated_sign_in_preserves_authenticated_at_through_insert() {
         provider_id,
         provider.slug.clone(),
         session,
+        None,
     )
     .await
     .expect("L04");

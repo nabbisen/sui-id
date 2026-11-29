@@ -226,6 +226,7 @@ pub async fn verify_pending(
     pending_id: PendingMfaId,
     code_input: &str,
     max_lockout_secs: i64,
+    existing_session: Option<SessionId>,
 ) -> CoreResult<SessionRow> {
     let pending = login_pending_mfa::get(db, pending_id)
         .await?
@@ -264,7 +265,16 @@ pub async fn verify_pending(
         record_second_factor_failure(db, pending.user_id, max_lockout_secs).await?;
         return Err(CoreError::InvalidCredentials);
     };
-    complete(db, clock, pending_id, pending.user_id, method_used, proof).await
+    complete(
+        db,
+        clock,
+        pending_id,
+        pending.user_id,
+        method_used,
+        proof,
+        existing_session,
+    )
+    .await
 }
 
 /// Promote a pending-MFA record into a real session, treating a successful
@@ -279,6 +289,7 @@ pub async fn verify_pending_webauthn(
     clock: &SharedClock,
     pending_id: sui_id_shared::ids::PendingMfaId,
     expected_user_id: UserId,
+    existing_session: Option<SessionId>,
 ) -> CoreResult<SessionRow> {
     complete(
         db,
@@ -287,6 +298,7 @@ pub async fn verify_pending_webauthn(
         expected_user_id,
         sui_id_shared::AuthMethod::Webauthn,
         SecondFactorProof::Webauthn,
+        existing_session,
     )
     .await
 }
@@ -313,6 +325,7 @@ async fn complete(
     user_id: UserId,
     method_used: sui_id_shared::AuthMethod,
     proof: SecondFactorProof,
+    existing_session: Option<SessionId>,
 ) -> CoreResult<SessionRow> {
     let now = clock.now();
     let session = SessionRow {
@@ -331,12 +344,18 @@ async fn complete(
         last_used_at: None,
         authenticated_at: now,
     };
-    let audited = sui_id_store::commands::complete_second_factor(db, pending_id, session, proof)
-        .await
-        .map_err(|e| match e {
-            sui_id_store::StoreError::NotFound => CoreError::Unauthenticated,
-            other => other.into(),
-        })?;
+    let audited = sui_id_store::commands::complete_second_factor(
+        db,
+        pending_id,
+        session,
+        proof,
+        existing_session,
+    )
+    .await
+    .map_err(|e| match e {
+        sui_id_store::StoreError::NotFound => CoreError::Unauthenticated,
+        other => other.into(),
+    })?;
     Ok(audited.into_inner())
 }
 

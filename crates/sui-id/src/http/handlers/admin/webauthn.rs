@@ -178,6 +178,7 @@ pub async fn webauthn_auth_complete(
         &app.clock,
         pending_mfa_id,
         pending.user_id,
+        crate::handlers::presented_session_id(&jar),
     )
     .await
     {

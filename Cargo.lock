@@ -3441,6 +3441,7 @@ dependencies = [
  "chrono",
  "clap",
  "cookie",
+ "ed25519-dalek",
  "futures-util",
  "getrandom 0.4.3",
  "hmac",

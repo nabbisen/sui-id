@@ -83,6 +83,20 @@ pub enum ProtocolError {
     /// RFC 6749 extension: returned when the service is temporarily unable
     /// to handle the request (e.g. rate-limiting). Maps to HTTP 429.
     TemporarilyUnavailable,
+    /// OIDC Core §3.1.2.6: `prompt=none` was given, but no session exists,
+    /// `max_age`/`prompt=login` needs a fresh sign-in the session does not
+    /// have, or (RFC 152 Q6, until Q6b) the only session able to satisfy a
+    /// fresh requirement is federated and sui-id cannot yet confirm that
+    /// upstream.
+    LoginRequired,
+    /// OIDC Core §3.1.2.6: `prompt=none` was given, but the client's
+    /// consent policy would otherwise show the consent screen.
+    ConsentRequired,
+    /// OIDC Core §3.1.2.1: the `request` parameter (a signed/encrypted
+    /// request object) is not supported.
+    RequestNotSupported,
+    /// OIDC Core §3.1.2.1: the `request_uri` parameter is not supported.
+    RequestUriNotSupported,
 }
 
 impl ProtocolError {
@@ -98,6 +112,10 @@ impl ProtocolError {
             Self::AccessDenied => "access_denied",
             Self::ServerError => "server_error",
             Self::TemporarilyUnavailable => "temporarily_unavailable",
+            Self::LoginRequired => "login_required",
+            Self::ConsentRequired => "consent_required",
+            Self::RequestNotSupported => "request_not_supported",
+            Self::RequestUriNotSupported => "request_uri_not_supported",
         }
     }
 }

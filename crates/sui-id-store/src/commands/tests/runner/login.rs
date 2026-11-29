@@ -90,7 +90,7 @@ async fn l01_injected_failure_before_append_rolls_back_everything() {
     let before_audit = latest_audit_action(&db).await;
 
     db.fault_injector().fail_before_next_append();
-    let result = sign_in_with_password(&db, session).await;
+    let result = sign_in_with_password(&db, session, None).await;
     assert!(result.is_err(), "injected failure must surface as Err");
 
     let row = repos::users::get(&db, user.id).await.expect("get");
@@ -108,7 +108,7 @@ async fn l01_injected_failure_before_append_rolls_back_everything() {
     let control_session = a_pending_session(user.id);
     let control_id = control_session.id;
     let before_count = audit_rows(&db).await;
-    sign_in_with_password(&db, control_session)
+    sign_in_with_password(&db, control_session, None)
         .await
         .expect("the control succeeds");
     let row = repos::users::get(&db, user.id).await.expect("get");
@@ -117,6 +117,141 @@ async fn l01_injected_failure_before_append_rolls_back_everything() {
     assert_eq!(audit_rows(&db).await, before_count + 1, "exactly one event");
     record_rollback_coverage("L01");
     record_exactly_once_coverage("L01");
+}
+
+async fn replaced_by_sign_in_rows(db: &Database) -> i64 {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT COUNT(*) FROM audit_log WHERE action = 'auth.session.revoked' \
+             AND note LIKE '%replaced_by_sign_in%'",
+            [],
+            |r| r.get(0),
+        )?)
+    })
+    .await
+    .expect("count")
+}
+
+/// RFC 152 D2 (Q6), test 13 + test 14: `replaces` ends the old session
+/// atomically with the new one, and a failure anywhere in the
+/// transaction undoes both together -- never a partial state where the
+/// new session exists but the old one was (or was not) replaced.
+#[tokio::test]
+async fn l01_replaces_ends_the_old_session_atomically_with_the_new_one() {
+    let db = fresh_db();
+    let user = a_user();
+    repos::users::create(&db, &user).await.expect("create user");
+    let old_session_id = seed_active_session(&db, user.id).await;
+
+    // Test 14 first: a failure injected at the exact row the replacement
+    // writes -- a trigger that only fires on *this* session's own
+    // `revoked_at` update -- must roll back the new session too. This is
+    // the one way to fail only the replacement's own write and nothing
+    // else: `fail_before/after_next_append` can't target it, because it
+    // fires on whichever audit append comes first, and if U18 ran in a
+    // transaction of its own (the mutation this guards against), that
+    // append would belong to a transaction already committed by the time
+    // this one fires -- so a generic "next append" fault can't tell the
+    // two shapes apart, but a trigger bound to this exact row can: in
+    // that mutation, the main transaction (session insert) commits
+    // first, and only the *separate* replacement transaction aborts.
+    db.with_conn(move |conn| {
+        conn.execute(
+            &format!(
+                "CREATE TRIGGER fail_replace_of_this_session \
+                 BEFORE UPDATE OF revoked_at ON sessions \
+                 WHEN NEW.id = '{old_session_id}' AND NEW.revoked_at IS NOT NULL \
+                 BEGIN SELECT RAISE(FAIL, 'injected: replacement must fail here'); END;"
+            ),
+            [],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("install trigger");
+
+    let session = a_pending_session(user.id);
+    let session_id = session.id;
+    let before_audit = latest_audit_action(&db).await;
+    let result = sign_in_with_password(&db, session, Some(old_session_id)).await;
+    assert!(result.is_err(), "the triggered failure must surface as Err");
+    assert!(
+        repos::sessions::get(&db, session_id).await.is_err(),
+        "no new session was inserted: a separate-transaction replacement \
+         would have let this commit before the replacement even ran"
+    );
+    let old = repos::sessions::get(&db, old_session_id)
+        .await
+        .expect("old session row still exists");
+    assert!(
+        old.revoked_at.is_none(),
+        "the old session must still be live: its replacement rolled back too"
+    );
+    assert_eq!(latest_audit_action(&db).await, before_audit);
+    assert_eq!(
+        replaced_by_sign_in_rows(&db).await,
+        0,
+        "no replaced_by_sign_in record on a rolled-back attempt"
+    );
+    db.with_conn(|conn| {
+        conn.execute("DROP TRIGGER fail_replace_of_this_session", [])?;
+        Ok(())
+    })
+    .await
+    .expect("remove trigger");
+    record_rollback_coverage("L01");
+
+    // Test 13, same user: the real (unfailed) sign-in actually replaces
+    // the old session, atomically, with exactly one new U18 record.
+    let before_replaced = replaced_by_sign_in_rows(&db).await;
+    let session = a_pending_session(user.id);
+    let new_session_id = session.id;
+    sign_in_with_password(&db, session, Some(old_session_id))
+        .await
+        .expect("sign-in with a replace must succeed");
+    let old = repos::sessions::get(&db, old_session_id)
+        .await
+        .expect("old session row still exists");
+    assert!(
+        old.revoked_at.is_some(),
+        "the old session must now be revoked"
+    );
+    assert!(repos::sessions::get(&db, new_session_id).await.is_ok());
+    assert_eq!(
+        replaced_by_sign_in_rows(&db).await,
+        before_replaced + 1,
+        "exactly one new replaced_by_sign_in record"
+    );
+    record_exactly_once_coverage("L01");
+
+    // Test 13, a different user: signing in as someone else while the
+    // first user's old session cookie is presented still replaces it
+    // (an account switch never merges with the browser's prior
+    // identity) -- and the issued session is the *new* user's.
+    let other = a_user();
+    repos::users::create(&db, &other)
+        .await
+        .expect("create user");
+    let other_old_session_id = seed_active_session(&db, other.id).await;
+    let switch_session = a_pending_session(user.id);
+    let switch_session_id = switch_session.id;
+    sign_in_with_password(&db, switch_session, Some(other_old_session_id))
+        .await
+        .expect("account switch sign-in must succeed");
+    let other_old = repos::sessions::get(&db, other_old_session_id)
+        .await
+        .expect("still exists");
+    assert!(
+        other_old.revoked_at.is_some(),
+        "the other user's old session must be revoked by this switch too"
+    );
+    let switched = repos::sessions::get(&db, switch_session_id)
+        .await
+        .expect("new session exists");
+    assert_eq!(
+        switched.user_id, user.id,
+        "the issued session belongs to the user who actually signed in"
+    );
 }
 
 // ── L02 — second-factor sign-in ──────────────────────────────────────
@@ -147,6 +282,7 @@ async fn l02_injected_failure_before_append_rolls_back_everything() {
         pending_id,
         session,
         SecondFactorProof::Totp { step: 1 },
+        None,
     )
     .await;
     assert!(result.is_err(), "injected failure must surface as Err");
@@ -176,6 +312,7 @@ async fn l02_injected_failure_before_append_rolls_back_everything() {
         pending_id,
         control_session,
         SecondFactorProof::Totp { step: 1 },
+        None,
     )
     .await
     .expect("the control succeeds");
@@ -204,7 +341,7 @@ async fn l03_injected_failure_before_append_rolls_back_everything() {
     let before_audit = latest_audit_action(&db).await;
 
     db.fault_injector().fail_before_next_append();
-    let result = sign_in_from_directory(&db, shadow, "corp-ldap".into(), session).await;
+    let result = sign_in_from_directory(&db, shadow, "corp-ldap".into(), session, None).await;
     assert!(result.is_err(), "injected failure must surface as Err");
 
     assert!(
@@ -224,7 +361,7 @@ async fn l03_injected_failure_before_append_rolls_back_everything() {
     let control_session = a_pending_session(user_id);
     let control_id = control_session.id;
     let before_count = audit_rows(&db).await;
-    sign_in_from_directory(&db, a_shadow(), "corp-ldap".into(), control_session)
+    sign_in_from_directory(&db, a_shadow(), "corp-ldap".into(), control_session, None)
         .await
         .expect("the control succeeds");
     assert!(repos::users::get(&db, user_id).await.is_ok());
@@ -420,6 +557,7 @@ async fn l04_injected_failure_before_append_rolls_back_everything() {
         provider_id,
         "upstream-provider".into(),
         session,
+        None,
     )
     .await;
     assert!(result.is_err(), "injected failure must surface as Err");
@@ -455,6 +593,7 @@ async fn l04_injected_failure_before_append_rolls_back_everything() {
         provider_id,
         "upstream-provider".into(),
         control_session,
+        None,
     )
     .await
     .expect("the control succeeds");
@@ -491,6 +630,7 @@ async fn l04_refuses_when_the_provider_is_disabled_at_commit_time() {
         provider_id,
         "upstream-provider".into(),
         session,
+        None,
     )
     .await;
     assert!(
@@ -524,6 +664,7 @@ async fn l04_refuses_when_the_link_no_longer_exists_at_commit_time() {
         provider_id,
         "upstream-provider".into(),
         session,
+        None,
     )
     .await;
     assert!(

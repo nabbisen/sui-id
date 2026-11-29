@@ -114,7 +114,7 @@ async fn l02_verify_pending_sets_authenticated_at_equal_to_created_at() {
     // anti-replay refuses the same step twice; the verify window still
     // accepts the next one.
     let second_code = crate::totp::code_for_step(&ticket.secret, step + 1).await;
-    let session = verify_pending(&db, &clock, pending.id, &second_code.to_string(), 60)
+    let session = verify_pending(&db, &clock, pending.id, &second_code.to_string(), 60, None)
         .await
         .expect("L02 succeeds");
     assert_eq!(

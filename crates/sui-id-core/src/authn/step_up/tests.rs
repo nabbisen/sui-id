@@ -147,6 +147,7 @@ async fn fresh_session(db: &Database, clock: &SharedClock, uid: UserId) -> Sessi
             last_used_at: None,
             authenticated_at: now,
         },
+        None,
     )
     .await
     .expect("sign in");

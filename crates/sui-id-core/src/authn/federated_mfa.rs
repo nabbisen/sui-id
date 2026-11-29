@@ -834,6 +834,8 @@ async fn match_recovery_code(
 /// value every other refusal in this module already is; every other
 /// store error becomes [`VerifyError::Internal`], for the same reason
 /// R3 (stage 10a's own fix round) drew that line in `verify` itself.
+/// `existing_session`: the session the browser already held, if any —
+/// replaced atomically with the new one (RFC 152 D2, Q6).
 pub async fn promote(
     db: &Database,
     clock: &SharedClock,
@@ -841,6 +843,7 @@ pub async fn promote(
     presented_browser_binding_cookie: &str,
     presented_csrf_body_value: &str,
     code_input: &str,
+    existing_session: Option<sui_id_shared::ids::SessionId>,
 ) -> Result<sui_id_store::commands::F03Outcome, VerifyError> {
     let outcome = verify(
         db,
@@ -875,14 +878,22 @@ pub async fn promote(
         }
     };
 
-    sui_id_store::commands::complete_federated_mfa(db, pending_id, proof, clock.now())
-        .await
-        .map_err(classify_f03_error)
+    sui_id_store::commands::complete_federated_mfa(
+        db,
+        pending_id,
+        proof,
+        clock.now(),
+        existing_session,
+    )
+    .await
+    .map_err(classify_f03_error)
 }
 
 /// The WebAuthn twin of [`promote`] — same shape, [`verify_webauthn`]
 /// in place of [`verify`], for the same reason the two have separate
 /// entry points at all (the input shapes do not share a signature).
+/// `existing_session`: see [`promote`]'s own doc comment.
+#[allow(clippy::too_many_arguments)]
 pub async fn promote_webauthn(
     db: &Database,
     clock: &SharedClock,
@@ -891,6 +902,7 @@ pub async fn promote_webauthn(
     presented_browser_binding_cookie: &str,
     presented_csrf_body_value: &str,
     credential: &PublicKeyCredential,
+    existing_session: Option<sui_id_shared::ids::SessionId>,
 ) -> Result<sui_id_store::commands::F03Outcome, VerifyError> {
     let outcome = verify_webauthn(
         db,
@@ -925,9 +937,15 @@ pub async fn promote_webauthn(
         }
     };
 
-    sui_id_store::commands::complete_federated_mfa(db, pending_id, proof, clock.now())
-        .await
-        .map_err(classify_f03_error)
+    sui_id_store::commands::complete_federated_mfa(
+        db,
+        pending_id,
+        proof,
+        clock.now(),
+        existing_session,
+    )
+    .await
+    .map_err(classify_f03_error)
 }
 
 /// The verifier's own closed reason, converted exhaustively to the

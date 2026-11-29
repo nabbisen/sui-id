@@ -535,9 +535,14 @@ async fn r102_l02_webauthn_proof_append_failure_changes_nothing() {
     )
     .await;
 
-    let failed =
-        sui_id_core::mfa::verify_pending_webauthn(&a.state.db, &a.state.clock, pending, a.user)
-            .await;
+    let failed = sui_id_core::mfa::verify_pending_webauthn(
+        &a.state.db,
+        &a.state.clock,
+        pending,
+        a.user,
+        None,
+    )
+    .await;
     assert!(failed.is_err(), "the sign-in does not commit");
     assert!(
         !matches!(failed, Err(sui_id_core::errors::CoreError::Unauthenticated)),
@@ -581,10 +586,15 @@ async fn r102_l02_webauthn_proof_append_failure_changes_nothing() {
     // Control: the same pending row completes once the trigger is gone, so the
     // failure above was the audit append and nothing else.
     exec(&a.state, "DROP TRIGGER r102_reject_audit".into()).await;
-    let session =
-        sui_id_core::mfa::verify_pending_webauthn(&a.state.db, &a.state.clock, pending, a.user)
-            .await
-            .expect("the control completes");
+    let session = sui_id_core::mfa::verify_pending_webauthn(
+        &a.state.db,
+        &a.state.clock,
+        pending,
+        a.user,
+        None,
+    )
+    .await
+    .expect("the control completes");
     assert_eq!(sessions_of(&a.state, a.user).await, sessions_before + 1);
     assert_eq!(pending_rows(&a.state, a.user).await, pending_before - 1);
     assert_eq!(
@@ -952,7 +962,7 @@ async fn race(
     let spawn = |(pending, code): (PendingMfaId, String)| {
         let state = a.state.clone();
         tokio::spawn(async move {
-            sui_id_core::mfa::verify_pending(&state.db, &state.clock, pending, &code, LOCKOUT)
+            sui_id_core::mfa::verify_pending(&state.db, &state.clock, pending, &code, LOCKOUT, None)
                 .await
                 .is_ok()
         })
@@ -1031,9 +1041,15 @@ async fn r102_l02_race_two_completions_of_one_pending_row_give_one_session() {
             let state = a.state.clone();
             let user = a.user;
             tokio::spawn(async move {
-                sui_id_core::mfa::verify_pending_webauthn(&state.db, &state.clock, pending, user)
-                    .await
-                    .is_ok()
+                sui_id_core::mfa::verify_pending_webauthn(
+                    &state.db,
+                    &state.clock,
+                    pending,
+                    user,
+                    None,
+                )
+                .await
+                .is_ok()
             })
         };
         let (x, y) = (spawn(), spawn());

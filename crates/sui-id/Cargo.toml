@@ -138,6 +138,12 @@ sui-id                     = { path = ".", features = ["test-support"] }
 # stage 10's review: before it, this line carried no feature and the
 # `[dependencies]` entry above did, so every release build had the seam.
 sui-id-core                 = { workspace = true, features = ["test-support"] }
+# RFC 152 Q6 §0's own regression test: hand-signs an ID token in the
+# pre-`auth_time` shape with the active key, to prove a token issued
+# before that claim existed still verifies. Already in the tree at the
+# same version via `sui-id-core`'s own direct dependency; this adds
+# nothing to the supply chain, and is dev-only like `openssl` above.
+ed25519-dalek                = { workspace = true }
 
 proptest                    = { workspace = true }
 tempfile                    = { workspace = true }

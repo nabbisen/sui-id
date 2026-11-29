@@ -15,6 +15,15 @@ use serde::Serialize;
 /// scopes regardless of what was submitted.
 pub const STANDARD_SCOPES: &[&str] = &["openid", "profile", "email", "offline_access"];
 
+/// The `prompt` values `authorize::authorize` honours (RFC 152 D1, Q6).
+/// `prompt_values_supported` below is generated from this same list, so
+/// the two cannot drift apart — a value added to the parser but not here
+/// (or the reverse) is exactly what test 11 exists to catch.
+/// `select_account` is not here yet: RFC 152 D3's two-choice page is
+/// Q6c, so until it ships `select_account` is refused as `invalid_request`
+/// like any other unrecognised value, even though OIDC Core names it.
+pub const PROMPT_VALUES_HONOURED: &[&str] = &["none", "login", "consent"];
+
 #[derive(Debug, Serialize)]
 pub struct Discovery {
     pub issuer: String,
@@ -41,6 +50,9 @@ pub struct Discovery {
     pub grant_types_supported: Vec<&'static str>,
     pub code_challenge_methods_supported: Vec<&'static str>,
     pub scopes_supported: Vec<&'static str>,
+    /// RFC 152 D1 (Q6): generated from [`PROMPT_VALUES_HONOURED`], never
+    /// written separately.
+    pub prompt_values_supported: Vec<&'static str>,
 }
 
 impl Discovery {
@@ -75,6 +87,7 @@ impl Discovery {
             grant_types_supported: vec!["authorization_code", "refresh_token"],
             code_challenge_methods_supported: vec!["S256"],
             scopes_supported: STANDARD_SCOPES.to_vec(),
+            prompt_values_supported: PROMPT_VALUES_HONOURED.to_vec(),
         }
     }
 }

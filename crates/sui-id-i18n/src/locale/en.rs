@@ -180,6 +180,7 @@ pub static STRINGS_EN: Strings = Strings {
     login_fed_no_verified_email: "Your identity provider did not send a verified email address, which is needed to create your account here. Contact your administrator.",
     login_federation_divider: "or",
     login_federation_button: "Sign in with {name}",
+    login_reauth_notice: "{name} asks you to sign in again.",
 
     // Setup wizard
     setup_step_welcome: "Welcome",

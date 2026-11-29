@@ -23,6 +23,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   per app. Every authorization code is deleted too. A code is valid
   for 60 seconds, so at most a sign-in in progress during the upgrade
   is lost.
+- **`prompt=login` and `max_age` now send the user through sign-in
+  again**, and a new sign-in in a browser ends the session it
+  replaces: one browser never holds two sessions. A request carrying
+  `request`, `request_uri` or `claims` is refused with the
+  specification's own error, where it was silently ignored before.
+  `prompt=none` answers `login_required` or `consent_required`
+  instead of showing a page (RFC 152 D1, D2, D3).
+
+### Added
+
+- **`prompt=consent`** always shows the consent screen, even when the
+  app's own policy would skip it.
+- **`id_token_hint`** is checked against whoever is actually signed
+  in, where it was previously accepted and ignored.
+- **Discovery's `prompt_values_supported`**, generated from the one
+  list `/oauth2/authorize` itself honours.
+
+### Fixed
+
+- **Logout's `id_token_hint` failed to identify a user from an ID
+  token issued before `auth_time` existed** (a regression introduced
+  by `auth_time`'s own addition above, within this `Unreleased`
+  section — never shipped). Every reader of a *presented* token now
+  decodes into a shape holding only `sub`, `aud` and `exp`, so a claim
+  added to newly issued tokens can never again break reading an older
+  one.
 
 ## [0.95.0] — 2026-11-28
 

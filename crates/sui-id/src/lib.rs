@@ -71,6 +71,8 @@ pub mod nonce_claim;
 pub mod optional_claims;
 #[path = "runtime/ratelimit.rs"]
 pub mod ratelimit;
+#[path = "http/reauth_state.rs"]
+pub mod reauth_state;
 #[path = "http/request_id.rs"]
 pub mod request_id;
 #[path = "runtime/resolver.rs"]

@@ -2044,9 +2044,14 @@ impl SealedCommandEvent<L01> for L01Event {
 /// insert `session`, and revoke the oldest sessions over the
 /// concurrent-session cap. Returns how many sessions were evicted. A user
 /// who is no longer active rolls back with `NotFound`.
+/// `replaces`, if given, is the session the browser already held when
+/// this sign-in happened — revoked in this same transaction as the new
+/// one is inserted (RFC 152 D2, Q6): "one browser never holds two
+/// sessions."
 pub async fn sign_in_with_password(
     db: &crate::Database,
     session: crate::models::SessionRow,
+    replaces: Option<SessionId>,
 ) -> StoreResult<crate::registry::Audited<i64>> {
     let user_id = session.user_id;
     let context = AuthorizedCommandContext::<L01>::for_authorized_actor(user_id, None);
@@ -2054,6 +2059,9 @@ pub async fn sign_in_with_password(
         let now = session.created_at;
         crate::repos::users::record_password_login_within_tx(tx.tx(), user_id, now)?;
         crate::repos::sessions::insert_within_tx(tx.tx(), &session)?;
+        if let Some(old) = replaces {
+            replace_session_within_tx(tx.tx(), user_id, old, now)?;
+        }
         let evicted = evict_over_cap_within_tx(tx.tx(), user_id, now)?;
         Ok((evicted, L01Event::Success { user_id, evicted }))
     })
@@ -2109,11 +2117,13 @@ impl SealedCommandEvent<L03> for L03Event {
 /// counter and stale lock, set `last_login_at`, insert the session and evict
 /// over-cap sessions. `session.user_id` must be `user_id`. Any refusal rolls
 /// back with `NotFound`.
+/// `replaces`: see [`sign_in_with_password`]'s own doc comment.
 pub async fn sign_in_from_directory(
     db: &crate::Database,
     shadow: crate::repos::users::LdapShadowData,
     source_slug: String,
     session: crate::models::SessionRow,
+    replaces: Option<SessionId>,
 ) -> StoreResult<crate::registry::Audited<i64>> {
     let user_id = session.user_id;
     let context = AuthorizedCommandContext::<L03>::for_authorized_actor(user_id, None);
@@ -2122,6 +2132,9 @@ pub async fn sign_in_from_directory(
         crate::repos::users::upsert_ldap_shadow_within_tx(tx.tx(), &shadow, user_id, now)?;
         crate::repos::users::record_password_login_within_tx(tx.tx(), user_id, now)?;
         crate::repos::sessions::insert_within_tx(tx.tx(), &session)?;
+        if let Some(old) = replaces {
+            replace_session_within_tx(tx.tx(), user_id, old, now)?;
+        }
         let evicted = evict_over_cap_within_tx(tx.tx(), user_id, now)?;
         Ok((
             evicted,
@@ -2334,12 +2347,14 @@ impl SealedCommandEvent<L04> for L04Event {
 /// `federation_link` row, so the audit trail stays reconstructible from
 /// internal ids alone without it here either, and there is nothing left
 /// for a caller to pass.
+/// `replaces`: see [`sign_in_with_password`]'s own doc comment.
 pub async fn sign_in_federated(
     db: &crate::Database,
     attempt_id: FederationLoginAttemptId,
     provider_id: FederationProviderId,
     provider_slug: String,
     session: crate::models::SessionRow,
+    replaces: Option<SessionId>,
 ) -> StoreResult<crate::registry::Audited<i64>> {
     let user_id = session.user_id;
     let context = AuthorizedCommandContext::<L04>::for_authorized_actor(user_id, None);
@@ -2351,6 +2366,9 @@ pub async fn sign_in_federated(
         }
         crate::repos::users::record_federated_login_within_tx(tx.tx(), user_id, now)?;
         crate::repos::sessions::insert_within_tx(tx.tx(), &session)?;
+        if let Some(old) = replaces {
+            replace_session_within_tx(tx.tx(), user_id, old, now)?;
+        }
         let evicted = evict_over_cap_within_tx(tx.tx(), user_id, now)?;
         Ok((
             evicted,
@@ -2445,6 +2463,9 @@ impl SealedCommandEvent<F04> for F04Event {
 /// generated `UserId` — the caller resolves that id, the username, and
 /// the link's upstream identity before opening this transaction; nothing
 /// in here invents or overrides any of them.
+/// `replaces`: see [`sign_in_with_password`]'s own doc comment. Rare
+/// here (this is the user's *first* sign-in), but not impossible: the
+/// browser may already hold a session from signing in as someone else.
 pub async fn provision_federated_user(
     db: &crate::Database,
     attempt_id: FederationLoginAttemptId,
@@ -2452,6 +2473,7 @@ pub async fn provision_federated_user(
     user: crate::models::UserRow,
     link: crate::models::FederationLinkRow,
     session: crate::models::SessionRow,
+    replaces: Option<SessionId>,
 ) -> StoreResult<crate::registry::Audited<i64>> {
     let user_id = session.user_id;
     let context = AuthorizedCommandContext::<F04>::for_authorized_actor(user_id, None);
@@ -2461,6 +2483,9 @@ pub async fn provision_federated_user(
         crate::repos::users::create_within_tx(tx.tx(), &user)?;
         crate::repos::federation_link::insert_within_tx(tx.tx(), &link)?;
         crate::repos::sessions::insert_within_tx(tx.tx(), &session)?;
+        if let Some(old) = replaces {
+            replace_session_within_tx(tx.tx(), user_id, old, now)?;
+        }
         let evicted = evict_over_cap_within_tx(tx.tx(), user_id, now)?;
         Ok((
             evicted,
@@ -2843,11 +2868,15 @@ pub enum F03Outcome {
 /// target to attribute an event to once the row itself is gone, so this
 /// is folded into the same indistinguishable-failure shape the verifier
 /// already uses for "no such row," not one of the four tracked outcomes.
+/// `replaces`: see [`sign_in_with_password`]'s own doc comment. Only
+/// used on the `Promoted` outcome — every other outcome issues no
+/// session, so there is nothing to replace anything with.
 pub async fn complete_federated_mfa(
     db: &crate::Database,
     pending_id: sui_id_shared::ids::FederationMfaPendingId,
     proof: Option<F03Proof>,
     now: DateTime<Utc>,
+    replaces: Option<SessionId>,
 ) -> StoreResult<F03Outcome> {
     // `Database` is a cheap `Clone` handle (unlike `MasterKey`, which
     // deliberately is not): the closure below must be `'static`, so it
@@ -2973,7 +3002,7 @@ pub async fn complete_federated_mfa(
                             row.user_id,
                             step,
                         )?;
-                        promote(tx, &row, now, sui_id_shared::AuthMethod::Totp)
+                        promote(tx, &row, now, sui_id_shared::AuthMethod::Totp, replaces)
                     } else {
                         Err(StoreError::Conflict)
                     }
@@ -3006,7 +3035,13 @@ pub async fn complete_federated_mfa(
                             &expected_sealed,
                             &new_sealed,
                         )?;
-                        promote(tx, &row, now, sui_id_shared::AuthMethod::RecoveryCode)
+                        promote(
+                            tx,
+                            &row,
+                            now,
+                            sui_id_shared::AuthMethod::RecoveryCode,
+                            replaces,
+                        )
                     } else {
                         Err(StoreError::Conflict)
                     }
@@ -3091,7 +3126,7 @@ pub async fn complete_federated_mfa(
                             tx,
                             ceremony_id,
                         )?;
-                        promote(tx, &row, now, sui_id_shared::AuthMethod::Webauthn)
+                        promote(tx, &row, now, sui_id_shared::AuthMethod::Webauthn, replaces)
                     } else {
                         Err(StoreError::Conflict)
                     }
@@ -3240,11 +3275,13 @@ pub async fn begin_federation_webauthn_ceremony(
 /// to both methods once the row's own guarded `status -> completed`
 /// write and the method-specific anti-replay consumption have both
 /// already succeeded.
+/// `replaces`: see [`sign_in_with_password`]'s own doc comment.
 fn promote(
     tx: &rusqlite::Transaction<'_>,
     row: &crate::models::FederationMfaPendingRow,
     now: DateTime<Utc>,
     method: sui_id_shared::AuthMethod,
+    replaces: Option<SessionId>,
 ) -> StoreResult<F03Outcome> {
     crate::repos::federation_link::touch_last_seen_within_tx(
         tx,
@@ -3265,6 +3302,9 @@ fn promote(
         authenticated_at: now,
     };
     crate::repos::sessions::insert_within_tx(tx, &session)?;
+    if let Some(old) = replaces {
+        replace_session_within_tx(tx, row.user_id, old, now)?;
+    }
     // The same vocabulary `SecondFactorProof::method()` (L02) already
     // writes here — "totp"/"recovery_code", not the RFC 8176 `amr`
     // token (`as_amr()` gives "otp" for both, which would collapse
@@ -3486,11 +3526,13 @@ impl SecondFactorProof {
 /// (TOTP and WebAuthn are fresh; a recovery code is not, RFC 102 N5), and
 /// evict over-cap sessions. Any guard that loses rolls back with
 /// `NotFound`.
+/// `replaces`: see [`sign_in_with_password`]'s own doc comment.
 pub async fn complete_second_factor(
     db: &crate::Database,
     pending_id: sui_id_shared::ids::PendingMfaId,
     mut session: crate::models::SessionRow,
     proof: SecondFactorProof,
+    replaces: Option<SessionId>,
 ) -> StoreResult<crate::registry::Audited<crate::models::SessionRow>> {
     let user_id = session.user_id;
     let context = AuthorizedCommandContext::<L02>::for_authorized_actor(user_id, None);
@@ -3519,6 +3561,9 @@ pub async fn complete_second_factor(
         crate::repos::sessions::insert_within_tx(tx.tx(), &session)?;
         if fresh {
             crate::repos::sessions::set_step_up_method_within_tx(tx.tx(), session.id, method)?;
+        }
+        if let Some(old) = replaces {
+            replace_session_within_tx(tx.tx(), user_id, old, now)?;
         }
         let evicted = evict_over_cap_within_tx(tx.tx(), user_id, now)?;
         Ok((
@@ -4315,13 +4360,13 @@ static U18_SESSION_REVOKED: EventDescriptor = EventDescriptor {
     target: TargetRequirement::Required,
     attributes: &[AttributeSpec {
         name: "trigger",
-        description: "why the session was revoked: `idle_timeout`, `self_signout` or `self_service`",
+        description: "why the session was revoked: `idle_timeout`, `self_signout`, `self_service` or `replaced_by_sign_in`",
         required: true,
     }],
 };
 
-/// Which of [`U18_SESSION_REVOKED`]'s three call sites revoked the
-/// session. A closed set, so the attribute is bounded — the same shape
+/// Which of [`U18_SESSION_REVOKED`]'s call sites revoked the session. A
+/// closed set, so the attribute is bounded — the same shape
 /// [`RemovedFactor`] gives `method`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionRevokeTrigger {
@@ -4332,6 +4377,12 @@ pub enum SessionRevokeTrigger {
     SelfSignout,
     /// The user's own `/me/security/sessions/{id}/revoke`.
     SelfService,
+    /// RFC 152 D2 (Q6): a new sign-in replaced the session the browser
+    /// already held, inside the new sign-in's own transaction (one of
+    /// the six sign-in commands, via `run_sealed_command_in_tx`). No
+    /// separate actor: the new sign-in has not finished authenticating
+    /// anyone with a provable identity distinct from the one signing in.
+    ReplacedBySignIn,
 }
 
 impl SessionRevokeTrigger {
@@ -4340,6 +4391,7 @@ impl SessionRevokeTrigger {
             Self::IdleTimeout => "idle_timeout",
             Self::SelfSignout => "self_signout",
             Self::SelfService => "self_service",
+            Self::ReplacedBySignIn => "replaced_by_sign_in",
         }
     }
 }
@@ -4415,6 +4467,50 @@ pub async fn revoke_session_idle_timeout(
         ))
     })
     .await
+}
+
+/// Run U18 inside a sign-in command's own transaction, revoking
+/// `old_session` because a new sign-in is replacing it (RFC 152 D2,
+/// Q6): "one browser never holds two sessions." Called from each of the
+/// six sign-in commands after their own new session row is inserted, so
+/// the old session ends atomically with the new one — never in a
+/// separate transaction, which would leave a window with both live.
+///
+/// A no-op, and no audit event, if `old_session` is already not live:
+/// revoking it again would be silent noise, not a second replacement.
+/// System actor, like [`revoke_session_idle_timeout`]: the sign-in
+/// completing is what proves the identity here, not a separate
+/// authorization check on the session being replaced.
+fn replace_session_within_tx(
+    tx: &rusqlite::Transaction<'_>,
+    user_id: UserId,
+    old_session: SessionId,
+    now: DateTime<Utc>,
+) -> StoreResult<()> {
+    use rusqlite::OptionalExtension;
+    let is_live: bool = tx
+        .query_row(
+            "SELECT revoked_at IS NULL FROM sessions WHERE id = ?1",
+            rusqlite::params![old_session.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or(false);
+    if !is_live {
+        return Ok(());
+    }
+    let context = AuthorizedCommandContext::<U18>::for_system_actor(None);
+    crate::registry::run_sealed_command_in_tx(tx, &context, move |tx: &mut ClassATx<'_, U18>| {
+        let _ = crate::repos::sessions::revoke_within_tx(tx.tx(), old_session, now)?;
+        Ok((
+            (),
+            U18Event::Revoked {
+                user_id,
+                trigger: SessionRevokeTrigger::ReplacedBySignIn,
+            },
+        ))
+    })
+    .map(|_| ())
 }
 
 // ── U19 — revoke all sessions / force logout (cycle I stage 2, amended

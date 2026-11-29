@@ -62,20 +62,55 @@ pub struct AuthorizeQuery {
     pub nonce: Option<String>,
     pub code_challenge: String,
     pub code_challenge_method: String,
+    /// RFC 152 D1 (Q6). Space-separated; validated against
+    /// [`sui_id_core::discovery::PROMPT_VALUES_HONOURED`].
+    pub prompt: Option<String>,
+    /// RFC 152 D1 (Q6). A non-negative integer, as a string so a
+    /// non-numeric submission reaches this handler's own `invalid_request`
+    /// redirect instead of axum's bare 422 (the same reasoning
+    /// `PasswordMinLenForm` already uses).
+    pub max_age: Option<String>,
+    /// RFC 152 D2 (Q6, §4).
+    pub id_token_hint: Option<String>,
+    /// OIDC Core §3.1.2.1. Not supported — rejected in phase "D1" with
+    /// `request_not_supported`.
+    pub request: Option<String>,
+    /// OIDC Core §3.1.2.1. Not supported — rejected with
+    /// `request_uri_not_supported`.
+    pub request_uri: Option<String>,
+    /// OIDC Core §5.5. Not supported — rejected with `invalid_request`
+    /// (D7/Q8 names no plan to add it).
+    pub claims: Option<String>,
+    /// The re-authentication marker (RFC 152 D2, Q6), present only when
+    /// this request is a `next` this same handler built. See
+    /// [`crate::reauth_state`].
+    pub sui_id_reauth: Option<String>,
 }
 
-/// `GET /oauth2/authorize`. Three-phase flow:
+/// `GET /oauth2/authorize`. Four-phase flow:
 ///
 /// **Phase 1 — client validation (before login).**
 /// Validates `client_id` and `redirect_uri` against the database.
 /// On failure: renders an HTML error page and stops — we must never
 /// redirect to an untrusted `redirect_uri` (RFC 6749 §4.1.2.1).
 ///
-/// **Phase 2 — authentication.**
-/// If the user has no session, redirects to `/admin/login?next=...`.
-/// On return, execution continues at phase 3.
+/// **Phase "D1" (RFC 152, Q6) — every other parameter, before the
+/// session is looked at.** `request`/`request_uri`/`claims` are
+/// refused; `prompt` and `max_age` are parsed and validated;
+/// `id_token_hint`, if present, is verified (but not yet matched
+/// against who signs in — that needs phase 2's session). Every
+/// failure here redirects (never an HTML error): `redirect_uri` is
+/// already confirmed valid by phase 1.
 ///
-/// **Phase 3 — request validation and code issuance.**
+/// **Phase 2 — authentication and freshness.**
+/// If the user has no session, or `prompt=login`/`max_age` demands a
+/// sign-in newer than any this session has proven, redirects to
+/// `/admin/login?next=...` (with `reauth=1` and a sealed marker when a
+/// fresh sign-in is specifically what's missing). `prompt=none`
+/// forbids ever doing that: refused with `login_required` instead. On
+/// return, execution continues at phase 3.
+///
+/// **Phase 3 — request validation, consent, and code issuance.**
 /// Validates `response_type`, PKCE, and scope. On failure: redirects
 /// to `redirect_uri?error=...&state=...` (RFC 6749 §4.1.2.1). The
 /// `redirect_uri` is already confirmed valid at this point.
@@ -107,17 +142,199 @@ pub async fn authorize(
             HttpError::html(e)
         })?;
 
-    // ── Phase 2: ensure the user is authenticated.
+    // ── Phase "D1": every other parameter, redirect on refusal.
+    if q.request.is_some() {
+        return Ok(protocol_error_redirect(
+            &q.redirect_uri,
+            q.state.as_deref(),
+            CoreError::Protocol {
+                code: ProtocolError::RequestNotSupported,
+                description: "the request parameter is not supported".into(),
+            },
+        ));
+    }
+    if q.request_uri.is_some() {
+        return Ok(protocol_error_redirect(
+            &q.redirect_uri,
+            q.state.as_deref(),
+            CoreError::Protocol {
+                code: ProtocolError::RequestUriNotSupported,
+                description: "the request_uri parameter is not supported".into(),
+            },
+        ));
+    }
+    if q.claims.is_some() {
+        return Ok(protocol_error_redirect(
+            &q.redirect_uri,
+            q.state.as_deref(),
+            CoreError::Protocol {
+                code: ProtocolError::InvalidRequest,
+                description: "the claims parameter is not supported".into(),
+            },
+        ));
+    }
+    let prompt_values: Vec<&str> = q
+        .prompt
+        .as_deref()
+        .map(|s| s.split_whitespace().collect())
+        .unwrap_or_default();
+    for v in &prompt_values {
+        if !sui_id_core::discovery::PROMPT_VALUES_HONOURED.contains(v) {
+            return Ok(protocol_error_redirect(
+                &q.redirect_uri,
+                q.state.as_deref(),
+                CoreError::Protocol {
+                    code: ProtocolError::InvalidRequest,
+                    description: format!("unsupported prompt value: {v}"),
+                },
+            ));
+        }
+    }
+    if prompt_values.contains(&"none") && prompt_values.len() > 1 {
+        return Ok(protocol_error_redirect(
+            &q.redirect_uri,
+            q.state.as_deref(),
+            CoreError::Protocol {
+                code: ProtocolError::InvalidRequest,
+                description: "prompt=none must not be combined with any other prompt value".into(),
+            },
+        ));
+    }
+    let max_age: Option<i64> = match q.max_age.as_deref() {
+        None => None,
+        Some(s) => match s.parse::<i64>() {
+            Ok(n) if n >= 0 => Some(n),
+            _ => {
+                return Ok(protocol_error_redirect(
+                    &q.redirect_uri,
+                    q.state.as_deref(),
+                    CoreError::Protocol {
+                        code: ProtocolError::InvalidRequest,
+                        description: "max_age must be a non-negative integer".into(),
+                    },
+                ));
+            }
+        },
+    };
+    let hint_claims: Option<sui_id_core::tokens::PresentedIdTokenClaims> = match &q.id_token_hint {
+        None => None,
+        Some(hint) => {
+            match sui_id_core::tokens::verify_id_token_cached(&app.caches, &app.clock, hint, true)
+                .await
+            {
+                Ok(claims) => Some(claims),
+                Err(_) => {
+                    return Ok(protocol_error_redirect(
+                        &q.redirect_uri,
+                        q.state.as_deref(),
+                        CoreError::Protocol {
+                            code: ProtocolError::InvalidRequest,
+                            description: "id_token_hint does not verify".into(),
+                        },
+                    ));
+                }
+            }
+        }
+    };
+    let login_required_redirect = |description: &str| {
+        protocol_error_redirect(
+            &q.redirect_uri,
+            q.state.as_deref(),
+            CoreError::Protocol {
+                code: ProtocolError::LoginRequired,
+                description: description.to_owned(),
+            },
+        )
+    };
+
+    // ── Phase 2: ensure the user is authenticated, and fresh enough.
+    let now_ts = app.clock.now().timestamp();
+    let session = resolve_session(&app, &headers).await;
+    let reauth_request_now = crate::reauth_state::ReauthRequest {
+        client_id: q.client_id.clone(),
+        redirect_uri: q.redirect_uri.clone(),
+        state: q.state.clone(),
+        nonce: q.nonce.clone(),
+        code_challenge: q.code_challenge.clone(),
+    };
+    let matched_marker_t: Option<i64> = q.sui_id_reauth.as_deref().and_then(|v| {
+        crate::reauth_state::open(app.db.key(), now_ts, v)
+            .filter(|(_, req)| req == &reauth_request_now)
+            .map(|(t, _)| t)
+    });
+    // RFC 152 D1: the moment a sign-in must be at or after, if freshness
+    // is being asked for at all. Once a marker is in flight for this
+    // exact request, its own `T` governs — that is what keeps this a
+    // round trip of one, not a loop. Without one yet, `max_age` is
+    // checked against the live session's own `authenticated_at`
+    // (satisfied without ever minting a marker, if already within the
+    // window); `prompt=login` is deliberately *not* checked this way —
+    // comparing against `now_ts` here would let a session authenticated
+    // in the same second trivially satisfy it, when `prompt=login`
+    // means "ask again", unconditionally, not "ask again unless already
+    // fresh this instant". `fresh_needed_without_marker_yet` below is
+    // what actually forces it.
+    let fresh_needed_without_marker_yet =
+        matched_marker_t.is_none() && prompt_values.contains(&"login");
+    let required_t: Option<i64> = match matched_marker_t {
+        Some(t) => Some(t),
+        None => max_age.map(|ma| now_ts - ma),
+    };
     let (session_id, session_user, session_auth_methods, session_authenticated_at) =
-        match resolve_session(&app, &headers).await {
-            Some(state) => state,
-            None => {
-                let qs = build_query_string(&q);
-                let next = format!("/oauth2/authorize?{qs}");
-                let encoded = utf8_percent_encode(&next, NON_ALPHANUMERIC).to_string();
-                return Ok(Redirect::to(&format!("/admin/login?next={encoded}")).into_response());
+        if fresh_needed_without_marker_yet {
+            if prompt_values.contains(&"none") {
+                return Ok(login_required_redirect(
+                    "prompt=none forbids the fresh sign-in this request needs",
+                ));
+            }
+            return Ok(send_to_login(&app, &q, now_ts));
+        } else if let Some(t) = required_t {
+            match &session {
+                Some((sid, uid, methods, authed_at)) if authed_at.timestamp() >= t => {
+                    // RFC 152 D2 (Q6): until Q6b proves a federated
+                    // sign-in fresh upstream, a session whose only
+                    // factor is federation can never satisfy an
+                    // on-demand freshness requirement, no matter how
+                    // recent `authenticated_at` is.
+                    if methods.as_slice() == [sui_id_shared::AuthMethod::Fed] {
+                        return Ok(login_required_redirect(
+                            "a federated sign-in cannot yet be confirmed as new",
+                        ));
+                    }
+                    (*sid, *uid, methods.clone(), *authed_at)
+                }
+                _ => {
+                    if prompt_values.contains(&"none") {
+                        return Ok(login_required_redirect(
+                            "prompt=none forbids the fresh sign-in this request needs",
+                        ));
+                    }
+                    return Ok(send_to_login(&app, &q, now_ts));
+                }
+            }
+        } else {
+            match session {
+                Some(state) => state,
+                None => {
+                    if prompt_values.contains(&"none") {
+                        return Ok(login_required_redirect("no session"));
+                    }
+                    let qs = build_query_string(&q);
+                    let next = format!("/oauth2/authorize?{qs}");
+                    let encoded = utf8_percent_encode(&next, NON_ALPHANUMERIC).to_string();
+                    return Ok(
+                        Redirect::to(&format!("/admin/login?next={encoded}")).into_response()
+                    );
+                }
             }
         };
+    if let Some(claims) = &hint_claims
+        && claims.sub.parse::<sui_id_shared::ids::UserId>().ok() != Some(session_user)
+    {
+        return Ok(login_required_redirect(
+            "id_token_hint does not match the signed-in user",
+        ));
+    }
 
     // ── Phase 3: validate the remaining request parameters and issue the code.
     // redirect_uri is confirmed valid from Phase 1; RFC 6749 §4.1.2.1 allows
@@ -156,24 +373,39 @@ pub async fn authorize(
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)))?;
     let scope = accepted.params.scope.clone();
-    let needs_consent = match client_for_consent.consent_policy {
-        ConsentPolicy::None => false,
-        ConsentPolicy::Always => true,
-        ConsentPolicy::FirstTime => {
-            let stored = sui_id_store::repos::user_consent::get(
-                &app.db,
-                session_user,
-                client_for_consent.id,
-            )
-            .await
-            .unwrap_or(None);
-            !matches!(
-                stored,
-                Some(row)
-                    if sui_id_store::repos::user_consent::covers(&row.granted_scopes, &scope)
-            )
-        }
-    };
+    // RFC 152 D1 (Q6 §5): `prompt=consent` always shows the screen,
+    // regardless of the client's own policy or any prior grant.
+    let needs_consent = prompt_values.contains(&"consent")
+        || match client_for_consent.consent_policy {
+            ConsentPolicy::None => false,
+            ConsentPolicy::Always => true,
+            ConsentPolicy::FirstTime => {
+                let stored = sui_id_store::repos::user_consent::get(
+                    &app.db,
+                    session_user,
+                    client_for_consent.id,
+                )
+                .await
+                .unwrap_or(None);
+                !matches!(
+                    stored,
+                    Some(row)
+                        if sui_id_store::repos::user_consent::covers(&row.granted_scopes, &scope)
+                )
+            }
+        };
+
+    if needs_consent && prompt_values.contains(&"none") {
+        return Ok(protocol_error_redirect(
+            &q.redirect_uri,
+            q.state.as_deref(),
+            CoreError::Protocol {
+                code: ProtocolError::ConsentRequired,
+                description: "prompt=none forbids showing the consent screen this request needs"
+                    .into(),
+            },
+        ));
+    }
 
     if needs_consent {
         let lang = sui_id_store::repos::server_settings::get(&app.db)
@@ -264,6 +496,31 @@ pub async fn authorize(
     Ok(Redirect::to(&url).into_response())
 }
 
+/// Send the user to sign in because this exact request specifically
+/// needs a fresh one (RFC 152 D2, Q6): a sealed marker, binding `now`
+/// as `T` and the request's own identity, travels in `next` as
+/// [`crate::reauth_state::QUERY_PARAM`], and `reauth=1` tells
+/// `/admin/login`'s `GET` handler to show the sign-in form rather than
+/// forward a session straight through, even if one is already live.
+fn send_to_login(app: &crate::AppState, q: &AuthorizeQuery, now_ts: i64) -> Response {
+    let req = crate::reauth_state::ReauthRequest {
+        client_id: q.client_id.clone(),
+        redirect_uri: q.redirect_uri.clone(),
+        state: q.state.clone(),
+        nonce: q.nonce.clone(),
+        code_challenge: q.code_challenge.clone(),
+    };
+    let marker = crate::reauth_state::seal(app.db.key(), now_ts, now_ts, &req);
+    let mut qs = build_query_string(q);
+    qs.push('&');
+    qs.push_str(crate::reauth_state::QUERY_PARAM);
+    qs.push('=');
+    qs.push_str(&utf8_percent_encode(&marker, NON_ALPHANUMERIC).to_string());
+    let next = format!("/oauth2/authorize?{qs}");
+    let encoded = utf8_percent_encode(&next, NON_ALPHANUMERIC).to_string();
+    Redirect::to(&format!("/admin/login?next={encoded}&reauth=1")).into_response()
+}
+
 async fn resolve_session(
     app: &crate::AppState,
     headers: &HeaderMap,
@@ -338,6 +595,21 @@ fn build_query_string(q: &AuthorizeQuery) -> String {
     }
     if let Some(n) = &q.nonce {
         parts.push(("nonce", n.clone()));
+    }
+    // RFC 152 D1 (Q6): these three must survive the round trip through
+    // `next` — on return, phase "D1" parses and `prompt`/`max_age`'s
+    // freshness decision re-runs, and `id_token_hint`'s sub is matched
+    // against whoever just signed in. `request`/`request_uri`/`claims`
+    // are not here: every request carrying one is already refused
+    // before `next` is ever built.
+    if let Some(p) = &q.prompt {
+        parts.push(("prompt", p.clone()));
+    }
+    if let Some(m) = &q.max_age {
+        parts.push(("max_age", m.clone()));
+    }
+    if let Some(h) = &q.id_token_hint {
+        parts.push(("id_token_hint", h.clone()));
     }
     parts
         .into_iter()

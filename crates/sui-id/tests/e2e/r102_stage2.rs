@@ -176,7 +176,7 @@ async fn old_session(state: &AppState, user: UserId) -> SessionId {
         last_used_at: None,
         authenticated_at: at,
     };
-    sui_id_store::commands::sign_in_with_password(&state.db, row.clone())
+    sui_id_store::commands::sign_in_with_password(&state.db, row.clone(), None)
         .await
         .expect("old session");
     row.id
@@ -476,6 +476,7 @@ async fn l01_for(state: &AppState, user: UserId) -> Result<(), sui_id_store::Sto
             last_used_at: None,
             authenticated_at: now,
         },
+        None,
     )
     .await
     .map(|_| ())

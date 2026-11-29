@@ -49,6 +49,14 @@ pub struct LoginGetQuery {
     pub next: String,
     #[serde(default)]
     pub fed_error: Option<String>,
+    /// RFC 152 D2 (Q6): set by `/oauth2/authorize`'s own `send_to_login`
+    /// when this exact request needs a sign-in newer than any the
+    /// browser's current session (if any) has proven. Only honoured
+    /// when `next` is same-site and points back at
+    /// `/oauth2/authorize` — an attacker setting `reauth=1` on a login
+    /// page bound for anywhere else changes nothing.
+    #[serde(default)]
+    pub reauth: Option<String>,
 }
 
 /// RFC 096-B2 S5b §A: every enabled federation provider, for the login
@@ -119,12 +127,25 @@ pub async fn login_get(
     Query(q): Query<LoginGetQuery>,
 ) -> Result<Response, HttpError> {
     let State(app) = state_ext;
+    // RFC 152 D2 (Q6): `reauth=1` means `/oauth2/authorize` specifically
+    // needs a sign-in newer than any this browser's session has proven
+    // -- forwarding a pre-existing session straight through, as the
+    // ordinary case below does, would be exactly the loop that marker
+    // exists to avoid. Only honoured for a `next` this handler can
+    // itself confirm points back at `/oauth2/authorize`: the raw query
+    // parameter is caller-supplied and unauthenticated, the same
+    // caution `fed_error` already needs, so it cannot by itself change
+    // what happens for a `next` bound anywhere else.
+    let same_site_next = crate::same_site_return_path::same_site_return_path(&q.next);
+    let skip_forward = q.reauth.as_deref() == Some("1")
+        && same_site_next.is_some_and(|n| n.starts_with("/oauth2/authorize"));
     // Already logged in? Forward to `next` if present, otherwise /admin.
-    if let Some(cookie) = jar.get(SESSION_COOKIE)
+    if !skip_forward
+        && let Some(cookie) = jar.get(SESSION_COOKIE)
         && let Ok(sid) = SessionId::from_str(cookie.value())
         && session::resolve(&app.db, &app.clock, sid).await.is_ok()
     {
-        let dest = crate::same_site_return_path::same_site_return_path(&q.next)
+        let dest = same_site_next
             .map(str::to_owned)
             .unwrap_or_else(|| "/admin".into());
         return Ok(Redirect::to(&dest).into_response());
@@ -140,10 +161,22 @@ pub async fn login_get(
     // RFC 096-B1 stage 6e: `fed_error`, mapped to one of four bounded
     // messages -- never the raw value itself (see `LoginGetQuery`'s own
     // doc comment and `fed_error_message`'s).
-    let flash = q
-        .fed_error
-        .as_deref()
-        .map(|v| crate::handlers::federation::fed_error_message(v, lang.strings()));
+    let flash = if skip_forward {
+        match &login_ctx {
+            LoginContext::OidcAuthorize { client_name } => Some(Flash {
+                kind: FlashKind::Info,
+                text: lang
+                    .strings()
+                    .login_reauth_notice
+                    .replace("{name}", client_name),
+            }),
+            _ => None,
+        }
+    } else {
+        q.fed_error
+            .as_deref()
+            .map(|v| crate::handlers::federation::fed_error_message(v, lang.strings()))
+    };
     let providers = enabled_federation_providers_for_login(&app.db).await;
     Ok(Html(render_login(
         flash,
@@ -175,11 +208,15 @@ pub async fn login_get(
 ///
 /// This preserves the **local-first** invariant (P4): a local user's
 /// decision is final and never falls through to a directory.
+/// `existing_session`: the session the browser already presented, if
+/// any — threaded to whichever sign-in command actually issues a new
+/// one, which replaces it atomically (RFC 152 D2, Q6).
 pub async fn try_login_with_cascade(
     app: &crate::handlers::AppState,
     username: &str,
     password: &str,
     audience: sui_id_core::session::SessionAudience,
+    existing_session: Option<sui_id_shared::ids::SessionId>,
 ) -> sui_id_core::errors::CoreResult<sui_id_core::session::LoginOutcome> {
     use sui_id_core::errors::CoreError;
     use sui_id_store::user_source::{CascadeOutcome, cascade_sources};
@@ -195,7 +232,7 @@ pub async fn try_login_with_cascade(
         .as_ref()
         .filter(|u| u.source == sui_id_store::models::UserSource::Ldap)
     {
-        return directory_sign_in(app, user, password, audience).await;
+        return directory_sign_in(app, user, password, audience, existing_session).await;
     }
 
     // 1. Local path (always first — P4).
@@ -206,6 +243,7 @@ pub async fn try_login_with_cascade(
         password,
         max_lockout,
         audience,
+        existing_session,
     )
     .await;
 
@@ -229,7 +267,8 @@ pub async fn try_login_with_cascade(
                         email: record.email.clone(),
                         external_stable_id: record.stable_id.clone(),
                     };
-                    directory_session(app, None, shadow_data, &record, audience).await
+                    directory_session(app, None, shadow_data, &record, audience, existing_session)
+                        .await
                 }
                 CascadeOutcome::NotFound => {
                     // All external sources returned None or errored.
@@ -254,6 +293,7 @@ async fn directory_sign_in(
     user: &sui_id_store::models::UserRow,
     password: &str,
     audience: sui_id_core::session::SessionAudience,
+    existing_session: Option<sui_id_shared::ids::SessionId>,
 ) -> sui_id_core::errors::CoreResult<sui_id_core::session::LoginOutcome> {
     use sui_id_core::errors::CoreError;
 
@@ -295,7 +335,15 @@ async fn directory_sign_in(
                     email: record.email.clone(),
                     external_stable_id: record.stable_id.clone(),
                 };
-                return directory_session(app, Some(user.id), shadow, &record, audience).await;
+                return directory_session(
+                    app,
+                    Some(user.id),
+                    shadow,
+                    &record,
+                    audience,
+                    existing_session,
+                )
+                .await;
             }
             Ok(Some(_)) => {
                 // The source authenticated a different identity for this
@@ -349,6 +397,7 @@ async fn directory_session(
     shadow: sui_id_store::repos::users::LdapShadowData,
     record: &sui_id_store::user_source::ExternalUserRecord,
     audience: sui_id_core::session::SessionAudience,
+    existing_session: Option<sui_id_shared::ids::SessionId>,
 ) -> sui_id_core::errors::CoreResult<sui_id_core::session::LoginOutcome> {
     use sui_id_core::errors::CoreError;
     use sui_id_core::session::{LoginOutcome, SessionAudience};
@@ -417,6 +466,7 @@ async fn directory_session(
         shadow,
         record.source_slug.clone(),
         session_row.clone(),
+        existing_session,
     )
     .await
     .map_err(|e| match e {
@@ -506,6 +556,7 @@ pub async fn login_post(
         form.username.trim(),
         form.password.expose_secret(),
         audience,
+        crate::handlers::presented_session_id(&jar),
     )
     .await
     {
@@ -709,6 +760,7 @@ pub async fn mfa_challenge_post(
         pending_id,
         form.code.expose_secret(),
         max_lockout,
+        crate::handlers::presented_session_id(&jar),
     )
     .await
     {
@@ -832,6 +884,7 @@ async fn mfa_challenge_post_federated(
         &browser_binding_raw,
         &form.fed_csrf,
         form.code.expose_secret(),
+        crate::handlers::presented_session_id(&jar),
     )
     .await;
 

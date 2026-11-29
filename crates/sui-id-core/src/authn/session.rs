@@ -104,6 +104,7 @@ pub async fn login(
         password,
         max_lockout_secs,
         SessionAudience::Any,
+        None,
     )
     .await?
     {
@@ -146,6 +147,11 @@ pub enum SessionAudience {
 }
 
 /// Password authentication that respects per-user MFA enrolment.
+/// `existing_session`: the session the browser already held, if any —
+/// replaced atomically with the new one on a successful sign-in (RFC
+/// 152 D2, Q6). Unused on every other outcome (MFA required, failure,
+/// audience refused): only `SessionEstablished` issues a session to
+/// replace anything with.
 pub async fn login_with_mfa(
     db: &Database,
     clock: &SharedClock,
@@ -153,6 +159,7 @@ pub async fn login_with_mfa(
     password: &str,
     max_lockout_secs: i64,
     audience: SessionAudience,
+    existing_session: Option<SessionId>,
 ) -> CoreResult<LoginOutcome> {
     let user = match users::find_by_username(db, username).await {
         Ok(u) => u,
@@ -327,7 +334,7 @@ pub async fn login_with_mfa(
     // database is failing, and the sign-in fails with it. A failure is
     // never counted as a wrong password (A9); the caller returns the
     // uniform failure and logs the cause.
-    sui_id_store::commands::sign_in_with_password(db, row.clone())
+    sui_id_store::commands::sign_in_with_password(db, row.clone(), existing_session)
         .await
         .map_err(|e| match e {
             // The in-transaction re-read lost: the user was disabled,

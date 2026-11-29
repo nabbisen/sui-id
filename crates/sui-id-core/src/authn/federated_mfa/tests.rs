@@ -313,6 +313,7 @@ async fn promote_with_a_correct_totp_code_promotes_through_f03() {
         &f.browser_binding_raw,
         &f.csrf_raw,
         &code.to_string(),
+        None,
     )
     .await
     .expect("verify and F03 both succeed");
@@ -332,6 +333,7 @@ async fn promote_with_a_wrong_totp_code_is_rejected_still_pending_through_f03() 
         &f.browser_binding_raw,
         &f.csrf_raw,
         "000000",
+        None,
     )
     .await
     .expect("verify succeeds; F03 counts the wrong proof");
@@ -353,6 +355,7 @@ async fn promote_on_an_unknown_pending_id_is_a_binding_failure() {
         &f.browser_binding_raw,
         &f.csrf_raw,
         "123456",
+        None,
     )
     .await;
     match result {
@@ -374,6 +377,7 @@ async fn promote_on_an_expired_row_invalidates_through_f03() {
         &f.browser_binding_raw,
         &f.csrf_raw,
         "123456",
+        None,
     )
     .await
     .expect("verify reports Expired; F03 durably invalidates");
@@ -1108,6 +1112,7 @@ async fn promote_webauthn_on_an_unknown_pending_id_is_a_binding_failure() {
         &f.browser_binding_raw,
         &f.csrf_raw,
         &a_dummy_credential(),
+        None,
     )
     .await;
     assert_eq!(as_binding_failure(result), BindingFailure);
@@ -1129,6 +1134,7 @@ async fn promote_webauthn_on_an_expired_row_invalidates_through_f03() {
         &f.browser_binding_raw,
         &f.csrf_raw,
         &a_dummy_credential(),
+        None,
     )
     .await
     .expect("invalidation succeeds");
@@ -1156,6 +1162,7 @@ async fn promote_webauthn_with_no_ceremony_is_rejected_still_pending_through_f03
         &f.browser_binding_raw,
         &f.csrf_raw,
         &a_dummy_credential(),
+        None,
     )
     .await
     .expect("rejection succeeds");
@@ -1200,6 +1207,7 @@ async fn promote_sets_authenticated_at_equal_to_created_at() {
         &f.browser_binding_raw,
         &f.csrf_raw,
         &code.to_string(),
+        None,
     )
     .await
     .expect("verify and F03 both succeed");

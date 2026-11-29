@@ -1419,6 +1419,7 @@ pub async fn federated_callback(
             // change to how provisioned users get their role cannot drift
             // out of step with where that role actually lands them.
             let role = user.role;
+            let existing_session = crate::handlers::presented_session_id(&jar);
             return match sui_id_store::commands::provision_federated_user(
                 &app.db,
                 claimed.id,
@@ -1426,6 +1427,7 @@ pub async fn federated_callback(
                 user,
                 link,
                 session_row,
+                existing_session,
             )
             .await
             {
@@ -1728,6 +1730,7 @@ async fn complete_federated_signin(
         provider_id,
         provider_slug.to_owned(),
         session_row.clone(),
+        crate::handlers::presented_session_id(&jar),
     )
     .await
     {

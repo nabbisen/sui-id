@@ -99,6 +99,83 @@ async fn logout_with_id_token_hint_revokes_session_and_redirects() {
     assert!(set_cookie.contains("Max-Age=0"));
 }
 
+/// RFC 152 Q6's own §0: a regression Q6a left. `IdTokenClaims` gained a
+/// required `auth_time`, and the two verifiers of a *presented* token
+/// decoded straight into it — so an ID token issued before the upgrade,
+/// which has no `auth_time`, failed to decode at all, as if its
+/// signature were bad. `verify_id_token_cached` now decodes into
+/// `PresentedIdTokenClaims` (`sub`/`aud`/`exp` only), so a claim added to
+/// *issued* tokens can never again break reading an older one.
+#[tokio::test]
+async fn an_id_token_issued_before_auth_time_existed_still_identifies_its_user_at_logout() {
+    use ed25519_dalek::SigningKey;
+
+    #[derive(serde::Serialize)]
+    struct PreUpgradeIdTokenClaims {
+        iss: String,
+        sub: String,
+        aud: String,
+        iat: i64,
+        exp: i64,
+        jti: String,
+        // Deliberately no `auth_time` -- the shape every ID token this
+        // server issued before RFC 152 Q6a had.
+    }
+
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let user = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("find user");
+    let (client_id, _secret) = create_client(&state, &session).await;
+
+    let active = sui_id_store::repos::signing_keys::active(&state.db)
+        .await
+        .expect("active key");
+    let private_bytes = sui_id_store::repos::signing_keys::unseal_private(&state.db, &active)
+        .await
+        .expect("unseal");
+    let sk_arr: [u8; 32] = private_bytes.as_slice().try_into().expect("32 bytes");
+    let sk = SigningKey::from_bytes(&sk_arr);
+    let now = state.clock.now().timestamp();
+    let claims = PreUpgradeIdTokenClaims {
+        iss: "https://sui-id.test".into(),
+        sub: user.id.to_string(),
+        aud: client_id.clone(),
+        iat: now,
+        exp: now + 900,
+        jti: "pre-upgrade-jti".into(),
+    };
+    let pre_upgrade_token =
+        sui_id_core::jwt::sign(&active.id.to_string(), &sk, &claims).expect("sign");
+
+    let logout_url = format!(
+        "/oauth2/logout?id_token_hint={}",
+        utf8_encode(&pre_upgrade_token)
+    );
+    let router = build_router(state.clone());
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri(&logout_url)
+        .body(Body::empty())
+        .expect("req");
+    router.oneshot(req).await.expect("logout");
+
+    let row = last_sessions_revoked(&state).await;
+    assert_eq!(
+        row.actor, None,
+        "identity came from the hint, not a validated session"
+    );
+    assert!(
+        row.note
+            .as_deref()
+            .unwrap_or("")
+            .contains("identified_by=id_token_hint"),
+        "a pre-auth_time token must still be accepted as id_token_hint: {:?}",
+        row.note
+    );
+}
+
 #[tokio::test]
 async fn logout_rejects_unregistered_post_redirect() {
     let state = test_app();

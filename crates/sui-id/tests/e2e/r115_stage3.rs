@@ -224,8 +224,18 @@ const NOT_A_SECRET: &[(&str, &str, &str)] = &[
         "code_challenge_method",
     ),
     (
+        "sui-id/src/http/reauth_state.rs",
+        "ReauthRequest",
+        "code_challenge",
+    ),
+    (
         "sui-id/src/http/handlers/oidc.rs",
         "LogoutQuery",
+        "id_token_hint",
+    ),
+    (
+        "sui-id/src/http/handlers/oidc.rs",
+        "AuthorizeQuery",
         "id_token_hint",
     ),
     // D6: `--dev` seeds fixture users whose passwords it prints by design.

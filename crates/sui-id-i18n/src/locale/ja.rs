@@ -179,6 +179,7 @@ pub static STRINGS_JA: Strings = Strings {
     login_fed_no_verified_email: "ID プロバイダーから確認済みのメールアドレスが届かなかったため、ここでアカウントを作成できませんでした。管理者にお問い合わせください。",
     login_federation_divider: "または",
     login_federation_button: "{name} でサインイン",
+    login_reauth_notice: "{name} がもう一度サインインするよう求めています。",
 
     // Setup wizard
     setup_step_welcome: "ようこそ",

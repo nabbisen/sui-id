@@ -63,8 +63,9 @@ pub struct IdTokenClaims {
     /// when two or more distinct factors were used.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub amr: Option<Vec<String>>,
-    /// Time the end-user presented a credential, or sui-id confirmed a
-    /// federated provider did (OIDC Core §2; RFC 152 D2, Q6a). Always
+    /// Time the end-user presented a credential, or (for a federated
+    /// sign-in, until Q6b proves it upstream) the moment sui-id accepted
+    /// the provider's answer (OIDC Core §2; RFC 152 D2, Q6a). Always
     /// present — a refresh's ID token repeats the original sign-in's
     /// value, never a later one.
     pub auth_time: i64,
@@ -84,6 +85,29 @@ pub struct IdTokenClaims {
     /// only present when `email` is present.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub email_verified: Option<bool>,
+}
+
+/// Claims read from a **presented** ID token — `id_token_hint` (RFC 152
+/// Q6, §0 and §4), the only consumer today. Deliberately holds only what
+/// a reader of a presented token actually uses: `sub` to identify the
+/// user, `aud` to identify the client, and `exp` so the verifier can
+/// honour `accept_expired`. `iss` is not checked today, so it is not
+/// read either.
+///
+/// **Not `IdTokenClaims`, on purpose.** `IdTokenClaims` is what sui-id
+/// *issues*, and gains fields as the protocol work here grows (`auth_time`,
+/// RFC 152 Q6a). A presented token can be older than the build reading
+/// it; decoding it into the *issuing* shape means a claim added after a
+/// token was issued makes that token fail to decode at all, as if its
+/// signature were bad. RFC 152 Q6a's own `auth_time` did exactly this to
+/// `id_token_hint` before this fix: an ID token issued before the
+/// upgrade no longer decoded, and logout's `id_token_hint` silently
+/// stopped identifying its user.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PresentedIdTokenClaims {
+    pub sub: String,
+    pub aud: String,
+    pub exp: i64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -299,34 +323,38 @@ fn published_to_cached(
         .collect()
 }
 
-/// Verify an ID token from the DB-fetched key list.
+/// Verify a **presented** ID token from the DB-fetched key list. See
+/// [`PresentedIdTokenClaims`] for why this decodes into that shape, not
+/// [`IdTokenClaims`].
 pub async fn verify_id_token(
     db: &sui_id_store::Database,
     clock: &crate::time::SharedClock,
     token: &str,
     accept_expired: bool,
-) -> crate::CoreResult<IdTokenClaims> {
+) -> crate::CoreResult<PresentedIdTokenClaims> {
     let keys = published_to_cached(
         sui_id_store::repos::signing_keys::list_published(db)
             .await
             .unwrap_or_default(),
     );
-    let decoded: crate::jwt::Decoded<IdTokenClaims> = verify_from_snapshot(&keys, token)?;
+    let decoded: crate::jwt::Decoded<PresentedIdTokenClaims> = verify_from_snapshot(&keys, token)?;
     if !accept_expired && decoded.claims.exp < clock.now().timestamp() {
         return Err(crate::CoreError::Unauthenticated);
     }
     Ok(decoded.claims)
 }
 
-/// Verify an ID token using the JWKS cache snapshot (RFC 014 hot path).
+/// Verify a **presented** ID token using the JWKS cache snapshot (RFC 014
+/// hot path). See [`PresentedIdTokenClaims`] for why this decodes into
+/// that shape, not [`IdTokenClaims`].
 pub async fn verify_id_token_cached(
     caches: &crate::cache::Caches,
     clock: &crate::time::SharedClock,
     token: &str,
     accept_expired: bool,
-) -> crate::CoreResult<IdTokenClaims> {
+) -> crate::CoreResult<PresentedIdTokenClaims> {
     let keys = caches.jwks.snapshot().await;
-    let decoded: crate::jwt::Decoded<IdTokenClaims> = verify_from_snapshot(&keys, token)?;
+    let decoded: crate::jwt::Decoded<PresentedIdTokenClaims> = verify_from_snapshot(&keys, token)?;
     if !accept_expired && decoded.claims.exp < clock.now().timestamp() {
         return Err(crate::CoreError::Unauthenticated);
     }

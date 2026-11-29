@@ -579,8 +579,9 @@ pub struct SessionRow {
     /// which is the conservative choice.
     pub last_used_at: Option<DateTime<Utc>>,
     /// The moment this session's user last presented a credential to
-    /// sui-id itself, or that sui-id confirmed a federated provider did
-    /// (RFC 152 D2, Q6a). Set to `created_at` by every insert, moved to
+    /// sui-id itself, or (for a federated sign-in, until Q6b proves it
+    /// upstream) the moment sui-id accepted the provider's answer (RFC
+    /// 152 D2, Q6a). Set to `created_at` by every insert, moved to
     /// `now` by a completed step-up (L05), never moved by B7's password
     /// re-check. Carried, unchanged, into every authorization code's and
     /// refresh token's own `auth_time`, and from there into every ID

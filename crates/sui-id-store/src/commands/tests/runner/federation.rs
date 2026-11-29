@@ -172,7 +172,7 @@ async fn f04_provisions_a_new_user_link_session_and_completes_the_attempt() {
     let session_id = session.id;
     let before_count = audit_rows(&db).await;
 
-    provision_federated_user(&db, attempt_id, provider_id, user, link, session)
+    provision_federated_user(&db, attempt_id, provider_id, user, link, session, None)
         .await
         .expect("provision succeeds");
 
@@ -212,7 +212,8 @@ async fn f04_injected_failure_before_append_rolls_back_everything() {
     let before_audit = latest_audit_action(&db).await;
 
     db.fault_injector().fail_before_next_append();
-    let result = provision_federated_user(&db, attempt_id, provider_id, user, link, session).await;
+    let result =
+        provision_federated_user(&db, attempt_id, provider_id, user, link, session, None).await;
     assert!(result.is_err(), "injected failure must surface as Err");
 
     assert!(
@@ -252,6 +253,7 @@ async fn f04_injected_failure_before_append_rolls_back_everything() {
         control_user,
         control_link,
         control_session,
+        None,
     )
     .await
     .expect("the control succeeds");
@@ -287,7 +289,8 @@ async fn f04_refuses_when_a_link_for_the_same_upstream_identity_already_exists()
     let link = a_federated_link(loser_id, provider_id, "sub-link-race");
     let session = a_fed_session(loser_id);
 
-    let result = provision_federated_user(&db, attempt_id, provider_id, loser, link, session).await;
+    let result =
+        provision_federated_user(&db, attempt_id, provider_id, loser, link, session, None).await;
     assert!(
         matches!(result, Err(StoreError::Conflict)),
         "a concurrent link for the same upstream identity must refuse, not absorb"
@@ -316,7 +319,8 @@ async fn f04_refuses_when_the_email_has_already_been_taken() {
     let link = a_federated_link(loser_id, provider_id, "sub-email-race");
     let session = a_fed_session(loser_id);
 
-    let result = provision_federated_user(&db, attempt_id, provider_id, loser, link, session).await;
+    let result =
+        provision_federated_user(&db, attempt_id, provider_id, loser, link, session, None).await;
     assert!(
         matches!(result, Err(StoreError::Conflict)),
         "a concurrently taken email must refuse, not create a second user with it"
@@ -350,7 +354,8 @@ async fn f04_refuses_when_the_username_has_already_been_taken() {
     let link = a_federated_link(loser_id, provider_id, "sub-username-race");
     let session = a_fed_session(loser_id);
 
-    let result = provision_federated_user(&db, attempt_id, provider_id, loser, link, session).await;
+    let result =
+        provision_federated_user(&db, attempt_id, provider_id, loser, link, session, None).await;
     assert!(
         matches!(result, Err(StoreError::Conflict)),
         "a concurrently taken username must refuse, not create a second user with it"
@@ -382,7 +387,8 @@ async fn f04_refuses_when_the_attempt_is_no_longer_exchanging() {
     let link = a_federated_link(user_id, provider_id, "sub-attempt-race");
     let session = a_fed_session(user_id);
 
-    let result = provision_federated_user(&db, attempt_id, provider_id, user, link, session).await;
+    let result =
+        provision_federated_user(&db, attempt_id, provider_id, user, link, session, None).await;
     assert!(matches!(result, Err(StoreError::Conflict)));
     assert!(repos::users::get(&db, user_id).await.is_err());
     assert_eq!(attempt_status(&db, attempt_id).await, "failed");
@@ -1184,9 +1190,15 @@ async fn f03_totp_promotes_consumes_step_observes_link_and_creates_session() {
     let f = f03_fixture(&db, 30).await;
     let now = Utc::now();
 
-    let outcome = complete_federated_mfa(&db, f.pending_id, Some(F03Proof::Totp { step: 5 }), now)
-        .await
-        .expect("promotion succeeds");
+    let outcome = complete_federated_mfa(
+        &db,
+        f.pending_id,
+        Some(F03Proof::Totp { step: 5 }),
+        now,
+        None,
+    )
+    .await
+    .expect("promotion succeeds");
     match outcome {
         F03Outcome::Promoted {
             session,
@@ -1251,6 +1263,7 @@ async fn f03_recovery_promotes_and_swaps_the_consumed_hash() {
             new_sealed: new_sealed.clone(),
         }),
         now,
+        None,
     )
     .await
     .expect("promotion succeeds");
@@ -1286,6 +1299,7 @@ async fn f03_wrong_proof_increments_to_one_through_four() {
                 reason: MfaRejectionReason::Totp,
             }),
             Utc::now(),
+            None,
         )
         .await
         .expect("rejection succeeds");
@@ -1318,6 +1332,7 @@ async fn f03_fifth_wrong_proof_exhausts_and_clears_continuation() {
                 reason: MfaRejectionReason::Malformed,
             }),
             Utc::now(),
+            None,
         )
         .await
         .expect("rejection succeeds");
@@ -1329,6 +1344,7 @@ async fn f03_fifth_wrong_proof_exhausts_and_clears_continuation() {
             reason: MfaRejectionReason::Malformed,
         }),
         Utc::now(),
+        None,
     )
     .await
     .expect("the fifth rejection succeeds");
@@ -1356,6 +1372,7 @@ async fn f03_fifth_wrong_proof_exhausts_and_clears_continuation() {
             reason: MfaRejectionReason::Malformed,
         }),
         Utc::now(),
+        None,
     )
     .await;
     assert!(matches!(sixth, Err(StoreError::Conflict)));
@@ -1371,6 +1388,7 @@ async fn f03_invalidated_on_expiry() {
         f.pending_id,
         Some(F03Proof::Totp { step: 5 }),
         past_expiry,
+        None,
     )
     .await
     .expect("invalidation succeeds");
@@ -1396,6 +1414,7 @@ async fn f03_invalidated_on_disabled_provider() {
         f.pending_id,
         Some(F03Proof::Totp { step: 5 }),
         Utc::now(),
+        None,
     )
     .await
     .expect("invalidation succeeds");
@@ -1419,6 +1438,7 @@ async fn f03_invalidated_on_disabled_user() {
         f.pending_id,
         Some(F03Proof::Totp { step: 5 }),
         Utc::now(),
+        None,
     )
     .await
     .expect("invalidation succeeds");
@@ -1449,6 +1469,7 @@ async fn f03_invalidated_when_the_factor_is_disabled_after_the_row_was_issued() 
         f.pending_id,
         Some(F03Proof::Totp { step: 5 }),
         Utc::now(),
+        None,
     )
     .await
     .expect("invalidation succeeds");
@@ -1504,6 +1525,7 @@ async fn f03_invalidated_when_the_link_is_removed_without_the_row_cascading() {
         f.pending_id,
         Some(F03Proof::Totp { step: 5 }),
         Utc::now(),
+        None,
     )
     .await
     .expect("invalidation succeeds");
@@ -1538,6 +1560,7 @@ async fn f03_stale_totp_step_is_treated_as_a_wrong_proof() {
         f.pending_id,
         Some(F03Proof::Totp { step: 5 }),
         Utc::now(),
+        None,
     )
     .await
     .expect("rejection succeeds");
@@ -1567,6 +1590,7 @@ async fn f03_stale_recovery_blob_is_treated_as_a_wrong_proof() {
             new_sealed: vec![],
         }),
         Utc::now(),
+        None,
     )
     .await
     .expect("rejection succeeds");
@@ -1586,6 +1610,7 @@ async fn f03_unknown_pending_id_is_not_found() {
         FederationMfaPendingId::new(),
         Some(F03Proof::Totp { step: 1 }),
         Utc::now(),
+        None,
     )
     .await;
     assert!(matches!(result, Err(StoreError::NotFound)));
@@ -1604,6 +1629,7 @@ async fn f03_injected_commit_failure_rolls_back_everything() {
         f.pending_id,
         Some(F03Proof::Totp { step: 5 }),
         Utc::now(),
+        None,
     )
     .await;
     assert!(result.is_err());
@@ -1626,6 +1652,7 @@ async fn f03_injected_commit_failure_rolls_back_everything() {
         f.pending_id,
         Some(F03Proof::Totp { step: 5 }),
         Utc::now(),
+        None,
     )
     .await
     .expect("the control succeeds");
@@ -1654,6 +1681,7 @@ async fn f03_two_concurrent_submissions_at_count_four_yield_exactly_one_winner()
                 reason: MfaRejectionReason::Totp,
             }),
             Utc::now(),
+            None,
         )
         .await
         .expect("seed to count 4");
@@ -1672,8 +1700,15 @@ async fn f03_two_concurrent_submissions_at_count_four_yield_exactly_one_winner()
                 reason: MfaRejectionReason::Totp,
             }),
             now,
+            None,
         ),
-        complete_federated_mfa(&db, f.pending_id, Some(F03Proof::Totp { step: 5 }), now),
+        complete_federated_mfa(
+            &db,
+            f.pending_id,
+            Some(F03Proof::Totp { step: 5 }),
+            now,
+            None
+        ),
     );
 
     match (wrong, correct) {
@@ -1913,6 +1948,7 @@ async fn f06_refuses_when_the_row_is_no_longer_pending() {
         f.pending_id,
         Some(F03Proof::Totp { step: 5 }),
         Utc::now(),
+        None,
     )
     .await
     .expect("promote via totp first");
@@ -1998,6 +2034,7 @@ async fn f03_webauthn_promotes_swaps_the_passkey_and_creates_session() {
             new_sealed: new_sealed.clone(),
         }),
         now,
+        None,
     )
     .await
     .expect("promotion succeeds");
@@ -2071,6 +2108,7 @@ async fn f03_webauthn_wrong_completion_consumes_only_the_ceremony_and_shares_the
             reason: MfaRejectionReason::Webauthn,
         }),
         now,
+        None,
     )
     .await
     .expect("rejection succeeds");
@@ -2102,6 +2140,7 @@ async fn f03_webauthn_wrong_completion_consumes_only_the_ceremony_and_shares_the
             reason: MfaRejectionReason::Totp,
         }),
         Utc::now(),
+        None,
     )
     .await
     .expect("second rejection succeeds");
@@ -2142,6 +2181,7 @@ async fn f03_exhaustion_deletes_a_live_ceremony_even_when_the_fifth_wrong_proof_
                 reason: MfaRejectionReason::Totp,
             }),
             Utc::now(),
+            None,
         )
         .await
         .expect("seed to count 4");
@@ -2158,6 +2198,7 @@ async fn f03_exhaustion_deletes_a_live_ceremony_even_when_the_fifth_wrong_proof_
             reason: MfaRejectionReason::Totp,
         }),
         Utc::now(),
+        None,
     )
     .await
     .expect("the fifth rejection succeeds");
@@ -2215,6 +2256,7 @@ async fn f03_webauthn_invalidated_when_the_ceremony_was_replaced_since_the_candi
             new_sealed: vec![0xCC],
         }),
         Utc::now(),
+        None,
     )
     .await
     .expect("invalidation succeeds");
@@ -2246,6 +2288,7 @@ async fn f03_webauthn_invalidated_when_no_ceremony_exists_at_all() {
             new_sealed: vec![0xCC],
         }),
         Utc::now(),
+        None,
     )
     .await
     .expect("invalidation succeeds");
@@ -2294,6 +2337,7 @@ async fn f03_webauthn_invalidated_when_the_ceremony_itself_has_expired_but_the_r
             new_sealed: vec![0xCC],
         }),
         after_ceremony_expiry,
+        None,
     )
     .await
     .expect("invalidation succeeds");
@@ -2340,6 +2384,7 @@ async fn f03_webauthn_invalidated_when_the_credential_is_deleted_after_the_candi
             new_sealed: vec![0xCC],
         }),
         now,
+        None,
     )
     .await
     .expect("invalidation succeeds");
@@ -2386,6 +2431,7 @@ async fn f03_webauthn_stale_expected_blob_is_treated_as_a_wrong_proof() {
             new_sealed: vec![0xCC],
         }),
         now,
+        None,
     )
     .await
     .expect("rejection succeeds");
@@ -2436,6 +2482,7 @@ async fn f03_method_mismatch_is_rejected_without_touching_any_ceremony() {
             reason: MfaRejectionReason::MethodMismatch,
         }),
         now,
+        None,
     )
     .await
     .expect("rejection succeeds");
@@ -2470,7 +2517,7 @@ async fn a_federation_provisioned_user_is_eligible_for_a_recovery_link_once_unli
     let user_id = user.id;
     let link = a_federated_link(user_id, provider_id, "sub-o7-eligibility");
     let session = a_fed_session(user_id);
-    provision_federated_user(&db, attempt_id, provider_id, user, link, session)
+    provision_federated_user(&db, attempt_id, provider_id, user, link, session, None)
         .await
         .expect("provision succeeds");
 
