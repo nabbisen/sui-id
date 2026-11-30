@@ -39,6 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   signs anything**, so relying parties have time to fetch it first. A
   retired key may be deleted once it has, in fact, retired — never
   the key currently signing, nor one newer than it (RFC 152 D5).
+- **The userinfo response returns `preferred_username` and `name`
+  only when the granted scope includes `profile`**, where they were
+  previously returned unconditionally (RFC 152 D4).
 
 ### Added
 
@@ -52,6 +55,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the signed-in account and signing in as someone else, before
   consent. Combined with `prompt=login`, *Continue* re-authenticates
   that same account (RFC 152 D3).
+- **Discovery's `claims_supported`**, generated from every claim an ID
+  token or the userinfo response can carry, and
+  `claims_parameter_supported`, `request_parameter_supported`,
+  `request_uri_parameter_supported` (all `false`) (RFC 152 D6).
 
 ## [0.95.0] — 2026-11-28
 

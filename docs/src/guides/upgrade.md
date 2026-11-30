@@ -132,8 +132,23 @@ SELECT count(*) FROM refresh_tokens WHERE revoked_at IS NULL;
   re-authenticates that same account rather than minting a plain
   confirmation; a different account signing in instead is shown the
   choice again, for the new account.
+- **`/oauth2/userinfo` returns `preferred_username` and `name` only
+  when the granted scope includes `profile`** (RFC 152 D4). A client
+  that requests `openid` alone, or `openid email`, stops receiving
+  them — add `profile` to the scope you request if you need either.
+- **Discovery gains `claims_supported`** (every claim an ID token or
+  userinfo can carry) and three `*_parameter_supported` fields, all
+  `false` (RFC 152 D6).
 
-**For the operator, on `0.96.x`:** check whether each configured
+**For the operator, on `0.96.x`:**
+
+Check whether any registered app's own integration asks for
+`preferred_username` or `name` without requesting `profile` — if so,
+it stops receiving them at `/oauth2/userinfo` (RFC 152 D4). The admin
+panel's own client list does not show what scopes an application
+actually requests at runtime, so this is easiest to catch by asking
+each application's maintainer, or by watching for the claims going
+missing after the upgrade. check whether each configured
 federation provider's own authorization endpoint honours `prompt=
 login`/`max_age` and returns `auth_time` in its ID token (its own
 documentation, or a test sign-in with `prompt=login` appended to the

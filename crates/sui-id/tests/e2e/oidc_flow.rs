@@ -94,7 +94,12 @@ async fn full_flow_setup_authorize_token_userinfo_refresh() {
     assert_eq!(resp.status(), StatusCode::OK);
     let body_bytes = read_body(resp.into_body()).await;
     let info: serde_json::Value = serde_json::from_slice(&body_bytes).expect("json");
-    assert_eq!(info["preferred_username"].as_str(), Some(USERNAME));
+    // RFC 152 D4 (Q8): preferred_username/name are gated on the
+    // `profile` scope now, like email already was — this flow's own
+    // request (line 26) asks for `scope=openid` alone, so neither is
+    // returned.
+    assert_eq!(info["preferred_username"].as_str(), None);
+    assert_eq!(info["name"].as_str(), None);
 
     // refresh_token grant
     let body = format!(

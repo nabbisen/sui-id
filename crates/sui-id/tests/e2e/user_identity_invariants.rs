@@ -8,6 +8,9 @@
 //! 3. UserInfo with `email` scope returns `email` + `email_verified`.
 //! 4. UserInfo without `email` scope omits both claims.
 //! 5. UserInfo with no user email omits both claims.
+//! 6. UserInfo with `profile` scope returns `preferred_username` + `name`
+//!    (RFC 152 D4, Q8).
+//! 7. UserInfo without `profile` scope omits both (RFC 152 D4, Q8).
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
@@ -311,6 +314,77 @@ async fn userinfo_omits_email_without_email_scope() {
         "email must be absent with openid scope only"
     );
     assert!(info.get("email_verified").is_none());
+}
+
+/// RFC 152 D4 (Q8): preferred_username/name are returned only when the
+/// granted scope includes `profile`.
+#[tokio::test]
+async fn userinfo_returns_profile_claims_when_scope_profile() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let (client_id, client_secret) =
+        create_client_with_scopes(&state, &session, "openid profile").await;
+
+    let access = get_access_token_with_scope(
+        &state,
+        &session,
+        &client_id,
+        &client_secret,
+        "openid profile",
+    )
+    .await;
+
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/oauth2/userinfo")
+                .header(header::AUTHORIZATION, format!("Bearer {access}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("userinfo");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = read_body(resp.into_body()).await;
+    let info: serde_json::Value = serde_json::from_slice(&body).expect("json");
+
+    assert_eq!(info["preferred_username"].as_str(), Some(USERNAME));
+    assert_eq!(info["name"].as_str(), Some("Alice"));
+}
+
+/// RFC 152 D4 (Q8): without `profile`, neither claim is returned, even
+/// though both are previously-shipped, still-queryable facts about the
+/// user (this was a behaviour change, not new data).
+#[tokio::test]
+async fn userinfo_omits_profile_claims_without_profile_scope() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let (client_id, client_secret) =
+        create_client_with_scopes(&state, &session, "openid profile").await;
+
+    let access =
+        get_access_token_with_scope(&state, &session, &client_id, &client_secret, "openid").await;
+
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/oauth2/userinfo")
+                .header(header::AUTHORIZATION, format!("Bearer {access}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("userinfo");
+    let body = read_body(resp.into_body()).await;
+    let info: serde_json::Value = serde_json::from_slice(&body).expect("json");
+
+    assert!(
+        info.get("preferred_username").is_none(),
+        "preferred_username must be absent without profile scope"
+    );
+    assert!(info.get("name").is_none());
 }
 
 /// RFC 020 § 3: email claims are absent when the user has no email, even

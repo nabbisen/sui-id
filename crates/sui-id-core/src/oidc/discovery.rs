@@ -23,6 +23,32 @@ pub const STANDARD_SCOPES: &[&str] = &["openid", "profile", "email", "offline_ac
 /// exist to catch.
 pub const PROMPT_VALUES_HONOURED: &[&str] = &["none", "login", "consent", "select_account"];
 
+/// Every claim name an ID token or the userinfo response can carry
+/// (RFC 152 D6, Q8). This is the union of `sui_id_core::tokens::
+/// IdTokenClaims`'s own serialized field names and `sui-id`'s
+/// `handlers::oidc::UserInfo`'s own — `sui-id`'s own e2e test (the only
+/// crate that can see both types) proves this list equals that union
+/// mechanically, so it cannot drift from either struct unnoticed, even
+/// though the list itself is declared by hand here (`discovery` cannot
+/// depend on `sui-id`, which `UserInfo` lives in). Sorted alphabetically,
+/// since no other order is meaningful for a generated list.
+pub const CLAIMS_SUPPORTED: &[&str] = &[
+    "acr",
+    "amr",
+    "aud",
+    "auth_time",
+    "email",
+    "email_verified",
+    "exp",
+    "iat",
+    "iss",
+    "jti",
+    "name",
+    "nonce",
+    "preferred_username",
+    "sub",
+];
+
 #[derive(Debug, Serialize)]
 pub struct Discovery {
     pub issuer: String,
@@ -52,6 +78,17 @@ pub struct Discovery {
     /// RFC 152 D1 (Q6): generated from [`PROMPT_VALUES_HONOURED`], never
     /// written separately.
     pub prompt_values_supported: Vec<&'static str>,
+    /// RFC 152 D6 (Q8): generated from [`CLAIMS_SUPPORTED`].
+    pub claims_supported: Vec<&'static str>,
+    /// RFC 152 D6 (Q8): sui-id does not accept a `claims` request
+    /// parameter — refused with `invalid_request` (D7).
+    pub claims_parameter_supported: bool,
+    /// RFC 152 D6 (Q8): sui-id does not accept a `request` request
+    /// parameter — refused with `request_not_supported`.
+    pub request_parameter_supported: bool,
+    /// RFC 152 D6 (Q8): sui-id does not accept a `request_uri` request
+    /// parameter — refused with `request_uri_not_supported`.
+    pub request_uri_parameter_supported: bool,
 }
 
 impl Discovery {
@@ -87,6 +124,10 @@ impl Discovery {
             code_challenge_methods_supported: vec!["S256"],
             scopes_supported: STANDARD_SCOPES.to_vec(),
             prompt_values_supported: PROMPT_VALUES_HONOURED.to_vec(),
+            claims_supported: CLAIMS_SUPPORTED.to_vec(),
+            claims_parameter_supported: false,
+            request_parameter_supported: false,
+            request_uri_parameter_supported: false,
         }
     }
 }

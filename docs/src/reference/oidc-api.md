@@ -17,7 +17,14 @@ The `issuer` is whatever the operator has set in their config. Most OIDC
 client libraries can take that URL and configure themselves automatically.
 
 The matching JWKS is at `<issuer>/.well-known/jwks.json` and contains one or
-more Ed25519 (`OKP` / `EdDSA`) keys.
+more Ed25519 (`OKP` / `EdDSA`) keys. **A rotated key is published here
+immediately, but does not sign anything for five minutes** afterward —
+the response's own `Cache-Control: public, max-age=300` names the same
+number. The key it replaces keeps signing until then. This is why a
+relying party that respects that header's freshness window, rather
+than caching the document indefinitely, always has the key it needs
+before anything is signed with it — no action is required on your
+part.
 
 ## Registering a client
 
@@ -251,6 +258,56 @@ On success, the user is redirected to:
 <your redirect_uri>?code=<one-time code>&state=<your state>
 ```
 
+### Authorization request parameters
+
+Every parameter `/oauth2/authorize` accepts, and exactly how it is
+handled:
+
+| Parameter | Handling |
+| --- | --- |
+| `client_id` | Required. Unknown, disabled, or deleted → `invalid_client`/`unauthorized_client`, as an HTML error page, not a redirect — the `redirect_uri` cannot yet be trusted. |
+| `redirect_uri` | Required; must exactly match one of the client's registered URIs → `invalid_request` (HTML error) otherwise. |
+| `response_type` | Must be `code` → `unsupported_response_type` otherwise. |
+| `scope` | Checked against the client's own allowed-scopes policy → `invalid_scope` for anything outside it. |
+| `state` | Opaque; echoed back unchanged. |
+| `nonce` | Opaque; echoed into the ID token's own `nonce` claim. |
+| `code_challenge` | Required (PKCE) → `invalid_request` if missing. |
+| `code_challenge_method` | Must be `S256` → `invalid_request` otherwise. |
+| `prompt` | **Honoured.** `none`, `login`, `consent`, `select_account`, space-separated combinations of them. An unrecognised value, or `none` combined with any other, is `invalid_request`. See "`prompt` values" below. |
+| `max_age` | **Honoured.** Forces a fresh sign-in once this many seconds have passed since the user's last one. A negative or non-numeric value is `invalid_request`. |
+| `id_token_hint` | Checked against whoever actually signs in: a token that fails to verify is `invalid_request`; one naming a different user is `login_required`. Never itself used to sign anyone in. |
+| `request` | Refused: `request_not_supported`. |
+| `request_uri` | Refused: `request_uri_not_supported`. |
+| `claims` | Refused: `invalid_request`. No plan to add it. |
+
+#### `prompt` values
+
+| Value | Effect |
+| --- | --- |
+| `none` | Never shows a page. No session → `login_required`. A fresh sign-in `login`/`max_age` needs but doesn't have → `login_required`. Consent the client's policy would otherwise show → `consent_required`. |
+| `login` | Always sends the user through sign-in again, even if their session is already fresh. Signing in again in the same browser ends whatever session that browser held, under any account — one browser never holds two sessions. |
+| `consent` | Shows the consent screen unconditionally, even under a client policy that would otherwise skip it. |
+| `select_account` | Shows a choice between continuing with the signed-in account and signing in as someone else, before consent. Combined with `login`, *Continue* re-authenticates that same account; a different account signing in instead is shown the choice again, for the new account. |
+
+#### `auth_time` and its sources
+
+Every ID token carries `auth_time`: when the user last presented a
+credential, at sign-in or at a step-up. An ID token issued via the
+refresh-token flow repeats the *original* `auth_time`, never a later
+one. Internally, four sources feed it, and only two can satisfy
+`prompt=login`/`max_age`:
+
+| Source | Satisfies `prompt=login`/`max_age`? |
+| --- | --- |
+| A password or directory credential sui-id itself checked | Yes |
+| A federated sign-in whose provider confirmed it was fresh, on request | Yes |
+| A federated sign-in whose provider sent its own `auth_time`, unasked | No |
+| A federated sign-in whose provider sent no `auth_time` at all | No |
+
+A relying party that needs to know *which* kind of sign-in satisfied
+its freshness request cannot tell from the ID token alone — `auth_time`
+reads the same either way. If this matters to you, raise an issue.
+
 ### 2. Exchange the code at /token
 
 ```
@@ -324,11 +381,15 @@ ID tokens carry the standard OIDC claim set:
 | `nonce` | Echoed from your `/authorize` request, if given |
 | `acr`   | Authentication Context Class Reference (see below) |
 | `amr`   | Authentication Methods References (see below)   |
+| `auth_time` | When the user last presented a credential, at sign-in or at a step-up. Always present; a refresh's ID token repeats the original value, never a later one. See "`auth_time` and its sources" above. |
 | `email` | The user's email address. Present only when the granted scope includes `email` and the user has an address on record. |
 | `email_verified` | Whether that address is verified. Present only alongside `email`; currently always `false`, as sui-id has no email-verification flow. |
 
-The userinfo response carries `sub`, `preferred_username`, and `name` (when
-the user has a display name set).
+The userinfo response carries `sub` unconditionally, and
+`preferred_username` and `name` (when the user has a display name set)
+**only when the granted scope includes `profile`** — a request that
+omits `profile` gets neither, even from a client that previously
+received them without asking.
 
 ### `acr` — assurance level
 
@@ -398,20 +459,14 @@ issuing a session.
 
 What this means for you:
 
-- The `/authorize` flow is unchanged. From the relying party's
-  point of view nothing about the OIDC dance signals whether the
-  user authenticated with one factor or two.
-- The `acr` ("authentication context class") and `amr`
-  ("authentication methods references") claims are **not** currently
-  set on issued ID tokens. If you need to know whether MFA was
-  used, that is on the roadmap; today you can't tell. For most
-  deployments this is fine — the operator decides whether the
-  population must use MFA, the application trusts the IdP's
-  decision.
+- The `/authorize` flow is unchanged. Whether the user authenticated
+  with one factor or two is visible only in `acr`/`amr` (see "ID token
+  claims" above) — nothing else about the OIDC dance differs.
 - If your application has its own additional step-up requirement
-  (e.g. "require MFA only for the admin panel"), implement it on
-  your side; sui-id has no `prompt=login` or `max_age` enforcement
-  yet.
+  (e.g. "require MFA only for the admin panel"), ask for it with
+  `prompt=login` or `max_age` (see "Authorization request parameters"
+  below) and check the returned `auth_time`; sui-id has no way to
+  demand a *specific* second factor (`acr_values`) up front.
 
 ## Logout
 
@@ -566,15 +621,26 @@ exposing the underlying cause to the caller.
   not yet honour an RP's `acr_values` ask for a minimum assurance
   level up front. Filter on the issued `acr` at the relying party
   for now.
-- `prompt=login`, `prompt=none`, or `max_age`. **sui-id ignores
-  them today, without an error**, and its ID tokens carry no
-  `auth_time`. So a code returned to a request that sent
-  `prompt=login` or `max_age` **does not mean the user signed in
-  again**: if they already had a sui-id session, no new sign-in
-  happened. Do not treat it as evidence of a recent sign-in.
+- The `claims` request parameter (RFC 6749 §5.5): refused with
+  `invalid_request` rather than honoured or ignored.
 
 If you need any of those today, you may need a different IdP. Several are on
 the [roadmap](https://github.com/nabbisen/sui-id/blob/main/ROADMAP.md).
+
+## What your relying party must do
+
+sui-id cannot enforce any of these — each is a property of your
+application's own session, which is outside sui-id's control.
+
+| # | A relying party should | What breaks if it does not |
+| --- | --- | --- |
+| **R1** | Bound how long it trusts a sign-in: refresh at an interval it chooses, or keep sessions short | A user disabled at sui-id keeps access for the rest of the relying party's session. That session's lifetime is the revocation delay. |
+| **R2** | Store `auth_time` as its own field, never inferred from its own session's issue time | The issue time stops meaning authentication when silent renewal is added, and `max_age` checks answer with the wrong fact, silently. |
+| **R3** | Treat a re-authentication as true at that moment only, and ask again (`max_age`) when it needs recency later | A long-lived session minted from a `prompt=login` response voids the requirement it asked for. |
+| **R4** | Key accounts on `(iss, sub)`, never on the email or the username | Accounts merge or split when either changes. |
+| **R5** | Treat `email_verified = false` as unverified (every user, today) | An unverified address is trusted as an identity. |
+| **R6** | Keep only the newest refresh token | Presenting an old one is treated as theft: that grant's whole token family is revoked, and the user signs in again. |
+| **R7** | Refresh the JWKS once on an unknown `kid`, bypassing caches | Still good practice, rarely needed: a rotated key is published five minutes before it signs anything, so an RP that respects the JWKS `Cache-Control` already has it. A sign-in can still fail around rotation for an RP that caches the document indefinitely, or far past its stated `max-age`. |
 
 ## Further reading
 

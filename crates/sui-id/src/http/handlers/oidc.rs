@@ -998,8 +998,13 @@ fn percent_decode(s: &str) -> Option<String> {
 #[derive(Debug, Serialize)]
 pub struct UserInfo {
     pub sub: String,
+    /// RFC 152 D4 (Q8): returned only when the access token's granted
+    /// scope includes `profile` — previously returned unconditionally,
+    /// named in the CHANGELOG's own *Changed* as a behaviour change.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preferred_username: Option<String>,
+    /// RFC 152 D4 (Q8): same `profile`-scope gate as
+    /// `preferred_username`, plus the user having a display name set.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// Original-case email address. Returned only when the access token's
@@ -1062,11 +1067,20 @@ pub async fn userinfo(state_ext: AppStateExt, headers: HeaderMap) -> Result<Resp
     } else {
         (None, None)
     };
+    // RFC 152 D4 (Q8): preferred_username/name are profile claims —
+    // gated on the granted scope like email already was, not returned
+    // unconditionally.
+    let scope_includes_profile = claims.scope.split_whitespace().any(|s| s == "profile");
+    let (preferred_username_claim, name_claim) = if scope_includes_profile {
+        (Some(row.username), row.display_name)
+    } else {
+        (None, None)
+    };
 
     let mut resp = Json(UserInfo {
         sub: row.id.to_string(),
-        preferred_username: Some(row.username),
-        name: row.display_name,
+        preferred_username: preferred_username_claim,
+        name: name_claim,
         email: email_claim,
         email_verified: email_verified_claim,
     })
