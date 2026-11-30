@@ -36,12 +36,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and checks its `auth_time`. A provider that does not confirm it is
   refused, and the user can sign in another way (RFC 152 D2).
 - **A rotated signing key is published in JWKS five minutes before it
-  signs anything**, so relying parties have time to fetch it first. A
-  retired key may be deleted once it has, in fact, retired — never
-  the key currently signing, nor one newer than it (RFC 152 D5).
+  signs anything**, so relying parties have time to fetch it first.
+  Only a retired key can be deleted: never the key that is signing,
+  nor one waiting to sign (RFC 152 D5).
 - **The userinfo response returns `preferred_username` and `name`
   only when the granted scope includes `profile`**, where they were
-  previously returned unconditionally (RFC 152 D4).
+  previously returned whatever the scope (RFC 152 D4). `0.95.0`'s notes
+  announced it. A relying party that shows names requests `profile`,
+  and the administrator allows `profile` on that app's page.
 
 ### Added
 

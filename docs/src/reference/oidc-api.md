@@ -260,8 +260,10 @@ On success, the user is redirected to:
 
 ### Authorization request parameters
 
-Every parameter `/oauth2/authorize` accepts, and exactly how it is
-handled:
+Every OpenID Connect parameter of `/oauth2/authorize`, and exactly how
+it is handled: honoured, refused with an error, or ignored as a hint
+(RFC 152 D1). A parameter sui-id does not recognise at all is ignored,
+as OAuth requires.
 
 | Parameter | Handling |
 | --- | --- |
@@ -278,7 +280,11 @@ handled:
 | `id_token_hint` | Checked against whoever actually signs in: a token that fails to verify is `invalid_request`; one naming a different user is `login_required`. Never itself used to sign anyone in. |
 | `request` | Refused: `request_not_supported`. |
 | `request_uri` | Refused: `request_uri_not_supported`. |
-| `claims` | Refused: `invalid_request`. No plan to add it. |
+| `claims` | Refused: `invalid_request`, until a later RFC supports it. |
+| `login_hint` | A hint. Ignored. |
+| `ui_locales` | A hint. Ignored. |
+| `display` | A hint. Ignored. |
+| `acr_values` | A voluntary request, treated as a hint. Ignored: filter on the issued `acr` instead (see *ID token claims*). An *essential* `acr` needs the `claims` parameter, which is refused. |
 
 #### `prompt` values
 

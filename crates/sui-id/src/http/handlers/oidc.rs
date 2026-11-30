@@ -426,8 +426,16 @@ pub async fn authorize(
         // marker ever being minted.
         let reauth_confirmed_same_user = marker_expect_user_id == Some(session_user);
         let different_account = marker_expect_user_id.is_some_and(|u| u != session_user);
+        // *Sign in as someone else* is `login`'s path (RFC 152 D3): the
+        // fresh sign-in it sent the user through *is* the choice. Reaching
+        // here with a matched marker means the session already met it
+        // (the marker path above sends anyone else to sign in), so an
+        // unbound marker skips the page. Asking again would offer the user
+        // the account they have just signed in to, as if they had not
+        // chosen it (architect's review of Q6c).
+        let switched_by_signing_in = matched_marker_t.is_some() && marker_expect_user_id.is_none();
 
-        if !chosen_ok && !reauth_confirmed_same_user {
+        if !chosen_ok && !reauth_confirmed_same_user && !switched_by_signing_in {
             let user = sui_id_store::repos::users::get(&app.db, session_user)
                 .await
                 .map_err(|e| HttpError::html(CoreError::from(e)))?;

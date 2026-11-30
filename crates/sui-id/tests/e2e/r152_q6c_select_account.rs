@@ -355,24 +355,13 @@ async fn c4_switching_accounts_replaces_the_first_session_and_issues_a_code_for_
         "the first session must no longer resolve after switching accounts"
     );
 
-    // Bob's own fresh sign-in reopens the choice page, now for Bob —
-    // switching does not itself confirm the choice.
+    // Signing in as Bob *was* the choice (RFC 152 D3: `login`'s path):
+    // the request goes straight on to the code, with no second page.
     let resp = get(&state, &next, Some(&session_b)).await;
-    assert_eq!(
-        resp.status(),
-        StatusCode::OK,
-        "bob must see his own choice page"
-    );
-    let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).to_string();
-    assert!(body.contains("bob"), "{body}");
-
-    let screen_b = select_account_screen(&state, &next, &session_b).await;
-    let resp = post_select_account(&state, &session_b, &screen_b, "continue").await;
-    let next_b = location(&resp);
-    let resp = get(&state, &next_b, Some(&session_b)).await;
     assert!(
         resp.status().is_redirection() && location(&resp).starts_with("https://rp.test/cb"),
-        "{}",
+        "after switching, the code is issued without asking again: {} {}",
+        resp.status(),
         location(&resp)
     );
     let code = qp(&location(&resp), "code").expect("code");

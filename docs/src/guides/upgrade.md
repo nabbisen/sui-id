@@ -133,35 +133,38 @@ SELECT count(*) FROM refresh_tokens WHERE revoked_at IS NULL;
   confirmation; a different account signing in instead is shown the
   choice again, for the new account.
 - **`/oauth2/userinfo` returns `preferred_username` and `name` only
-  when the granted scope includes `profile`** (RFC 152 D4). A client
-  that requests `openid` alone, or `openid email`, stops receiving
-  them — add `profile` to the scope you request if you need either.
+  when the granted scope includes `profile`** (RFC 152 D4), as
+  `0.95.0`'s notes announced. If your app shows a name, request
+  `profile`. **The sui-id administrator must also allow `profile` on
+  your app's page**: a scope the app does not allow is refused with
+  `invalid_scope`.
 - **Discovery gains `claims_supported`** (every claim an ID token or
   userinfo can carry) and three `*_parameter_supported` fields, all
   `false` (RFC 152 D6).
 
 **For the operator, on `0.96.x`:**
 
-Check whether any registered app's own integration asks for
-`preferred_username` or `name` without requesting `profile` — if so,
-it stops receiving them at `/oauth2/userinfo` (RFC 152 D4). The admin
-panel's own client list does not show what scopes an application
-actually requests at runtime, so this is easiest to catch by asking
-each application's maintainer, or by watching for the claims going
-missing after the upgrade. check whether each configured
-federation provider's own authorization endpoint honours `prompt=
-login`/`max_age` and returns `auth_time` in its ID token (its own
-documentation, or a test sign-in with `prompt=login` appended to the
-authorize URL, checking the ID token's `auth_time` claim). A provider
-that does not is not broken by this upgrade — its users simply cannot
-yet satisfy a relying party's own fresh-sign-in request through it.
-
-Rotating a signing key (RFC 152 D5) no longer makes it sign
-immediately: it is published in JWKS right away, but does not sign
-anything for five minutes, so relying parties have time to fetch it.
-The key it replaces keeps signing until then. A key can be deleted
-only once it has actually retired — the signing-keys page shows each
-key's own state and, for a retired one, when it stopped signing.
+- **Allow `profile` on each app that shows a name** (RFC 152 D4).
+  `preferred_username` and `name` now come from userinfo only under
+  `profile`. A relying party that adds `profile` to its request is
+  refused until the app's page allows it. The console does not show
+  what scopes an app requests at runtime, so ask each app's
+  maintainer which of them show names.
+- **Check each federation provider** (RFC 152 D2). When a relying
+  party asks for a fresh sign-in, sui-id now asks the provider for one
+  (`prompt=login`, `max_age=0`), and needs `auth_time` in its ID token
+  to confirm it. A provider that ignores the request, or sends no
+  `auth_time`, still works for ordinary sign-ins. Its users cannot meet
+  a fresh-sign-in request through it, and are asked to sign in another
+  way. To check a provider, read its documentation, or sign in through
+  it with `prompt=login` added and look for `auth_time` in the ID token.
+- **Rotating a signing key no longer makes it sign at once** (RFC 152
+  D5). The new key is published in JWKS immediately and starts signing
+  five minutes later, so relying parties have time to fetch it. The
+  current key keeps signing until then. Only a retired key can be
+  deleted. The signing-keys page shows each key's state, and deleting
+  a retired key first says until when the tokens it signed may still
+  be valid.
 
 ### v0.95.x
 
