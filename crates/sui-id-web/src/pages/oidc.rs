@@ -173,5 +173,56 @@ pub fn render_consent(data: ConsentData, lang: sui_id_i18n::Locale) -> String {
     })
 }
 
+/// RFC 152 D3 (Q6c): `prompt=select_account`'s own two-choice page.
+pub struct SelectAccountData {
+    /// The signed-in account's display name (falling back to its
+    /// username), shown on the *Continue as …* button.
+    pub account_name: String,
+    pub csrf_token: String,
+    /// `select_account login` only (Q6c item 6): true when a sign-in
+    /// just completed as a *different* account than the one this
+    /// request was for — the page is shown again, for the new
+    /// account, with a notice saying so.
+    pub different_account_notice: bool,
+}
+
+pub fn render_select_account(data: SelectAccountData, lang: sui_id_i18n::Locale) -> String {
+    render(move || {
+        let t = lang.strings();
+        let account_name = data.account_name.clone();
+        let csrf = data.csrf_token.clone();
+        let continue_label = format!("{} {account_name}", t.select_account_continue_as);
+        view! {
+            <crate::layout::AuthShell title=t.select_account_title.to_string() lang=lang>
+                <div class="auth-card">
+                    <h1>{t.select_account_title}</h1>
+                    {data.different_account_notice.then(|| view! {
+                        <div class="flash warn" role="status">
+                            {t.select_account_different_account_notice}
+                        </div>
+                    })}
+                    <div class="stack">
+                        <form method="post" action="/oauth2/select_account">
+                            <input type="hidden" name="_csrf" value=csrf.clone() />
+                            <input type="hidden" name="decision" value="continue" />
+                            <button type="submit">{continue_label}</button>
+                        </form>
+                        <form method="post" action="/oauth2/select_account">
+                            <input type="hidden" name="_csrf" value=csrf />
+                            <input type="hidden" name="decision" value="switch" />
+                            <button type="submit" class="secondary">
+                                {t.select_account_switch}
+                            </button>
+                        </form>
+                    </div>
+                    <p class="text-caption muted">
+                        {t.select_account_switch_signs_out.replace("{name}", &account_name)}
+                    </p>
+                </div>
+            </crate::layout::AuthShell>
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests;

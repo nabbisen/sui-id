@@ -32,6 +32,12 @@ pub struct LoginForm {
     pub password: SecretString,
     #[serde(default)]
     pub next: String,
+    /// RFC 152 D3 (Q6c) item 6: round-tripped so a failed attempt's own
+    /// retry page still shows the account fixed, rather than reverting
+    /// to an editable field. Never itself checked against `username` —
+    /// `/oauth2/authorize` is what enforces the binding.
+    #[serde(default)]
+    pub fixed_username: Option<String>,
 }
 
 /// Query parameters accepted by `GET /admin/login`.
@@ -57,6 +63,11 @@ pub struct LoginGetQuery {
     /// page bound for anywhere else changes nothing.
     #[serde(default)]
     pub reauth: Option<String>,
+    /// RFC 152 D3 (Q6c) item 6: the account `select_account login`'s
+    /// own *Continue* set out to re-authenticate, shown as fixed text.
+    /// Honoured only under the same gate as `reauth` — see `login_get`.
+    #[serde(default)]
+    pub fixed_username: Option<String>,
 }
 
 /// RFC 096-B2 S5b §A: every enabled federation provider, for the login
@@ -178,6 +189,10 @@ pub async fn login_get(
             .map(|v| crate::handlers::federation::fed_error_message(v, lang.strings()))
     };
     let providers = enabled_federation_providers_for_login(&app.db).await;
+    // RFC 152 D3 (Q6c) item 6: only honoured alongside `reauth=1` for a
+    // same-site `next` — the same gate `skip_forward` already applies,
+    // so a bare `?fixed_username=` on its own changes nothing.
+    let fixed_username = skip_forward.then(|| q.fixed_username.clone()).flatten();
     Ok(Html(render_login(
         flash,
         next,
@@ -185,6 +200,7 @@ pub async fn login_get(
         false,
         Some(login_ctx),
         providers,
+        fixed_username,
     ))
     .into_response())
 }
@@ -537,6 +553,7 @@ pub async fn login_post(
         session::SessionAudience::AdminReaders
     };
     let providers = enabled_federation_providers_for_login(&app.db).await;
+    let fixed_username_for_retry = form.fixed_username.clone();
     let no_admin_access = |next: String| {
         let t = lang.strings();
         let flash = Flash {
@@ -551,6 +568,7 @@ pub async fn login_post(
             false,
             None,
             providers.clone(),
+            fixed_username_for_retry.clone(),
         ))
         .into_response()
     };
@@ -626,6 +644,7 @@ pub async fn login_post(
                 kind: FlashKind::Error,
                 text: "Sign-in failed. Check your username and password.".into(),
             };
+            let fixed_username = form.fixed_username.clone();
             let next = if form.next.is_empty() {
                 None
             } else {
@@ -640,6 +659,7 @@ pub async fn login_post(
                     false,
                     None,
                     providers,
+                    fixed_username,
                 )),
             )
                 .into_response())
@@ -1148,6 +1168,7 @@ pub async fn logout(
             false,
             None,
             providers,
+            None,
         )),
     )
         .into_response())

@@ -15,14 +15,13 @@ use serde::Serialize;
 /// scopes regardless of what was submitted.
 pub const STANDARD_SCOPES: &[&str] = &["openid", "profile", "email", "offline_access"];
 
-/// The `prompt` values `authorize::authorize` honours (RFC 152 D1, Q6).
+/// The `prompt` values `authorize::authorize` honours (RFC 152 D1, Q6;
+/// `select_account` added by Q6c's own two-choice page, D3).
 /// `prompt_values_supported` below is generated from this same list, so
 /// the two cannot drift apart — a value added to the parser but not here
-/// (or the reverse) is exactly what test 11 exists to catch.
-/// `select_account` is not here yet: RFC 152 D3's two-choice page is
-/// Q6c, so until it ships `select_account` is refused as `invalid_request`
-/// like any other unrecognised value, even though OIDC Core names it.
-pub const PROMPT_VALUES_HONOURED: &[&str] = &["none", "login", "consent"];
+/// (or the reverse) is exactly what test 11 (Q6) and test c7 (Q6c)
+/// exist to catch.
+pub const PROMPT_VALUES_HONOURED: &[&str] = &["none", "login", "consent", "select_account"];
 
 #[derive(Debug, Serialize)]
 pub struct Discovery {

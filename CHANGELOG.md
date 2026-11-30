@@ -44,6 +44,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in, where it was previously accepted and ignored.
 - **Discovery's `prompt_values_supported`**, generated from the one
   list `/oauth2/authorize` itself honours.
+- **`prompt=select_account`** shows a choice between continuing with
+  the signed-in account and signing in as someone else, before
+  consent. Combined with `prompt=login`, *Continue* re-authenticates
+  that same account (RFC 152 D3).
 
 ## [0.95.0] — 2026-11-28
 

@@ -7,6 +7,7 @@ fn req() -> ReauthRequest {
         state: Some("s".into()),
         nonce: None,
         code_challenge: "ch".into(),
+        expect_user_id: None,
     }
 }
 

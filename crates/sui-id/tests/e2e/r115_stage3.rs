@@ -229,6 +229,16 @@ const NOT_A_SECRET: &[(&str, &str, &str)] = &[
         "code_challenge",
     ),
     (
+        "sui-id/src/http/select_account_state.rs",
+        "SelectAccountRequest",
+        "code_challenge",
+    ),
+    (
+        "sui-id/src/http/select_account_state.rs",
+        "SelectAccountRequest",
+        "code_challenge_method",
+    ),
+    (
         "sui-id/src/http/handlers/oidc.rs",
         "LogoutQuery",
         "id_token_hint",

@@ -115,6 +115,7 @@ async fn test2_a_marker_in_next_asks_the_provider_for_a_fresh_sign_in() {
         state: Some("xyz".into()),
         nonce: None,
         code_challenge: "ch".into(),
+        expect_user_id: None,
     };
     let now = state.clock.now();
     let marker = sui_id::reauth_state::seal(state.db.key(), now, now, &req);
@@ -237,6 +238,7 @@ fn next_with_marker(state: &AppState) -> String {
         state: Some("xyz".into()),
         nonce: None,
         code_challenge: "ch".into(),
+        expect_user_id: None,
     };
     let now = state.clock.now();
     let marker = sui_id::reauth_state::seal(state.db.key(), now, now, &req);

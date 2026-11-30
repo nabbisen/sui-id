@@ -285,6 +285,18 @@ pub struct Strings {
     /// another way to sign in or trying again, not at an administrator
     /// — the provider itself is not necessarily misconfigured.
     pub login_fed_not_confirmed_fresh: &'static str,
+
+    // ---- select_account (RFC 152 D3, Q6c) ----
+    pub select_account_title: &'static str,
+    /// Prefix shown before the account's display name on the
+    /// *Continue* button: `"{select_account_continue_as} {name}"`.
+    pub select_account_continue_as: &'static str,
+    pub select_account_switch: &'static str,
+    /// `{name}`-templated, the same `.replace` precedent as
+    /// [`Self::login_federation_button`].
+    pub select_account_switch_signs_out: &'static str,
+    pub select_account_different_account_notice: &'static str,
+
     /// RFC 096-B2 S5b: the divider label above the federation-provider
     /// buttons group, same `divider-with-label` shape the passkey option
     /// already uses above the password form.

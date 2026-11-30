@@ -85,6 +85,10 @@ pub struct AuthorizeQuery {
     /// this request is a `next` this same handler built. See
     /// [`crate::reauth_state`].
     pub sui_id_reauth: Option<String>,
+    /// The chosen-account marker (RFC 152 D3, Q6c), present only when
+    /// `POST /oauth2/select_account`'s own *Continue* built this `next`.
+    /// See [`crate::select_account_state`].
+    pub sui_id_chosen: Option<String>,
 }
 
 /// `GET /oauth2/authorize`. Four-phase flow:
@@ -258,13 +262,20 @@ pub async fn authorize(
         state: q.state.clone(),
         nonce: q.nonce.clone(),
         code_challenge: q.code_challenge.clone(),
+        expect_user_id: None,
     };
-    let matched_marker_t: Option<chrono::DateTime<chrono::Utc>> =
-        q.sui_id_reauth.as_deref().and_then(|v| {
-            crate::reauth_state::open(app.db.key(), now, v)
-                .filter(|(_, req)| req == &reauth_request_now)
-                .map(|(t, _)| t)
-        });
+    let matched_marker: Option<(
+        chrono::DateTime<chrono::Utc>,
+        crate::reauth_state::ReauthRequest,
+    )> = q.sui_id_reauth.as_deref().and_then(|v| {
+        crate::reauth_state::open(app.db.key(), now, v)
+            .filter(|(_, req)| reauth_request_now.matches_request(req))
+    });
+    let matched_marker_t = matched_marker.as_ref().map(|(t, _)| *t);
+    let marker_expect_user_id = matched_marker
+        .as_ref()
+        .and_then(|(_, req)| req.expect_user_id.as_deref())
+        .and_then(|s| s.parse::<sui_id_shared::ids::UserId>().ok());
     // RFC 152 D1: the moment a sign-in must be at or after, if freshness
     // is being asked for at all. Once a marker is in flight for this
     // exact request, its own `T` governs — that is what keeps this a
@@ -277,8 +288,15 @@ pub async fn authorize(
     // means "ask again", unconditionally, not "ask again unless already
     // fresh this instant". `fresh_needed_without_marker_yet` below is
     // what actually forces it.
-    let fresh_needed_without_marker_yet =
-        matched_marker_t.is_none() && prompt_values.contains(&"login");
+    //
+    // RFC 152 D3 (Q6c) item 6: `select_account login` defers the forced
+    // sign-in to the choice page's own *Continue* — there is a choice
+    // to make before asking again, unlike bare `prompt=login`, which
+    // has nothing to show first. The select_account block below mints
+    // its own marker (bound to the account) once *Continue* is chosen.
+    let fresh_needed_without_marker_yet = matched_marker_t.is_none()
+        && prompt_values.contains(&"login")
+        && !prompt_values.contains(&"select_account");
     // A `max_age` too large to subtract from `now` covers all of time, so
     // it asks for nothing: checked arithmetic, never a panic on a request.
     let required_t: Option<chrono::DateTime<chrono::Utc>> = match matched_marker_t {
@@ -376,6 +394,80 @@ pub async fn authorize(
             ));
         }
     };
+
+    // RFC 152 D3 (Q6c): `prompt=select_account`'s own two-choice page —
+    // shown before the consent gate, since which account is signed in
+    // decides which account's own consent (if any) applies.
+    if prompt_values.contains(&"select_account") {
+        let select_req = crate::select_account_state::SelectAccountRequest {
+            client_id: accepted.params.client_id.to_string(),
+            redirect_uri: accepted.params.redirect_uri.clone(),
+            scope: accepted.params.scope.clone(),
+            state: accepted.params.state.clone(),
+            nonce: accepted.params.nonce.clone(),
+            code_challenge: accepted.params.code_challenge.clone(),
+            code_challenge_method: accepted.params.code_challenge_method.clone(),
+            prompt: q.prompt.clone(),
+        };
+        let chosen_ok = q.sui_id_chosen.as_deref().is_some_and(|v| {
+            crate::select_account_state::open_chosen(app.db.key(), session_id, now.timestamp(), v)
+                .as_ref()
+                == Some(&select_req)
+        });
+        // `select_account login` only (item 6): a fresh sign-in for the
+        // exact account this request's own marker named counts as the
+        // choice having been confirmed too, without a separate chosen
+        // marker ever being minted.
+        let reauth_confirmed_same_user = marker_expect_user_id == Some(session_user);
+        let different_account = marker_expect_user_id.is_some_and(|u| u != session_user);
+
+        if !chosen_ok && !reauth_confirmed_same_user {
+            let user = sui_id_store::repos::users::get(&app.db, session_user)
+                .await
+                .map_err(|e| HttpError::html(CoreError::from(e)))?;
+            let account_name = user.display_name.clone().unwrap_or(user.username.clone());
+            let lang = sui_id_store::repos::server_settings::get(&app.db)
+                .await
+                .ok()
+                .and_then(|s| sui_id_i18n::Locale::parse(&s.default_lang))
+                .unwrap_or_default();
+            let secure = app.config.server.cookie_secure;
+            let cookie_value = crate::select_account_state::seal_cookie(
+                app.db.key(),
+                session_id,
+                now.timestamp(),
+                &select_req,
+            );
+            let csrf_tok = crate::csrf::new_token();
+            let html = sui_id_web::render_select_account(
+                sui_id_web::pages::SelectAccountData {
+                    account_name,
+                    csrf_token: csrf_tok.clone(),
+                    different_account_notice: different_account,
+                },
+                lang,
+            );
+            let cookie_val = crate::select_account_state::cookie(cookie_value, secure).to_string();
+            let csrf_cookie_val = crate::csrf::csrf_cookie(csrf_tok, secure).to_string();
+            let mut resp = axum::response::Response::new(axum::body::Body::from(html));
+            *resp.status_mut() = axum::http::StatusCode::OK;
+            resp.headers_mut().append(
+                axum::http::header::SET_COOKIE,
+                axum::http::HeaderValue::from_str(&cookie_val)
+                    .map_err(|_| HttpError::html(CoreError::Internal))?,
+            );
+            resp.headers_mut().append(
+                axum::http::header::SET_COOKIE,
+                axum::http::HeaderValue::from_str(&csrf_cookie_val)
+                    .map_err(|_| HttpError::html(CoreError::Internal))?,
+            );
+            resp.headers_mut().insert(
+                axum::http::header::CONTENT_TYPE,
+                axum::http::HeaderValue::from_static("text/html; charset=utf-8"),
+            );
+            return Ok(resp);
+        }
+    }
 
     // Consent gate (RFC 038) — look up client to check consent_policy.
     let client_for_consent = sui_id_store::repos::clients::get(&app.db, accepted.params.client_id)
@@ -516,12 +608,25 @@ fn send_to_login(
     q: &AuthorizeQuery,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Response {
+    send_to_login_as(app, q, now, None)
+}
+
+/// Like [`send_to_login`], but the marker also binds `expect_user_id`
+/// (RFC 152 D3, Q6c item 6: `select_account login`'s own *Continue*,
+/// which must re-authenticate the *same* account, not just anyone).
+fn send_to_login_as(
+    app: &crate::AppState,
+    q: &AuthorizeQuery,
+    now: chrono::DateTime<chrono::Utc>,
+    expect_user_id: Option<sui_id_shared::ids::UserId>,
+) -> Response {
     let req = crate::reauth_state::ReauthRequest {
         client_id: q.client_id.clone(),
         redirect_uri: q.redirect_uri.clone(),
         state: q.state.clone(),
         nonce: q.nonce.clone(),
         code_challenge: q.code_challenge.clone(),
+        expect_user_id: expect_user_id.map(|u| u.to_string()),
     };
     let marker = crate::reauth_state::seal(app.db.key(), now, now, &req);
     let mut qs = build_query_string(q);
@@ -1271,6 +1376,162 @@ pub async fn consent_post(
     }
 
     Ok((jar, axum::response::Redirect::to(&url)).into_response())
+}
+
+// ---------- /oauth2/select_account (RFC 152 D3, Q6c) ----------
+
+#[derive(Debug, serde::Deserialize)]
+pub struct SelectAccountForm {
+    #[serde(rename = "_csrf", default)]
+    pub csrf: String,
+    pub decision: String,
+}
+
+/// The query string of the original request `sa` was sealed for,
+/// without `response_type` (always `code`, added by the caller) or any
+/// marker — just enough for `/oauth2/authorize` to see the same request
+/// again.
+fn select_account_authorize_query(
+    sa: &crate::select_account_state::SelectAccountRequest,
+) -> String {
+    let mut qs = format!(
+        "client_id={}&redirect_uri={}&response_type=code&scope={}&code_challenge={}&code_challenge_method={}",
+        url_encode(&sa.client_id),
+        url_encode(&sa.redirect_uri),
+        url_encode(&sa.scope),
+        url_encode(&sa.code_challenge),
+        url_encode(&sa.code_challenge_method),
+    );
+    if let Some(s) = &sa.state {
+        qs.push_str("&state=");
+        qs.push_str(&url_encode(s));
+    }
+    if let Some(n) = &sa.nonce {
+        qs.push_str("&nonce=");
+        qs.push_str(&url_encode(n));
+    }
+    if let Some(p) = &sa.prompt {
+        qs.push_str("&prompt=");
+        qs.push_str(&url_encode(p));
+    }
+    qs
+}
+
+pub async fn select_account_post(
+    state_ext: AppStateExt,
+    crate::handlers::SessionContext {
+        user_id,
+        session_id,
+    }: crate::handlers::SessionContext,
+    jar: axum_extra::extract::cookie::CookieJar,
+    axum::Form(form): axum::Form<SelectAccountForm>,
+) -> Result<Response, HttpError> {
+    let axum::extract::State(app) = state_ext;
+
+    crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
+
+    let secure = app.config.server.cookie_secure;
+    let now = app.clock.now();
+    let sa = jar
+        .get(crate::select_account_state::COOKIE)
+        .and_then(|c| {
+            crate::select_account_state::open_cookie(
+                app.db.key(),
+                session_id,
+                now.timestamp(),
+                c.value(),
+            )
+        })
+        .ok_or_else(|| {
+            HttpError::html(CoreError::BadRequest(
+                "select_account session expired or missing; restart the login flow".into(),
+            ))
+        })?;
+
+    let jar = jar.add(crate::select_account_state::cleared(secure));
+    let qs = select_account_authorize_query(&sa);
+
+    if form.decision != "continue" {
+        // "Sign in as someone else": Q6's own re-authentication marker,
+        // not bound to any particular user — whoever signs in is shown
+        // the choice page again for their own account.
+        let req = crate::reauth_state::ReauthRequest {
+            client_id: sa.client_id.clone(),
+            redirect_uri: sa.redirect_uri.clone(),
+            state: sa.state.clone(),
+            nonce: sa.nonce.clone(),
+            code_challenge: sa.code_challenge.clone(),
+            expect_user_id: None,
+        };
+        let marker = crate::reauth_state::seal(app.db.key(), now, now, &req);
+        let mut full_qs = qs;
+        full_qs.push('&');
+        full_qs.push_str(crate::reauth_state::QUERY_PARAM);
+        full_qs.push('=');
+        full_qs.push_str(&url_encode(&marker));
+        let next = format!("/oauth2/authorize?{full_qs}");
+        let encoded = url_encode(&next);
+        return Ok((
+            jar,
+            Redirect::to(&format!("/admin/login?next={encoded}&reauth=1")),
+        )
+            .into_response());
+    }
+
+    let needs_login = sa
+        .prompt
+        .as_deref()
+        .is_some_and(|p| p.split_whitespace().any(|v| v == "login"));
+
+    if needs_login {
+        // `select_account login` (item 6): continuing with the same
+        // account still asks for the credential again — the marker also
+        // binds the user, so a sign-in as someone else loops back to
+        // this same choice page, for the new account, instead of
+        // silently proceeding.
+        let req = crate::reauth_state::ReauthRequest {
+            client_id: sa.client_id.clone(),
+            redirect_uri: sa.redirect_uri.clone(),
+            state: sa.state.clone(),
+            nonce: sa.nonce.clone(),
+            code_challenge: sa.code_challenge.clone(),
+            expect_user_id: Some(user_id.to_string()),
+        };
+        let marker = crate::reauth_state::seal(app.db.key(), now, now, &req);
+        let mut full_qs = qs;
+        full_qs.push('&');
+        full_qs.push_str(crate::reauth_state::QUERY_PARAM);
+        full_qs.push('=');
+        full_qs.push_str(&url_encode(&marker));
+        let next = format!("/oauth2/authorize?{full_qs}");
+        let encoded = url_encode(&next);
+        // The sign-in page shows this account's username fixed, not an
+        // editable field — `fixed_username` is read by `login_get`.
+        let user = sui_id_store::repos::users::get(&app.db, user_id)
+            .await
+            .map_err(|e| HttpError::html(CoreError::from(e)))?;
+        return Ok((
+            jar,
+            Redirect::to(&format!(
+                "/admin/login?next={encoded}&reauth=1&fixed_username={}",
+                url_encode(&user.username)
+            )),
+        )
+            .into_response());
+    }
+
+    // Plain `select_account` (no `login`): *Continue* just confirms the
+    // choice — a chosen marker, bound to this session and this exact
+    // request, lets `authorize` skip the page a second time.
+    let marker =
+        crate::select_account_state::seal_chosen(app.db.key(), session_id, now.timestamp(), &sa);
+    let mut full_qs = qs;
+    full_qs.push('&');
+    full_qs.push_str(crate::select_account_state::CHOSEN_QUERY_PARAM);
+    full_qs.push('=');
+    full_qs.push_str(&url_encode(&marker));
+    let next = format!("/oauth2/authorize?{full_qs}");
+    Ok((jar, Redirect::to(&next)).into_response())
 }
 
 fn url_encode(s: &str) -> String {

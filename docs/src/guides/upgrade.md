@@ -126,6 +126,12 @@ SELECT count(*) FROM refresh_tokens WHERE revoked_at IS NULL;
   back. A provider that ignores the request, or sends no `auth_time`
   at all, cannot satisfy it — its users must sign in another way when
   a relying party asks for a fresh one.
+- **`prompt=select_account`** shows a choice between continuing with
+  the signed-in account and signing in as someone else, before
+  consent (RFC 152 D3). Combined with `prompt=login`, *Continue*
+  re-authenticates that same account rather than minting a plain
+  confirmation; a different account signing in instead is shown the
+  choice again, for the new account.
 
 **For the operator, on `0.96.x`:** check whether each configured
 federation provider's own authorization endpoint honours `prompt=

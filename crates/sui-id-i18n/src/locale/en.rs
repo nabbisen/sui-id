@@ -179,6 +179,12 @@ pub static STRINGS_EN: Strings = Strings {
     login_fed_link_required: "This sign-in could not be linked to a local account automatically. Contact an administrator.",
     login_fed_no_verified_email: "Your identity provider did not send a verified email address, which is needed to create your account here. Contact your administrator.",
     login_fed_not_confirmed_fresh: "Your sign-in provider did not confirm a new sign-in. Sign in another way, or try again.",
+
+    select_account_title: "Choose an account",
+    select_account_continue_as: "Continue as",
+    select_account_switch: "Sign in as someone else",
+    select_account_switch_signs_out: "Signing in as someone else signs {name} out of every app that uses sui-id in this browser.",
+    select_account_different_account_notice: "You signed in as a different account.",
     login_federation_divider: "or",
     login_federation_button: "Sign in with {name}",
     login_reauth_notice: "{name} asks you to sign in again.",

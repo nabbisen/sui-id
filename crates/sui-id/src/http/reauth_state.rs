@@ -54,6 +54,27 @@ pub struct ReauthRequest {
     pub state: Option<String>,
     pub nonce: Option<String>,
     pub code_challenge: String,
+    /// RFC 152 D3 (Q6c) item 6, `select_account login` only: the user
+    /// the sign-in that answers this marker must be for. `None` for an
+    /// ordinary `prompt=login`/`max_age` marker, which accepts whoever
+    /// signs in.
+    #[serde(default)]
+    pub expect_user_id: Option<String>,
+}
+
+impl ReauthRequest {
+    /// Whether `self` (freshly built from the current query) names the
+    /// same OAuth request as `opened` (read back out of a marker) —
+    /// deliberately *not* `expect_user_id`, which the caller cannot
+    /// know in advance: it is read back from `opened`, never compared
+    /// against anything the current request would supply.
+    pub fn matches_request(&self, opened: &ReauthRequest) -> bool {
+        self.client_id == opened.client_id
+            && self.redirect_uri == opened.redirect_uri
+            && self.state == opened.state
+            && self.nonce == opened.nonce
+            && self.code_challenge == opened.code_challenge
+    }
 }
 
 #[derive(Serialize, Deserialize)]

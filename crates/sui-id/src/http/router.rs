@@ -86,6 +86,7 @@ pub fn build_router(app: AppState) -> Router {
         .merge(token_routes)
         .route("/oauth2/authorize", get(oidc::authorize))
         .route("/oauth2/consent", post(oidc::consent_post)) // RFC 038: consent gate
+        .route("/oauth2/select_account", post(oidc::select_account_post)) // RFC 152 D3 (Q6c): select_account
         .route("/oauth2/logout", get(oidc::logout))
         .route(
             "/oauth2/introspect",

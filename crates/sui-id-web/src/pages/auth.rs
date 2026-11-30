@@ -51,10 +51,17 @@ pub fn render_login(
     // divider at all -- cycle L's own "the login screen does not offer a
     // disabled provider at all" protection, now true for a real reason.
     federation_providers: Vec<LoginFederationProvider>,
+    // RFC 152 D3 (Q6c) item 6, `select_account login` only: the account
+    // this sign-in must be for, shown as fixed text rather than an
+    // editable field. Purely cosmetic — the caller never trusts this
+    // page to enforce the binding; `/oauth2/authorize`'s own check of
+    // the returning session does that.
+    fixed_username: Option<String>,
 ) -> String {
     render(move || {
         let next_value = next.clone().unwrap_or_default();
         let t = lang.strings();
+        let fixed_username = fixed_username.clone();
         let next_query = next.clone().filter(|n| !n.is_empty());
         let federation_group = (!federation_providers.is_empty()).then(|| {
             let buttons: Vec<_> = federation_providers
@@ -112,12 +119,24 @@ pub fn render_login(
                 })}
                 <form method="post" action="/admin/login" class="stack">
                     <input type="hidden" name="next" value=next_value />
-                    <div class="field">
-                        <label for="username" class="field__label">{t.login_username_label}</label>
-                        <input id="username" name="username" type="text"
-                               required=true autocomplete="username"
-                               autofocus=true />
-                    </div>
+                    {match &fixed_username {
+                        Some(u) => view! {
+                            <input type="hidden" name="username" value=u.clone() />
+                            <input type="hidden" name="fixed_username" value=u.clone() />
+                            <div class="field">
+                                <span class="field__label">{t.login_username_label}</span>
+                                <p class="text-emphasis">{u.clone()}</p>
+                            </div>
+                        }.into_any(),
+                        None => view! {
+                            <div class="field">
+                                <label for="username" class="field__label">{t.login_username_label}</label>
+                                <input id="username" name="username" type="text"
+                                       required=true autocomplete="username"
+                                       autofocus=true />
+                            </div>
+                        }.into_any(),
+                    }}
                     <div class="field">
                         <label for="password" class="field__label">{t.login_password_label}</label>
                         <input id="password" name="password" type="password"

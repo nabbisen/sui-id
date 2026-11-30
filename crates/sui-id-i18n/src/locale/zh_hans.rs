@@ -181,6 +181,12 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     login_fed_link_required: "此次登录无法自动关联到本地账户，请联系管理员。",
     login_fed_no_verified_email: "身份提供方未发送已验证的电子邮箱，因此无法在此创建您的账户。请联系管理员。",
     login_fed_not_confirmed_fresh: "您的登录提供方未确认新的登录。请使用其他方式登录，或重试。",
+
+    select_account_title: "选择账户",
+    select_account_continue_as: "继续使用:",
+    select_account_switch: "使用其他账户登录",
+    select_account_switch_signs_out: "使用其他账户登录会使 {name} 退出此浏览器中所有使用 sui-id 的应用。",
+    select_account_different_account_notice: "您已使用其他账户登录。",
     login_federation_divider: "或",
     login_federation_button: "使用 {name} 登录",
     login_reauth_notice: "{name} 要求您重新登录。",

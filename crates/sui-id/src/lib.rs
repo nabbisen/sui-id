@@ -87,6 +87,8 @@ pub mod router;
 pub mod same_site_return_path;
 #[path = "http/security_headers.rs"]
 pub mod security_headers;
+#[path = "http/select_account_state.rs"]
+pub mod select_account_state;
 #[path = "runtime/startup.rs"]
 pub mod startup;
 #[path = "runtime/state.rs"]

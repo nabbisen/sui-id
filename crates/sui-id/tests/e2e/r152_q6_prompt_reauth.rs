@@ -262,6 +262,7 @@ async fn a_marker_that_does_not_verify_or_match_or_has_expired_is_ignored() {
         state: Some("not-xyz".into()),
         nonce: None,
         code_challenge: challenge.clone(),
+        expect_user_id: None,
     };
     let marker = sui_id::reauth_state::seal(state.db.key(), t0, later, &mismatched);
     let resp = get(
@@ -280,6 +281,7 @@ async fn a_marker_that_does_not_verify_or_match_or_has_expired_is_ignored() {
         state: Some("xyz".into()),
         nonce: None,
         code_challenge: challenge.clone(),
+        expect_user_id: None,
     };
     let marker = sui_id::reauth_state::seal(state.db.key(), t0, t0, &matching);
     let expired_at = t0 + chrono::Duration::seconds(sui_id::reauth_state::LIFETIME_SECS + 1);
@@ -464,18 +466,13 @@ async fn request_request_uri_and_claims_each_redirect_their_own_error() {
 // ── Test 10: unknown prompt / select_account / bad max_age ──────────────
 
 #[tokio::test]
-async fn unknown_prompt_select_account_and_bad_max_age_are_invalid_request() {
+async fn unknown_prompt_and_bad_max_age_are_invalid_request() {
     let state = test_app();
     let session = complete_setup_and_login(&state).await;
     let (client_id, _secret) = create_client(&state, &session).await;
     let (_verifier, challenge) = pkce_pair();
 
-    for extra in [
-        "&prompt=not_a_real_value",
-        "&prompt=select_account",
-        "&max_age=-1",
-        "&max_age=abc",
-    ] {
+    for extra in ["&prompt=not_a_real_value", "&max_age=-1", "&max_age=abc"] {
         let resp = get(
             &state,
             &authorize_url(&client_id, &challenge, extra),
@@ -909,6 +906,7 @@ async fn test7_a_provider_unreported_session_after_t_does_not_meet_the_marker() 
         state: Some("xyz".into()),
         nonce: None,
         code_challenge: challenge.clone(),
+        expect_user_id: None,
     };
     let marker = sui_id::reauth_state::seal(state.db.key(), t0, later, &req);
     let url = authorize_url(

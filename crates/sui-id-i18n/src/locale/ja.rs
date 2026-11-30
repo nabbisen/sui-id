@@ -178,6 +178,12 @@ pub static STRINGS_JA: Strings = Strings {
     login_fed_link_required: "このサインインをローカルアカウントに自動的にリンクできませんでした。管理者にお問い合わせください。",
     login_fed_no_verified_email: "ID プロバイダーから確認済みのメールアドレスが届かなかったため、ここでアカウントを作成できませんでした。管理者にお問い合わせください。",
     login_fed_not_confirmed_fresh: "サインインプロバイダーが新しいサインインを確認できませんでした。別の方法でサインインするか、もう一度お試しください。",
+
+    select_account_title: "アカウントを選択",
+    select_account_continue_as: "次のアカウントで続ける:",
+    select_account_switch: "別のアカウントでサインイン",
+    select_account_switch_signs_out: "別のアカウントでサインインすると、このブラウザで sui-id を使うすべてのアプリから {name} がサインアウトします。",
+    select_account_different_account_notice: "別のアカウントでサインインしました。",
     login_federation_divider: "または",
     login_federation_button: "{name} でサインイン",
     login_reauth_notice: "{name} がもう一度サインインするよう求めています。",
