@@ -38,14 +38,20 @@ pub async fn jwks(state_ext: AppStateExt) -> Result<Response, HttpError> {
         .await
         .map_err(|e| HttpError::api(CoreError::from(e)))?;
     let mut resp = Json(body).into_response();
-    // Both are hardcoded ASCII literals, valid HeaderValue bytes by
-    // construction; parsing a static string literal cannot fail here.
+    // RFC 152 D5 (Q7): the same `JWKS_MAX_AGE_SECS` `choose_signer`
+    // reads — a rotated key is not old enough to sign until relying
+    // parties have had this long to fetch it, so this header's own
+    // number must never drift from that one. A formatted decimal is
+    // always valid ASCII, so parsing cannot fail here.
     #[allow(clippy::expect_used)]
     resp.headers_mut().insert(
         header::CACHE_CONTROL,
-        "public, max-age=300"
-            .parse()
-            .unwrap_or_else(|_| "no-store".parse().expect("static")),
+        format!(
+            "public, max-age={}",
+            sui_id_store::repos::signing_keys::JWKS_MAX_AGE_SECS
+        )
+        .parse()
+        .unwrap_or_else(|_| "no-store".parse().expect("static")),
     );
     Ok(resp)
 }

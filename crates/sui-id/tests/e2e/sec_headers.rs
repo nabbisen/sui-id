@@ -92,6 +92,36 @@ async fn jwks_endpoint_allows_cross_origin_fetch() {
     assert_eq!(acao, Some("*"));
 }
 
+/// RFC 152 D5 (Q7): the JWKS `Cache-Control` `max-age` and
+/// `choose_signer`'s own publication delay are the same number by
+/// construction — this reads the live header rather than the
+/// constant, so a hand-edited header that drifted from it would fail
+/// here, not just look right in the source.
+#[tokio::test]
+async fn jwks_cache_control_max_age_matches_jwks_max_age_secs() {
+    let state = test_app();
+    let router = build_router(state);
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri("/.well-known/jwks.json")
+        .body(Body::empty())
+        .expect("req");
+    let resp = router.oneshot(req).await.expect("jwks");
+    let cache_control = resp
+        .headers()
+        .get(header::CACHE_CONTROL)
+        .and_then(|v| v.to_str().ok())
+        .expect("Cache-Control present")
+        .to_owned();
+    assert_eq!(
+        cache_control,
+        format!(
+            "public, max-age={}",
+            sui_id_store::repos::signing_keys::JWKS_MAX_AGE_SECS
+        )
+    );
+}
+
 #[tokio::test]
 async fn userinfo_response_carries_no_store_cache_control() {
     // Drive a token issuance so we have an access token to call
