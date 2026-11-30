@@ -32,12 +32,44 @@ pub async fn signing_keys_delete_confirm_get(
     if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
         return Ok(redirect);
     }
+    // RFC 152 D5 (Q7): if this key has actually retired, the longer of
+    // the two configured token lifetimes after it stopped signing is
+    // the last moment a token it signed could still be unexpired.
+    let valid_until = match sui_id_shared::ids::SigningKeyId::from_str(&id) {
+        Ok(key_id) => {
+            let keys = admin_uc::list_signing_keys(&app.db)
+                .await
+                .unwrap_or_default();
+            let now = app.clock.now();
+            if keys.iter().any(|k| k.id == key_id) {
+                match sui_id_store::repos::signing_keys::derive_state(&keys, key_id, now) {
+                    sui_id_shared::api::SigningKeyState::Retired { retired_at } => {
+                        let max_lifetime_secs = app
+                            .config
+                            .tokens
+                            .access_lifetime_secs
+                            .max(app.config.tokens.refresh_lifetime_secs);
+                        Some(
+                            (retired_at + chrono::Duration::seconds(max_lifetime_secs))
+                                .format("%Y-%m-%d %H:%M UTC")
+                                .to_string(),
+                        )
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            }
+        }
+        Err(_) => None,
+    };
     let token = crate::csrf::ensure_token(&jar);
     let data = ConfirmDeleteSigningKeyData {
         key_id: id,
         algorithm: "Ed25519".to_string(),
         csrf_token: token.clone(),
         admin_username: username,
+        valid_until,
     };
     let resp = Html(render_confirm_delete_signing_key(
         data,

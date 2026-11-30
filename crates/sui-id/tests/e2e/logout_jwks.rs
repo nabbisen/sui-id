@@ -528,6 +528,104 @@ async fn delete_retired_signing_key_drops_it_from_jwks() {
     );
 }
 
+/// RFC 152 D5 (Q7): the delete-confirm page names the moment a token
+/// this key signed may still be valid until, for a key that has
+/// actually retired — and says nothing of the sort for the signer,
+/// which cannot (yet) be deleted at all.
+#[tokio::test]
+async fn delete_confirm_names_when_a_retired_keys_tokens_may_still_be_valid() {
+    use std::sync::Arc;
+    use sui_id_core::time::MockClock;
+
+    let mut state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let original_id = sui_id_store::repos::signing_keys::signer(&state.db, state.clock.now())
+        .await
+        .expect("signer")
+        .id
+        .to_string();
+
+    let csrf = fetch_csrf(&state, &session).await;
+    let router = build_router(state.clone());
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/admin/signing-keys/rotate")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header(
+            header::COOKIE,
+            format!("sui_id_session={session}; sui_id_csrf={csrf}"),
+        )
+        .body(Body::from(format!("_csrf={csrf}&_confirmed=1")))
+        .expect("req");
+    let resp = router.oneshot(req).await.expect("rotate");
+    assert!(resp.status().is_redirection());
+
+    let later = state.clock.now()
+        + chrono::Duration::seconds(sui_id_store::repos::signing_keys::JWKS_MAX_AGE_SECS + 1);
+    state.clock = Arc::new(MockClock::at(later));
+    restamp_step_up(&state, &session, later).await;
+
+    // The now-retired original key: the confirm page names when its
+    // tokens may still be valid.
+    let router = build_router(state.clone());
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri(format!("/admin/signing-keys/{original_id}/delete-confirm"))
+        .header(header::COOKIE, format!("sui_id_session={session}"))
+        .body(Body::empty())
+        .expect("req");
+    let resp = router.oneshot(req).await.expect("delete-confirm");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).to_string();
+    // The date itself is not translated — present regardless of
+    // locale, unlike the sentence wrapping it.
+    let retired_keys = sui_id_store::repos::signing_keys::list_published(&state.db)
+        .await
+        .expect("list published");
+    let retired_at = match sui_id_store::repos::signing_keys::derive_state(
+        &retired_keys,
+        original_id.parse().expect("id"),
+        later,
+    ) {
+        sui_id_shared::api::SigningKeyState::Retired { retired_at } => retired_at,
+        other => panic!("expected the original key to have retired, got {other:?}"),
+    };
+    let max_lifetime_secs = state
+        .config
+        .tokens
+        .access_lifetime_secs
+        .max(state.config.tokens.refresh_lifetime_secs);
+    let expected_valid_until = (retired_at + chrono::Duration::seconds(max_lifetime_secs))
+        .format("%Y-%m-%d %H:%M UTC")
+        .to_string();
+    assert!(
+        body.contains(&expected_valid_until),
+        "retired key's own confirm page must name {expected_valid_until}: {body}"
+    );
+
+    // The current signer: no such notice, since it cannot be deleted.
+    let new_signer_id = sui_id_store::repos::signing_keys::signer(&state.db, state.clock.now())
+        .await
+        .expect("new signer")
+        .id
+        .to_string();
+    let router = build_router(state.clone());
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri(format!(
+            "/admin/signing-keys/{new_signer_id}/delete-confirm"
+        ))
+        .header(header::COOKIE, format!("sui_id_session={session}"))
+        .body(Body::empty())
+        .expect("req");
+    let resp = router.oneshot(req).await.expect("delete-confirm");
+    let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).to_string();
+    assert!(
+        !body.contains("UTC"),
+        "the signer's own confirm page must not name a valid-until moment: {body}"
+    );
+}
+
 /// Cycle I stage 2b: `auth.sessions.revoked` records an actor only when a
 /// validated session proved who was there.
 ///

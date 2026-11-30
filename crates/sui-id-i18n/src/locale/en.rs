@@ -742,6 +742,9 @@ pub static STRINGS_EN: Strings = Strings {
     confirm_delete_client_button: "Delete app",
     confirm_delete_signing_key_title: "Delete signing key?",
     confirm_delete_signing_key_impact: "Tokens signed by this key that have not yet expired will fail verification immediately.",
+    confirm_delete_signing_key_valid_until: |at| {
+        format!("A token it signed may still be valid until {at}.")
+    },
     confirm_delete_signing_key_reversibility: "This cannot be undone. Only delete keys whose tokens have all expired.",
     confirm_delete_signing_key_button: "Delete signing key",
     error_403_auditor_title: "Read-only access",

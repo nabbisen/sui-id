@@ -737,6 +737,9 @@ pub static STRINGS_JA: Strings = Strings {
     confirm_delete_client_button: "アプリを削除",
     confirm_delete_signing_key_title: "署名キーを削除しますか？",
     confirm_delete_signing_key_impact: "このキーで署名されたまだ有効期限が切れていないトークンは即座に検証に失敗します。",
+    confirm_delete_signing_key_valid_until: |at| {
+        format!("このキーで署名されたトークンは {at} まで有効な場合があります。")
+    },
     confirm_delete_signing_key_reversibility: "この操作は元に戻せません。トークンがすべて期限切れになった後にのみ削除してください。",
     confirm_delete_signing_key_button: "署名キーを削除",
     error_403_auditor_title: "読み取り専用アクセス",

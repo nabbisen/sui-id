@@ -68,6 +68,7 @@ fn delete_signing_key_confirmation_says_reason_optional_not_disabling() {
             algorithm: "Ed25519".into(),
             csrf_token: csrf(),
             admin_username: "admin".into(),
+            valid_until: None,
         },
         false,
         LANG,

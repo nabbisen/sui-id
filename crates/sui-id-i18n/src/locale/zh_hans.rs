@@ -732,6 +732,9 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     confirm_delete_client_button: "删除应用",
     confirm_delete_signing_key_title: "删除签名密钥？",
     confirm_delete_signing_key_impact: "由此密钥签名且尚未过期的令牌将立即验证失败。",
+    confirm_delete_signing_key_valid_until: |at| {
+        format!("此密钥签名的令牌可能在 {at} 之前仍然有效。")
+    },
     confirm_delete_signing_key_reversibility: "此操作无法撤销，请仅在所有令牌均已过期后删除。",
     confirm_delete_signing_key_button: "删除签名密钥",
     error_403_auditor_title: "只读访问",

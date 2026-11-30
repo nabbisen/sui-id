@@ -473,6 +473,10 @@ pub struct ConfirmDeleteSigningKeyData {
     /// RFC 144 (Refresh, §4): the signed-in administrator's name, for
     /// the account menu.
     pub admin_username: String,
+    /// RFC 152 D5 (Q7): when a token this key signed may last still be
+    /// valid, formatted for display — `None` when the key has not (or
+    /// not yet determinably) retired.
+    pub valid_until: Option<String>,
 }
 
 pub fn render_confirm_delete_signing_key(
@@ -484,6 +488,10 @@ pub fn render_confirm_delete_signing_key(
         let t = lang.strings();
         let identity = format!("{} ({})", data.key_id, data.algorithm);
         let admin_username = data.admin_username.clone();
+        let notice = data
+            .valid_until
+            .as_deref()
+            .map(|at| (t.confirm_delete_signing_key_valid_until)(at));
         let body = confirm_screen(
             ConfirmScreenData {
                 title: t.confirm_delete_signing_key_title.into(),
@@ -498,7 +506,7 @@ pub fn render_confirm_delete_signing_key(
                 extra_hidden: vec![],
                 include_reason_field: true,
                 reason_required: false,
-                notice: None,
+                notice,
                 button_label: t.confirm_delete_signing_key_button.into(),
                 button_danger: true,
                 cancel_url: "/admin/signing-keys".into(),

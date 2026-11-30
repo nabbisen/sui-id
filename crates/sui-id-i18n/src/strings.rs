@@ -1221,6 +1221,11 @@ pub struct Strings {
     // delete signing key
     pub confirm_delete_signing_key_title: &'static str,
     pub confirm_delete_signing_key_impact: &'static str,
+    /// RFC 152 D5 (Q7): shown only when a token this key signed could
+    /// still be unexpired — `{at}` is that moment, computed from when
+    /// the key stopped signing plus the longer of the two configured
+    /// token lifetimes.
+    pub confirm_delete_signing_key_valid_until: fn(&str) -> String,
     pub confirm_delete_signing_key_reversibility: &'static str,
     pub confirm_delete_signing_key_button: &'static str,
     // RFC 088: auditor 403 and client read-only mode

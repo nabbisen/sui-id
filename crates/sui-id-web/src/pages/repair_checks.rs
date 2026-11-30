@@ -390,9 +390,12 @@ fn every_help_block_is_at_most_three_sentences() {
         }
     }
     assert_eq!(
-        checked, 11,
-        "expected 11 help blocks (Q3's 9 plus Q4's redirect-uri and additional-scopes blocks), \
-         found {checked} — a page was added, removed, or stopped calling help_details"
+        checked, 10,
+        "expected 10 help blocks (Q3's 9 plus Q4's redirect-uri and additional-scopes blocks, \
+         minus the rotation block RFC 152 Q7 moved to help_details_owned — its body is \
+         computed, not a string literal, so this census (which only scans help_details(...) \
+         calls with a literal t.help_*_body) cannot see it), found {checked} — a page was \
+         added, removed, or stopped calling help_details"
     );
 }
 
