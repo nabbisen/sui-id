@@ -56,14 +56,19 @@ before upgrading across more than one or two of them.
 
 ## Version-specific notes
 
-### v0.96.x (unreleased)
+### v0.96.x
 
-**Two migrations, `0056` and `0057`.** The first start of the new
-version runs both. `0056` stores a sign-in time on every session, code
+See the [`0.96.0` CHANGELOG
+entry](https://github.com/nabbisen/sui-id/blob/0.96.0/CHANGELOG.md#0960--2026-12-01).
+
+**Three migrations, `0056`, `0057` and `0058`.** The first start of the new
+version runs all three. `0056` stores a sign-in time on every session, code
 and refresh token, and ends the empty scope list's old meaning. `0057`
 adds where that sign-in time came from, backfilled from each
-session's own recorded factors. Before upgrading, see what `0056` will
-change:
+session's own recorded factors. `0058` drops `is_active` and `rotated_at`
+from `signing_keys`: which key signs is derived from each key's own age
+from now on, never stored, so there is nothing to backfill. Before
+upgrading, see what `0056` will change:
 
 ```sql
 -- Apps with no scope in their list; each will be given an explicit one:

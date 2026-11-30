@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.96.0] — 2026-12-01
+
+**A relying party can now rely on `auth_time`, on `prompt`/`max_age` actually being honoured, and on a signing
+key that is published five minutes before it ever signs anything (RFC 152).** **Changed:** every ID token
+carries `auth_time`; `prompt=login`/`max_age`/`none`/`consent`/`select_account` are honoured end to end, and
+`request`/`request_uri`/`claims` are refused instead of silently ignored; a federated sign-in can now satisfy a
+fresh-sign-in request itself; a rotated signing key signs only once relying parties have had time to fetch it;
+userinfo returns `preferred_username`/`name` only under the `profile` scope. **Added:** discovery's
+`prompt_values_supported` and `claims_supported`, plus three `*_parameter_supported` flags. **Security:**
+`ed25519-dalek` 3.0 and `curve25519-dalek` 5.1 (RUSTSEC-2026-0620) — only a source build with a nightly
+compiler, on a CPU with AVX-512 IFMA, ever contained the affected backend. **On upgrade:** every refresh token
+issued before it is revoked, so each user signs in again once per app; userinfo stops returning
+`preferred_username`/`name` to a client that doesn't request `profile`.
+
 ### Changed
 
 - **Every ID token now carries `auth_time`**: when the user last
