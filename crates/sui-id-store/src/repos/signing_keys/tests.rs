@@ -182,3 +182,50 @@ fn k8_choose_signer_and_derive_state_agree() {
         );
     }
 }
+
+// RFC 152's closure condition, stated as one property (architect, closure
+// assessment): "a signing-key rotation cannot fail a sign-in at a relying
+// party that caches the JWKS as sui-id tells it to". A relying party that
+// fetched the JWKS at `f` may use it until `f + JWKS_MAX_AGE_SECS`. Every
+// token signed in that window must be signed by a key the fetch contained:
+// one created at or before `f`. Checked over rotation schedules that include
+// two rotations inside one cache lifetime, every 7 s of fetch and sign time.
+#[test]
+fn a_jwks_cached_as_sui_id_says_verifies_every_token_signed_while_it_is_fresh() {
+    let t0 = DateTime::parse_from_rfc3339("2030-01-01T00:00:00Z")
+        .expect("fixed instant")
+        .with_timezone(&Utc);
+    let schedules: [&[i64]; 4] = [&[0], &[0, 1000], &[0, 1000, 1100], &[0, 10, 20, 400, 401]];
+    for created in schedules {
+        let all: Vec<SigningKeyRow> = created
+            .iter()
+            .map(|&c| SigningKeyRow {
+                id: SigningKeyId::new(),
+                algorithm: "EdDSA".into(),
+                private_key_enc: vec![],
+                public_key: vec![],
+                created_at: t0 + Duration::seconds(c),
+            })
+            .collect();
+        let existing_at = |t: DateTime<Utc>| -> Vec<SigningKeyRow> {
+            all.iter().filter(|k| k.created_at <= t).cloned().collect()
+        };
+        for f_secs in (0..2000).step_by(7) {
+            let f = t0 + Duration::seconds(f_secs);
+            let fetched = existing_at(f);
+            for ds in (0..JWKS_MAX_AGE_SECS).step_by(7) {
+                let s = f + Duration::seconds(ds);
+                let at_s = existing_at(s);
+                let signer = choose_signer(&at_s, s);
+                assert!(
+                    fetched.iter().any(|k| k.id == signer.id),
+                    "schedule {created:?}: a token signed at +{}s is signed by a key \
+                     created at +{}s, absent from the JWKS fetched at +{f_secs}s \
+                     and still fresh",
+                    f_secs + ds,
+                    (signer.created_at - t0).num_seconds(),
+                );
+            }
+        }
+    }
+}

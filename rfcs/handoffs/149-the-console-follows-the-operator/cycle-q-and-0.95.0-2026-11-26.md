@@ -1,6 +1,6 @@
 # Cycles Q and R: `0.95.0` and `0.96.0`, the plan
 
-> ## Whose turn it is: **the implementation role's, on the Q6c–Q8 series for `0.96.0`** ([dispatch](../152-what-a-relying-party-can-rely-on/0.96.0-q6c-q7-q8-the-series-2026-11-30.md)). Q6a (`2790d98`) and Q6 (`30d4654`) landed 2026-11-29, and Q6b (`3662e7e`) 2026-11-30.
+> ## Whose turn it is: **the architect's, on `0.96.0`'s release preparation.** Every RFC 152 stage has landed: Q6a (`2790d98`), Q6 (`30d4654`), Q6b (`3662e7e`), and the Q6c–Q8 series (`0410934`). [Closure assessment](../152-what-a-relying-party-can-rely-on/closure-assessment-0.96.0-2026-11-30.md).
 > **After Q6b lands, Q6c, Q7 and Q8 go as one series** (`@nabbisen`, 2026-11-30: *"One series, one review (Recommended)"*):
 > one dispatch, worked in order, each stage its own commit and CI run, one return and one review. Q6a, Q6 and Q6b were
 > reviewed one by one, because each built on what the one before stored.
