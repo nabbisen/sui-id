@@ -62,6 +62,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `claims_parameter_supported`, `request_parameter_supported`,
   `request_uri_parameter_supported` (all `false`) (RFC 152 D6).
 
+### Security
+
+- **`ed25519-dalek` 3.0, and with it `curve25519-dalek` 5.1** (RUSTSEC-2026-0620:
+  a scalar multiplication arithmetic bug in `curve25519-dalek`'s AVX-512 backend,
+  fixed in 5.1.0). sui-id signs ID tokens with Ed25519 through these crates.
+  **The backend is compiled only by a nightly Rust compiler.** The binaries
+  attached to each GitHub Release since `0.89.0` are built with stable Rust, so
+  they do not contain it. A build from source with a nightly compiler, run on a
+  CPU with AVX-512 IFMA, does: if you build sui-id that way, upgrade. Signatures
+  are unchanged: a test now pins the signer to RFC 8032's test vector, and
+  signing keys stored by earlier releases are read the same way.
+
 ## [0.95.0] — 2026-11-28
 
 **The audit CSV export can no longer be forged, or made to run a formula, by text an unauthenticated visitor

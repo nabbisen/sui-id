@@ -113,7 +113,7 @@ getrandom                   = "0.4"
 rand                        = "0.10"
 rand_core                   = { version = "0.10" }
 chacha20poly1305            = "0.11"
-ed25519-dalek               = { version = "2.1", features = ["rand_core", "pkcs8"] }
+ed25519-dalek               = { version = "3.0", features = ["rand_core", "pkcs8"] }
 sha2                        = "0.11"
 sha1                        = { version = "0.11", default-features = false }
 qrcode                      = { version = "0.14", default-features = false, features = ["svg"] }
