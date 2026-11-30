@@ -32,11 +32,11 @@ fn der(b64_std: &str) -> Vec<u8> {
     Base64::decode_vec(b64_std).expect("valid base64 DER")
 }
 
-fn jwks_json() -> serde_json::Value {
+pub(super) fn jwks_json() -> serde_json::Value {
     serde_json::json!({ "keys": [{"kty": "RSA", "kid": KID, "n": RSA_N, "e": RSA_E}] })
 }
 
-fn sign(claims: &serde_json::Value) -> String {
+pub(super) fn sign(claims: &serde_json::Value) -> String {
     let key = EncodingKey::from_rsa_der(&der(RSA_DER_B64));
     let mut header = JwtHeader::new(jsonwebtoken::Algorithm::RS256);
     header.kid = Some(KID.to_string());
@@ -57,7 +57,7 @@ fn claims(issuer: &str, nonce: &str, sub: &str, email: &str) -> serde_json::Valu
     })
 }
 
-async fn seed_provider_row(state: &AppState, issuer: &str) {
+pub(super) async fn seed_provider_row(state: &AppState, issuer: &str) {
     let sealed_secret = seal_test_client_secret(state);
     let id = uuid::Uuid::new_v4().to_string();
     let issuer = issuer.to_owned();
@@ -93,7 +93,7 @@ async fn seed_provider_row(state: &AppState, issuer: &str) {
         .expect("seed provider row");
 }
 
-struct Started {
+pub(super) struct Started {
     browser_binding_cookie: String,
     state_param: String,
 }
@@ -102,7 +102,7 @@ async fn start(state: &AppState, slot: &super::federation_fail_closed::NonceSlot
     start_uri(state, slot, "/auth/federated/up/start").await
 }
 
-async fn start_uri(
+pub(super) async fn start_uri(
     state: &AppState,
     slot: &super::federation_fail_closed::NonceSlot,
     uri: &str,
@@ -146,7 +146,7 @@ async fn start_uri(
     }
 }
 
-async fn callback(
+pub(super) async fn callback(
     state: &AppState,
     started: &Started,
 ) -> (axum::http::StatusCode, axum::http::HeaderMap) {
@@ -173,7 +173,7 @@ async fn callback(
     (resp.status(), resp.headers().clone())
 }
 
-async fn base_state() -> AppState {
+pub(super) async fn base_state() -> AppState {
     let mut state = test_app();
     complete_setup_and_login(&state).await;
     state.http_client = std::sync::Arc::new(Some(super::tls_mock::federation_test_client(
