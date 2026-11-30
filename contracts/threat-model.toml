@@ -245,6 +245,7 @@ entry_points = [
   "GET /oauth2/authorize",
   "POST /oauth2/consent",
   "GET /oauth2/logout",
+  "POST /oauth2/select_account",
   "GET /reset-password",
   "POST /reset-password",
   "GET /setup",
