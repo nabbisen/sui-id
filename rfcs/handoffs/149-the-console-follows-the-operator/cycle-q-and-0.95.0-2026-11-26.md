@@ -1,6 +1,6 @@
 # Cycles Q and R: `0.95.0` and `0.96.0`, the plan
 
-> ## Whose turn it is: **the implementation role's, on Q6b for `0.96.0`** ([dispatch](../152-what-a-relying-party-can-rely-on/0.96.0-q6b-a-federated-sign-in-proves-it-is-new-2026-11-30.md)). Q6a (`2790d98`) and Q6 (`30d4654`) landed 2026-11-29.
+> ## Whose turn it is: **the implementation role's, on the Q6c–Q8 series for `0.96.0`** ([dispatch](../152-what-a-relying-party-can-rely-on/0.96.0-q6c-q7-q8-the-series-2026-11-30.md)). Q6a (`2790d98`) and Q6 (`30d4654`) landed 2026-11-29, and Q6b (`3662e7e`) 2026-11-30.
 > **After Q6b lands, Q6c, Q7 and Q8 go as one series** (`@nabbisen`, 2026-11-30: *"One series, one review (Recommended)"*):
 > one dispatch, worked in order, each stage its own commit and CI run, one return and one review. Q6a, Q6 and Q6b were
 > reviewed one by one, because each built on what the one before stored.
