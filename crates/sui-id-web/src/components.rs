@@ -60,7 +60,7 @@ pub mod utilities;
 
 // RFC 092 public re-exports
 pub use forms::error_summary;
-pub use help::help_details;
+pub use help::{help_details, help_details_owned};
 pub use utilities::{copy_field, empty_state};
 
 // Backward-compatible re-export for existing call sites. RFC-MI-010

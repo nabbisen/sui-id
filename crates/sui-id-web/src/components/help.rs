@@ -19,6 +19,19 @@ pub fn help_details(
     body: &'static str,
     learn_more_href: &'static str,
 ) -> impl IntoView {
+    help_details_owned(t, summary_label, body.to_string(), learn_more_href)
+}
+
+/// Like [`help_details`], but `body` is computed rather than a static
+/// string — RFC 152 D5 (Q7): the rotation help text names
+/// `JWKS_MAX_AGE_SECS` in minutes, derived programmatically from the
+/// constant rather than hand-written into the translation.
+pub fn help_details_owned(
+    t: &'static sui_id_i18n::Strings,
+    summary_label: String,
+    body: String,
+    learn_more_href: &'static str,
+) -> impl IntoView {
     view! {
         <details class="help">
             <summary aria-label=summary_label>"?"</summary>

@@ -324,7 +324,6 @@ mod failpoint {
                 "EdDSA",
                 b"a signing private key, for this test only",
                 b"a public key",
-                true,
             )
             .await
             .expect("seed a signing key");
@@ -375,7 +374,7 @@ mod failpoint {
         let Ok(db) = sui_id_store::Database::open(db_path, key_for_db) else {
             return false;
         };
-        match sui_id_store::repos::signing_keys::active(&db).await {
+        match sui_id_store::repos::signing_keys::signer(&db, chrono::Utc::now()).await {
             Ok(row) => sui_id_store::crypto::open(
                 &key,
                 &row.private_key_enc,
@@ -596,7 +595,6 @@ mod live {
                 "EdDSA",
                 b"a signing private key, for this test only",
                 b"a public key",
-                true,
             )
             .await
             .expect("seed a signing key");
@@ -636,7 +634,7 @@ mod live {
         let Ok(db) = sui_id_store::Database::open(db_path, key_for_db) else {
             return false;
         };
-        match sui_id_store::repos::signing_keys::active(&db).await {
+        match sui_id_store::repos::signing_keys::signer(&db, chrono::Utc::now()).await {
             Ok(row) => sui_id_store::crypto::open(
                 &key,
                 &row.private_key_enc,

@@ -21,8 +21,10 @@ async fn k01_rotates_key_and_appends_audit_row() {
     .expect("rotate");
     audited.into_inner();
 
-    let active = repos::signing_keys::active(&db).await.expect("active key");
-    assert_eq!(active.id, new_id);
+    let signer = repos::signing_keys::signer(&db, Utc::now())
+        .await
+        .expect("signing key");
+    assert_eq!(signer.id, new_id);
 
     assert_eq!(
         latest_audit_action(&db).await.as_deref(),
@@ -46,7 +48,7 @@ async fn k01_rotates_key_and_appends_audit_row() {
 async fn k01_injected_failure_before_append_rolls_back_the_mutation() {
     let db = fresh_db();
     let (admin, session) = an_admin_session(&db).await;
-    let before_active = repos::signing_keys::active(&db).await;
+    let before_signer = repos::signing_keys::signer(&db, Utc::now()).await;
     let before_audit = latest_audit_action(&db).await;
 
     db.fault_injector().fail_before_next_append();
@@ -67,8 +69,8 @@ async fn k01_injected_failure_before_append_rolls_back_the_mutation() {
     // The mutation (key insert/activation) never happened: same
     // "no active key" state as before, not a half-activated new key.
     assert_eq!(
-        before_active.err().map(|e| e.to_string()),
-        repos::signing_keys::active(&db)
+        before_signer.err().map(|e| e.to_string()),
+        repos::signing_keys::signer(&db, Utc::now())
             .await
             .err()
             .map(|e| e.to_string())
@@ -103,8 +105,8 @@ async fn k01_injected_failure_after_append_rolls_back_the_mutation_and_the_appen
     // requires that the row is gone, not merely that this test
     // never looked for it.
     assert!(
-        repos::signing_keys::active(&db).await.is_err(),
-        "no active key: the mutation rolled back with the audit row"
+        repos::signing_keys::signer(&db, Utc::now()).await.is_err(),
+        "no signing key: the mutation rolled back with the audit row"
     );
     assert_eq!(
         latest_audit_action(&db).await,
@@ -145,8 +147,8 @@ async fn k01_injected_commit_failure_rolls_back_the_mutation_and_the_append() {
     );
 
     assert!(
-        repos::signing_keys::active(&db).await.is_err(),
-        "no active key: a rejected commit persists nothing"
+        repos::signing_keys::signer(&db, Utc::now()).await.is_err(),
+        "no signing key: a rejected commit persists nothing"
     );
     assert_eq!(latest_audit_action(&db).await, before_audit);
 
@@ -171,17 +173,44 @@ async fn k01_injected_commit_failure_rolls_back_the_mutation_and_the_append() {
 
 // ── K03 — delete a retired signing key (RFC 094 M2b wave 4 stage 3) ──────
 
+/// Two keys, old enough apart that the older one has genuinely retired
+/// under RFC 152 D5 (Q7)'s derived state: the newer is the signer, the
+/// older's own successor is the newer one. Returns `(retired_id, now)`.
+async fn seed_a_retired_key(db: &Database) -> (SigningKeyId, chrono::DateTime<chrono::Utc>) {
+    let now = Utc::now();
+    let max_age = chrono::Duration::seconds(repos::signing_keys::JWKS_MAX_AGE_SECS);
+    let retired_id = SigningKeyId::new();
+    repos::signing_keys::insert_with_plaintext_at(
+        db,
+        retired_id,
+        "ed25519",
+        b"retired-key",
+        b"pub",
+        now - max_age * 3,
+    )
+    .await
+    .expect("seed the retired key");
+    repos::signing_keys::insert_with_plaintext_at(
+        db,
+        SigningKeyId::new(),
+        "ed25519",
+        b"signing-key",
+        b"pub",
+        now - max_age,
+    )
+    .await
+    .expect("seed the signer");
+    (retired_id, now)
+}
+
 #[tokio::test]
 async fn a_k03_signing_delete() {
     let db = fresh_db();
     let (admin, _session) = an_admin_session(&db).await;
-    let id = SigningKeyId::new();
-    repos::signing_keys::insert_with_plaintext(&db, id, "ed25519", b"retired-key", b"pub", false)
-        .await
-        .expect("seed retired key");
+    let (id, now) = seed_a_retired_key(&db).await;
     let before = audit_rows(&db).await;
 
-    let audited = delete_signing_key(&db, admin, id, Some("cleanup".into()))
+    let audited = delete_signing_key(&db, admin, id, Some("cleanup".into()), now)
         .await
         .expect("delete");
     audited.into_inner();
@@ -219,14 +248,11 @@ async fn last_event(db: &Database) -> crate::models::AuditLogRow {
 async fn k03_injected_failure_before_append_rolls_back_the_delete() {
     let db = fresh_db();
     let (admin, _session) = an_admin_session(&db).await;
-    let id = SigningKeyId::new();
-    repos::signing_keys::insert_with_plaintext(&db, id, "ed25519", b"retired-key", b"pub", false)
-        .await
-        .expect("seed retired key");
+    let (id, now) = seed_a_retired_key(&db).await;
     let before_audit = latest_audit_action(&db).await;
 
     db.fault_injector().fail_before_next_append();
-    let result = delete_signing_key(&db, admin, id, None).await;
+    let result = delete_signing_key(&db, admin, id, None, now).await;
     assert!(result.is_err(), "injected failure must surface as Err");
 
     assert!(
@@ -247,7 +273,7 @@ async fn k03_against_a_nonexistent_key_is_notfound_and_writes_no_record() {
     let ghost = SigningKeyId::new();
     let before = audit_rows(&db).await;
 
-    let result = delete_signing_key(&db, admin, ghost, None).await;
+    let result = delete_signing_key(&db, admin, ghost, None, Utc::now()).await;
     assert!(
         matches!(result, Err(StoreError::NotFound)),
         "expected NotFound"
@@ -260,30 +286,74 @@ async fn k03_against_a_nonexistent_key_is_notfound_and_writes_no_record() {
 }
 
 #[tokio::test]
-async fn k03_against_the_active_key_is_conflict_and_writes_no_record() {
+async fn k03_against_the_signer_is_conflict_and_writes_no_record() {
     let db = fresh_db();
     let (admin, _session) = an_admin_session(&db).await;
     let id = SigningKeyId::new();
-    repos::signing_keys::insert_with_plaintext(&db, id, "ed25519", b"active-key", b"pub", true)
+    // The only key in the table: it signs immediately, by k5's own
+    // rule, however old or new.
+    repos::signing_keys::insert_with_plaintext(&db, id, "ed25519", b"active-key", b"pub")
         .await
-        .expect("seed active key");
+        .expect("seed the signer");
     let before = audit_rows(&db).await;
 
-    let result = delete_signing_key(&db, admin, id, None).await;
+    let result = delete_signing_key(&db, admin, id, None, Utc::now()).await;
     assert!(
         matches!(result, Err(StoreError::Conflict)),
-        "expected Conflict for the active key"
+        "expected Conflict for the signer"
     );
     assert!(
         matches!(
             repos::signing_keys::list_published(&db).await,
             Ok(rows) if rows.iter().any(|r| r.id == id)
         ),
-        "the active key must still exist"
+        "the signer must still exist"
     );
     assert_eq!(
         audit_rows(&db).await,
         before,
-        "a refused delete of the active key must not write an audit record"
+        "a refused delete of the signer must not write an audit record"
     );
+}
+
+/// RFC 152 D5 (Q7) item 6: K03 also refuses a key *newer* than the
+/// signer — published, but not yet old enough to take over — not only
+/// the signer itself.
+#[tokio::test]
+async fn k03_against_a_published_not_yet_signing_key_is_conflict() {
+    let db = fresh_db();
+    let (admin, _session) = an_admin_session(&db).await;
+    let now = Utc::now();
+    let max_age = chrono::Duration::seconds(repos::signing_keys::JWKS_MAX_AGE_SECS);
+    // The signer: old enough to sign.
+    repos::signing_keys::insert_with_plaintext_at(
+        &db,
+        SigningKeyId::new(),
+        "ed25519",
+        b"signing-key",
+        b"pub",
+        now - max_age,
+    )
+    .await
+    .expect("seed the signer");
+    // Newer than the signer: published, but not yet old enough itself.
+    let publishing_id = SigningKeyId::new();
+    repos::signing_keys::insert_with_plaintext_at(
+        &db,
+        publishing_id,
+        "ed25519",
+        b"publishing-key",
+        b"pub",
+        now,
+    )
+    .await
+    .expect("seed the publishing key");
+    let before = audit_rows(&db).await;
+
+    let result = delete_signing_key(&db, admin, publishing_id, None, now).await;
+    assert!(
+        matches!(result, Err(StoreError::Conflict)),
+        "expected Conflict for a key newer than the signer"
+    );
+    assert_eq!(audit_rows(&db).await, before);
 }

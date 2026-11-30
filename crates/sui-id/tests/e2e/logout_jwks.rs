@@ -129,9 +129,9 @@ async fn an_id_token_issued_before_auth_time_existed_still_identifies_its_user_a
         .expect("find user");
     let (client_id, _secret) = create_client(&state, &session).await;
 
-    let active = sui_id_store::repos::signing_keys::active(&state.db)
+    let active = sui_id_store::repos::signing_keys::signer(&state.db, state.clock.now())
         .await
-        .expect("active key");
+        .expect("signing key");
     let private_bytes = sui_id_store::repos::signing_keys::unseal_private(&state.db, &active)
         .await
         .expect("unseal");
@@ -225,7 +225,7 @@ async fn discovery_advertises_end_session_endpoint() {
 
 #[tokio::test]
 async fn signing_key_rotation_publishes_both_keys_in_jwks() {
-    let state = test_app();
+    let mut state = test_app();
     let session = complete_setup_and_login(&state).await;
 
     // Initially JWKS has exactly one key (created during setup).
@@ -284,12 +284,28 @@ async fn signing_key_rotation_publishes_both_keys_in_jwks() {
         "old kid {kid_before} should still be present"
     );
 
-    // The active row should be the *newer* one — verified by checking that
-    // the store reports a different active kid than before.
-    let active = sui_id_store::repos::signing_keys::active(&state.db)
+    // RFC 152 D5 (Q7): a rotated key is published immediately but does
+    // not sign until it is old enough — the signer right after
+    // rotation is still the *old* key.
+    let signer = sui_id_store::repos::signing_keys::signer(&state.db, state.clock.now())
         .await
-        .expect("active");
-    assert_ne!(active.id.to_string(), kid_before);
+        .expect("signer");
+    assert_eq!(
+        signer.id.to_string(),
+        kid_before,
+        "immediately after rotation the old key must still be the signer"
+    );
+
+    // Once JWKS_MAX_AGE_SECS has passed, the new key takes over.
+    use std::sync::Arc;
+    use sui_id_core::time::MockClock;
+    let later = state.clock.now()
+        + chrono::Duration::seconds(sui_id_store::repos::signing_keys::JWKS_MAX_AGE_SECS);
+    state.clock = Arc::new(MockClock::at(later));
+    let signer = sui_id_store::repos::signing_keys::signer(&state.db, state.clock.now())
+        .await
+        .expect("signer");
+    assert_ne!(signer.id.to_string(), kid_before);
 }
 
 #[tokio::test]
@@ -384,16 +400,16 @@ async fn cannot_delete_active_signing_key() {
     let state = test_app();
     let session = complete_setup_and_login(&state).await;
 
-    let active = sui_id_store::repos::signing_keys::active(&state.db)
+    let signer = sui_id_store::repos::signing_keys::signer(&state.db, state.clock.now())
         .await
-        .expect("active");
-    let active_id = active.id.to_string();
+        .expect("signer");
+    let signer_id = signer.id.to_string();
 
     let csrf = fetch_csrf(&state, &session).await;
     let router = build_router(state.clone());
     let req = Request::builder()
         .method(Method::POST)
-        .uri(format!("/admin/signing-keys/{active_id}/delete"))
+        .uri(format!("/admin/signing-keys/{signer_id}/delete"))
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
         .header(
             header::COOKIE,
@@ -404,22 +420,49 @@ async fn cannot_delete_active_signing_key() {
     let resp = router.oneshot(req).await.expect("delete attempt");
     assert_eq!(resp.status(), StatusCode::CONFLICT);
 
-    // Active key should still exist.
-    let still_active = sui_id_store::repos::signing_keys::active(&state.db)
+    // The signer should still exist.
+    let still_signer = sui_id_store::repos::signing_keys::signer(&state.db, state.clock.now())
         .await
-        .expect("still active");
-    assert_eq!(still_active.id.to_string(), active_id);
+        .expect("still signing");
+    assert_eq!(still_signer.id.to_string(), signer_id);
+}
+
+/// Directly advances a session's `last_step_up_at` to `at` (matching
+/// [`AppState::clock`] after a time jump) — the same pattern
+/// `r103_stage3`'s own `stepped_up` helper uses, so a test that must
+/// jump the clock past `JWKS_MAX_AGE_SECS` (RFC 152 D5, Q7) doesn't
+/// also find its own step-up gone stale.
+async fn restamp_step_up(
+    state: &sui_id::AppState,
+    session: &str,
+    at: chrono::DateTime<chrono::Utc>,
+) {
+    let session = session.to_owned();
+    state
+        .db
+        .with_conn(move |c| {
+            c.execute(
+                "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
+                rusqlite::params![at, session],
+            )?;
+            Ok(())
+        })
+        .await
+        .expect("restamp step-up");
 }
 
 #[tokio::test]
 async fn delete_retired_signing_key_drops_it_from_jwks() {
-    let state = test_app();
+    use std::sync::Arc;
+    use sui_id_core::time::MockClock;
+
+    let mut state = test_app();
     let session = complete_setup_and_login(&state).await;
 
     // First key (created during setup), then rotate to retire it.
-    let original_id = sui_id_store::repos::signing_keys::active(&state.db)
+    let original_id = sui_id_store::repos::signing_keys::signer(&state.db, state.clock.now())
         .await
-        .expect("active")
+        .expect("signer")
         .id
         .to_string();
     let csrf = fetch_csrf(&state, &session).await;
@@ -436,6 +479,16 @@ async fn delete_retired_signing_key_drops_it_from_jwks() {
         .expect("req");
     let resp = router.oneshot(req).await.expect("rotate");
     assert!(resp.status().is_redirection());
+
+    // RFC 152 D5 (Q7): the original key only genuinely retires once the
+    // new one is old enough to take over. Jump the clock, and restamp
+    // the session's own step-up so the delete below isn't itself sent
+    // to a stale-step-up challenge.
+    let later = state.clock.now()
+        + chrono::Duration::seconds(sui_id_store::repos::signing_keys::JWKS_MAX_AGE_SECS + 1);
+    state.clock = Arc::new(MockClock::at(later));
+    restamp_step_up(&state, &session, later).await;
+    let csrf = fetch_csrf(&state, &session).await;
 
     // Now delete the retired (original) one.
     let router = build_router(state.clone());

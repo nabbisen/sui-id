@@ -609,9 +609,9 @@ async fn id_token_hint_checks_the_sub_against_whoever_is_signed_in() {
     // (accept_expired = true) -- hand-signed with the active key, the
     // same construction §0's own regression test uses, so the payload
     // change doesn't also break the signature.
-    let active = sui_id_store::repos::signing_keys::active(&state.db)
+    let active = sui_id_store::repos::signing_keys::signer(&state.db, state.clock.now())
         .await
-        .expect("active key");
+        .expect("signing key");
     let private_bytes = sui_id_store::repos::signing_keys::unseal_private(&state.db, &active)
         .await
         .expect("unseal");

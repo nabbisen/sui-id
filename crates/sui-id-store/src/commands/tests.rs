@@ -182,6 +182,7 @@ fn k01_descriptor_maps_are_exhaustive_and_correct() {
     let event = K01Event::Rotated {
         new_key: SigningKeyId::new(),
         algorithm: "ed25519".into(),
+        starts_signing_at: chrono::Utc::now(),
         reason: None,
         step_up: SessionStepUpEvidence::NotRequired,
     };
@@ -435,14 +436,18 @@ fn b4_every_gated_descriptor_requires_step_up() {
             .unwrap_or_else(|| panic!("{} has no step_up attribute", d.name));
         assert!(step_up.required, "{}: step_up must be required", d.name);
     }
-    // No other descriptor requires anything yet.
+    // No other descriptor requires anything yet, except K01's own
+    // `starts_signing_at` (RFC 152 D5, Q7): derived from the key's own
+    // `created_at`, never absent, so it is required like `step_up` is.
     for d in all_descriptors() {
         for a in d.attributes {
             if a.required {
-                assert_eq!(
-                    a.name, "step_up",
+                assert!(
+                    a.name == "step_up"
+                        || (d.name == "signing_key.rotate" && a.name == "starts_signing_at"),
                     "{}: unexpected required {}",
-                    d.name, a.name
+                    d.name,
+                    a.name
                 );
             }
         }

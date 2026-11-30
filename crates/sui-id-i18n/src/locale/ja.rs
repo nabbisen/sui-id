@@ -499,7 +499,11 @@ pub static STRINGS_JA: Strings = Strings {
     // ヘルプ・レイヤー2: 要求時に表示 (RFC 149 §3 / Q3 §1)
     help_learn_more: "詳しく見る",
     help_about_rotation: "ローテーションについて",
-    help_rotation_body: "ローテーションすると、以後は新しい鍵が署名し、現在の鍵は退役して JWKS に残るため、その鍵で署名されたトークンも引き続き検証できます。退役した鍵を削除するのは、それで署名されたトークンがすべて期限切れになってから、つまりローテーションからアクセストークンと ID トークンの有効期間の長いほう（どちらも設定の [tokens] で指定）が過ぎてからにしてください。早く削除すると、それらのトークンはどのアプリでも検証に失敗します。",
+    help_rotation_body: |minutes| {
+        format!(
+            "ローテーションすると新しい鍵が作られ、JWKS にはすぐ公開されますが、相手先が先に取得できるよう{minutes}分間は署名に使われません。それまでは現在の鍵が署名を続け、その後も JWKS に残るため、署名済みのトークンは引き続き検証できます。退役した鍵を削除するのは、それで署名されたトークンがすべて期限切れになってから（署名を終えた時点からアクセストークンと ID トークンの有効期間の長いほう、どちらも設定の [tokens] で指定）にしてください — 早く削除すると、それらのトークンはどのアプリでも検証に失敗します。"
+        )
+    },
     help_about_session_limits: "セッション制限について",
     help_session_limits_body: "アイドルタイムアウトは、これだけの時間使用されなかったセッションを終了します。0で無効になります。同時セッション数の上限は、この数を超えて保持された場合に最も古いセッションから順に失効させます。0で上限が無効になります。",
     help_about_lockout: "ロックアウトについて",
@@ -702,8 +706,9 @@ pub static STRINGS_JA: Strings = Strings {
     signing_keys_th_algorithm: "アルゴリズム",
     signing_keys_th_status: "状態",
     signing_keys_th_created: "作成日",
-    signing_keys_th_retired: "退役日",
+    signing_keys_th_moment: "日時",
     signing_keys_in_use_badge: "(使用中)",
+    signing_keys_publishing_badge: "公開中",
     // Signing keys extensions (RFC 051)
     signing_keys_count_caption: |n| format!("{n} 件登録。"),
     signing_keys_th_key_id: "Key ID",

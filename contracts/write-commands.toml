@@ -1227,7 +1227,7 @@ class = "A"
 status = "implemented"  # implemented | target-absent | target-legacy
 sealed = true
 owner = "Rotate signing key"
-rationale = "`signing_key.rotate` with `algorithm`, `reason` and the required `step_up` (RFC 102 B4); the administrator's web rotation calls it (converted RFC 102 stage 7), `system_principal: forbidden`, actor required"
+rationale = "`signing_key.rotate` with `algorithm`, the required `starts_signing_at` (RFC 152 D5, Q7: when this key starts signing -- `created_at` plus `JWKS_MAX_AGE_SECS`), `reason` and the required `step_up` (RFC 102 B4); the administrator's web rotation calls it (converted RFC 102 stage 7), `system_principal: forbidden`, actor required"
 mutation_surface = "`signing_keys::rotate_atomic_within_tx` (via `commands::rotate_signing_key`)"
 files = ["crates/sui-id-store/src/repos/signing_keys.rs"]
 test_id = "`k01_rotates_key_and_appends_audit_row`, `k01_injected_failure_before_append_rolls_back_the_mutation`"
@@ -1240,7 +1240,7 @@ class = "A"
 status = "target-absent"  # implemented | target-absent | target-legacy
 sealed = false
 owner = "Retire signing key (standalone)"
-rationale = "Removed, RFC 094 M2b wave 4 stage 4: `signing_keys::retire` had no caller anywhere in `crates/` (confirmed by a full-workspace grep before deleting it), and retirement already happens -- atomically, inside K01's own sealed transaction (`rotate_atomic_within_tx`'s own first step: `UPDATE signing_keys SET is_active = 0, rotated_at = ?1 WHERE is_active = 1`, immediately followed by the new key's insert). The standalone async function was redundant with a path already sealed as K01; there is no `signing_key.retire` event, and none is added -- an event nothing emits has no row."
+rationale = "Removed, RFC 094 M2b wave 4 stage 4: `signing_keys::retire` had no caller anywhere in `crates/` (confirmed by a full-workspace grep before deleting it), and retirement already happened atomically, inside K01's own sealed transaction. RFC 152 D5 (Q7) removed that retirement step itself: `rotate_atomic_within_tx` is now only the new key's insert -- there is no stored `is_active`/`rotated_at` to retire, since a key's state is derived fresh by `repos::signing_keys::choose_signer`/`derive_state` from `created_at` alone. The standalone async function this entry retired was redundant with a path already sealed as K01; there is no `signing_key.retire` event, and none is added -- an event nothing emits has no row."
 mutation_surface = "none -- removed"
 files = []
 test_id = "none -- redundant with K01, permanently; see rationale"

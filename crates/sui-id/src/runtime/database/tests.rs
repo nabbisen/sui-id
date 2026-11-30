@@ -140,8 +140,8 @@ fn seed_sealed_signing_key(db_path: &std::path::Path, key: &MasterKey) {
     )
     .expect("seal");
     conn.execute(
-        "INSERT INTO signing_keys (id, algorithm, private_key_enc, public_key, is_active, created_at) \
-         VALUES ('k1', 'Ed25519', ?1, X'00', 1, '2026-01-01T00:00:00Z')",
+        "INSERT INTO signing_keys (id, algorithm, private_key_enc, public_key, created_at) \
+         VALUES ('k1', 'Ed25519', ?1, X'00', '2026-01-01T00:00:00Z')",
         rusqlite::params![sealed],
     )
     .expect("insert sealed row");
@@ -352,8 +352,8 @@ async fn migrating_up_from_0_92_0_creates_both_tables_and_writes_the_sentinel_un
         )
         .expect("seal");
         conn.execute(
-            "INSERT INTO signing_keys (id, algorithm, private_key_enc, public_key, is_active, created_at) \
-             VALUES ('k1', 'Ed25519', ?1, X'00', 1, '2026-01-01T00:00:00Z')",
+            "INSERT INTO signing_keys (id, algorithm, private_key_enc, public_key, created_at) \
+             VALUES ('k1', 'Ed25519', ?1, X'00', '2026-01-01T00:00:00Z')",
             rusqlite::params![sealed],
         )
         .expect("insert sealed row");

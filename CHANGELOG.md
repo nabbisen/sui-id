@@ -35,6 +35,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now asks the provider for one too** (`prompt=login`, `max_age=0`)
   and checks its `auth_time`. A provider that does not confirm it is
   refused, and the user can sign in another way (RFC 152 D2).
+- **A rotated signing key is published in JWKS five minutes before it
+  signs anything**, so relying parties have time to fetch it first. A
+  retired key may be deleted once it has, in fact, retired — never
+  the key currently signing, nor one newer than it (RFC 152 D5).
 
 ### Added
 

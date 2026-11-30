@@ -1316,26 +1316,35 @@ WantedBy=multi-user.target
 
 ## Signing key rotation
 
-sui-id signs JWTs with one active Ed25519 key. The bootstrap key is
-created during setup; you can rotate it later from the admin UI at
-`/admin/signing-keys`.
+sui-id signs JWTs with one Ed25519 key, the *signer*. The bootstrap
+key is created during setup; you can rotate it later from the admin
+UI at `/admin/signing-keys`.
 
-A rotation does three things:
+Which key signs is never stored — it is derived, every time, from
+each key's own age (RFC 152 D5):
 
-1. Generates a fresh Ed25519 key pair, sealed under the master key.
-2. Marks the new key as the active signer. All tokens issued from this
-   moment onwards use it.
-3. Demotes the previous key to retired status. The retired key stays in
-   `/.well-known/jwks.json` so that tokens already issued with it can
-   still be verified by relying parties during their remaining
-   lifetime — the JWKS "grace window".
+- **Signing**: the signer right now.
+- **Publishing**: a newly rotated key, already in
+  `/.well-known/jwks.json` but not yet five minutes old — relying
+  parties need that long to fetch it before anything signs with it.
+- **Retired**: an older key that has been superseded. It stays in
+  JWKS so that tokens it already signed can still be verified during
+  their remaining lifetime — the JWKS "grace window".
+
+A rotation generates a fresh Ed25519 key pair, sealed under the
+master key, and publishes it. For the next five minutes the previous
+key keeps signing; after that, the new key takes over automatically
+— no second step.
 
 Once the longest-lived previously-issued tokens have expired (the
 default is `tokens.access_lifetime_secs = 900` seconds for access tokens
-and 14 days for refresh tokens), you can delete the retired key from
-the same page. Refresh tokens do not need to grace-window the *signing*
-key because they are opaque, but if your `refresh_lifetime_secs` is
-long, leaving the retired key in JWKS for the same window is harmless.
+and 14 days for refresh tokens, counted from when a key *stopped*
+signing, not from rotation itself), you can delete the retired key
+from the same page — sui-id refuses to delete the signer, or any key
+not yet old enough to have taken over. Refresh tokens do not need to
+grace-window the *signing* key because they are opaque, but if your
+`refresh_lifetime_secs` is long, leaving the retired key in JWKS for
+the same window is harmless.
 
 A reasonable cadence is "rotate every quarter, delete keys older than
 the longest token lifetime." There is no built-in scheduler today;

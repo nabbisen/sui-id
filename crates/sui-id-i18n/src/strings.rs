@@ -707,7 +707,10 @@ pub struct Strings {
     pub help_learn_more: &'static str,
     /// Signing keys: rotation.
     pub help_about_rotation: &'static str,
-    pub help_rotation_body: &'static str,
+    /// RFC 152 D5 (Q7): takes `JWKS_MAX_AGE_SECS / 60`, so the number
+    /// of minutes it names is always the constant's own value, never
+    /// hand-written.
+    pub help_rotation_body: fn(i64) -> String,
     /// Sessions and lockout: session limits.
     pub help_about_session_limits: &'static str,
     pub help_session_limits_body: &'static str,
@@ -1177,8 +1180,14 @@ pub struct Strings {
     pub signing_keys_th_algorithm: &'static str,
     pub signing_keys_th_status: &'static str,
     pub signing_keys_th_created: &'static str,
-    pub signing_keys_th_retired: &'static str,
+    /// RFC 152 D5 (Q7): the column shows whichever moment matters for
+    /// a row's own derived state — nothing for the signer, when a
+    /// publishing key starts signing, or when a retired key stopped.
+    pub signing_keys_th_moment: &'static str,
     pub signing_keys_in_use_badge: &'static str,
+    /// RFC 152 D5 (Q7): a key published in JWKS but not yet old enough
+    /// to sign with.
+    pub signing_keys_publishing_badge: &'static str,
     // ---- Signing keys extensions (RFC 051) ----
     pub signing_keys_count_caption: fn(usize) -> String,
     pub signing_keys_th_key_id: &'static str,

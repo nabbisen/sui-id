@@ -78,7 +78,7 @@ the administrator is asked to step up again.
 
 | Event name | Label | Description |
 |---|---|---|
-| `signing_key.rotate` | Signing key rotated | Administrator triggered a key rotation. A new Ed25519 key was generated and the previous key was retired. Note fields: `algorithm`, the operator's `reason` when given, and `step_up` (see the user management events above). |
+| `signing_key.rotate` | Signing key rotated | Administrator triggered a key rotation. A new Ed25519 key was generated; which key signs, which are published but not yet signing, and which have retired is derived from each key's age, never stored (RFC 152 D5). Note fields: `algorithm`, `starts_signing_at` (when this key starts signing), the operator's `reason` when given, and `step_up` (see the user management events above). |
 | `signing_key.delete` | Signing key deleted | Administrator permanently deleted a retired signing key. Refused with no record for the currently active key, or for one that does not exist. The note carries the operator's `reason` when given. |
 
 ## Infrastructure events

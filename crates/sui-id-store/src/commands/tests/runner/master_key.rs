@@ -21,7 +21,6 @@ async fn seed_a_signing_key(db: &Database) -> SigningKeyId {
         "ed25519",
         b"plaintext-signing-key",
         b"public-key-placeholder",
-        true,
     )
     .await
     .expect("seed signing key");
@@ -387,7 +386,9 @@ async fn k08_refuses_and_changes_nothing_when_the_sentinel_is_not_the_old_keys()
         .await
         .expect("sentinel");
     let sentinel_before = sentinel_of(&db).await;
-    let signing_before = repos::signing_keys::active(&db).await.expect("active");
+    let signing_before = repos::signing_keys::signer(&db, Utc::now())
+        .await
+        .expect("active");
     let audit_before = audit_rows(&db).await;
 
     let result = crate::commands::reseal_master_key_for_rotation(
@@ -415,7 +416,9 @@ async fn k08_refuses_and_changes_nothing_when_the_sentinel_is_not_the_old_keys()
         sentinel_after.key_fingerprint,
         sentinel_before.key_fingerprint
     );
-    let signing_after = repos::signing_keys::active(&db).await.expect("active");
+    let signing_after = repos::signing_keys::signer(&db, Utc::now())
+        .await
+        .expect("active");
     assert_eq!(
         signing_after.private_key_enc, signing_before.private_key_enc,
         "the signing key was not resealed"
@@ -507,7 +510,9 @@ async fn k08_refuses_while_a_row_is_already_pending_and_changes_nothing() {
     .await
     .expect("seed a pending row directly");
 
-    let signing_before = repos::signing_keys::active(&db).await.expect("active");
+    let signing_before = repos::signing_keys::signer(&db, Utc::now())
+        .await
+        .expect("active");
     let audit_before = audit_rows(&db).await;
 
     let new_key = MasterKey::generate();
@@ -529,7 +534,9 @@ async fn k08_refuses_while_a_row_is_already_pending_and_changes_nothing() {
         ))
     ));
 
-    let signing_after = repos::signing_keys::active(&db).await.expect("active");
+    let signing_after = repos::signing_keys::signer(&db, Utc::now())
+        .await
+        .expect("active");
     assert_eq!(
         signing_after.private_key_enc, signing_before.private_key_enc,
         "no reseal happened"
@@ -543,7 +550,9 @@ async fn k08_refuses_while_a_row_is_already_pending_and_changes_nothing() {
 async fn k08_refuses_on_old_fingerprint_mismatch_and_changes_nothing() {
     let db = fresh_db();
     seed_a_signing_key(&db).await;
-    let signing_before = repos::signing_keys::active(&db).await.expect("active");
+    let signing_before = repos::signing_keys::signer(&db, Utc::now())
+        .await
+        .expect("active");
     let audit_before = audit_rows(&db).await;
 
     let new_key = MasterKey::generate();
@@ -566,7 +575,9 @@ async fn k08_refuses_on_old_fingerprint_mismatch_and_changes_nothing() {
         ))
     ));
 
-    let signing_after = repos::signing_keys::active(&db).await.expect("active");
+    let signing_after = repos::signing_keys::signer(&db, Utc::now())
+        .await
+        .expect("active");
     assert_eq!(
         signing_after.private_key_enc, signing_before.private_key_enc,
         "no reseal happened"
@@ -608,7 +619,9 @@ async fn k08_a_failure_between_the_reseal_and_the_row_insert_rolls_back_the_rese
     .await
     .expect("seed a pending row directly");
 
-    let signing_before = repos::signing_keys::active(&db).await.expect("active");
+    let signing_before = repos::signing_keys::signer(&db, Utc::now())
+        .await
+        .expect("active");
     let audit_before = audit_rows(&db).await;
 
     let new_key = MasterKey::generate();
@@ -628,7 +641,9 @@ async fn k08_a_failure_between_the_reseal_and_the_row_insert_rolls_back_the_rese
         "the row insert refuses: a row is already pending"
     );
 
-    let signing_after = repos::signing_keys::active(&db).await.expect("active");
+    let signing_after = repos::signing_keys::signer(&db, Utc::now())
+        .await
+        .expect("active");
     assert_eq!(
         signing_after.private_key_enc, signing_before.private_key_enc,
         "the reseal that ran before the insert must be rolled back too"
@@ -646,7 +661,9 @@ async fn k08_a_failure_between_the_reseal_and_the_row_insert_rolls_back_the_rese
 async fn k08_a_failure_between_the_insert_and_the_commit_rolls_back_everything() {
     let db = fresh_db();
     seed_a_signing_key(&db).await;
-    let signing_before = repos::signing_keys::active(&db).await.expect("active");
+    let signing_before = repos::signing_keys::signer(&db, Utc::now())
+        .await
+        .expect("active");
     let audit_before = audit_rows(&db).await;
 
     db.fault_injector().fail_before_next_append();
@@ -664,7 +681,9 @@ async fn k08_a_failure_between_the_insert_and_the_commit_rolls_back_everything()
     .await;
     assert!(result.is_err(), "injected failure must surface as Err");
 
-    let signing_after = repos::signing_keys::active(&db).await.expect("active");
+    let signing_after = repos::signing_keys::signer(&db, Utc::now())
+        .await
+        .expect("active");
     assert_eq!(
         signing_after.private_key_enc, signing_before.private_key_enc,
         "the reseal must not have committed"

@@ -139,6 +139,13 @@ static K01_ROTATED: EventDescriptor = EventDescriptor {
             required: false,
         },
         AttributeSpec {
+            name: "starts_signing_at",
+            description: "RFC 152 D5 (Q7): when this key starts signing — \
+                `created_at` plus `JWKS_MAX_AGE_SECS`, since it is newer \
+                than every prior key the moment it is inserted",
+            required: true,
+        },
+        AttributeSpec {
             name: "reason",
             description: "operator-supplied reason for the rotation, if given",
             required: false,
@@ -158,6 +165,7 @@ crate::declare_write_command! {
             Rotated {
                 new_key: SigningKeyId,
                 algorithm: String,
+                starts_signing_at: chrono::DateTime<chrono::Utc>,
                 reason: Option<String>,
                 step_up: SessionStepUpEvidence,
             } => &K01_ROTATED,
@@ -178,11 +186,14 @@ impl SealedCommandEvent<K01> for K01Event {
     fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
         let Self::Rotated {
             algorithm,
+            starts_signing_at,
             reason,
             step_up,
             ..
         } = self;
-        let mut builder = AuditAttributes::builder().attribute("algorithm", algorithm.clone());
+        let mut builder = AuditAttributes::builder()
+            .attribute("algorithm", algorithm.clone())
+            .attribute("starts_signing_at", starts_signing_at.to_rfc3339());
         if let Some(r) = reason {
             builder = builder.attribute("reason", r.clone());
         }
@@ -220,11 +231,17 @@ pub async fn rotate_signing_key(
             &public_key,
             now,
         )?;
+        // This key is the newest the instant it is inserted, so its own
+        // `starts_signing_at` is simply its `created_at` (= `now`) plus
+        // the publication delay.
+        let starts_signing_at =
+            now + chrono::Duration::seconds(crate::repos::signing_keys::JWKS_MAX_AGE_SECS);
         Ok((
             (),
             K01Event::Rotated {
                 new_key: new_id,
                 algorithm,
+                starts_signing_at,
                 reason,
                 step_up,
             },
@@ -5885,7 +5902,7 @@ impl SealedCommandEvent<S10> for S10Event {
 /// Already-sealed signing-key material for [`complete_initial_setup`]'s
 /// conditional bootstrap, prepared by the caller before the transaction
 /// opens (RFC 094: crypto work stays outside the write lock) and used
-/// only if the in-transaction check finds no active key.
+/// only if the in-transaction check finds no signing key at all.
 pub struct InitialSigningKeyMaterial {
     pub id: SigningKeyId,
     pub algorithm: &'static str,
@@ -5926,14 +5943,13 @@ pub async fn complete_initial_setup(
         }
         crate::repos::users::create_within_tx(tx.tx(), &user)?;
         crate::repos::credentials::upsert_within_tx(tx.tx(), &cred)?;
-        if !crate::repos::signing_keys::has_active_within_tx(tx.tx())? {
+        if !crate::repos::signing_keys::has_any_within_tx(tx.tx())? {
             crate::repos::signing_keys::insert_sealed_on_conn(
                 tx.tx(),
                 signing_key.id,
                 signing_key.algorithm,
                 &signing_key.private_key_sealed,
                 &signing_key.public_key,
-                true,
                 now,
             )?;
         }
@@ -6770,9 +6786,10 @@ pub async fn rotate_client_secret(
 
 // ── K03 — delete signing key ─────────────────────────────────────────────
 //
-// RFC 094 M2b wave 4 stage 3. `Conflict` (active key) and `NotFound`
-// (missing key) both refuse before any write; neither reaches
-// `class_a`, so this event only ever records a successful delete.
+// RFC 094 M2b wave 4 stage 3. `Conflict` (the signer, or any key newer
+// than it, per RFC 152 D5's derived state) and `NotFound` (missing
+// key) both refuse before any write; neither reaches `class_a`, so
+// this event only ever records a successful delete.
 
 static K03_DELETED: EventDescriptor = EventDescriptor {
     kind: AuditEventKind::SigningKeyDelete,
@@ -6822,22 +6839,21 @@ impl SealedCommandEvent<K03> for K03Event {
 }
 
 /// Run K03 (hard-delete a retired signing key) through the Class-A
-/// runner. RFC 094 M2b wave 4 stage 4: stage 3's `now: DateTime<Utc>`
-/// parameter (accepted only for signature uniformity with that stage's
-/// other four commands, and otherwise unused — the delete touches no
-/// timestamp column, and the audit row's own `at` is never
-/// caller-controlled; `build_audit_row` calls `chrono::Utc::now()`
-/// directly) is removed. A parameter that provably does nothing makes
-/// every future caller work out whether it matters.
+/// runner. RFC 094 M2b wave 4 stage 4 removed this command's own `now`
+/// parameter as unused; RFC 152 D5 (Q7) brings it back — the guard
+/// that was once "refuse an `is_active` row" is now "refuse the
+/// derived signer, or anything newer," which needs the moment asked to
+/// compute at all.
 pub async fn delete_signing_key(
     db: &crate::Database,
     admin: UserId,
     target: SigningKeyId,
     reason: Option<String>,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> StoreResult<crate::registry::Audited<()>> {
     let context = AuthorizedCommandContext::<K03>::for_authorized_actor(admin, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, K03>| {
-        crate::repos::signing_keys::delete_within_tx(tx.tx(), target)?;
+        crate::repos::signing_keys::delete_within_tx(tx.tx(), target, now)?;
         Ok((
             (),
             K03Event::Deleted {

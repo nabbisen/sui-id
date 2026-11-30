@@ -1038,10 +1038,12 @@ async fn issue_jwt_pair(
     auth_time: DateTime<Utc>,
     user_email: Option<(&str, bool)>,
 ) -> CoreResult<(String, Option<String>, i64)> {
-    let key_row = signing_keys::active(db).await.map_err(|e| match e {
-        sui_id_store::StoreError::NotFound => CoreError::Internal,
-        other => CoreError::from(other),
-    })?;
+    let key_row = signing_keys::signer(db, clock.now())
+        .await
+        .map_err(|e| match e {
+            sui_id_store::StoreError::NotFound => CoreError::Internal,
+            other => CoreError::from(other),
+        })?;
     let private_bytes = signing_keys::unseal_private(db, &key_row).await?;
     let sk_arr: [u8; 32] = private_bytes
         .as_slice()

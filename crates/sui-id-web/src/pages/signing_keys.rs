@@ -4,6 +4,7 @@ use super::common::*;
 use crate::components::empty_state;
 use crate::layout::{Chrome, NavItem, Shell};
 use leptos::prelude::*;
+use sui_id_shared::api::SigningKeyState;
 
 fn signing_key_row_view(
     can_write: bool,
@@ -14,29 +15,45 @@ fn signing_key_row_view(
     let id_str = k.id.to_string();
     let id_for_display = id_str.clone();
     let id_for_confirm = id_str.clone();
-    let status_view = if k.is_active {
-        crate::components::status_badge(t, crate::components::StatusKind::InUse).into_any()
-    } else {
-        crate::components::status_badge(t, crate::components::StatusKind::Retired).into_any()
+    let is_retired = matches!(k.state, SigningKeyState::Retired { .. });
+    let status_view = match &k.state {
+        SigningKeyState::Signing => {
+            crate::components::status_badge(t, crate::components::StatusKind::InUse).into_any()
+        }
+        SigningKeyState::PublishedNotYetSigning { .. } => view! {
+            <span class="badge">{t.signing_keys_publishing_badge}</span>
+        }
+        .into_any(),
+        SigningKeyState::Retired { .. } => {
+            crate::components::status_badge(t, crate::components::StatusKind::Retired).into_any()
+        }
     };
-    let rotated = k
-        .rotated_at
-        .map(fmt_time)
-        .unwrap_or_else(|| t.empty_dash.to_string());
+    // RFC 152 D5 (Q7): each state's own moment — the signer has none,
+    // a publishing key shows when it starts, a retired key shows when
+    // it stopped.
+    let moment = match &k.state {
+        SigningKeyState::Signing => t.empty_dash.to_string(),
+        SigningKeyState::PublishedNotYetSigning { starts_signing_at } => {
+            fmt_time(*starts_signing_at)
+        }
+        SigningKeyState::Retired { retired_at } => fmt_time(*retired_at),
+    };
     // RFC 030/058: dangerous action goes through confirm screen;
     // the older `let delete_url` form-action var was trimmed in the
     // RFC 065 split.
-    let actions = if k.is_active {
-        view! { <td><span class="muted">{t.signing_keys_in_use_badge}</span></td> }.into_any()
-    } else if can_write {
-        view! {
-            <td>
-                <a href=format!("/admin/signing-keys/{}/delete-confirm", id_for_confirm) class="button danger">{t.button_delete}</a>
-            </td>
+    let actions = if is_retired {
+        if can_write {
+            view! {
+                <td>
+                    <a href=format!("/admin/signing-keys/{}/delete-confirm", id_for_confirm) class="button danger">{t.button_delete}</a>
+                </td>
+            }
+            .into_any()
+        } else {
+            view! { <td></td> }.into_any()
         }
-        .into_any()
     } else {
-        view! { <td></td> }.into_any()
+        view! { <td><span class="muted">{t.signing_keys_in_use_badge}</span></td> }.into_any()
     };
     view! {
         <tr>
@@ -44,7 +61,7 @@ fn signing_key_row_view(
             <td>{k.algorithm}</td>
             <td>{status_view}</td>
             <td class="muted">{fmt_time(k.created_at)}</td>
-            <td class="muted">{rotated}</td>
+            <td class="muted">{moment}</td>
             {actions}
         </tr>
     }
@@ -120,7 +137,7 @@ pub fn render_signing_keys(
                                             <th>{t.signing_keys_th_algorithm}</th>
                                             <th>{t.signing_keys_th_status}</th>
                                             <th>{t.signing_keys_th_created}</th>
-                                            <th>{t.signing_keys_th_retired}</th>
+                                            <th>{t.signing_keys_th_moment}</th>
                                             <th></th>
                                         </tr>
                                     </thead>
@@ -139,10 +156,12 @@ pub fn render_signing_keys(
                         <div class="card">
                             <h3 class="card__title">
                                 {t.signing_keys_rotate_section}
-                                {crate::components::help_details(
+                                {crate::components::help_details_owned(
                                     t,
                                     t.help_about_rotation.to_string(),
-                                    t.help_rotation_body,
+                                    (t.help_rotation_body)(
+                                        sui_id_store::repos::signing_keys::JWKS_MAX_AGE_SECS / 60,
+                                    ),
                                     concat!(
                                         crate::github_doc_url!("docs/src/guides/operators.md"),
                                         "#signing-key-rotation",

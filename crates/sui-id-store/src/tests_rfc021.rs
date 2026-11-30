@@ -33,55 +33,17 @@ fn fresh_db() -> Database {
     Database::open_in_memory(key).expect("db")
 }
 
-// ─── § 3: signing_keys single-active unique index ────────────────────
-
-#[tokio::test]
-async fn signing_keys_two_active_rejected_by_unique_index() {
-    let db = fresh_db();
-
-    // Insert first active key — must succeed.
-    db.with_conn(|conn| {
-        conn.execute(
-            "INSERT INTO signing_keys(id, algorithm, private_key_enc, public_key, \
-                                          is_active, created_at) \
-                 VALUES('k1', 'EdDSA', X'deadbeef', X'cafebabe', 1, datetime('now'))",
-            [],
-        )?;
-        Ok(())
-    })
-    .await
-    .expect("first active key must insert");
-
-    // Insert second active key — must fail with UNIQUE violation.
-    let err = db
-        .with_conn(|conn| {
-            conn.execute(
-                "INSERT INTO signing_keys(id, algorithm, private_key_enc, public_key, \
-                                          is_active, created_at) \
-                 VALUES('k2', 'EdDSA', X'deadbeef', X'cafebabe', 1, datetime('now'))",
-                [],
-            )?;
-            Ok(())
-        })
-        .await;
-    assert!(
-        err.is_err(),
-        "inserting a second is_active=1 row must violate the unique index"
-    );
-
-    // A retired key (is_active=0) must not conflict.
-    db.with_conn(|conn| {
-        conn.execute(
-            "INSERT INTO signing_keys(id, algorithm, private_key_enc, public_key, \
-                                          is_active, created_at) \
-                 VALUES('k3', 'EdDSA', X'deadbeef', X'cafebabe', 0, datetime('now'))",
-            [],
-        )?;
-        Ok(())
-    })
-    .await
-    .expect("retired key (is_active=0) must not conflict with the partial unique index");
-}
+// ─── § 3: signing_keys single-active unique index (retired) ──────────
+//
+// RFC 152 D5 (Q7, migration 0058): `is_active` and the partial unique
+// index enforcing "at most one active key" are both gone -- which key
+// signs is derived fresh from `created_at`
+// (`repos::signing_keys::choose_signer`/`derive_state`), never a
+// stored, uniquely-constrained column. The property this section's own
+// test checked, "at most one signer," is proven a different way now:
+// `choose_signer` always returns exactly one row by construction
+// (`repos::signing_keys::tests`' own k1-k6), not by a SQL constraint
+// this section could still exercise.
 
 // ─── § 4: consents FK constraints ────────────────────────────────────
 

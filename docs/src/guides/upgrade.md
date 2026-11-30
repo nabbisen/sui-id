@@ -141,6 +141,13 @@ authorize URL, checking the ID token's `auth_time` claim). A provider
 that does not is not broken by this upgrade — its users simply cannot
 yet satisfy a relying party's own fresh-sign-in request through it.
 
+Rotating a signing key (RFC 152 D5) no longer makes it sign
+immediately: it is published in JWKS right away, but does not sign
+anything for five minutes, so relying parties have time to fetch it.
+The key it replaces keeps signing until then. A key can be deleted
+only once it has actually retired — the signing-keys page shows each
+key's own state and, for a retired one, when it stopped signing.
+
 ### v0.95.x
 
 **No migration, and no configuration change.** The database's schema is

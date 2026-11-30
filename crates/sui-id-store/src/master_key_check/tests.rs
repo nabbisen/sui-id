@@ -192,8 +192,8 @@ async fn inspect_sees_a_sealed_row_with_no_sentinel_as_the_upgrade_case() {
                 b"sui-id/signing_key/v1",
             )?;
             conn.execute(
-                "INSERT INTO signing_keys (id, algorithm, private_key_enc, public_key, is_active, created_at) \
-                 VALUES ('k1', 'Ed25519', ?1, X'00', 1, '2026-01-01T00:00:00Z')",
+                "INSERT INTO signing_keys (id, algorithm, private_key_enc, public_key, created_at) \
+                 VALUES ('k1', 'Ed25519', ?1, X'00', '2026-01-01T00:00:00Z')",
                 rusqlite::params![sealed],
             )?;
             Ok(())

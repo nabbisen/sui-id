@@ -164,15 +164,38 @@ struct ResolvedDropColumn {
     note: &'static str,
 }
 
-const RESOLVED_DROP_COLUMNS: &[ResolvedDropColumn] = &[ResolvedDropColumn {
-    migration: 43,
-    table: "credentials",
-    column: "must_change",
-    opens_boundary: false,
-    note: "DEFAULT 0, no production reader ever consulted it (the \
+const RESOLVED_DROP_COLUMNS: &[ResolvedDropColumn] = &[
+    ResolvedDropColumn {
+        migration: 43,
+        table: "credentials",
+        column: "must_change",
+        opens_boundary: false,
+        note: "DEFAULT 0, no production reader ever consulted it (the \
            migration's own comment says so), so a seed that never names \
            the column is valid both before and after (stage 1 §3).",
-}];
+    },
+    ResolvedDropColumn {
+        migration: 58,
+        table: "signing_keys",
+        column: "is_active",
+        opens_boundary: false,
+        note: "RFC 152 D5 (Q7): activity is derived from `created_at`, \
+           never stored. A seed written for any version before 58 \
+           supplies `is_active` because that schema still has the \
+           column; the rebuild's own `INSERT ... SELECT` only copies \
+           the columns the new table keeps, so the seed is unaffected \
+           either way -- not a boundary.",
+    },
+    ResolvedDropColumn {
+        migration: 58,
+        table: "signing_keys",
+        column: "rotated_at",
+        opens_boundary: false,
+        note: "Same reasoning as `is_active` just above, same migration: \
+           a derived value's own storage column dropped from the same \
+           rebuild, with the same copy-only effect on any prior seed.",
+    },
+];
 
 // ───────────────────────── the mechanical analyzer ───────────────────────
 
@@ -592,7 +615,10 @@ fn derive_ranges_matches_the_accepted_stage1_table() {
         // `sessions` and `federation_login_attempt` are both excluded
         // tables (neither seeded data), so this opens no new boundary
         // either; same mechanical move.
-        vec![2, 3, 4, 13, 15, 21, 24, 35, 36, 37, 57],
+        // RFC 152 D5 (Q7, migration 0058): extends it again, to 58.
+        // `signing_keys` drops two columns, both resolved above as not
+        // opening a boundary -- same mechanical move.
+        vec![2, 3, 4, 13, 15, 21, 24, 35, 36, 37, 58],
         "range ends changed -- full ranges: {ranges:#?}"
     );
 

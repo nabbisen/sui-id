@@ -387,6 +387,12 @@ const MIGRATIONS: &[Migration] = &[
         sql: include_str!("./migrations/0057_rfc152_sign_in_time_source.sql"),
         before_sql: None,
     },
+    Migration {
+        version: 58,
+        name: "0058_rfc152_signing_key_derived_state",
+        sql: include_str!("./migrations/0058_rfc152_signing_key_derived_state.sql"),
+        before_sql: None,
+    },
 ];
 
 /// The highest schema version this build of sui-id-store knows how to

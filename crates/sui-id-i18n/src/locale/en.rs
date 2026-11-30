@@ -503,7 +503,11 @@ pub static STRINGS_EN: Strings = Strings {
     // Help, layer 2: on request (RFC 149 §3 / Q3 §1)
     help_learn_more: "Learn more",
     help_about_rotation: "About rotation",
-    help_rotation_body: "Rotating creates a new key that signs from then on, and retires the current one, which stays in the JWKS so that tokens it signed still verify. Delete a retired key only once every token it signed has expired: the longer of the access-token and ID-token lifetimes after rotation (both set under [tokens] in the configuration). Deleting it sooner makes those tokens fail at every application.",
+    help_rotation_body: |minutes| {
+        format!(
+            "Rotating creates a new key, published in JWKS right away but not signed with for {minutes} minutes, so relying parties have time to fetch it first. The key it replaces keeps signing until then, and stays in JWKS afterward so tokens it already signed still verify. Delete a retired key only once every token it signed has expired — the longer of the access-token and ID-token lifetimes, set under [tokens] in the configuration — or those tokens fail at every application."
+        )
+    },
     help_about_session_limits: "About session limits",
     help_session_limits_body: "The idle timeout ends a session after it sits unused for this long; 0 disables it. The concurrent-session cap evicts the oldest session, first, once a person holds more sessions than this; 0 disables the cap.",
     help_about_lockout: "About lockout",
@@ -707,8 +711,9 @@ pub static STRINGS_EN: Strings = Strings {
     signing_keys_th_algorithm: "Algorithm",
     signing_keys_th_status: "Status",
     signing_keys_th_created: "Created",
-    signing_keys_th_retired: "Retired",
+    signing_keys_th_moment: "Since",
     signing_keys_in_use_badge: "(active)",
+    signing_keys_publishing_badge: "Publishing",
     // Signing keys extensions (RFC 051)
     signing_keys_count_caption: |n| format!("{n} registered."),
     signing_keys_th_key_id: "Key ID",

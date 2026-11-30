@@ -77,9 +77,9 @@ async fn s10_headless_setup_creates_admin_credential_key_and_marks_initialized()
     repos::credentials::get(&db, user_id)
         .await
         .expect("the credential must exist");
-    repos::signing_keys::active(&db)
+    repos::signing_keys::signer(&db, Utc::now())
         .await
-        .expect("a signing key must now be active");
+        .expect("a signing key must now exist to sign with");
 
     let event = last_event(&db).await;
     assert_eq!(event.action, "admin.setup.completed");
@@ -118,7 +118,7 @@ async fn s10_web_wizard_setup_records_authorized_by_setup_token() {
 #[tokio::test]
 async fn s10_does_not_duplicate_an_already_active_signing_key() {
     let db = fresh_db();
-    // Seed an active key before setup runs, the way a restored or
+    // Seed a key before setup runs, the way a restored or
     // pre-provisioned database might already have one.
     let existing = repos::signing_keys::insert_with_plaintext(
         &db,
@@ -126,10 +126,9 @@ async fn s10_does_not_duplicate_an_already_active_signing_key() {
         "EdDSA",
         b"pre-existing-key",
         b"pre-existing-pub",
-        true,
     )
     .await
-    .expect("seed an active key");
+    .expect("seed a key");
 
     let (user, cred) = initial_admin("first-admin");
     crate::commands::complete_initial_setup(
@@ -143,17 +142,13 @@ async fn s10_does_not_duplicate_an_already_active_signing_key() {
     .await
     .expect("setup");
 
-    let active_keys = repos::signing_keys::list_active(&db)
+    let keys = repos::signing_keys::list_published(&db)
         .await
-        .expect("list active");
+        .expect("list published");
+    assert_eq!(keys.len(), 1, "setup must not mint a second key");
     assert_eq!(
-        active_keys.len(),
-        1,
-        "setup must not mint a second active key"
-    );
-    assert_eq!(
-        active_keys[0].id, existing.id,
-        "the pre-existing key must remain the active one"
+        keys[0].id, existing.id,
+        "the pre-existing key must remain the only one"
     );
 }
 
@@ -284,8 +279,8 @@ async fn s10_injected_failure_before_append_leaves_no_partial_state() {
         "the rollback must leave no credential"
     );
     assert!(
-        repos::signing_keys::active(&db).await.is_err(),
-        "the rollback must leave no active signing key"
+        repos::signing_keys::signer(&db, Utc::now()).await.is_err(),
+        "the rollback must leave no signing key"
     );
     assert_eq!(latest_audit_action(&db).await, before_audit, "no event");
     record_rollback_coverage("S10");

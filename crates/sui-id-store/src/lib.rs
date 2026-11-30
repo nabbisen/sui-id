@@ -95,6 +95,8 @@ mod tests_rfc151;
 mod tests_rfc152_q6a;
 #[cfg(test)]
 mod tests_rfc152_q6b;
+#[cfg(test)]
+mod tests_rfc152_q7;
 
 #[cfg(test)]
 mod tests_state_machine;

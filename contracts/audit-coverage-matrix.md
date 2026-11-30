@@ -213,8 +213,8 @@ anywhere in `crates/`.
 
 | Event name | Operation | Actor | Target | Note fields | Class |
 |---|---|---|---|---|---|
-| `signing_key.rotate` | Issue new signing key (command `K01`, the administrator's web rotation; converted RFC 102 stage 7) | admin user id | new key id | `algorithm`, `reason` (optional), `step_up` (required) | A |
-| `signing_key.delete` | Delete signing key — refuses with `Conflict` for the active key and `NotFound` for a missing one before any write, so only a successful delete of an already-retired key ever reaches this event (command `K03`) | admin user id | key id | reason (optional) | A |
+| `signing_key.rotate` | Issue new signing key (command `K01`, the administrator's web rotation; converted RFC 102 stage 7) | admin user id | new key id | `algorithm`, `starts_signing_at` (required, RFC 152 D5/Q7), `reason` (optional), `step_up` (required) | A |
+| `signing_key.delete` | Delete signing key — refuses with `Conflict` for the derived signer or any key newer than it (RFC 152 D5, Q7), and `NotFound` for a missing one, before any write, so only a successful delete of an already-retired key ever reaches this event (command `K03`) | admin user id | key id | reason (optional) | A |
 
 ### Administrative (`admin.*`)
 

@@ -53,7 +53,6 @@ async fn fresh_db() -> (tempfile::TempDir, Database, MasterKey, PathBuf) {
         "EdDSA",
         b"a signing private key, for this test only",
         b"a public key",
-        true,
     )
     .await
     .expect("seed a signing key");

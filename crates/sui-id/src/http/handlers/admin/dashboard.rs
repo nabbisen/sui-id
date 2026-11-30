@@ -101,11 +101,19 @@ pub async fn dashboard(
     let admins_without_mfa = sui_id_store::repos::users::count_admins_without_mfa(&app.db)
         .await
         .unwrap_or(0);
-    let oldest_active_key_age_days = sui_id_store::repos::signing_keys::list_active(&app.db)
+    // RFC 152 D5 (Q7): the warning is about the *signer's* own age, not
+    // a stored flag — `list_published` plus `choose_signer` is the
+    // derived equivalent of the old `list_active`.
+    let now = app.clock.now();
+    let oldest_active_key_age_days = sui_id_store::repos::signing_keys::list_published(&app.db)
         .await
         .ok()
-        .and_then(|keys| keys.iter().map(|k| k.created_at).min())
-        .map(|oldest| (app.clock.now() - oldest).num_days());
+        .filter(|keys| !keys.is_empty())
+        .map(|keys| {
+            let signer_created_at =
+                sui_id_store::repos::signing_keys::choose_signer(&keys, now).created_at;
+            (now - signer_created_at).num_days()
+        });
     let outbox_stuck_count = sui_id_store::repos::email_outbox::count_stuck_pending(
         &app.db,
         chrono::Duration::hours(1),

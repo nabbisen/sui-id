@@ -74,11 +74,22 @@ pub async fn signing_keys_rotate_confirm_get(
     {
         return Ok(redirect);
     }
-    // Count active keys for the impact message.
+    // Count currently-signing keys for the impact message. Exactly one
+    // key is ever `Signing` (RFC 152 D5, Q7), but this page counts
+    // rather than assumes.
     let keys = sui_id_core::admin::list_signing_keys(&app.db)
         .await
         .unwrap_or_default();
-    let active_key_count = keys.iter().filter(|k| k.is_active).count();
+    let now = app.clock.now();
+    let active_key_count = keys
+        .iter()
+        .filter(|k| {
+            matches!(
+                sui_id_store::repos::signing_keys::derive_state(&keys, k.id, now),
+                sui_id_shared::api::SigningKeyState::Signing
+            )
+        })
+        .count();
     let token = crate::csrf::ensure_token(&jar);
     let data = ConfirmRotateSigningKeyData {
         csrf_token: token.clone(),
@@ -104,14 +115,14 @@ pub async fn signing_keys_get(
     let rows = admin_uc::list_signing_keys(&app.db)
         .await
         .map_err(HttpError::html)?;
+    let now = app.clock.now();
     let summaries: Vec<sui_id_shared::api::SigningKeySummary> = rows
-        .into_iter()
+        .iter()
         .map(|r| sui_id_shared::api::SigningKeySummary {
             id: r.id,
-            algorithm: r.algorithm,
-            is_active: r.is_active,
+            algorithm: r.algorithm.clone(),
+            state: sui_id_store::repos::signing_keys::derive_state(&rows, r.id, now),
             created_at: r.created_at,
-            rotated_at: r.rotated_at,
         })
         .collect();
     let token = crate::csrf::ensure_token(&jar);
@@ -178,8 +189,15 @@ pub async fn signing_keys_delete(
     }
     let target = sui_id_shared::ids::SigningKeyId::from_str(&id)
         .map_err(|_| HttpError::html(CoreError::BadRequest("invalid signing key id".into())))?;
-    admin_uc::delete_signing_key(&app.db, admin_actor, target, form.reason_opt(), &app.caches)
-        .await
-        .map_err(HttpError::html)?;
+    admin_uc::delete_signing_key(
+        &app.db,
+        &app.clock,
+        admin_actor,
+        target,
+        form.reason_opt(),
+        &app.caches,
+    )
+    .await
+    .map_err(HttpError::html)?;
     Ok(Redirect::to("/admin/signing-keys").into_response())
 }

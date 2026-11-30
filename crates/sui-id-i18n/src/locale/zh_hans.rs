@@ -500,7 +500,11 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     // 帮助，第二层：按需显示 (RFC 149 §3 / Q3 §1)
     help_learn_more: "了解更多",
     help_about_rotation: "关于轮换",
-    help_rotation_body: "轮换后，此后由新密钥签名，当前密钥退役并保留在 JWKS 中，因此由它签名的令牌仍可验证。请在它签名的所有令牌都过期后再删除退役密钥，即自轮换起经过访问令牌与 ID 令牌有效期中较长的一个（两者均在配置的 [tokens] 中设定）。过早删除会使这些令牌在所有应用中验证失败。",
+    help_rotation_body: |minutes| {
+        format!(
+            "轮换会创建一个新密钥，它会立即发布到 JWKS，但在{minutes}分钟内不会用于签名，以便依赖方先取到它。在此之前仍由当前密钥签名，之后它退役并保留在 JWKS 中，因此由它签名的令牌仍可验证。请在退役密钥签名的所有令牌都过期后再删除它（自停止签名起，经过访问令牌与 ID 令牌有效期中较长的一个，两者均在配置的 [tokens] 中设定）——过早删除会使这些令牌在所有应用中验证失败。"
+        )
+    },
     help_about_session_limits: "关于会话限制",
     help_session_limits_body: "空闲超时会在会话闲置达到此时长后将其结束；设为 0 可禁用。并发会话上限会在某人持有的活动会话数超过此值时，优先淘汰最旧的会话；设为 0 可禁用该上限。",
     help_about_lockout: "关于锁定",
@@ -697,8 +701,9 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     signing_keys_th_algorithm: "算法",
     signing_keys_th_status: "状态",
     signing_keys_th_created: "创建时间",
-    signing_keys_th_retired: "退役时间",
+    signing_keys_th_moment: "时间",
     signing_keys_in_use_badge: "（使用中）",
+    signing_keys_publishing_badge: "发布中",
     // Signing keys extensions (RFC 051)
     signing_keys_count_caption: |n| format!("已登记 {n} 个。"),
     signing_keys_th_key_id: "Key ID",

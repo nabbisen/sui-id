@@ -716,6 +716,9 @@ pub struct IssuedRefreshToken {
     pub token: sui_id_shared::RawRefreshToken,
 }
 
+/// RFC 152 D5 (Q7): no `is_active`/`rotated_at` — which key signs, and
+/// which are only published or already retired, is derived fresh every
+/// time by [`crate::repos::signing_keys::choose_signer`], never stored.
 #[derive(Debug, Clone)]
 pub struct SigningKeyRow {
     pub id: SigningKeyId,
@@ -723,9 +726,7 @@ pub struct SigningKeyRow {
     /// Sealed bytes of the private key (XChaCha20-Poly1305 of raw 32 bytes).
     pub private_key_enc: Vec<u8>,
     pub public_key: Vec<u8>,
-    pub is_active: bool,
     pub created_at: DateTime<Utc>,
-    pub rotated_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone)]

@@ -557,23 +557,29 @@ async fn r102_stage8_gated_commands_judge_freshness_at_the_callers_now() {
         assert_eq!(step_up_of(&note), "fresh:totp:240", "{action}");
     }
     // K01's timestamps are the caller's too.
-    let active = sui_id_store::repos::signing_keys::active(db)
+    let active = sui_id_store::repos::signing_keys::signer(db, now)
         .await
-        .expect("active key");
+        .expect("signing key");
     assert_eq!(active.created_at, now, "the new key's created_at");
-    let retired: Vec<chrono::DateTime<chrono::Utc>> = a
-        .state
-        .db
-        .with_conn(|c| {
-            let mut stmt = c.prepare("SELECT rotated_at FROM signing_keys WHERE is_active = 0")?;
-            let rows = stmt
-                .query_map([], |r| r.get(0))?
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok(rows)
-        })
-        .await
-        .expect("retired keys");
-    assert_eq!(retired, vec![now], "the retired key's rotated_at");
+    // RFC 152 D5 (Q7): no more `rotated_at` column -- the equivalent
+    // caller's-clock property is the audit event's own
+    // `starts_signing_at`, which K01 derives as
+    // `now + JWKS_MAX_AGE_SECS`, never `Utc::now() + ...`.
+    let rotate_note = text(
+        &a.state,
+        "SELECT note FROM audit_log WHERE action = 'signing_key.rotate' ORDER BY seq DESC LIMIT 1"
+            .to_string(),
+    )
+    .await
+    .expect("signing_key.rotate: no note");
+    let starts_signing_at = sui_id_store::registry::note_field(&rotate_note, "starts_signing_at")
+        .unwrap_or_else(|| panic!("no starts_signing_at in {rotate_note:?}"));
+    assert_eq!(
+        starts_signing_at,
+        (now + chrono::Duration::seconds(sui_id_store::repos::signing_keys::JWKS_MAX_AGE_SECS))
+            .to_rfc3339(),
+        "starts_signing_at must be derived from the caller's own now"
+    );
 }
 
 // ── The stage 6 clock follow-up ──────────────────────────────────────

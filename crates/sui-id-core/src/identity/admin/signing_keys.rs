@@ -69,22 +69,24 @@ pub async fn rotate_signing_key(
     Ok(new_id)
 }
 
-/// Permanently delete a retired signing key. Refuses to delete the
-/// currently active key.
+/// Permanently delete a retired signing key (RFC 152 D5, Q7: refuses
+/// the derived signer, or any key newer than it — only a key that has
+/// actually retired may be deleted).
 pub async fn delete_signing_key(
     db: &Database,
+    clock: &SharedClock,
     actor: &AdminActor,
     target: sui_id_shared::ids::SigningKeyId,
     reason: Option<String>,
     caches: &Caches,
 ) -> CoreResult<()> {
-    sui_id_store::commands::delete_signing_key(db, actor.user_id(), target, reason)
+    sui_id_store::commands::delete_signing_key(db, actor.user_id(), target, reason, clock.now())
         .await
         .map_err(|e| match e {
             sui_id_store::StoreError::NotFound => CoreError::NotFound,
-            sui_id_store::StoreError::Conflict => {
-                CoreError::Conflict("cannot delete the active signing key; rotate first".into())
-            }
+            sui_id_store::StoreError::Conflict => CoreError::Conflict(
+                "cannot delete the signing key, or a key newer than it; rotate first".into(),
+            ),
             other => CoreError::from(other),
         })?;
     if let Err(e) = caches.jwks.rebuild(db).await {

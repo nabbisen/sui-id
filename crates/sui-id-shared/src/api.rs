@@ -126,13 +126,27 @@ pub struct UpdateClientRequest {
 
 // ---------- signing keys ----------
 
+/// A signing key's state, derived fresh every time from the key set and
+/// the moment asked — never stored (RFC 152 D5, Q7). Exactly one key is
+/// ever `Signing`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SigningKeyState {
+    /// The key new tokens are signed with right now.
+    Signing,
+    /// Published in JWKS, but not old enough yet to sign with — it
+    /// starts at `starts_signing_at`.
+    PublishedNotYetSigning { starts_signing_at: DateTime<Utc> },
+    /// No longer signs; stays in JWKS so tokens it already signed keep
+    /// verifying. It stopped signing at `retired_at`.
+    Retired { retired_at: DateTime<Utc> },
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SigningKeySummary {
     pub id: crate::ids::SigningKeyId,
     pub algorithm: String,
-    pub is_active: bool,
+    pub state: SigningKeyState,
     pub created_at: DateTime<Utc>,
-    pub rotated_at: Option<DateTime<Utc>>,
 }
 
 // ---------- federation providers (RFC 096-B2 S5) ----------
