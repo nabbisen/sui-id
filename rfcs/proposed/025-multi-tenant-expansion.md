@@ -211,7 +211,9 @@ today.
    routes, and a test that refuses any other route not scoped to a tenant.
 3. *"Almost accepted. However, consider in terms of thread modeling and also long-term management life cycle."* Considered
    in [`master-key-threats-and-lifecycle-2026-12-01.md`](../handoffs/025-multi-tenant-expansion/master-key-threats-and-lifecycle-2026-12-01.md),
-   with five measures for T. **Open.**
+   with five measures for T. **Accepted 2026-12-01**: *"Measurement first. Understood and accepted."* One master key per
+   deployment in T, with the five measures. Each measure is measured before it is built: for example, rotation's length
+   with many tenants, and the cost of recording the key and format in every sealed value.
 4. *"Accepted. However, verify the design carefully."* Verified on a prototype in
    [`isolation-by-construction-verified-2026-12-01.md`](../handoffs/025-multi-tenant-expansion/isolation-by-construction-verified-2026-12-01.md).
    **Two rules were added**:

@@ -3,7 +3,7 @@
 **RFC.** [`../../proposed/025-multi-tenant-expansion.md`](../../proposed/025-multi-tenant-expansion.md)
 **Status.** **Proposed.** Required (`@nabbisen`, 2026-11-28). Refreshed 2026-12-01 as A1 of the
 [three-themes plan](../009-sql-backends/three-themes-plan-2026-11-28.md), with four questions (its §R7). Questions 2 and 4
-were accepted on 2026-12-01, each with an instruction. Questions 1 and 3 are considered below, and are still open.
+were accepted on 2026-12-01, each with an instruction. Question 3 was accepted the same day, measurement first. Question 1 is considered below, and is still open.
 Nothing is built until the RFC is Accepted and cycle T's freeze exception is granted.
 
 ## Documents
