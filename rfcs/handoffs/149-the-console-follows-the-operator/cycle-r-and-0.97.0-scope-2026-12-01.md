@@ -1,7 +1,7 @@
 # `0.97.0`, cycle R: the scope, measured
 
-> ## Whose turn it is: **the architect's, on series 1's dispatch** (R0, R1, R2 and F7). §4's questions were answered
-> 2026-12-01. The dev team has nothing to start until that dispatch.
+> ## Whose turn it is: **`@nabbisen`'s, on the [audit](cycle-r-and-0.97.0-scope-audit-2026-12-01.md) of §4's answers.** It
+> proposes withdrawing F7, and refines F3 and F6. The dev team has nothing to start until series 1's dispatch.
 
 **Written.** 2026-12-01, by the architect, at `@nabbisen`'s request: *"Scope 0.97 carefully with my fundamental philosophy
 kept in mind."*
