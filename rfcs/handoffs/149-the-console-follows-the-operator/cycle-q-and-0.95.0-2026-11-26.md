@@ -1,6 +1,6 @@
 # Cycles Q and R: `0.95.0` and `0.96.0`, the plan
 
-> ## Whose turn it is: **the architect's, on cycle R's first dispatch, for `0.97.0`** (§3).
+> ## Whose turn it is: **`@nabbisen`'s, on cycle R's [scope](cycle-r-and-0.97.0-scope-2026-12-01.md)** (four questions, its §4). Then the architect's, on series 1's dispatch.
 > **`0.96.0` was released 2026-12-01** (tag at `4ec647e`, publish run `46613633811`). RFC 152 moved to `done/`
 > ([closure assessment](../152-what-a-relying-party-can-rely-on/closure-assessment-0.96.0-2026-11-30.md)). Its stages: Q6a
 > (`2790d98`), Q6 (`30d4654`), Q6b (`3662e7e`), and the Q6c–Q8 series (`0410934`).
