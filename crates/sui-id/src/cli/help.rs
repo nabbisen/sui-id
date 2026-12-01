@@ -55,7 +55,7 @@ pub(super) const COMMAND_NOTES: &[(&str, &[&str], &str)] = &[
     (
         "backup restore",
         &["SUI_ID_MASTER_KEY", "SUI_ID_BACKUP_PASSPHRASE"],
-        "sui-id backup restore --from ./sui-id.tar",
+        "sui-id backup restore --from ./sui-id.tar --key-to-file ./sui-id.key",
     ),
     (
         "backup verify",

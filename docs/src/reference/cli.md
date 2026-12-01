@@ -68,14 +68,6 @@ Environment:
 - `SUI_ID_MASTER_KEY`
 - `SUI_ID_BACKUP_PASSPHRASE`
 
-RFC 150 R0: when the master key comes from `SUI_ID_MASTER_KEY` rather than
-the key file, the backup includes it, in the same base64 form the key
-file holds, only when `--encrypt` is given — a plain backup would put an
-environment secret on disk in the clear, so this is refused, writing
-nothing, with a message naming `--encrypt` as the way out. A backup made
-with a key file is unaffected. Either way, the manifest records where
-the key came from; `backup verify` shows it.
-
 Example:
 
 ```sh
@@ -94,31 +86,10 @@ Environment:
 - `SUI_ID_MASTER_KEY`
 - `SUI_ID_BACKUP_PASSPHRASE`
 
-RFC 150 R0: before writing anything, restore finds the key that will be
-in effect afterward — `SUI_ID_MASTER_KEY`, if set, otherwise the
-backup's own — and, if the restored database already carries RFC 100's
-sentinel, checks that this key opens it. **On a mismatch, it refuses,
-naming both fingerprints, never key bytes.** A backup made before the
-sentinel existed cannot be checked this way; restore says so, and
-sui-id's own start checks it as usual.
-
-Where the key ends up:
-- **A backup whose key came from the environment** is never written to
-  a file unless `--key-to-file PATH` is given (mode `0600`, the same
-  atomic write as the database). Without the flag, only the database is
-  written; if `SUI_ID_MASTER_KEY` is not set, restore says sui-id will
-  not start until it holds the key, and prints that key's fingerprint.
-- **`--key-to-file` against a backup whose key came from a key file is
-  refused as meaningless** — that backup already restores its key to a
-  file by default.
-- **A backup whose key came from a key file**, restored with
-  `SUI_ID_MASTER_KEY` set, does not write the key file either — it would
-  never be read — and restore says so.
-
 Example:
 
 ```sh
-sui-id backup restore --from ./sui-id.tar
+sui-id backup restore --from ./sui-id.tar --key-to-file ./sui-id.key
 ```
 
 ### `sui-id backup verify` {#backup-verify}
@@ -131,10 +102,6 @@ sui-id backup verify [OPTIONS] --from <FROM>
 
 Environment:
 - `SUI_ID_BACKUP_PASSPHRASE`
-
-Reports, among other fields, the key's origin (RFC 150 R0): `key file`
-or `environment`. A backup written before this field existed reads as
-`key file`.
 
 Example:
 
