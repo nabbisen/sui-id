@@ -1,7 +1,8 @@
 # `0.97.0`, cycle R: the scope, measured
 
-> ## Whose turn it is: **`@nabbisen`'s, on the [audit](cycle-r-and-0.97.0-scope-audit-2026-12-01.md) of §4's answers.** It
-> proposes withdrawing F7, and refines F3 and F6. The dev team has nothing to start until series 1's dispatch.
+> ## Whose turn it is: **the architect's, on series 1's dispatch** (R0, R1 and R2). §4's answers were
+> [audited](cycle-r-and-0.97.0-scope-audit-2026-12-01.md), F7 was withdrawn, and every item was checked against the philosophy.
+> The dev team has nothing to start until that dispatch.
 
 **Written.** 2026-12-01, by the architect, at `@nabbisen`'s request: *"Scope 0.97 carefully with my fundamental philosophy
 kept in mind."*
@@ -141,7 +142,8 @@ RFC 150 §2 carry the amendment and the correction.
 1. **F1: may RFC 101 be amended so a link takes effect only for the signed-in account holder?** Proposed: yes.
 2. **F3: may RFC 150 §2 be corrected, and the two confirmations say what apps see?** Proposed: yes.
 3. **F6: restore checks an environment key and writes it only with `--key-to-file`?** Proposed: yes.
-4. **F7: accept `require_auth_time` in series 1?** Proposed: yes.
+4. **F7: accept `require_auth_time` in series 1?** Proposed: yes. **Withdrawn 2026-12-01 on the [audit](cycle-r-and-0.97.0-scope-audit-2026-12-01.md)**: its premise
+   was overstated, and it has no design home in an implemented RFC.
 
 ## §5: not in `0.97.0`, and why
 
