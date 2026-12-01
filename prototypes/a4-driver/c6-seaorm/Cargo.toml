@@ -1,0 +1,10 @@
+[package]
+name = "c6-seaorm"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+common = { path = "../common" }
+sea-orm = { version = "=2.0.4", features = ["sqlx-postgres", "runtime-tokio-rustls"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }

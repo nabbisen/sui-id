@@ -1,0 +1,10 @@
+[package]
+name = "c2-sqlx"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+common = { path = "../common" }
+sqlx = { version = "=0.9.1", default-features = false, features = ["runtime-tokio", "postgres"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }

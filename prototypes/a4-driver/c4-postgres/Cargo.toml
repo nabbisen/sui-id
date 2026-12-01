@@ -1,0 +1,13 @@
+[package]
+name = "c4-postgres"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[features]
+# Must FAIL to build: an `.await` inside the transaction body.
+probe_await = []
+
+[dependencies]
+common = { path = "../common" }
+postgres = "=0.19.14"

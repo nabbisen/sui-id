@@ -1,0 +1,58 @@
+# A4 of the three-themes plan: the driver prototype (RFC 009 §4, criterion 1).
+# Measurement only. This file exists on the branch proto/a4-driver, which is never merged.
+name: A4 driver prototype
+
+on:
+  push:
+    branches: [proto/a4-driver]
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: stable
+      - name: libpq, for Diesel (c8)
+        run: sudo apt-get update -q && sudo apt-get install -y -q libpq-dev
+      - name: Measure rows 1, 2, 3 and 5 on each candidate
+        working-directory: prototypes/a4-driver
+        run: |
+          set +e
+          : > results.txt
+          for c in c2-sqlx c3-tokio-postgres c4-postgres c6-seaorm c8-diesel c9-diesel-async; do
+            echo "::group::$c"
+            cargo test --locked -p "$c" -- --test-threads=1 --nocapture > "$c.log" 2>&1
+            status=$?
+            cat "$c.log"
+            echo "::endgroup::"
+            echo "A4STATUS $c tests exit=$status" >> results.txt
+            grep -h 'A4RESULT' "$c.log" >> results.txt
+            grep -h -E '^error(\[E[0-9]+\])?:' "$c.log" | head -5 >> results.txt
+          done
+          for c in c4-postgres c8-diesel; do
+            cargo build --locked -p "$c" --features probe_await > "$c-probe.log" 2>&1
+            echo "A4STATUS $c probe_await build exit=$? (non-zero expected: the body cannot await)" >> results.txt
+            grep -h -E '^error(\[E[0-9]+\])?:' "$c-probe.log" | head -3 >> results.txt
+          done
+          cat results.txt
+          { echo '```'; cat results.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

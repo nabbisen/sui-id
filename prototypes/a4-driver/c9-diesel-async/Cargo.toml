@@ -1,0 +1,11 @@
+[package]
+name = "c9-diesel-async"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+common = { path = "../common" }
+diesel = { version = "=2.4.0", default-features = false, features = ["postgres_backend"] }
+diesel-async = { version = "=0.10.0", features = ["postgres"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
