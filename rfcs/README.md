@@ -251,7 +251,7 @@ real-environment soak of the current core before any implementation.
 | ID  | Title                                                          | Priority |
 |-----|----------------------------------------------------------------|----------|
 | 008 | [Third-party-posture bundle](./done/008-third-party-posture.md) | Shipped v0.76.3 |
-| 025 | [Multi-tenant expansion path: detailed design](./proposed/025-multi-tenant-expansion.md) | Low — post-1.0, no schedule |
+| 025 | [Multi-tenant expansion path: detailed design](./proposed/025-multi-tenant-expansion.md) | **Required** (`@nabbisen`, 2026-11-28). **Refreshed 2026-12-01** as A1 of the three-themes plan, with four questions; awaiting acceptance |
 | 004 | [Federation as upstream OIDC relying party](./done/004-federation.md) | Shipped v0.76.4 |
 | 005 | [Pluggable user backends (LDAP)](./done/005-pluggable-user-backends.md) | Shipped v0.76.1 |
 | 006 | [Prometheus metrics endpoint](./done/006-metrics.md) | Shipped v0.76.0 |

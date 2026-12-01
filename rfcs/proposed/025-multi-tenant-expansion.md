@@ -1,6 +1,11 @@
 # RFC 025 — Multi-Tenant Expansion Path: Detailed Design
 
-**Status.** Proposed (longer-term, no scheduled delivery)
+**Status.** Proposed. **Refreshed 2026-12-01** against the code as built (`fc7ebd8`); see *Refresh* below. **Where the
+refresh and the original text disagree, the refresh governs.**
+**Direction.** `@nabbisen`, 2026-11-28: *"Yes. Multi-tenancy is required."* That makes tenancy required. **It is not
+this RFC's acceptance**, and nothing here may be built until it is Accepted (RFC 000) and cycle T's own freeze exception is
+granted ([three-themes plan](../handoffs/009-sql-backends/three-themes-plan-2026-11-28.md), §6, decision 3).
+**Was.** Proposed (longer-term, no scheduled delivery).
 **Priority.** Low. Detailed-design RFC for an expansion that is
 realistically in scope but is not in a release queue. Its purpose is not
 to schedule the work but to ensure that *if* the work happens, the design
@@ -15,6 +20,198 @@ topic but not the detail.
 routing changes affect the issuer URL space; admin authorisation gains a
 dimension (global admin vs tenant admin); audit logging gains tenant
 scope; setup flow gains a "create first tenant" step.
+
+## Refresh against the code as built (2026-12-01)
+
+This is A1 of the [three-themes plan](../handoffs/009-sql-backends/three-themes-plan-2026-11-28.md). It refreshes this RFC
+against the code as built, carries the plan's requirements **R1–R5** (its §7), and puts four questions (§R7).
+**Measured at** `fc7ebd8`. Every statement about the code cites the line it was read from.
+
+### §R1: why the original text is not enough any more
+
+It was written at v0.29.5. Since then:
+- the audit row commits with its effect (RFC 094);
+- the master key has a sentinel and a rotation protocol (RFC 100);
+- federation (RFC 096) and directory users (RFC 005) have shipped;
+- signing keys derive their state from their age (RFC 152 D5);
+- an embedding contract exists (RFC 119);
+- RFC 009 is accepted, with a store boundary still to be designed.
+
+**Four of its statements are now false, and one of its recommendations contradicts a requirement:**
+1. **§3:** *"RPs never see `username`"*. Userinfo returns it as `preferred_username`, under `profile` since `0.96.0`
+   (`crates/sui-id/src/http/handlers/oidc.rs:1082`). This is the same false premise RFC 150 carried, corrected there on
+   2026-12-01.
+2. **§5:** *"`UNIQUE (tenant_id, is_active) WHERE is_active = 1`"*. There is no `is_active` any more. Migration `0058`
+   dropped it, and the signer is chosen by age (`crates/sui-id-store/src/repos/signing_keys.rs:22`, `:43-54`).
+3. **§2:** `audit_log` is listed as one of three tenant-bearing tables, and everything else inherits through a foreign key.
+   **Measured: 14 of the 31 tables have no foreign key to `users` or `clients` at all** (§R2). They cannot inherit
+   anything.
+4. **§2's background:** `server_settings(id = 'singleton')`. Its key is `CHECK (id = 'singleton')` (`0016_i18n.sql:41`),
+   and it is one of four singletons, not two (§R2).
+5. **§8 recommends a both-issuer transition**, which makes every relying party of every existing deployment change its
+   configuration. **Requirement R1 forbids that**: upgrading into tenancy changes nothing a relying party sees.
+
+### §R2: what exists, measured
+
+**Everything is one per deployment.**
+
+| What | Measured |
+|---|---|
+| Issuer | one string in the configuration file, `server.issuer` (`crates/sui-id/src/runtime/config.rs:39-40`), read through `AppState::issuer()` (`crates/sui-id/src/runtime/state.rs:115-117`). It is not stored in the database |
+| Where the issuer reaches | the discovery document, every token's `iss`, reset and recovery links, the federation `redirect_uri`, **the passkey relying-party ID (the issuer's host)**, and the TOTP label (`crates/sui-id-core/src/authn/webauthn.rs:53-80`; `crates/sui-id-core/src/authn/totp.rs:104-107`) |
+| A request's host | **never read**: no code reads `Host` or `X-Forwarded-Host`. The router is flat, with every route at the root (`crates/sui-id/src/http/router.rs`) |
+| Cookies | every one is set without a `Domain`, so **each is bound to the exact host that set it**. The session cookie has `Path=/` (`crates/sui-id/src/http/handlers.rs:98-105`) |
+| Master key | one: `SUI_ID_MASTER_KEY` or one key file. One sentinel row, one rotation row (`0052`, `0053`) |
+| Signing keys | one table, no partition. One JWKS of every row; one signer (`crates/sui-id-core/src/oidc/jwks.rs:30-48`) |
+| Audit chain | **one head**: each append reads the newest row of the whole table (`crates/sui-id-store/src/repos/audit.rs:267`) |
+| Rate limits | process memory, keyed by IP (or a claimed `client_id`), seven limiters with fixed limits (`crates/sui-id/src/runtime/ratelimit.rs:126-148`) |
+| Lockout | on the user's row (`users.failed_login_count`, `locked_until`) |
+| Federation providers, directories | the configuration file (`[[federation_providers]]`, `[[user_sources]]`), reconciled into a table or held in memory at start |
+| Settings | four singletons: `server_settings`, `smtp_config`, `master_key_sentinel`, `master_key_rotation`; plus `sui_meta` (`initialized`, the schema version) |
+
+**The schema**: 31 tables, plus SQLite's own `sqlite_sequence`.
+- **`users` and `clients` are the roots.**
+- **15 tables reach them through a foreign key**: credentials, codes, sessions, refresh tokens, both consent tables,
+  second factors, passkeys, pending ceremonies, reset tokens, revoked tokens, federation links and federated MFA. Two of
+  those keys are nullable (`webauthn_pending.user_id`, and `revoked_access_tokens`' two).
+- **14 have no foreign key to either**: `sui_meta`, `signing_keys`, `audit_log`, `smtp_config`, `server_settings`,
+  `email_outbox`, `pending_settings_change`, `scope_definition`, `client_registration_token`, `federation_provider`,
+  `forgot_password_requests`, `federation_login_attempt`, and the two master-key tables.
+- **Unique across the whole deployment today:** `users.username`, `users.email_normalized`, `(users.source,
+  external_stable_id)`, `scope_definition.name`, `federation_provider.slug`. `users.user_uuid`, `clients.id`,
+  `user_webauthn_credentials.credential_id` and `client_registration_token.token_hash` are unique too, but they are random.
+
+**The store is already the only path to the data.**
+- Outside `sui-id-store`, production code runs one SQL statement: the health check's `SELECT 1`
+  (`crates/sui-id/src/http/handlers/index.rs:29-30`).
+- No other crate depends on `rusqlite` except as a test dependency.
+- So a tenant scope required at the store's interface covers every path to the data. That is A2's job.
+
+### §R3: the requirements, restated
+
+From the plan's §7, proposed there and put to `@nabbisen` with this refresh:
+- **R1. Upgrading into tenancy changes nothing a relying party sees.** The existing deployment becomes the default tenant,
+  keeping its issuer byte for byte, and its keys, `sub` values and endpoints.
+- **R2. A single-tenant deployment shows nothing of tenancy.** No tenant in its URLs, console, command line,
+  configuration or guide, until a second tenant is created. Creating one changes nothing for the first.
+- **R3. A request's tenant is never decided by the order a browser sends cookies in.** This was measured as a conflict in
+  the original design (the plan's §7). §R4 resolves it.
+- **R4. Each kind of isolation is stated as it is delivered**: data, signing keys, audit chain, rate limits, data at rest.
+- **R5. Isolation by construction**, wherever every Supported engine can provide it.
+
+### §R4: how a request finds its tenant: by host, not by path (question 1)
+
+**The original design puts tenants in the path** (`/{slug}/…`). **Measured, that shares three things across tenants that
+the browser would otherwise separate:**
+1. **Cookies.** A tenant cookie at `Path=/{slug}/` sits beside the default tenant's `Path=/` cookie of the same name, and
+   both are sent. That is R3's conflict.
+2. **Passkeys.** The relying-party ID is the issuer's **host** (`webauthn.rs:53-80`). Every tenant on one host would share
+   one relying-party ID. A person's authenticator would list their passkeys for every tenant under one name, and a
+   passkey would be scoped to the host, not the tenant.
+3. **The browser's same-origin boundary.** The content security policy is `'self'`, CORS is per origin, and storage is per
+   origin. On one host, every tenant is one origin.
+
+**Proposed: a tenant is addressed by its host.**
+- `acme.id.example.com` and `beta.id.example.com` are two tenants; the issuer is `https://acme.id.example.com`.
+- The browser then separates each tenant's cookies, passkeys and storage itself, with no new mechanism:
+  - **cookies need no change**: they are already host-only;
+  - **the passkey relying-party ID is per tenant**;
+  - **R3 holds by construction**.
+- **R1 holds**: the default tenant keeps the host, and the issuer, it has today.
+- **R2 holds**: with one tenant, any host reaches it, as today. A second tenant's creation names its host, and from then on
+  a request whose host matches no tenant gets a plain 404, which says nothing of which tenants exist. The upgrade note
+  says so.
+
+**What it costs, stated:**
+- **Each tenant needs a DNS name, and a certificate that covers it.** A wildcard certificate covers every tenant.
+- **The `Host` header becomes security-relevant.** It is read only from the request itself, or from `X-Forwarded-Host`
+  when the peer is in `server.trusted_proxies`, as `X-Forwarded-For` already is (`crates/sui-id/src/http/handlers.rs:360-410`).
+  It is compared exactly, lowercased, against the tenants' own hosts, port included.
+
+**Rejected: tenants by path.** It is cheaper to deploy: one name and one certificate. But it shares the three things above,
+and needs a cookie-naming scheme and a passkey decision of its own, each a new mechanism to get right. It also moves every
+route under a prefix: about 70 root-relative redirects and about 70 root-relative links today.
+
+### §R5: what is per tenant, and what stays per deployment
+
+| Per tenant | Per deployment |
+|---|---|
+| users, credentials, sessions, second factors, passkeys, recovery and reset tokens | the master key, its sentinel and rotation (question 3) |
+| apps (clients), codes, tokens, consents, registration tokens | `sui_meta`: the schema version; initialized becomes per tenant |
+| **signing keys**, their JWKS, their signer and their rotation | the configuration file's process settings: listen address, logging, metrics |
+| **an audit chain each**, plus one deployment chain for tenant lifecycle events | the tenant list itself |
+| settings (`server_settings`) and SMTP (`smtp_config`), as the original's open question 3 asked | the process-memory caches, keyed by tenant |
+| scope definitions, federation providers, directories | — |
+
+- **Uniqueness becomes per tenant** for `username`, `email_normalized`, `(source, external_stable_id)`, scope names and
+  federation provider slugs. Two tenants may each have `alice`.
+- **The random identifiers stay globally unique**: user IDs (and so `sub`), client IDs, passkey handles and credential IDs.
+- **Lockout is already per user row**, so it is per tenant once users are.
+- **Rate limits:**
+  - keyed by tenant and address;
+  - **plus a deployment-wide ceiling per address**, so that one address cannot take a full budget from every tenant.
+- **Federation and directory configuration:** each `[[federation_providers]]` and `[[user_sources]]` block may name its
+  tenant. Without the name, it belongs to the default tenant (R2).
+- **The audit chain:**
+  - one head per tenant, so that one tenant's volume cannot be inferred from another's sequence;
+  - and the deployment's own chain;
+  - each head serialised on its own (RFC 009 §2, row 2).
+
+### §R6: isolation by construction (R5), and what is claimed when (R4)
+
+- **Every table that holds a tenant's data carries `tenant_id`**, including the 15 that reach `users` or `clients` today.
+  This replaces the original's *"inherit through the foreign key"*.
+  - **Each foreign key includes the tenant**, against a `UNIQUE (tenant_id, id)` on its parent. So the database itself
+    refuses a row that points at another tenant's user, app or provider.
+  - SQLite and PostgreSQL both enforce composite foreign keys, so R5 holds on every engine RFC 009 plans.
+  - **The cost:** a column and an index on each such table, and a rebuild of the tables whose inline `UNIQUE` becomes per
+    tenant (`users`, `federation_provider`). That migration carries the generated constraint proof the plan requires
+    (C1).
+- **Question 4** asks whether to pay that cost, or to keep the original's inheritance.
+- **What is claimed, and when** (the plan's C2):
+  - stage 1 (cycle S) claims only that **every store operation requires a tenant scope, by type**;
+  - tenancy (cycle T) claims isolation, **proved per operation with two tenants**, over a list generated from the
+    operations themselves;
+  - **no page, guide or message calls the tenants isolated at rest** while the master key is shared (R4, question 3).
+
+### §R7: the deployment's administration, and the four questions
+
+**Proposed: in cycle T, tenants are created, suspended and removed from the command line only**, by whoever holds the
+configuration and the key: `sui-id tenant create --host … --name …`, as `sui-id setup` creates the first administrator
+today.
+- Each tenant then has its own administrators, who are users of that tenant with the admin role. That is today's model,
+  once per tenant.
+- **So T adds no global administrator, no `_global` routes and no "assume a tenant" flow.**
+  - The original's §4, P4 and §7, and most of its open question 6, are deferred, not designed now.
+  - A web console for the deployment is a later RFC, if one is wanted.
+- **R2 holds trivially:** a deployment that never runs `sui-id tenant create` never sees tenancy.
+- **Open question 6's remaining parts, answered for T:**
+  - **Which tenant am I acting in?** With more than one tenant, every console page names its tenant beside the product
+    name. With one, nothing is shown.
+  - **A rejected cross-tenant request** is the same 404 as an unknown path. A suspended tenant answers 503, as P5 says.
+  - **Setup** is unchanged: it sets up the default tenant. Tenant creation sets up each further tenant's first
+    administrator, as `setup` does.
+
+**The questions for `@nabbisen`:**
+1. **How a request finds its tenant: by host** (§R4, proposed), or by path as originally written?
+2. **The deployment's administration in T: the command line only** (§R7, proposed), or a web console for the
+   deployment as the original's §4 designs?
+3. **One master key per deployment in T**, with tenants never described as isolated at rest (proposed), or per-tenant
+   master keys in T? Per-tenant keys multiply RFC 100's custody and rotation by the number of tenants. **Proposed: they
+   become their own RFC, after T.**
+4. **`tenant_id` on every tenant table, with tenant-inclusive foreign keys** (§R6, proposed), or the original's
+   inheritance through foreign keys?
+
+### §R8: what this refresh does not decide
+
+- **A2**: stage 1's interface, re-specified with this scope. A2 proposes how the tenant scope is carried by type.
+- **A4**: the driver prototype. It decides whether a transaction body may be asynchronous, and so the interface's shape.
+- **Multi-instance** (RFC 009 §7.1). A SaaS deployment with many tenants makes more than one process on one PostgreSQL
+  more likely wanted. It is decided with RFC 009's PostgreSQL stages, not here.
+- **The embeddable module.** A3, the store-boundary RFC, carries the tenant in its request context, so an embedded
+  sui-id and a standalone one take the same path.
+
+## The original text (2026-07), kept for its reasoning
 
 ## Summary
 

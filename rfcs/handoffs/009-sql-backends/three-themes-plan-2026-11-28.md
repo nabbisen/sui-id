@@ -1,7 +1,8 @@
 # Tenancy, embedding and storage: one plan
 
-> ## Whose turn it is: **the architect's, on Phase A (§4): A1 first, with A4 beside it.** It was due to start once Q5 landed
-> (`0.95.0`), and started on 2026-12-01, late; cycle R's [scope](../149-the-console-follows-the-operator/cycle-r-and-0.97.0-scope-2026-12-01.md) §6 records why it matters.
+> ## Whose turn it is: **`@nabbisen`'s, on A1's four questions** ([RFC 025's refresh](../../proposed/025-multi-tenant-expansion.md),
+> its §R7), **and the architect's, on A4 beside it.** Phase A was due to start once Q5 landed (`0.95.0`); it started on
+> 2026-12-01, late. Cycle R's [scope](../149-the-console-follows-the-operator/cycle-r-and-0.97.0-scope-2026-12-01.md) §6 records why it matters.
 > Phase A needs no freeze exception. Nothing here is built until each stage's RFC is Accepted and its exception is granted.
 > §7 checks each item and the series against the fundamental philosophy, and lists the changes that check made.
 
