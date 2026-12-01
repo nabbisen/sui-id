@@ -126,3 +126,35 @@ shape of the interface stage 1 (cycle S) freezes. **Under this decision, it stay
   blocking-pool limits under load belong to stage 3's conformance and load runs.
 - **MariaDB/MySQL** (RFC 009 stage 5). The decision covers PostgreSQL; MariaDB gets its own measurement on the same terms.
 - **Row 6 and beyond** (`CHECK`s, migrations, sealed columns, the instance lease): stage 3's conformance suite.
+
+## §7: addendum, 2026-12-02: the principles stated, and the proposal widened
+
+**Asked and answered.** The proposal in §5 was put to `@nabbisen`. He questioned the reasoning first: *"In general,
+synchronous architecture is worse than async in sui-id like services. Right ?"*, and *"Isn't it possible to run multiple
+queries in a single transaction even if the connection to the DB service is asynchronous?"*
+- **It is.** All four asynchronous candidates ran four statements in one transaction, atomically (rows 2 and 5).
+- **The difference is narrower:** what the code may wait on *between* those statements, while the transaction holds its
+  locks (row 1).
+- **The server stays asynchronous.** Only the transaction body runs synchronously, on the blocking pool, as `rusqlite` does
+  today.
+
+**The principles, in his words:**
+- *"If there is a security item that can be protected by a format, then that should be adopted."* The transaction body is
+  therefore synchronous: the compiler refuses a foreign wait (row 1).
+- *"Services like sui-id should never run large queries. The only possible exception would be a bulk update of something
+  by the system administrator. But it should also be a simple structure."* Asynchronous drivers' advantage, many queries
+  in flight per thread, buys little here.
+- *"I am interested in the flexibility and scalability of database selection. In other words, this support is not intended
+  to be limited to postgresql."* §5 named one PostgreSQL crate, which is too narrow.
+
+**The proposal, widened** (replacing §5's first paragraph once measured):
+- **On every engine, the store's transaction body is a synchronous closure on the blocking pool.**
+- **Each engine's driver is synchronous, or is wrapped in a synchronous facade on that pool.** The `postgres` crate is that
+  facade over `tokio-postgres`.
+- **An engine is eligible** (RFC 009 §4a) only if such a driver exists, and rows 1-5 hold on it, measured.
+
+**Measurement first.** Before any amendment, A4 continues on MariaDB (RFC 009 stage 5's engine):
+- the synchronous `mysql` crate;
+- a synchronous facade written over sqlx's asynchronous MySQL driver, to show the facade pattern works for an engine whose
+  only Rust driver is asynchronous;
+- row 5 on an engine without deferred constraints: the commit failure must be injected another way.
