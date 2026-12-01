@@ -1,0 +1,17 @@
+[package]
+name = "c11-sqlx-mysql-facade"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[features]
+# Must FAIL to build: an `.await` inside the transaction body.
+probe_await = []
+
+[dependencies]
+common = { path = "../common" }
+sqlx = { version = "=0.9.1", default-features = false, features = ["runtime-tokio", "mysql"] }
+tokio = { version = "1", features = ["rt"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros"] }

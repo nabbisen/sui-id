@@ -56,3 +56,48 @@ jobs:
           done
           cat results.txt
           { echo '```'; cat results.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  measure-mariadb:
+    runs-on: ubuntu-24.04
+    services:
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 60
+    env:
+      MYSQL_URL: mysql://root:root@127.0.0.1:3306/mysql
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: stable
+      - name: Measure rows 1, 2, 3 and 5 on each MariaDB candidate
+        working-directory: prototypes/a4-driver
+        run: |
+          set +e
+          : > results.txt
+          for c in c10-mysql c11-sqlx-mysql-facade; do
+            echo "::group::$c"
+            cargo test --locked -p "$c" -- --test-threads=1 --nocapture > "$c.log" 2>&1
+            status=$?
+            cat "$c.log"
+            echo "::endgroup::"
+            echo "A4STATUS $c tests exit=$status" >> results.txt
+            grep -h 'A4RESULT' "$c.log" >> results.txt
+            grep -h -E '^error(\[E[0-9]+\])?:' "$c.log" | head -5 >> results.txt
+          done
+          for c in c10-mysql c11-sqlx-mysql-facade; do
+            cargo build --locked -p "$c" --features probe_await > "$c-probe.log" 2>&1
+            echo "A4STATUS $c probe_await build exit=$? (non-zero expected: the body cannot await)" >> results.txt
+            grep -h -E '^error(\[E[0-9]+\])?:' "$c-probe.log" | head -3 >> results.txt
+          done
+          cat results.txt
+          { echo '```'; cat results.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

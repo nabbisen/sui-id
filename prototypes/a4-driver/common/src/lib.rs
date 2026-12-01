@@ -57,3 +57,49 @@ pub fn rows(s: &str) -> String {
 pub fn effect_count(s: &str) -> String {
     format!("SELECT count(*)::BIGINT AS n FROM {s}.effect WHERE v = $1::text")
 }
+
+/// The same guarantees in MariaDB/MySQL's dialect: `?` placeholders, `CONCAT` (`||` is OR there), a database as the
+/// schema, and no deferred constraints (row 5 is injected another way, by ending the session before COMMIT).
+pub mod my {
+    pub fn url() -> String {
+        std::env::var("MYSQL_URL").expect("MYSQL_URL")
+    }
+    /// One statement per element: no driver is asked to run several in one call.
+    pub fn setup(s: &str) -> Vec<String> {
+        vec![
+            format!("DROP DATABASE IF EXISTS {s}"),
+            format!("CREATE DATABASE {s}"),
+            format!("CREATE TABLE {s}.effect (id BIGINT AUTO_INCREMENT PRIMARY KEY, v VARCHAR(255) NOT NULL) ENGINE=InnoDB"),
+            format!(
+                "CREATE TABLE {s}.audit_log (seq BIGINT AUTO_INCREMENT PRIMARY KEY, prev_hash VARCHAR(64) NOT NULL, \
+                 hash VARCHAR(64) NOT NULL) ENGINE=InnoDB"
+            ),
+            format!("CREATE TABLE {s}.chain_head (id INT PRIMARY KEY CHECK (id = 1), head VARCHAR(64) NOT NULL) ENGINE=InnoDB"),
+            format!("INSERT INTO {s}.chain_head VALUES (1, '')"),
+        ]
+    }
+    pub fn lock_head(s: &str) -> String {
+        format!("SELECT head FROM {s}.chain_head WHERE id = 1 FOR UPDATE")
+    }
+    pub fn unlocked_head(s: &str) -> String {
+        format!("SELECT COALESCE((SELECT hash FROM {s}.audit_log ORDER BY seq DESC LIMIT 1), '') AS head")
+    }
+    pub fn insert_effect(s: &str) -> String {
+        format!("INSERT INTO {s}.effect (v) VALUES (?)")
+    }
+    pub fn insert_audit(s: &str) -> String {
+        format!("INSERT INTO {s}.audit_log (prev_hash, hash) VALUES (?, MD5(CONCAT(?, ':', ?)))")
+    }
+    pub fn update_head(s: &str) -> String {
+        format!("UPDATE {s}.chain_head SET head = MD5(CONCAT(?, ':', ?)) WHERE id = 1")
+    }
+    pub fn forks(s: &str) -> String {
+        format!("SELECT CAST(COUNT(*) - COUNT(DISTINCT prev_hash) AS SIGNED) AS n FROM {s}.audit_log")
+    }
+    pub fn rows(s: &str) -> String {
+        format!("SELECT CAST(COUNT(*) AS SIGNED) AS n FROM {s}.audit_log")
+    }
+    pub fn effect_count(s: &str) -> String {
+        format!("SELECT CAST(COUNT(*) AS SIGNED) AS n FROM {s}.effect WHERE v = ?")
+    }
+}

@@ -2,4 +2,4 @@
 # Measurement only. It lives on the branch proto/a4-driver and is never merged.
 [workspace]
 resolver = "3"
-members = ["common", "c2-sqlx", "c3-tokio-postgres", "c4-postgres", "c6-seaorm", "c8-diesel", "c9-diesel-async"]
+members = ["common", "c2-sqlx", "c3-tokio-postgres", "c4-postgres", "c6-seaorm", "c8-diesel", "c9-diesel-async", "c10-mysql", "c11-sqlx-mysql-facade"]
