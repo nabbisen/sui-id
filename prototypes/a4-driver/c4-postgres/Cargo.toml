@@ -11,3 +11,6 @@ probe_await = []
 [dependencies]
 common = { path = "../common" }
 postgres = "=0.19.14"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

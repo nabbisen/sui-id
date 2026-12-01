@@ -65,3 +65,42 @@ fn row5_commit_failure_rolls_back() {
     assert!(r.is_err());
     assert_eq!(n, 0);
 }
+
+/// sui-id's store runs rusqlite on tokio's blocking pool (sui-id-store/src/backend.rs). The synchronous client must
+/// work there too: concurrent appends, each on spawn_blocking, from inside a multi-threaded runtime.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn row1_runs_on_tokio_blocking_threads() {
+    let s = "c4_r1b";
+    let mut c = tokio::task::spawn_blocking(move || setup(s)).await.unwrap();
+    let mut hs = Vec::new();
+    for w in 0..common::WORKERS {
+        hs.push(tokio::task::spawn_blocking(move || {
+            let mut c = connect();
+            for i in 0..common::APPENDS {
+                append(&mut c, s, &format!("{w}-{i}"), true).expect("append");
+            }
+        }));
+    }
+    for h in hs {
+        h.await.expect("join");
+    }
+    let (f, r): (i64, i64) = tokio::task::spawn_blocking(move || {
+        let f: i64 = c.query_one(common::forks(s).as_str(), &[]).unwrap().get(0);
+        let r: i64 = c.query_one(common::rows(s).as_str(), &[]).unwrap().get(0);
+        (f, r)
+    })
+    .await
+    .unwrap();
+    println!("A4RESULT c4 row1-blocking-pool spawn_blocking forks={f} rows={r}");
+    assert_eq!(f, 0);
+    assert_eq!(r, (common::WORKERS * common::APPENDS) as i64);
+}
+
+/// The same client called directly on an async worker thread, not through spawn_blocking: expected to refuse.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn row1_direct_on_an_async_thread() {
+    let r = std::panic::catch_unwind(|| {
+        let _c = connect();
+    });
+    println!("A4RESULT c4 row1-async-thread direct-call panicked={}", r.is_err());
+}
