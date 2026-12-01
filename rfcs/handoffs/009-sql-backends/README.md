@@ -9,3 +9,4 @@ with its [design review record](design-review-2026-11-28.md), three days late.
 | Document | Contents |
 |---|---|
 | [`three-themes-plan-2026-11-28.md`](three-themes-plan-2026-11-28.md) | **Tenancy, embedding and storage: one plan.** Why the three are designed together, the library candidates measured, the sequence, and its check against the owner's philosophy (§7). **Authorized 2026-11-28** (`@nabbisen`: *"The plan is authorized."*) |
+| [`driver-measurement-part-1-2026-12-01.md`](driver-measurement-part-1-2026-12-01.md) | **A4, part 1.** The driver candidates measured by dependency resolution: SQLite stays on `rusqlite` (criteria 2 and 5); Diesel's PostgreSQL support links `libpq`. Part 2, criterion 1, runs on CI |
