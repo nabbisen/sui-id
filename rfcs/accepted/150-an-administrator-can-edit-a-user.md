@@ -17,6 +17,10 @@ directory owns them. An administrator can rename a user, with step-up and an aud
 **Corrected.** 2026-12-01, approved by `@nabbisen`: *"Correct it (Recommended)"*, on the architect's finding F3 of
 `0.97.0`'s [scope](../handoffs/149-the-console-follows-the-operator/cycle-r-and-0.97.0-scope-2026-12-01.md). §2's statement that applications never see the username was
 false, and the rename's and the release's confirmations now say what applications see.
+**Amended.** 2026-12-01, approved by `@nabbisen`: *"Follow user.role_change (Recommended)"*. The four events are
+named `user.display_name_change`, `user.language_change`, `user.username_change` and `user.username_release`, in the shape of
+`user.role_change`, so that the audit log's `user.` filter selects them. They were first named `admin.user.…` and
+`admin.username.released`.
 **Tracks.** The operator-experience track, Track D: one of two features
 given a freeze exception.
 **Touches.** `crates/sui-id-store/src/commands.rs`,
@@ -45,12 +49,12 @@ no verification and no audit record. It must not become the production path.
 
 ### 1 — the display name and the language: one command each
 
-- **`admin.user.display_name.changed`**: a Class-A command on RFC 094's seam,
+- **`user.display_name_change`**: a Class-A command on RFC 094's seam,
   in the shape of the existing settings commands (for example
   `change_idle_session_timeout`, `commands.rs:5400`). Its audit note records
   the old and new value. A display name is not a credential, so **no
   step-up** is required.
-- **`admin.user.language.changed`**: the same shape, over the existing
+- **`user.language_change`**: the same shape, over the existing
   `users::set_preferred_lang` (`users.rs:137`). It becomes the only write
   path for an administrator.
 - Both are edited **on the user's own page**, in one form with the current
@@ -137,7 +141,7 @@ pages, confirmations and step-up as they are. The page's layout follows RFC
 
    **Decided: an administrator may rename a user, and an old name stays
    reserved.** (First proposed by the architect.)
-   - A rename is one Class-A command, `admin.user.username.changed`, with
+   - A rename is one Class-A command, `user.username_change`, with
      step-up, because it changes how a person signs in. Its audit record
      names the old and new name.
    - The renamed user signs in with the new name from then on. Sessions
@@ -167,7 +171,7 @@ pages, confirmations and step-up as they are. The page's layout follows RFC
    - **Retired names**: a deleted user's name, held today by `username`'s
      `UNIQUE` across all rows; and a renamed user's old name, held by the
      table of retired names of §2.
-   - **Release** is one Class-A command, `admin.username.released`, with
+   - **Release** is one Class-A command, `user.username_release`, with
      step-up, for one name at a time. Its confirmation page states who last
      held the name (their ID), when it was retired, and plainly that
      *anything outside sui-id that still refers to this name will then refer

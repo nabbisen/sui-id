@@ -1,8 +1,6 @@
 # `0.97.0`, cycle R: the scope, measured
 
-> ## Whose turn it is: **the architect's, on series 1's dispatch** (R0, R1 and R2). §4's answers were
-> [audited](cycle-r-and-0.97.0-scope-audit-2026-12-01.md), F7 was withdrawn, and every item was checked against the philosophy.
-> The dev team has nothing to start until that dispatch.
+> ## Whose turn it is: **the implementation role's, on `0.97.0`'s series 1** (R0, R1, R2): [dispatch](../150-an-administrator-can-edit-a-user/0.97.0-series-1-backup-edit-rename-2026-12-01.md). Start now.
 
 **Written.** 2026-12-01, by the architect, at `@nabbisen`'s request: *"Scope 0.97 carefully with my fundamental philosophy
 kept in mind."*
