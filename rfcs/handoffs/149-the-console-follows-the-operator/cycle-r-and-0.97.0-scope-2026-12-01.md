@@ -1,7 +1,7 @@
 # `0.97.0`, cycle R: the scope, measured
 
-> ## Whose turn it is: **`@nabbisen`'s, on four questions (§4).** Then the architect's, on series 1's dispatch.
-> The dev team has nothing to start until that dispatch.
+> ## Whose turn it is: **the architect's, on series 1's dispatch** (R0, R1, R2 and F7). §4's questions were answered
+> 2026-12-01. The dev team has nothing to start until that dispatch.
 
 **Written.** 2026-12-01, by the architect, at `@nabbisen`'s request: *"Scope 0.97 carefully with my fundamental philosophy
 kept in mind."*
@@ -133,6 +133,10 @@ unreviewed storage or security logic.
 - the upgrade note's first paragraph (F5).
 
 ## §4: the questions
+
+**Answered 2026-12-01**, by `@nabbisen`, each as proposed: *"Amend: account holder only (Recommended)"*, *"Correct it
+(Recommended)"*, *"Check it; file only if asked (Recommended)"*, *"Accept it in series 1 (Recommended)"*. RFC 101 D1 and
+RFC 150 §2 carry the amendment and the correction.
 
 1. **F1: may RFC 101 be amended so a link takes effect only for the signed-in account holder?** Proposed: yes.
 2. **F3: may RFC 150 §2 be corrected, and the two confirmations say what apps see?** Proposed: yes.

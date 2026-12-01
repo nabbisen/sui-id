@@ -14,6 +14,9 @@ whose audit record names the old and new value, and is tested with a
 mutation. An email change goes through RFC 101's lifecycle, never a direct
 write. A directory (LDAP) user's name and email are read-only, because the
 directory owns them. An administrator can rename a user, with step-up and an audit record of the old and new name; an old or deleted user's name is reserved, released only by an administrator's own audited, step-up action on one name, and a test fails if any other path frees it.
+**Corrected.** 2026-12-01, approved by `@nabbisen`: *"Correct it (Recommended)"*, on the architect's finding F3 of
+`0.97.0`'s [scope](../handoffs/149-the-console-follows-the-operator/cycle-r-and-0.97.0-scope-2026-12-01.md). §2's statement that applications never see the username was
+false, and the rename's and the release's confirmations now say what applications see.
 **Tracks.** The operator-experience track, Track D: one of two features
 given a freeze exception.
 **Touches.** `crates/sui-id-store/src/commands.rs`,
@@ -80,9 +83,18 @@ the audit log records and shows the actor's internal ID
 measuring it.
 
 What is true:
-- **Applications never see the username.** The OIDC `sub` is the user's ID
-  (`crates/sui-id-core/src/oidc/tokens.rs:142`, `:174`), and no
-  `preferred_username` claim is issued.
+- **The OIDC `sub` is the user's ID**, never the username
+  (`crates/sui-id-core/src/oidc/tokens.rs:142`, `:174`).
+- **Corrected 2026-12-01: applications do see the username.** This section
+  first said *"no `preferred_username` claim is issued"*. Userinfo returns the
+  username as `preferred_username`: whatever the scope through `0.95.x`, and
+  under `profile` since `0.96.0` (RFC 152 D4). So **a rename reaches every app
+  given `profile`**, and a released name given to someone else is the old
+  person's account at any app that keys accounts on `preferred_username`
+  instead of `sub` (RFC 152 D8, R4). The rename's confirmation says that apps
+  which receive the username will receive the new one. The release's
+  confirmation says that an app which keys accounts on the username would
+  treat the next holder as the old one.
 - **A name is never released.** `username` is `UNIQUE`
   (`0022_boolean_checks.sql:60`), and deletion only marks the row
   (`repos/users.rs:287-290`), so a deleted user's name stays taken for ever.

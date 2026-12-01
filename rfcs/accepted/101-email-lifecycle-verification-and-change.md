@@ -13,6 +13,9 @@ Accepted 2026-09-17) Implemented — owner ruling 2026-09-16, see the §6.3 corr
 foundation Implemented — every
 mutation defined here is Class-A and must land on the sealed runner, not beside
 it. RFC 094's `U11` inventory row is the placeholder for the change command.
+**Amended.** 2026-12-01, approved by `@nabbisen`: *"Amend: account holder only (Recommended)"*, on the architect's
+finding F1 of `0.97.0`'s [scope](../handoffs/149-the-console-follows-the-operator/cycle-r-and-0.97.0-scope-2026-12-01.md). **D1**: a verification or change link takes effect only in a session
+signed in as the account it was issued for.
 **Closure prerequisites.** A user can verify an address, change it, and the OIDC
 `email_verified` claim reflects reality; recovery cannot be redirected by session
 compromise alone; every mutation here is atomic with its audit event.
@@ -71,6 +74,16 @@ never inferred.
 An admin can *set* an address (as today) but cannot mark it verified. Separating
 who may change an address from what proves it is the whole point: an operator
 typo must not produce a verified address.
+
+**Amended 2026-12-01: the link proves the account holder, not only the address.**
+A token consumed by whoever opens it proves control of the address. It does not
+prove that the address is the account holder's: the holder of a mistyped address
+could open the link, and then receive the account's password reset (§6.5). So
+**a verification or change link takes effect only in a session signed in as the
+account it was issued for.** Opened anywhere else, its page asks that person to
+sign in first, and the link stays valid until it expires. *Verified* then means
+that the account holder showed control of the address, which is what recovery
+and a relying party's `email_verified` both need.
 
 ### D2 — A change is a new address in a pending state, not a mutation of the live one
 
