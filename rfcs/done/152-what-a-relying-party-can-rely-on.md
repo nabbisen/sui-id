@@ -1,6 +1,12 @@
 # RFC 152 — What a relying party asks for, sui-id honours or refuses
 
-**Status.** Accepted
+**Status.** Implemented (v0.96.0)
+**Closure reviewed on.** 2026-11-30, on the architect's [closure assessment](../handoffs/152-what-a-relying-party-can-rely-on/closure-assessment-0.96.0-2026-11-30.md).
+**Closure approved by.** `@nabbisen`, 2026-11-26, authorizing the cycle Q plan (`f0107e1`), which closes it once its
+stages have landed: *"Authorized."* Its release moved to `0.96.0` on 2026-11-28 (*"0.95.0 now (Recommended)"*).
+**Closure evidence.** The [closure assessment](../handoffs/152-what-a-relying-party-can-rely-on/closure-assessment-0.96.0-2026-11-30.md),
+condition by condition, each with the tests that hold it and a mutation that makes them fail. Landed in Q6a (`2790d98`),
+Q6 (`30d4654`), Q6b (`3662e7e`) and the Q6c–Q8 series (`0410934`); the rotation property in `782d823`.
 **Accepted on.** 2026-11-26
 **Approved by.** `@nabbisen`, 2026-11-26: *"Accepted."*
 **Security review.** Required. It changes when a user must sign in again, and what an authorization response means.

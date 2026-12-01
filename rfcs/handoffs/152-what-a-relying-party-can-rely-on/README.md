@@ -1,7 +1,7 @@
 # RFC 152 — handoff
 
-**RFC.** [`../../accepted/152-what-a-relying-party-can-rely-on.md`](../../accepted/152-what-a-relying-party-can-rely-on.md)
-**Status.** **Accepted 2026-11-26** ([design review record](design-review-2026-11-26.md)). Its stages are
+**RFC.** [`../../done/152-what-a-relying-party-can-rely-on.md`](../../done/152-what-a-relying-party-can-rely-on.md)
+**Status.** **Implemented, released in `0.96.0` on 2026-12-01** (tag at `4ec647e`, publish run `46613633811`; [closure assessment](closure-assessment-0.96.0-2026-11-30.md)). **Accepted 2026-11-26** ([design review record](design-review-2026-11-26.md)). Its stages are
 **Q6a** (the sign-in time stored and carried, and D9), Q6 (D1, D2's `max_age`, D3 but `select_account`), **Q6b**
 (federated freshness, D2), **Q6c** (`select_account`), Q7 (D5) and Q8 (D4, D6–D8) of [the plan](../149-the-console-follows-the-operator/cycle-q-and-0.95.0-2026-11-26.md). The plan's
 Q6 was split on 2026-11-28, once measured: the stored half and the request half are separate risks.

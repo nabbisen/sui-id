@@ -1,6 +1,6 @@
 # RFC 152 — the design review record, 2026-11-26
 
-**RFC.** [`../../accepted/152-what-a-relying-party-can-rely-on.md`](../../accepted/152-what-a-relying-party-can-rely-on.md)
+**RFC.** [`../../done/152-what-a-relying-party-can-rely-on.md`](../../done/152-what-a-relying-party-can-rely-on.md)
 **Reviewer.** `@nabbisen`, the accountable owner. He did not author it; the architect did.
 **What was put to him.** RFC 152 as of `4070e73`, listed as *"RFC 152's review"* among the items waiting on him.
 **Outcome.** Accepted, 2026-11-26.
