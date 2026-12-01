@@ -56,6 +56,16 @@ before upgrading across more than one or two of them.
 
 ## Version-specific notes
 
+### v0.97.x (unreleased)
+
+**If you back up or restore with the master key in `SUI_ID_MASTER_KEY`
+rather than a key file:** `backup create` now requires `--encrypt` in
+that case, and `backup restore` checks the key that will be in effect
+against the restored database's own sentinel before writing anything,
+refusing on a mismatch. See the [CLI
+reference](../reference/cli.md#backup-restore) and the [operator's
+guide](operators.md#backing-up-and-restoring-when-the-key-lives-in-sui_id_master_key).
+
 ### v0.96.x
 
 See the [`0.96.0` CHANGELOG

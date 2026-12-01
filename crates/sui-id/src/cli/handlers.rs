@@ -82,13 +82,15 @@ pub(crate) fn config_check(path: &Path) -> Result<()> {
 pub(crate) fn run_backup(config_path: &Path, to: &Path, encrypt: bool) -> Result<()> {
     let cfg = Config::load(config_path)
         .with_context(|| format!("loading config from {}", config_path.display()))?;
-    let opts = if encrypt {
-        let pass = read_passphrase("Encryption passphrase", true)?;
-        backup::BackupOptions {
-            passphrase: Some(pass),
-        }
+    let env_key = crate::keyring::read_env_key()?;
+    let passphrase = if encrypt {
+        Some(read_passphrase("Encryption passphrase", true)?)
     } else {
-        backup::BackupOptions::default()
+        None
+    };
+    let opts = backup::BackupOptions {
+        passphrase,
+        env_key,
     };
     backup::run_backup(&cfg, to, &opts)?;
     if opts.passphrase.is_some() {
@@ -107,11 +109,16 @@ pub(crate) fn run_backup(config_path: &Path, to: &Path, encrypt: bool) -> Result
     Ok(())
 }
 
+/// `ops::run_restore`'s own match guarantees `wrote_key_file` is true on
+/// an environment-origin backup only when `key_to_file` was given — the
+/// `expect` below states that invariant, not a reachable `None`.
+#[allow(clippy::expect_used)]
 pub(crate) fn run_restore(
     config_path: &Path,
     from: &Path,
     force: bool,
     decrypt: bool,
+    key_to_file: Option<PathBuf>,
 ) -> Result<()> {
     let cfg = Config::load(config_path)
         .with_context(|| format!("loading config from {}", config_path.display()))?;
@@ -147,13 +154,66 @@ pub(crate) fn run_restore(
     } else {
         None
     };
-    backup::run_restore(&cfg, from, &backup::RestoreOptions { force, passphrase })?;
-    eprintln!(
-        "restored from {} into {} and {}",
-        from.display(),
-        cfg.storage.db_path.display(),
-        cfg.storage.key_file.display()
-    );
+    let env_key = crate::keyring::read_env_key()?;
+    let env_key_was_set = env_key.is_some();
+    let report = backup::run_restore(
+        &cfg,
+        from,
+        &backup::RestoreOptions {
+            force,
+            passphrase,
+            env_key,
+            key_to_file: key_to_file.clone(),
+        },
+    )?;
+
+    match (report.key_origin, report.wrote_key_file) {
+        (backup::BackupKeyOrigin::Environment, true) => eprintln!(
+            "restored from {} into {}; the master key (fingerprint {}) was also written to {} \
+             (mode 0600) — that file holds it in the clear.",
+            from.display(),
+            cfg.storage.db_path.display(),
+            report.key_fingerprint,
+            key_to_file
+                .expect(
+                    "wrote_key_file on an environment-origin backup implies --key-to-file was given"
+                )
+                .display(),
+        ),
+        (backup::BackupKeyOrigin::Environment, false) if env_key_was_set => eprintln!(
+            "restored from {} into {}. SUI_ID_MASTER_KEY already holds the matching key \
+             (fingerprint {}).",
+            from.display(),
+            cfg.storage.db_path.display(),
+            report.key_fingerprint,
+        ),
+        (backup::BackupKeyOrigin::Environment, false) => eprintln!(
+            "restored from {} into {}. sui-id will not start until SUI_ID_MASTER_KEY holds the \
+             key with fingerprint {}.",
+            from.display(),
+            cfg.storage.db_path.display(),
+            report.key_fingerprint,
+        ),
+        (backup::BackupKeyOrigin::KeyFile, true) => eprintln!(
+            "restored from {} into {} and {}",
+            from.display(),
+            cfg.storage.db_path.display(),
+            cfg.storage.key_file.display(),
+        ),
+        (backup::BackupKeyOrigin::KeyFile, false) => eprintln!(
+            "restored from {} into {}. The key file at {} was not written, because \
+             SUI_ID_MASTER_KEY is set and it would never be read.",
+            from.display(),
+            cfg.storage.db_path.display(),
+            cfg.storage.key_file.display(),
+        ),
+    }
+    if !report.sentinel_checked {
+        eprintln!(
+            "this backup predates the master-key sentinel, so the key in effect could not be \
+             checked here; sui-id's own start will check it."
+        );
+    }
     Ok(())
 }
 
@@ -179,6 +239,13 @@ pub(crate) fn run_verify_backup(from: &Path, decrypt: bool) -> Result<()> {
             "present"
         } else {
             "MISSING"
+        }
+    );
+    println!(
+        "Key origin:     {}",
+        match report.manifest.key_origin_or_default() {
+            backup::BackupKeyOrigin::KeyFile => "key file",
+            backup::BackupKeyOrigin::Environment => "environment",
         }
     );
     println!();

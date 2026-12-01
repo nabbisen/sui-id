@@ -212,6 +212,11 @@ enum BackupCommand {
         /// Treat the input as an encrypted backup.
         #[arg(long)]
         decrypt: bool,
+        /// Write an environment-origin backup's master key to this path
+        /// too (mode 0600), in the clear. Refused against a backup
+        /// whose key came from a key file.
+        #[arg(long, value_name = "PATH")]
+        key_to_file: Option<PathBuf>,
     },
     /// Read a backup file and report what it contains. Writes nothing.
     #[command(about = "Check a backup is valid")]
@@ -669,9 +674,10 @@ pub async fn run(args: Vec<String>) -> Result<()> {
                     from,
                     force,
                     decrypt,
+                    key_to_file,
                 }),
             ..
-        })) => handlers::run_restore(&cfg_path, &from, force, decrypt),
+        })) => handlers::run_restore(&cfg_path, &from, force, decrypt, key_to_file),
         Some(Command::Backup(BackupArgs {
             command: Some(BackupCommand::Verify { from, decrypt }),
             ..
@@ -730,7 +736,7 @@ pub async fn run(args: Vec<String>) -> Result<()> {
             decrypt,
         }) => {
             alias_notice("restore", "backup restore");
-            handlers::run_restore(&cfg_path, &from, force, decrypt)
+            handlers::run_restore(&cfg_path, &from, force, decrypt, None)
         }
         Some(Command::VerifyBackup { from, decrypt }) => {
             alias_notice("verify-backup", "backup verify");

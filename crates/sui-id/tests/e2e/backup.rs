@@ -89,6 +89,8 @@ async fn backup_then_restore_preserves_users_and_clients() {
         &backup::RestoreOptions {
             force: false,
             passphrase: None,
+            env_key: None,
+            key_to_file: None,
         },
     )
     .expect("restore");

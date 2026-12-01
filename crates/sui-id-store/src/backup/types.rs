@@ -1,11 +1,22 @@
 //! Backup public types.
 
+use crate::crypto::MasterKey;
 use serde::{Deserialize, Serialize};
 
 // The encrypted-envelope magic bytes and the Argon2id key-derivation
 // parameters these paragraphs used to document now live with their actual
 // declarations in `ops.rs` (`ENCRYPTED_MAGIC` and the module-level format
 // doc); nothing here declared them, so this text was dangling.
+
+/// Where a backup's own copy of the master key came from (RFC 150 R0).
+/// Serialised in lower-snake-case in the manifest (`"key_file"` /
+/// `"environment"`), the form the dispatch's own examples use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackupKeyOrigin {
+    KeyFile,
+    Environment,
+}
 
 /// Provenance metadata written into every backup. `restore` consults
 /// `format_version` and `schema_version` before doing anything
@@ -18,21 +29,66 @@ pub struct Manifest {
     pub created_at: String,
     pub hostname: String,
     pub issuer: String,
+    /// RFC 150 R0. `None` for a manifest written before this field
+    /// existed — [`Manifest::key_origin_or_default`] reads that as
+    /// [`BackupKeyOrigin::KeyFile`], since every backup until then only
+    /// ever read the key file.
+    #[serde(default)]
+    pub key_origin: Option<BackupKeyOrigin>,
 }
 
-#[derive(Debug, Default, Clone)]
+impl Manifest {
+    pub fn key_origin_or_default(&self) -> BackupKeyOrigin {
+        self.key_origin.unwrap_or(BackupKeyOrigin::KeyFile)
+    }
+}
+
+#[derive(Default)]
 pub struct BackupOptions {
     /// When `Some`, the backup is encrypted under a key derived from
     /// the passphrase. When `None`, a plain tarball is produced.
     pub passphrase: Option<String>,
+    /// The master key, when it came from `SUI_ID_MASTER_KEY` rather
+    /// than the key file (RFC 150 R0). Resolved by the caller, which
+    /// alone knows about that variable (`sui-id`'s own CLI layer) —
+    /// `sui-id-store` never reads the environment itself.
+    pub env_key: Option<MasterKey>,
 }
 
-#[derive(Debug, Default, Clone)]
+impl std::fmt::Debug for BackupOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BackupOptions")
+            .field("passphrase", &self.passphrase)
+            .field("env_key", &self.env_key.is_some())
+            .finish()
+    }
+}
+
+#[derive(Default)]
 pub struct RestoreOptions {
     pub force: bool,
     /// Required when the backup file is encrypted. Optional otherwise
     /// (a plain tarball is accepted with `passphrase = None`).
     pub passphrase: Option<String>,
+    /// The master key that will be in effect after this restore, when
+    /// `SUI_ID_MASTER_KEY` is set (RFC 150 R0) — resolved by the
+    /// caller, same reasoning as [`BackupOptions::env_key`].
+    pub env_key: Option<MasterKey>,
+    /// `--key-to-file PATH`: write an environment-origin backup's key
+    /// there too. Refused as meaningless against a key-file-origin
+    /// backup.
+    pub key_to_file: Option<std::path::PathBuf>,
+}
+
+impl std::fmt::Debug for RestoreOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RestoreOptions")
+            .field("force", &self.force)
+            .field("passphrase", &self.passphrase)
+            .field("env_key", &self.env_key.is_some())
+            .field("key_to_file", &self.key_to_file)
+            .finish()
+    }
 }
 
 /// Result of `verify-backup` — purely informational.
@@ -46,6 +102,23 @@ pub struct VerifyReport {
     pub db_bytes: usize,
     /// Whether the master key entry is present.
     pub key_present: bool,
+    /// RFC 150 R0: where this backup's key came from.
+    pub key_origin: BackupKeyOrigin,
+}
+
+/// What a restore actually did with the key, for the CLI layer to
+/// report (RFC 150 R0) — `run_restore` itself never prints anything.
+#[derive(Debug, Clone)]
+pub struct RestoreReport {
+    pub key_origin: BackupKeyOrigin,
+    /// The fingerprint of the key now in effect (RFC 100's own form —
+    /// never the key bytes).
+    pub key_fingerprint: String,
+    pub wrote_key_file: bool,
+    /// `true` once a sentinel in the restored database was checked
+    /// against the effective key; `false` for a backup made before
+    /// RFC 100's sentinel existed, which could not be checked here.
+    pub sentinel_checked: bool,
 }
 
 /// Every way `run_backup`, `run_restore` and `run_verify` can refuse or fail.
@@ -65,6 +138,15 @@ pub enum BackupError {
     DatabaseMissing(std::path::PathBuf),
     #[error("configured key file does not exist at {}", .0.display())]
     KeyFileMissing(std::path::PathBuf),
+    /// RFC 150 R0: the key came from `SUI_ID_MASTER_KEY`, and `--encrypt`
+    /// was not given. Writing it into a plain tarball would put an
+    /// environment secret on disk in the clear — refused before
+    /// anything is written.
+    #[error(
+        "the master key came from SUI_ID_MASTER_KEY, and this backup is not encrypted: a plain \
+         backup would write that key to disk in the clear. Pass --encrypt."
+    )]
+    EnvironmentKeyRequiresEncryption,
     #[error("creating temp dir for snapshot")]
     CreateTempDir(#[source] std::io::Error),
     #[error("opening source database for snapshot")]
@@ -107,6 +189,11 @@ pub enum BackupError {
     MissingDatabaseEntry,
     #[error("backup is missing sui-id.key entry")]
     MissingKeyEntry,
+    /// RFC 150 R0: the archive's own key entry is not the base64 text
+    /// [`crate::backup::run_backup`] always writes — a hand-edited or
+    /// corrupted archive.
+    #[error("backup's own key entry is not a valid master key")]
+    KeyEntryMalformed,
 
     // ---- restore: compatibility and destinations ----
     #[error(
@@ -146,6 +233,27 @@ pub enum BackupError {
         #[source]
         source: std::io::Error,
     },
+    /// RFC 150 R0: the key that will be in effect after this restore
+    /// (the environment's, if set, otherwise the backup's own) does
+    /// not open the sentinel the restored database records. Named
+    /// fingerprints only, never key bytes (RFC 100's own form).
+    #[error(
+        "the key that will be in effect after this restore (fingerprint {candidate_fingerprint}) \
+         does not open this backup's own sentinel, written under fingerprint \
+         {backup_fingerprint}; restore under the matching key, or set SUI_ID_MASTER_KEY to it."
+    )]
+    RestoreKeyMismatch {
+        candidate_fingerprint: String,
+        backup_fingerprint: String,
+    },
+    /// RFC 150 R0: `--key-to-file` only means something for a backup
+    /// whose key came from the environment — a key-file-origin backup
+    /// already restores its key to a file by default.
+    #[error(
+        "--key-to-file is meaningless for a backup whose key came from the key file, not the \
+         environment; it already restores to a file"
+    )]
+    KeyToFileMeaningless,
 
     // ---- verify ----
     #[error("staging snapshot for integrity check")]

@@ -75,6 +75,7 @@ fn encrypted_backup(dir: &Path) -> PathBuf {
         &out,
         &BackupOptions {
             passphrase: Some(PASS.into()),
+            env_key: None,
         },
     )
     .expect("backup");
@@ -137,6 +138,8 @@ fn no_force() -> RestoreOptions {
     RestoreOptions {
         force: false,
         passphrase: None,
+        env_key: None,
+        key_to_file: None,
     }
 }
 
@@ -286,6 +289,8 @@ fn k11_plain_backup_refuses_a_passphrase() {
         RestoreOptions {
             force: false,
             passphrase: Some(PASS.into()),
+            env_key: None,
+            key_to_file: None,
         },
     );
     assert!(
@@ -420,6 +425,8 @@ fn k20_restore_replaces_via_temp_file_and_clears_a_stale_one() {
         &RestoreOptions {
             force: true,
             passphrase: None,
+            env_key: None,
+            key_to_file: None,
         },
     )
     .expect("forced restore");
@@ -546,6 +553,7 @@ fn round_trip(passphrase: Option<&str>) {
         &out,
         &BackupOptions {
             passphrase: passphrase.map(str::to_owned),
+            env_key: None,
         },
     )
     .expect("backup");
@@ -563,6 +571,8 @@ fn round_trip(passphrase: Option<&str>) {
         &RestoreOptions {
             force: false,
             passphrase: passphrase.map(str::to_owned),
+            env_key: None,
+            key_to_file: None,
         },
     )
     .expect("restore");

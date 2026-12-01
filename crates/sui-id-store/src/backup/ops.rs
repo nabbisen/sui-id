@@ -73,7 +73,10 @@ const ENTRY_KEY: &str = "sui-id.key";
 /// restores can't read.
 use super::FORMAT_VERSION;
 use super::tar::{read_tar, write_tar_entry, write_tar_terminator};
-use super::types::{BackupOptions, Manifest, RestoreOptions, VerifyReport};
+use super::types::{
+    BackupKeyOrigin, BackupOptions, Manifest, RestoreOptions, RestoreReport, VerifyReport,
+};
+use crate::crypto::MasterKey;
 
 type Result<T> = std::result::Result<T, BackupError>;
 const ENCRYPTED_MAGIC: &[u8; 8] = b"SUIDIDBK";
@@ -97,9 +100,27 @@ pub fn run_backup(
     if !db_path.exists() {
         return Err(BackupError::DatabaseMissing(db_path.to_path_buf()));
     }
-    if !key_file.exists() {
-        return Err(BackupError::KeyFileMissing(key_file.to_path_buf()));
-    }
+
+    // RFC 150 R0: a key from SUI_ID_MASTER_KEY is included only in an
+    // encrypted backup — a plain tarball would put it on disk in the
+    // clear. With a key file, nothing here changes.
+    let (key_bytes, key_origin) = if let Some(env_key) = &opts.env_key {
+        if opts.passphrase.is_none() {
+            return Err(BackupError::EnvironmentKeyRequiresEncryption);
+        }
+        (
+            env_key.to_base64().into_bytes(),
+            BackupKeyOrigin::Environment,
+        )
+    } else {
+        if !key_file.exists() {
+            return Err(BackupError::KeyFileMissing(key_file.to_path_buf()));
+        }
+        (
+            std::fs::read(key_file).map_err(BackupError::ReadKeyFile)?,
+            BackupKeyOrigin::KeyFile,
+        )
+    };
 
     // Step 1: snapshot via VACUUM INTO.
     let snapshot_dir = tempfile_dir()?;
@@ -114,7 +135,6 @@ pub fn run_backup(
             .map_err(BackupError::VacuumInto)?;
     }
     let db_bytes = std::fs::read(&snapshot_path).map_err(BackupError::ReadSnapshot)?;
-    let key_bytes = std::fs::read(key_file).map_err(BackupError::ReadKeyFile)?;
 
     // Step 2: read schema_version from the snapshot for the manifest, with the
     // one reader every caller uses (RFC 112 D4). It used to be `unwrap_or(0)`
@@ -144,6 +164,7 @@ pub fn run_backup(
         created_at: chrono::Utc::now().to_rfc3339(),
         hostname: hostname_or_unknown(),
         issuer: issuer.to_owned(),
+        key_origin: Some(key_origin),
     };
     let manifest_bytes =
         serde_json::to_vec_pretty(&manifest).map_err(BackupError::SerializeManifest)?;
@@ -188,12 +209,21 @@ pub fn run_backup(
 }
 
 /// Restore a backup tarball into `db_path` and `key_file`.
+///
+/// RFC 150 R0 / F6: before writing anything, finds the key that will be
+/// in effect after the restore (the environment's, if
+/// `SUI_ID_MASTER_KEY` is set, otherwise the backup's own), and — if the
+/// restored database already records a sentinel (RFC 100) — checks that
+/// this key opens it, refusing on a mismatch. A backup from before the
+/// sentinel existed cannot be checked here; the caller is told so
+/// through [`RestoreReport::sentinel_checked`], and sui-id's own start
+/// checks it the usual way.
 pub fn run_restore(
     db_path: &Path,
     key_file: &Path,
     src: &Path,
     opts: &RestoreOptions,
-) -> Result<()> {
+) -> Result<RestoreReport> {
     if !src.exists() {
         return Err(BackupError::SourceMissing(src.to_path_buf()));
     }
@@ -203,6 +233,15 @@ pub fn run_restore(
     // Manifest checks, then the database's own version (RFC 112 D4).
     check_manifest_compatibility(&manifest)?;
     check_snapshot_schema(&db_bytes)?;
+
+    let backup_key_origin = manifest.key_origin_or_default();
+    if opts.key_to_file.is_some() && backup_key_origin == BackupKeyOrigin::KeyFile {
+        return Err(BackupError::KeyToFileMeaningless);
+    }
+
+    let backup_key = parse_key_bytes(&key_bytes)?;
+    let effective_key: &MasterKey = opts.env_key.as_ref().unwrap_or(&backup_key);
+    let sentinel_checked = check_restore_key_against_sentinel(&db_bytes, effective_key)?;
 
     if !opts.force {
         if db_path.exists() {
@@ -225,8 +264,77 @@ pub fn run_restore(
     }
 
     write_atomic(db_path, &db_bytes, 0o600)?;
-    write_atomic(key_file, &key_bytes, 0o600)?;
-    Ok(())
+
+    // RFC 150 R0: where (if anywhere) the key goes.
+    let wrote_key_file = match (backup_key_origin, opts.env_key.is_some(), &opts.key_to_file) {
+        // Environment-origin backup: never written unless asked by name.
+        (BackupKeyOrigin::Environment, _, Some(path)) => {
+            write_atomic(path, &key_bytes, 0o600)?;
+            true
+        }
+        (BackupKeyOrigin::Environment, _, None) => false,
+        // Key-file-origin backup: as always, except the file would
+        // never be read with SUI_ID_MASTER_KEY set.
+        (BackupKeyOrigin::KeyFile, true, None) => false,
+        (BackupKeyOrigin::KeyFile, false, None) => {
+            write_atomic(key_file, &key_bytes, 0o600)?;
+            true
+        }
+        // --key-to-file against a key-file-origin backup is refused
+        // above, before anything is written.
+        (BackupKeyOrigin::KeyFile, _, Some(_)) => {
+            unreachable!("KeyToFileMeaningless refuses this combination earlier")
+        }
+    };
+
+    Ok(RestoreReport {
+        key_origin: backup_key_origin,
+        key_fingerprint: crate::crypto::fingerprint(effective_key),
+        wrote_key_file,
+        sentinel_checked,
+    })
+}
+
+/// The archive's own `sui-id.key` entry, parsed back into a key — the
+/// same base64 text form [`run_backup`] wrote it in, whichever origin.
+fn parse_key_bytes(key_bytes: &[u8]) -> Result<MasterKey> {
+    let s = std::str::from_utf8(key_bytes).map_err(|_| BackupError::KeyEntryMalformed)?;
+    MasterKey::from_base64(s.trim()).map_err(|_| BackupError::KeyEntryMalformed)
+}
+
+/// Stage `db_bytes` to a temp file (never the live database) and check
+/// its sentinel, if any, against `effective_key` — before
+/// [`run_restore`] writes anything for real. Returns whether a sentinel
+/// existed to check.
+fn check_restore_key_against_sentinel(db_bytes: &[u8], effective_key: &MasterKey) -> Result<bool> {
+    let dir = tempfile_dir()?;
+    let temp_db = dir.join("restore-key-check.sqlite");
+    let result = (|| -> Result<bool> {
+        std::fs::write(&temp_db, db_bytes).map_err(BackupError::StageSnapshot)?;
+        let conn = rusqlite::Connection::open_with_flags(
+            &temp_db,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .map_err(BackupError::OpenStagedSnapshot)?;
+        match crate::master_key_check::read_sentinel(&conn)
+            .map_err(BackupError::OpenStagedSnapshot)?
+        {
+            Some(row) => {
+                if crate::master_key_check::sentinel_opens(effective_key, &row.sealed) {
+                    Ok(true)
+                } else {
+                    Err(BackupError::RestoreKeyMismatch {
+                        candidate_fingerprint: crate::crypto::fingerprint(effective_key),
+                        backup_fingerprint: row.key_fingerprint,
+                    })
+                }
+            }
+            None => Ok(false),
+        }
+    })();
+    let _ = std::fs::remove_file(&temp_db);
+    let _ = std::fs::remove_dir(&dir);
+    result
 }
 
 /// Read a backup file and report what's inside, without writing
@@ -258,12 +366,14 @@ pub fn run_verify(src: &Path, passphrase: Option<&str>) -> Result<VerifyReport> 
             return Err(BackupError::IntegrityCheckFailed(result));
         }
     }
+    let key_origin = manifest.key_origin_or_default();
     Ok(VerifyReport {
         manifest,
         encrypted,
         tar_bytes: tar_bytes_len,
         db_bytes: db_bytes.len(),
         key_present: !key_bytes.is_empty(),
+        key_origin,
     })
 }
 
@@ -495,6 +605,7 @@ fn parse_backup(
                 created_at: "".into(),
                 hostname: "".into(),
                 issuer: "".into(),
+                key_origin: None,
             }
         }
     };

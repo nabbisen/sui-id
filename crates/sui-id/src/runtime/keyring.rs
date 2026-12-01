@@ -18,6 +18,26 @@ use sui_id_store::master_key_check::{self, Inspection, KeyCheckDecision};
 
 const ENV_VAR: &str = "SUI_ID_MASTER_KEY";
 
+/// `SUI_ID_MASTER_KEY` alone, with none of [`read_existing_impl`]'s
+/// key-file fallback — RFC 150 R0's `backup create`/`restore` need to
+/// know whether the environment holds a key, before and apart from the
+/// usual start-of-day resolution this module otherwise exists for.
+///
+/// The variable is left set: nothing here removes it. sui-id spawns no
+/// child process outside tests, so none inherits it. Operators are
+/// expected to scope it tightly in the deployment system.
+pub fn read_env_key() -> Result<Option<MasterKey>> {
+    match std::env::var(ENV_VAR) {
+        Ok(env_value) => {
+            let key = MasterKey::from_base64(env_value.trim()).with_context(|| {
+                format!("environment variable {ENV_VAR} did not contain a valid 32-byte base64 key")
+            })?;
+            Ok(Some(key))
+        }
+        Err(_) => Ok(None),
+    }
+}
+
 pub struct ResolvedKey {
     pub key: MasterKey,
     pub origin: KeyOrigin,
@@ -65,13 +85,7 @@ pub(crate) fn read_existing_impl(
     adapter: &dyn KeyFileOps,
     key_file: &Path,
 ) -> Result<Option<ResolvedKey>> {
-    if let Ok(env_value) = std::env::var(ENV_VAR) {
-        let key = MasterKey::from_base64(env_value.trim()).with_context(|| {
-            format!("environment variable {ENV_VAR} did not contain a valid 32-byte base64 key")
-        })?;
-        // The variable is left set: nothing here removes it. sui-id spawns
-        // no child process outside tests, so none inherits it. Operators
-        // are expected to scope it tightly in the deployment system.
+    if let Some(key) = read_env_key()? {
         return Ok(Some(ResolvedKey {
             key,
             origin: KeyOrigin::Env,

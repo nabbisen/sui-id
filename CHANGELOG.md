@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`sui-id backup restore --key-to-file PATH`**: writes an
+  environment-origin backup's master key to `PATH` (mode `0600`),
+  printing that the file holds it in the clear — for recovering onto a
+  host that has lost `SUI_ID_MASTER_KEY` (RFC 150 R0).
+
+### Changed
+
+- **`sui-id backup create` with the key in `SUI_ID_MASTER_KEY` now
+  requires `--encrypt`**, and refuses, writing nothing, without it — a
+  plain backup would put that key on disk in the clear. A backup made
+  from a `key_file` is unaffected. The manifest records which kind of
+  key a backup carries; `backup verify` shows it (RFC 150 R0).
+- **`sui-id backup restore` now checks the key before writing
+  anything.** It finds the key that will be in effect afterward —
+  `SUI_ID_MASTER_KEY`, if set, otherwise the backup's own — and, when
+  the restored database already carries RFC 100's sentinel, refuses on
+  a mismatch, naming both fingerprints, never key bytes. A backup from
+  before the sentinel existed cannot be checked this way; restore says
+  so (RFC 150 R0).
+- **Restore no longer writes a key file it would never use**: an
+  environment-origin backup leaves no key file unless `--key-to-file`
+  is given, and a key-file-origin backup restored while
+  `SUI_ID_MASTER_KEY` is set leaves its key file unwritten too, since
+  it would never be read (RFC 150 R0).
+
 ## [0.96.0] — 2026-12-01
 
 **A relying party can now rely on `auth_time`, on `prompt` and `max_age` being honoured or refused, and on a

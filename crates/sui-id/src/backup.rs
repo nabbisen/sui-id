@@ -12,7 +12,8 @@ use anyhow::Result;
 use std::path::Path;
 
 pub use sui_id_store::backup::{
-    BackupError, BackupOptions, FORMAT_VERSION, Manifest, RestoreOptions, VerifyReport,
+    BackupError, BackupKeyOrigin, BackupOptions, FORMAT_VERSION, Manifest, RestoreOptions,
+    RestoreReport, VerifyReport,
 };
 
 /// Write a backup of the configured database and master key to `dest`.
@@ -28,9 +29,13 @@ pub fn run_backup(cfg: &Config, dest: &Path, opts: &BackupOptions) -> Result<()>
 }
 
 /// Restore a backup tarball into the configured storage paths.
-pub fn run_restore(cfg: &Config, src: &Path, opts: &RestoreOptions) -> Result<()> {
-    sui_id_store::backup::run_restore(&cfg.storage.db_path, &cfg.storage.key_file, src, opts)?;
-    Ok(())
+pub fn run_restore(cfg: &Config, src: &Path, opts: &RestoreOptions) -> Result<RestoreReport> {
+    Ok(sui_id_store::backup::run_restore(
+        &cfg.storage.db_path,
+        &cfg.storage.key_file,
+        src,
+        opts,
+    )?)
 }
 
 /// Read a backup file and report what it contains. Nothing is written except

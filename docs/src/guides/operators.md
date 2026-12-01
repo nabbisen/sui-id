@@ -144,6 +144,45 @@ non-secret identifier, never the key itself:
   every encrypted column permanently unreadable. Restore the `key_file`
   from your backup.
 
+### Backing up and restoring when the key lives in `SUI_ID_MASTER_KEY`
+
+`sui-id backup create` and `sui-id backup restore` (RFC 150 R0) treat a
+key from `SUI_ID_MASTER_KEY` differently from one in the `key_file`,
+because that file is the only place a key file's backup can safely
+leave an unencrypted copy — the environment variable has no such place.
+
+- **`backup create` with the key in the environment requires
+  `--encrypt`.** With it, the backup's own passphrase-derived encryption
+  protects the key the same way it protects everything else inside the
+  tarball, and the manifest records that the key came from the
+  environment. Without `--encrypt`, the command refuses outright,
+  writing nothing, rather than put that key on disk in the clear.
+  Backups made from a `key_file` are unchanged, and record that origin
+  instead; `backup verify` shows which one a given backup is.
+- **`backup restore` checks the key before writing anything.** It finds
+  the key that will be in effect once the restore is done —
+  `SUI_ID_MASTER_KEY`, if it is set, otherwise the key the backup itself
+  carries — and, if the database being restored already has the
+  sentinel (every database does, except one backed up before `0.97.0`),
+  checks that this key opens it. A mismatch refuses the whole restore,
+  before the database or any key file is written, and names both
+  fingerprints — never the key bytes — the same form the start-up
+  refusal above uses. A backup from before the sentinel existed cannot
+  be checked this way; restore says so, and the usual start-up check
+  still catches a wrong key the first time sui-id runs against it.
+- **Restore writes a key file only when one would actually be read.** A
+  backup whose key came from the environment leaves no key file behind
+  unless you pass `--key-to-file PATH` — for example, recovering onto a
+  host where `SUI_ID_MASTER_KEY` has been lost. Without the flag, and
+  without the variable set on the restore target either, restore writes
+  only the database, and tells you sui-id will not start there until
+  `SUI_ID_MASTER_KEY` holds the key, naming its fingerprint. A backup
+  whose key came from a `key_file`, restored while `SUI_ID_MASTER_KEY`
+  is set on the target, also leaves no key file — one would sit there
+  unread — and restore says so. Passing `--key-to-file` against that
+  kind of backup is refused as meaningless: it already restores its key
+  to a file by default.
+
 ### Rotating the master key
 
 `sui-id admin master-key rotate` re-seals every encrypted column under a new

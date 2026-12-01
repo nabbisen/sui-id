@@ -37,7 +37,11 @@ mod tests_inner {
         run_backup(&t.db, &t.key, &t.issuer, dest, opts)
     }
 
-    fn restore(t: &Target, src: &Path, opts: &RestoreOptions) -> Result<(), BackupError> {
+    fn restore(
+        t: &Target,
+        src: &Path,
+        opts: &RestoreOptions,
+    ) -> Result<RestoreReport, BackupError> {
         run_restore(&t.db, &t.key, src, opts)
     }
 
@@ -128,7 +132,12 @@ mod tests_inner {
                 .open(&backup_path)
                 .unwrap();
             write_tar_entry(&mut f, ENTRY_DB, &snapshot_bytes("5")).unwrap();
-            write_tar_entry(&mut f, ENTRY_KEY, b"key-bytes").unwrap();
+            write_tar_entry(
+                &mut f,
+                ENTRY_KEY,
+                b"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            )
+            .unwrap();
             write_tar_terminator(&mut f).unwrap();
         }
         // db & key already exist, so restore must refuse.
@@ -138,6 +147,8 @@ mod tests_inner {
             &RestoreOptions {
                 force: false,
                 passphrase: None,
+                env_key: None,
+                key_to_file: None,
             },
         );
         assert!(r.is_err(), "expected refusal to overwrite without --force");
@@ -148,11 +159,16 @@ mod tests_inner {
             &RestoreOptions {
                 force: true,
                 passphrase: None,
+                env_key: None,
+                key_to_file: None,
             },
         )
         .expect("force restore");
         assert_eq!(std::fs::read(&db).unwrap(), snapshot_bytes("5"));
-        assert_eq!(std::fs::read(&key).unwrap(), b"key-bytes");
+        assert_eq!(
+            std::fs::read(&key).unwrap(),
+            b"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        );
     }
 
     #[test]
@@ -172,7 +188,12 @@ mod tests_inner {
                 .open(&backup_path)
                 .unwrap();
             write_tar_entry(&mut f, ENTRY_DB, &snapshot_bytes("5")).unwrap();
-            write_tar_entry(&mut f, ENTRY_KEY, b"key-bytes").unwrap();
+            write_tar_entry(
+                &mut f,
+                ENTRY_KEY,
+                b"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            )
+            .unwrap();
             write_tar_terminator(&mut f).unwrap();
         }
         restore(
@@ -181,6 +202,8 @@ mod tests_inner {
             &RestoreOptions {
                 force: false,
                 passphrase: None,
+                env_key: None,
+                key_to_file: None,
             },
         )
         .expect("restore");
@@ -227,6 +250,8 @@ mod tests_inner {
             &RestoreOptions {
                 force: false,
                 passphrase: None,
+                env_key: None,
+                key_to_file: None,
             },
         )
         .expect("restore");
@@ -298,6 +323,7 @@ mod tests_inner {
             &dest,
             &BackupOptions {
                 passphrase: Some("hunter2-correct-horse".into()),
+                env_key: None,
             },
         )
         .unwrap();
@@ -314,6 +340,8 @@ mod tests_inner {
             &RestoreOptions {
                 force: false,
                 passphrase: Some("hunter2-correct-horse".into()),
+                env_key: None,
+                key_to_file: None,
             },
         )
         .unwrap();
@@ -333,6 +361,7 @@ mod tests_inner {
             &dest,
             &BackupOptions {
                 passphrase: Some("right-pass".into()),
+                env_key: None,
             },
         )
         .unwrap();
@@ -348,6 +377,8 @@ mod tests_inner {
             &RestoreOptions {
                 force: false,
                 passphrase: Some("wrong-pass".into()),
+                env_key: None,
+                key_to_file: None,
             },
         );
         assert!(r.is_err());
@@ -367,6 +398,7 @@ mod tests_inner {
             &dest,
             &BackupOptions {
                 passphrase: Some("p".into()),
+                env_key: None,
             },
         )
         .unwrap();
@@ -382,6 +414,8 @@ mod tests_inner {
             &RestoreOptions {
                 force: false,
                 passphrase: None,
+                env_key: None,
+                key_to_file: None,
             },
         );
         let msg = format!("{}", r.unwrap_err());
@@ -412,6 +446,8 @@ mod tests_inner {
             &RestoreOptions {
                 force: false,
                 passphrase: Some("anything".into()),
+                env_key: None,
+                key_to_file: None,
             },
         );
         assert!(r.is_err());
@@ -443,6 +479,7 @@ mod tests_inner {
             &dest,
             &BackupOptions {
                 passphrase: Some("p".into()),
+                env_key: None,
             },
         )
         .unwrap();
@@ -463,6 +500,7 @@ mod tests_inner {
             created_at: "2099-01-01T00:00:00Z".into(),
             hostname: "x".into(),
             issuer: "x".into(),
+            key_origin: None,
         };
         let manifest_bytes = serde_json::to_vec(&manifest).unwrap();
 
@@ -490,6 +528,8 @@ mod tests_inner {
             &RestoreOptions {
                 force: false,
                 passphrase: None,
+                env_key: None,
+                key_to_file: None,
             },
         );
         let msg = format!("{}", r.unwrap_err());
@@ -512,6 +552,7 @@ mod tests_inner {
                 created_at: "2099-01-01T00:00:00Z".into(),
                 hostname: "x".into(),
                 issuer: "x".into(),
+                key_origin: None,
             };
             write_tar_entry(
                 &mut tar_buf,
@@ -528,7 +569,7 @@ mod tests_inner {
         dest
     }
 
-    fn restore_into(dir: &Path, src: &Path) -> (Result<(), BackupError>, Target) {
+    fn restore_into(dir: &Path, src: &Path) -> (Result<RestoreReport, BackupError>, Target) {
         let cfg = fake_cfg(dir, dir.join("restored.sqlite"), dir.join("restored.key"));
         let r = restore(
             &cfg,
@@ -536,6 +577,8 @@ mod tests_inner {
             &RestoreOptions {
                 force: false,
                 passphrase: None,
+                env_key: None,
+                key_to_file: None,
             },
         );
         (r, cfg)
