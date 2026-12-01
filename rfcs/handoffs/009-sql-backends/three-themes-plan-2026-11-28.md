@@ -1,6 +1,7 @@
 # Tenancy, embedding and storage: one plan
 
-> ## Whose turn it is: **the architect's.** Phase A (§4) starts once Q5 has landed: A1 first, with A4 beside it.
+> ## Whose turn it is: **the architect's, on Phase A (§4): A1 first, with A4 beside it.** It was due to start once Q5 landed
+> (`0.95.0`), and started on 2026-12-01, late; cycle R's [scope](../149-the-console-follows-the-operator/cycle-r-and-0.97.0-scope-2026-12-01.md) §6 records why it matters.
 > Phase A needs no freeze exception. Nothing here is built until each stage's RFC is Accepted and its exception is granted.
 > §7 checks each item and the series against the fundamental philosophy, and lists the changes that check made.
 
@@ -22,7 +23,7 @@ are listed there so that each can be objected to.
 
 | Theme | RFC | Status | What exists |
 |---|---|---|---|
-| **Other databases** | [RFC 009](../../proposed/009-sql-backends.md) | Accepted on 2026-11-28 (decision 2). Its move to `accepted/` follows with this plan's records | Refreshed 2026-11-25: eleven guarantees each backend must re-prove; a breadth model (Supported or refused by name); five stages |
+| **Other databases** | [RFC 009](../../accepted/009-sql-backends.md) | Accepted on 2026-11-28 (decision 2). Moved to `accepted/` on 2026-12-01, with its [design review record](design-review-2026-11-28.md), three days late | Refreshed 2026-11-25: eleven guarantees each backend must re-prove; a breadth model (Supported or refused by name); five stages |
 | **Embedding** | [RFC 119](../../accepted/119-embedding-contract.md) | Accepted 2026-11-01 | The host's obligations (H1–H8). [How a host sets up an embedded sui-id](../119-embedding-contract/host-setup-design-2026-11-26.md), designed 2026-11-26. The store-boundary RFC and the embedding RFC are unwritten. Contract V2 is gated |
 | **Multi-tenancy** | [RFC 025](../../proposed/025-multi-tenant-expansion.md) | Proposed, *"longer-term, no scheduled delivery"*, now **required** (decision 1) | A detailed design written at v0.29.5. Two open questions say what it lacks: the operator-facing half (6), and per-tenant master keys (7) |
 

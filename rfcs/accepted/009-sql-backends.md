@@ -1,6 +1,13 @@
 # RFC 009 — Pluggable SQL Backends (PostgreSQL, MariaDB/MySQL)
 
-**Status.** Proposed. **Refreshed 2026-11-25** against the code as built (`b18c862`); see *Refresh* below.
+**Status.** Accepted
+**Accepted on.** 2026-11-28
+**Approved by.** `@nabbisen`, 2026-11-28: *"Accepted."*, on the architect's question *"RFC 009: review it, and grant stage
+1's freeze exception for the cycle after Q, or keep the freeze until after M6/M7."* That grants stage 1's freeze exception.
+Its cycle became S, directly after cycle R, in the [three-themes plan](../handoffs/009-sql-backends/three-themes-plan-2026-11-28.md)
+(§6, decision 1), authorized the same day: *"The plan is authorized."*
+**Independent design review.** [Design review record, 2026-11-28](../handoffs/009-sql-backends/design-review-2026-11-28.md). By `@nabbisen`, who did not author it.
+**Refreshed.** 2026-11-25, against the code as built (`b18c862`); see *Refresh* below.
 **Direction.** `@nabbisen`, 2026-11-25: *"Do you want us to be limited to SQLite ? SQLite's limitations become our
 limitations. It is not my expect."*, and, on the architect's proposal to refresh this RFC: *"Yes. Approved."* That
 approves the refresh as design work. **It is not this RFC's acceptance**, and nothing here may be built until it is
@@ -15,7 +22,8 @@ landed, and the driver decision (*§4*) recorded as an amendment.
 conformance test that passes on both, in CI, and the RFC 097 inventory carries the new boundary. SQLite's behaviour is
 unchanged, and the default deployment still needs no database server.
 **Tracks.** ROADMAP / Longer term, *"Pluggable SQL backends"*. **Frozen**: the ROADMAP's feature freeze names alternative
-SQL backends, so building any stage needs a freeze exception (*Refresh, §6*). It is designed together with the unscheduled
+SQL backends, so building any stage needs a freeze exception (*Refresh, §6*). **Stage 1's exception is granted** (above); every other stage
+still needs its own. It is designed together with the unscheduled
 store-boundary RFC (*Refresh, §5*).
 **Touches.** `sui-id-store` (the store interface, then a second backend); `sui-id` (`[storage]` configuration; `backup`,
 `restore`, master-key rotation); CI (a PostgreSQL service); the RFC 097 inventory; docs.
@@ -83,7 +91,8 @@ The decision is recorded as an amendment, with the prototype's measurements.
 
 ### §4a — breadth: a capability list, one suite, named support levels (added 2026-11-26)
 
-**Authorized as the direction, 2026-11-26** (`@nabbisen`: *"Authorized."*). This RFC remains Proposed.
+**Authorized as the direction, 2026-11-26** (`@nabbisen`: *"Authorized."*). This RFC remained Proposed until its
+acceptance on 2026-11-28.
 
 The refresh adopts the breadth model of RFC 119's [host setup design](../handoffs/119-embedding-contract/host-setup-design-2026-11-26.md), §15, which records the direction it answers:
 - **an engine is eligible** only if it has multi-statement ACID transactions, a usable row or advisory lock, enforced

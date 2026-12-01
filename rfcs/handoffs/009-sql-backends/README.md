@@ -1,8 +1,8 @@
 # RFC 009: handoff
 
-**RFC.** [`../../proposed/009-sql-backends.md`](../../proposed/009-sql-backends.md)
-**Status.** **Accepted 2026-11-28**, with stage 1's freeze exception (`@nabbisen`: *"Accepted."*). The RFC's move to `accepted/` follows
-with its records.
+**RFC.** [`../../accepted/009-sql-backends.md`](../../accepted/009-sql-backends.md)
+**Status.** **Accepted 2026-11-28**, with stage 1's freeze exception (`@nabbisen`: *"Accepted."*). It moved to `accepted/` on 2026-12-01,
+with its [design review record](design-review-2026-11-28.md), three days late.
 
 ## Documents
 
