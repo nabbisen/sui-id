@@ -1199,6 +1199,33 @@ historical record, not evidence.
 | [117](rfcs/archive/117-verifiable-owner-decisions.md) | Owner decisions must be verifiable |
 | [118](rfcs/done/118-lockout-clears-on-credential-change.md) | A credential change clears the lockout, and the user is told |
 
+### Deferred by decision: recorded and controlled
+
+Opened 2026-12-01, at `@nabbisen`'s instruction on RFC 025's refresh: *"the future plan should be recorded and
+controlled."* **A deferred item lives here, not only in the record that deferred it**, so that none is lost between
+cycles.
+
+Each row names:
+- what was deferred, and on what record;
+- **its trigger**: what makes it worth an RFC;
+- **its carrier**: the RFC it becomes;
+- **its control**: what stops it arriving without that RFC.
+
+Taking an item up is a scheduling decision, recorded where it is taken. Removing a row needs the record that settles it.
+
+| Item | Deferred on | Trigger | Carrier | Control |
+|---|---|---|---|---|
+| **A web console for the deployment** (creating, suspending and removing tenants; a deployment administrator; assuming a tenant) | RFC 025's refresh, question 2, 2026-12-01: tenants are managed from the command line only in cycle T | operators need tenant lifecycle on the web, or manage more tenants than the command line serves | its own RFC: the deployment administrator's authority, the assumption flow (the original's P4), and open question 6 | **T lists the deployment-level routes in a contract file, and a test fails on any route that is neither per tenant nor listed.** A deployment console cannot be added without changing that contract, in review |
+| **Per-tenant master keys; a key hierarchy** | [master key: threats and lifecycle](rfcs/handoffs/025-multi-tenant-expansion/master-key-threats-and-lifecycle-2026-12-01.md), §5 | rotation too long with sui-id stopped; a tenant that must be erasable from backups, movable, or must hold its own key | its own RFC, after RFC 100 | **T records, in every sealed value, the key and the format that sealed it**, so the hierarchy needs no big-bang reseal. Tenants are never called isolated at rest while the key is shared (R4) |
+| **More than one sui-id process on one database** | RFC 009 §7.1; the three-themes plan, §6 | a deployment that needs a second process | RFC 009's PostgreSQL stages (U) | U's instance lease refuses a second process, naming the reason |
+| **The embeddable module** | the three-themes plan, *The series* | a scheduling decision | its own RFC, after V | contract V2's entry conditions (RFC 119's host setup design, §14) |
+| **Registration metadata: `require_auth_time`, `default_max_age`** | `0.97.0`'s scope audit, F7, withdrawn 2026-12-01 (`@nabbisen`: *"Yes. Agreed."*) | a relying party asks, or the registration contract is next revisited | a registration RFC | RFC 095's refused-member list: a member leaves it only through an RFC |
+| **What a sign-in name is**: its case, characters, length, and how local, federated and directory names coexist | [sign-in names: the requirement and the current state](rfcs/handoffs/150-an-administrator-can-edit-a-user/sign-in-names-requirement-and-current-state-2026-12-01.md), §3 | a scheduling decision | its own RFC | `0.97.0`'s rename stage builds one comparison, shared by sign-in, uniqueness and reservation, so any later rule changes all three at once |
+| **A second factor for federated users** | RFC 152's closure assessment, *What RFC 152 leaves* | a scheduling decision | its own RFC | open, not built |
+| **Telling a renamed person their new name, by email** | `0.97.0`'s scope audit, F3 | RFC 101 has shipped, so a verified address exists to send to | an amendment to RFC 150, or its own RFC | until then, the rename's confirmation tells the administrator to tell the person |
+| **A verification prompt inside the sign-in flow** | `0.97.0`'s scope, F5 | after `0.97.0`, on how many people have verified | its own RFC | RFC 152's `prompt=none` rule: no page appears under it |
+| **A directory user's `email_verified`** | `0.97.0`'s scope, §5 | a relying party needs directory users' addresses verified | an RFC 101 follow-up | it is `false`, as RFC 101 D1 requires |
+
 ### Completed and withdrawn before the move
 
 Six shipped and one withdrawn. No RFC was created for them: a Done RFC would

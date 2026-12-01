@@ -202,6 +202,22 @@ today.
 4. **`tenant_id` on every tenant table, with tenant-inclusive foreign keys** (§R6, proposed), or the original's
    inheritance through foreign keys?
 
+**Answered 2026-12-01** by `@nabbisen`, question by question:
+1. *"It is just an option. Consider carefully. Users, workflows, request pathways. It is very important design."* Considered
+   in [`addressing-considered-2026-12-01.md`](../handoffs/025-multi-tenant-expansion/addressing-considered-2026-12-01.md).
+   **Open.**
+2. *"Accepted. However, the future plan should be recorded and controlled."* Recorded in the ROADMAP's register,
+   *Deferred by decision*, with its trigger, its carrier and its control. The control is T's contract of deployment-level
+   routes, and a test that refuses any other route not scoped to a tenant.
+3. *"Almost accepted. However, consider in terms of thread modeling and also long-term management life cycle."* Considered
+   in [`master-key-threats-and-lifecycle-2026-12-01.md`](../handoffs/025-multi-tenant-expansion/master-key-threats-and-lifecycle-2026-12-01.md),
+   with five measures for T. **Open.**
+4. *"Accepted. However, verify the design carefully."* Verified on a prototype in
+   [`isolation-by-construction-verified-2026-12-01.md`](../handoffs/025-multi-tenant-expansion/isolation-by-construction-verified-2026-12-01.md).
+   **Two rules were added**:
+   - an optional reference carries its own tenant column, checked equal to the row's;
+   - `tenant_id` never changes, guarded in the database. The guards are generated from the list of tenant tables.
+
 ### §R8: what this refresh does not decide
 
 - **A2**: stage 1's interface, re-specified with this scope. A2 proposes how the tenant scope is carried by type.
