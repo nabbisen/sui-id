@@ -1,8 +1,8 @@
 # Tenancy, embedding and storage: one plan
 
-> ## Whose turn it is: **the architect's, on A2 and A4.** **A1 is done: RFC 025 was accepted on 2026-12-01**, with tenants by
-> path by default; cycle T's own exception is still not granted. Phase A was due to start once Q5 landed (`0.95.0`); it
-> started on 2026-12-01, late. Cycle R's [scope](../149-the-console-follows-the-operator/cycle-r-and-0.97.0-scope-2026-12-01.md) §6 records why it matters.
+> ## Whose turn it is: **`@nabbisen`'s, on A4's proposed amendment to RFC 009 §4** ([part 2](driver-measurement-part-2-2026-12-02.md), §5): `rusqlite` and the synchronous
+> `postgres` client. Then the architect's, on A2. **A1 is done: RFC 025 was accepted on 2026-12-01**; cycle T's own exception
+> is still not granted. Phase A started on 2026-12-01, late. Cycle R's [scope](../149-the-console-follows-the-operator/cycle-r-and-0.97.0-scope-2026-12-01.md) §6 records why it matters.
 > Phase A needs no freeze exception. Nothing here is built until each stage's RFC is Accepted and its exception is granted.
 > §7 checks each item and the series against the fundamental philosophy, and lists the changes that check made.
 
