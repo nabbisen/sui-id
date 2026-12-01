@@ -138,12 +138,12 @@ queries in a single transaction even if the connection to the DB service is asyn
 - **The server stays asynchronous.** Only the transaction body runs synchronously, on the blocking pool, as `rusqlite` does
   today.
 
-**The principles, in his words:**
+**His statements, in his words.** *Corrected 2026-12-02:* the architect first recorded all three as "principles". The second
+is an observation about queries, **not a project rule**. See the correction below.
 - *"If there is a security item that can be protected by a format, then that should be adopted."* The transaction body is
   therefore synchronous: the compiler refuses a foreign wait (row 1).
 - *"Services like sui-id should never run large queries. The only possible exception would be a bulk update of something
-  by the system administrator. But it should also be a simple structure."* Asynchronous drivers' advantage, many queries
-  in flight per thread, buys little here.
+  by the system administrator. But it should also be a simple structure."* An observation, recorded as he made it.
 - *"I am interested in the flexibility and scalability of database selection. In other words, this support is not intended
   to be limited to postgresql."* §5 named one PostgreSQL crate, which is too narrow.
 
@@ -158,3 +158,18 @@ queries in a single transaction even if the connection to the DB service is asyn
 - a synchronous facade written over sqlx's asynchronous MySQL driver, to show the facade pattern works for an engine whose
   only Rust driver is asynchronous;
 - row 5 on an engine without deferred constraints: the commit failure must be injected another way.
+
+**Correction, 2026-12-02: requirements decide structure, not the reverse.** `@nabbisen`, in his words:
+
+> No. Your direction is wrong. Structure should not be determined primarily by systems or architecture. Instead, business
+> requirements should come first. In other words, the important thing is whether the app is likely to use large-scale
+> queries in the future. Will I get what I want to say? It would be strange to record a general principle in a project that
+> says ``execution of large-scale queries is prohibited with sui-id,'' and then let that dictate future business
+> requirements.
+
+- **The architect had argued from the code as it is**: almost every query fixed, one assembled at run time
+  (`crates/sui-id-store/src/repos/audit.rs:370-398`, at most six shapes).
+- **He had also turned an observation into a rule.**
+- Neither may decide the driver or the query layer. **What decides them is the requirements sui-id is meant to meet,
+  including future ones.** Those are being asked, not assumed.
+- **No record states that sui-id prohibits large or dynamic queries.**
