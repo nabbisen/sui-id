@@ -247,7 +247,7 @@ nothing here is a promise.
 ## Longer term, less certain
 
 - **Multi-tenant expansion path** —
-  see [RFC 025](./rfcs/proposed/025-multi-tenant-expansion.md).
+  see [RFC 025](./rfcs/accepted/025-multi-tenant-expansion.md).
   Detailed design is settled; delivery has no schedule.
 - **Persistent email outbox** — see [RFC 001](...).
 - **i18n scope expansion (admin domain)** — see [RFC 002](...).

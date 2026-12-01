@@ -1,12 +1,20 @@
 # RFC 025 — Multi-Tenant Expansion Path: Detailed Design
 
-**Status.** Proposed. **Refreshed 2026-12-01** against the code as built (`fc7ebd8`); see *Refresh* below. **Where the
-refresh and the original text disagree, the refresh governs.**
-**Direction.** `@nabbisen`, 2026-11-28: *"Yes. Multi-tenancy is required."* That makes tenancy required. **It is not
-this RFC's acceptance**, and nothing here may be built until it is Accepted (RFC 000) and cycle T's own freeze exception is
+**Status.** Accepted
+**Accepted on.** 2026-12-01
+**Approved by.** `@nabbisen`, 2026-12-01: *"Accepted with you recommendation."*, on the refreshed RFC and its four answered
+questions (§R7). **It does not grant cycle T's freeze exception** (the three-themes plan, §6, decision 3): nothing here is
+built until that is granted.
+**Security review.** Required. It decides how tenants are isolated from one another.
+**Independent design review.** [Design review record, 2026-12-01](../handoffs/025-multi-tenant-expansion/design-review-2026-12-01.md). By `@nabbisen`, who did not author the refresh.
+**Refreshed.** 2026-12-01, against the code as built (`fc7ebd8`); see *Refresh* below. **Where the refresh and the original
+text disagree, the refresh governs.**
+**Direction.** `@nabbisen`, 2026-11-28: *"Yes. Multi-tenancy is required."* That makes tenancy required. It was not
+this RFC's acceptance, which followed on 2026-12-01 (above). Nothing here may be built until cycle T's own freeze exception is
 granted ([three-themes plan](../handoffs/009-sql-backends/three-themes-plan-2026-11-28.md), §6, decision 3).
 **Was.** Proposed (longer-term, no scheduled delivery).
-**Priority.** Low. Detailed-design RFC for an expansion that is
+**Priority.** Required (direction, 2026-11-28). It is built as cycle T of the three-themes plan, after cycle S, once T's
+freeze exception is granted. **Was:** Low. Detailed-design RFC for an expansion that is
 realistically in scope but is not in a release queue. Its purpose is not
 to schedule the work but to ensure that *if* the work happens, the design
 is settled enough that an implementer is not building it from scratch, and

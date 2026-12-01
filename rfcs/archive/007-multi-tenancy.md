@@ -1,6 +1,6 @@
 # RFC 007 — Multi-tenancy
 
-**Status.** Superseded by [RFC 025 — Multi-tenant expansion path: detailed design](../proposed/025-multi-tenant-expansion.md)
+**Status.** Superseded by [RFC 025 — Multi-tenant expansion path: detailed design](../accepted/025-multi-tenant-expansion.md)
 **Tracks.** ROADMAP / Longer term — "Multi-tenancy" (now tracked
 under RFC 025).
 

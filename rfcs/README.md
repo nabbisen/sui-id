@@ -251,7 +251,7 @@ real-environment soak of the current core before any implementation.
 | ID  | Title                                                          | Priority |
 |-----|----------------------------------------------------------------|----------|
 | 008 | [Third-party-posture bundle](./done/008-third-party-posture.md) | Shipped v0.76.3 |
-| 025 | [Multi-tenant expansion path: detailed design](./proposed/025-multi-tenant-expansion.md) | **Required** (`@nabbisen`, 2026-11-28). **Refreshed 2026-12-01** as A1 of the three-themes plan, with four questions; awaiting acceptance |
+| 025 | [Multi-tenant expansion path: detailed design](./accepted/025-multi-tenant-expansion.md) **(Accepted 2026-12-01)** | **Required** (`@nabbisen`, 2026-11-28). **Refreshed 2026-12-01** as A1 of the three-themes plan; all four questions answered. Tenants by path by default; isolation on the server (R6). [025-multi-tenant-expansion](./handoffs/025-multi-tenant-expansion/README.md). Cycle T's freeze exception is **not** granted |
 | 004 | [Federation as upstream OIDC relying party](./done/004-federation.md) | Shipped v0.76.4 |
 | 005 | [Pluggable user backends (LDAP)](./done/005-pluggable-user-backends.md) | Shipped v0.76.1 |
 | 006 | [Prometheus metrics endpoint](./done/006-metrics.md) | Shipped v0.76.0 |
@@ -343,7 +343,7 @@ real-environment soak of the current core before any implementation.
 
 | ID  | Title          | Disposition                                                |
 |-----|----------------|------------------------------------------------------------|
-| 007 | [Multi-tenancy](./archive/007-multi-tenancy.md) | Superseded by [RFC 025](./proposed/025-multi-tenant-expansion.md) |
+| 007 | [Multi-tenancy](./archive/007-multi-tenancy.md) | Superseded by [RFC 025](./accepted/025-multi-tenant-expansion.md) |
 | 018 | [RFC lifecycle policy](./archive/018-rfc-lifecycle-policy.md) | Superseded by [RFC 000](./done/000-rfc-lifecycle-policy.md), 2026-09-10 — two documents defined one policy; RFC 000 is the shared source and carries everything 018 required |
 
 ## Errata: the `Independent design review` field

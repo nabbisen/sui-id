@@ -575,7 +575,7 @@ layout:
   `docs/changelog/`, compresses ROADMAP, relocates
   PUBLISHING.md to `docs/contributors/release-process.md`. The
   project root stops growing.
-- **[RFC 025](../../rfcs/proposed/025-multi-tenant-expansion.md)
+- **[RFC 025](../../rfcs/accepted/025-multi-tenant-expansion.md)
   — Multi-tenant expansion path: detailed design.** Low
   priority, longer-term, no scheduled delivery. Detailed-design
   RFC for multi-tenancy: a `tenants` table, `tenant_id`

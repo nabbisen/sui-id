@@ -52,7 +52,7 @@ So the label rule catches every clause in **both** incidents, including all four
 
 **B2 — Condition 15 is red on the landing tree, and the RFC's statement "Today this catches nothing" is false.**
 Running "an `RFC NNN` reference in a header that resolves under `rfcs/archive/`" finds **three files**:
-1. `rfcs/proposed/025-multi-tenant-expansion.md` — a **legitimate supersession**: `Supersedes [RFC 007 (Multi-tenancy)](../archive/007-multi-tenancy.md), which had the topic but not the detail.` (twice: the text and the link).
+1. `rfcs/accepted/025-multi-tenant-expansion.md` — a **legitimate supersession**: `Supersedes [RFC 007 (Multi-tenancy)](../archive/007-multi-tenancy.md), which had the topic but not the detail.` (twice: the text and the link).
 2. `rfcs/archive/007-multi-tenancy.md` and 3. `rfcs/archive/018-rfc-lifecycle-policy.md` — **each file's own title line** (`# RFC 007 — …`, `# RFC 018 — …`) is inside the header block and resolves to the archive.
 This answers item 8: **yes, a carve-out is needed, and it is exactly one file**. The archive-folder scope fix (B1) removes 2 and 3 with no special case. For 025, do **not** write a lexical "preceded by `Supersedes`" exemption (any author can write the word); add a **closed allowlist to `ci/rfc-policy.toml`** — `[archive_citations]` mapping `"025" = ["007"]` — the same mechanism as `[historical_rfc_mi]`, so the one legitimate exception is a visible, diffable, reviewable line. Also skip the title line and self-references.
 

@@ -111,7 +111,7 @@ sui-id intentionally does not provide:
 
 If you need any of those, sui-id is not the right tool today.
 The expansion path for multi-tenancy is documented in
-[RFC 025](./rfcs/proposed/025-multi-tenant-expansion.md) — that
+[RFC 025](./rfcs/accepted/025-multi-tenant-expansion.md) — that
 RFC is exploratory; it has no scheduled delivery.
 ```
 

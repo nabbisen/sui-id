@@ -1296,7 +1296,7 @@ Integration epic"); the supporting artifacts were
 | [RFC 006](rfcs/done/006-metrics.md) | Metrics and observability | Shipped | Prometheus endpoint |
 | [RFC 008](rfcs/done/008-third-party-posture.md) | Third-party posture / consent screen | Shipped | Dynamic registration and explicit consent for external RPs |
 | [RFC 009](rfcs/accepted/009-sql-backends.md) | Alternative SQL backends | **Refreshed 2026-11-25**; frozen for building (needs a freeze exception) | PostgreSQL / MariaDB / MySQL support |
-| [RFC 025](rfcs/proposed/025-multi-tenant-expansion.md) | Multi-tenant expansion | Low | Per-tenant namespaces (post-1.0) |
+| [RFC 025](rfcs/accepted/025-multi-tenant-expansion.md) | Multi-tenant expansion | Low | Per-tenant namespaces (post-1.0) |
 
 ---
 
