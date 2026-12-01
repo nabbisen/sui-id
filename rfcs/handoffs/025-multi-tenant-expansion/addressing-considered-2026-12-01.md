@@ -4,7 +4,93 @@
 Consider carefully. Users, workflows, request pathways. It is very important design."*
 **Measured at** `4297435`. Statements about sui-id cite the line they were read from. Statements about browsers and
 standards name the specification. **Where behaviour varies by product, this record says so rather than generalising.**
-**Status.** A proposal. Nothing here is decided.
+**Status.** **Direction decided 2026-12-01**: see the revision below. Until then it was a proposal.
+
+## Revision, 2026-12-01: the direction authorized
+
+**Authorized** by `@nabbisen`: *"Yes. Authorized. Proceed."*, on the direction below. It came out of four exchanges after this
+record's first version, and a [survey of how identity providers design multi-tenancy](survey-identity-provider-multitenancy-2026-12-01.md).
+**It supersedes §8's recommendation (host names).** §1-§7 stay as the analysis, corrected where marked.
+
+**The principle that decided it.** `@nabbisen`: *"When choosing a trust model, it is certainly desirable to have higher
+security. … However, if this makes multi-tenancy less usable for small businesses and individual developers, then it is
+partially putting the cart before the horse."* Security must not cost the simple case its simplicity.
+
+### The direction
+
+1. **Tenants are addressed by path, by default.**
+   - One host name, one certificate, and no DNS work: a small deployment adds a tenant with one command.
+   - The existing deployment stays at the root, unchanged (R1).
+   - New tenants live under a reserved prefix, proposed as `/tenants/{slug}`, so a tenant's paths can never collide with
+     the root tenant's. Keycloak reserves `/realms/`, and PingAM refuses realm names that collide with its own routes
+     (survey, *Upgrading a bare-origin issuer*).
+2. **Isolation is guaranteed by sui-id on the server, never by the address.**
+   - Every request resolves to one tenant, from its path, before any handler runs.
+   - Sessions, codes, tokens, CSRF tokens and signed state are bound to their tenant. A credential from one tenant
+     presented to another is simply not found.
+   - The data is isolated by construction (RFC 025 §R6, verified).
+   - Each tenant has its own issuer, discovery document, JWKS and signing keys.
+3. **No tenant can ever put script or HTML on sui-id's pages.** This is the invariant that removes the serious cost of a
+   shared origin: one tenant's injected script reaching another (§5).
+   - sui-id already holds it: its content security policy is `script-src 'self'`
+     (`crates/sui-id/src/http/security_headers.rs:66-80`).
+   - It becomes a requirement. Anything a tenant configures (names, text, branding) is data, rendered escaped, never
+     markup or script.
+4. **A tenant's own host name is optional, and later.**
+   - It is for operators who need the browser's separation, or a customer's own domain.
+   - It sits **beside** the main host name, never beneath it: a tenant at a subdomain could claim its parent's passkey
+     domain and set cookies for it (survey).
+   - It is recorded in the ROADMAP's register of deferred decisions, not built in T.
+
+### What path addressing requires in T
+
+From the survey, each with its reason:
+- **Both metadata locations, for every tenant.** OIDC Discovery appends `/.well-known/openid-configuration` after the
+  path. RFC 8414 §3 inserts `/.well-known/oauth-authorization-server` between the host and the path, and §5 tells clients
+  to try that first. So the root's RFC 8414 handler dispatches on the suffix.
+- **No tenant-independent endpoint that publishes a templated issuer.** That is how Microsoft Entra's shared endpoints led
+  a quarter of the multi-tenant apps Wiz scanned in 2023 to accept tokens from any tenant (survey, *BingBang*). Every
+  tenant's issuer is exact, and only its own.
+- **The `iss` parameter in every authorization response** (RFC 9207).
+  - Many issuers on one host is exactly the case it defends: the mix-up attack.
+  - sui-id adds none today (`crates/sui-id/src/http/handlers/oidc.rs:605-609` appends `code` and `state` only).
+- **Cookie names that carry the tenant.**
+  - A root cookie with `Path=/`, a `__Host-` cookie included, is sent to every tenant's path. A path never separates
+    cookies (RFC 6265bis §4.1.2.4).
+  - So a tenant's cookies are told apart by name. The server's binding (item 2) makes a wrong cookie fail safely.
+- **One URL builder.**
+  - Today about 70 redirects and about 70 links and forms are root-relative literals.
+  - Every one of them goes through one function that knows the request's tenant.
+  - A test refuses a root-relative literal in pages and handlers, so a new one cannot send a tenant's user to the root
+    tenant.
+- **Per tenant, under its prefix:** the federation callback and its cookie, reset and recovery links, and the TOTP label
+  (it carries the issuer, path included).
+- **Passkeys.** Every path tenant shares the deployment host's relying-party ID. Credentials are looked up per tenant on
+  the server, so a passkey from another tenant fails safely.
+
+### What remains, stated
+
+**A person who belongs to two tenants on one host is offered both tenants' saved passwords and passkeys together**:
+- password managers match on the domain (Bitwarden and 1Password by default);
+- a passkey's relying-party ID is the host name.
+
+It is an inconvenience, not a breach: the server refuses another tenant's credential. It is the trade Keycloak's users
+accept. An operator who must avoid it gives that tenant its own host name, once that option exists (item 4).
+
+### Corrections to this record's first version
+
+- **"A DNS name per tenant"** (§3) did not make clear that one process and one listener serve every name. A wildcard
+  record is one record, but many host names. It matches one label only, it answers for names with no tenant, and some
+  organisations forbid it.
+- **The example `acme.id.example.com` beneath `id.example.com`** (§1, §3) was unsafe: a subdomain tenant can claim its
+  parent's passkey domain and set cookies for it.
+- **"The option where the browser itself keeps tenants apart"** (§8), and the same framing in RFC 025 §R4, treated the
+  browser's separation as the guarantee. Isolation is sui-id's, on the server, under any addressing (item 2). The
+  browser's separation is a second layer at most.
+- **§8's recommendation** weighed the browser's separation without the survey's evidence, or the people it would cost.
+- **§6 rejected letting a tenant choose either form.** The direction keeps one form now (path), and adds a tenant's own host
+  name later only as an option for the operators who need it (item 4). That is §6's "later, by its own RFC, once the case
+  is known", applied to the host name instead of the path.
 
 ## §1: the options
 
@@ -122,7 +208,10 @@ the tenants configured one way. They are considered at the end (§6) and set aga
 | **Users not misled** | each tenant has its own name, its own passkeys, its own saved passwords | one name; password managers and authenticators mix tenants |
 | **What it asks of operators** | DNS, a certificate covering the names, and a proxy that passes `Host` | nothing new |
 
-## §8: the recommendation, with its condition
+## §8: the first recommendation, superseded
+
+> **Superseded 2026-12-01** by the revision at the head of this record. Kept as it was written.
+
 
 **H, by host.** It is the option where the browser itself keeps tenants apart, and where people meet the fewest surprises.
 Its cost falls on operators, once per tenant, and it is stated: names, a certificate, a proxy passing `Host`.

@@ -98,39 +98,44 @@ From the plan's §7, proposed there and put to `@nabbisen` with this refresh:
   the original design (the plan's §7). §R4 resolves it.
 - **R4. Each kind of isolation is stated as it is delivered**: data, signing keys, audit chain, rate limits, data at rest.
 - **R5. Isolation by construction**, wherever every Supported engine can provide it.
+- **R6. Isolation is enforced by sui-id on the server, for every request, independent of how tenants are addressed.** The
+  browser's boundaries are a second layer, never relied on. Added 2026-12-01.
+- **R7. No tenant can put script or HTML on sui-id's pages.** Anything a tenant configures is data, rendered escaped. Added
+  2026-12-01.
+- **R8. Security must not cost the simple case its simplicity.** A small deployment gets tenants without DNS work, and
+  anything stronger is an option, not a precondition. Added 2026-12-01, from `@nabbisen`'s principle (§R4).
 
-### §R4: how a request finds its tenant: by host, not by path (question 1)
+### §R4: how a request finds its tenant: by path, by default (question 1, decided 2026-12-01)
 
-**The original design puts tenants in the path** (`/{slug}/…`). **Measured, that shares three things across tenants that
-the browser would otherwise separate:**
-1. **Cookies.** A tenant cookie at `Path=/{slug}/` sits beside the default tenant's `Path=/` cookie of the same name, and
-   both are sent. That is R3's conflict.
-2. **Passkeys.** The relying-party ID is the issuer's **host** (`webauthn.rs:53-80`). Every tenant on one host would share
-   one relying-party ID. A person's authenticator would list their passkeys for every tenant under one name, and a
-   passkey would be scoped to the host, not the tenant.
-3. **The browser's same-origin boundary.** The content security policy is `'self'`, CORS is per origin, and storage is per
-   origin. On one host, every tenant is one origin.
+**Decided** by `@nabbisen`: *"Yes. Authorized. Proceed."*, on the direction in
+[the addressing analysis](../handoffs/025-multi-tenant-expansion/addressing-considered-2026-12-01.md) (its revision). The
+evidence is a [survey of 25 identity-provider designs](../handoffs/025-multi-tenant-expansion/survey-identity-provider-multitenancy-2026-12-01.md).
+**This refresh first proposed tenants by host name.** That proposal, and the corrections to it, are kept in the analysis.
 
-**Proposed: a tenant is addressed by its host.**
-- `acme.id.example.com` and `beta.id.example.com` are two tenants; the issuer is `https://acme.id.example.com`.
-- The browser then separates each tenant's cookies, passkeys and storage itself, with no new mechanism:
-  - **cookies need no change**: they are already host-only;
-  - **the passkey relying-party ID is per tenant**;
-  - **R3 holds by construction**.
-- **R1 holds**: the default tenant keeps the host, and the issuer, it has today.
-- **R2 holds**: with one tenant, any host reaches it, as today. A second tenant's creation names its host, and from then on
-  a request whose host matches no tenant gets a plain 404, which says nothing of which tenants exist. The upgrade note
-  says so.
+**The principle.** `@nabbisen`: *"if this makes multi-tenancy less usable for small businesses and individual developers,
+then it is partially putting the cart before the horse."* That became R8.
 
-**What it costs, stated:**
-- **Each tenant needs a DNS name, and a certificate that covers it.** A wildcard certificate covers every tenant.
-- **The `Host` header becomes security-relevant.** It is read only from the request itself, or from `X-Forwarded-Host`
-  when the peer is in `server.trusted_proxies`, as `X-Forwarded-For` already is (`crates/sui-id/src/http/handlers.rs:360-410`).
-  It is compared exactly, lowercased, against the tenants' own hosts, port included.
+**The design:**
+1. **A tenant is a path under a reserved prefix**, proposed as `/tenants/{slug}`.
+   - Its issuer is `https://{host}/tenants/{slug}`.
+   - The default tenant stays at the root with today's issuer, byte for byte (R1).
+   - One host name and one certificate serve every tenant.
+2. **The tenant is resolved from the path, before any handler runs.** Every credential and every row is bound to it on the
+   server (R6, §R6).
+3. **R7 holds:** no tenant can put script or HTML on sui-id's pages. The content security policy stays `script-src 'self'`.
+4. **Per tenant:**
+   - its own discovery document, served at both the OIDC location (appended) and the RFC 8414 location (inserted);
+   - its own JWKS and signing keys;
+   - no tenant-independent endpoint that publishes a templated issuer;
+   - `iss` in every authorization response (RFC 9207);
+   - cookie names that carry the tenant;
+   - links, redirects, federation callbacks and email links built by one tenant-aware function.
+5. **A tenant's own host name is an option for later**, beside the main host name and never beneath it. It is recorded in
+   the ROADMAP's register of deferred decisions.
 
-**Rejected: tenants by path.** It is cheaper to deploy: one name and one certificate. But it shares the three things above,
-and needs a cookie-naming scheme and a passkey decision of its own, each a new mechanism to get right. It also moves every
-route under a prefix: about 70 root-relative redirects and about 70 root-relative links today.
+**What remains, stated.** A person who belongs to two tenants on one host is offered both tenants' saved passwords and
+passkeys together. The server refuses the other tenant's credential, so it is an inconvenience, not a breach. An operator
+who must avoid it waits for item 5.
 
 ### §R5: what is per tenant, and what stays per deployment
 
@@ -177,7 +182,7 @@ route under a prefix: about 70 root-relative redirects and about 70 root-relativ
 ### §R7: the deployment's administration, and the four questions
 
 **Proposed: in cycle T, tenants are created, suspended and removed from the command line only**, by whoever holds the
-configuration and the key: `sui-id tenant create --host … --name …`, as `sui-id setup` creates the first administrator
+configuration and the key: `sui-id tenant create --slug … --name …`, as `sui-id setup` creates the first administrator
 today.
 - Each tenant then has its own administrators, who are users of that tenant with the admin role. That is today's model,
   once per tenant.
@@ -193,7 +198,8 @@ today.
     administrator, as `setup` does.
 
 **The questions for `@nabbisen`:**
-1. **How a request finds its tenant: by host** (§R4, proposed), or by path as originally written?
+1. **How a request finds its tenant**: by host, as this refresh first proposed, or by path as originally written? *(Decided
+   below: by path, by default. §R4 now states it.)*
 2. **The deployment's administration in T: the command line only** (§R7, proposed), or a web console for the
    deployment as the original's §4 designs?
 3. **One master key per deployment in T**, with tenants never described as isolated at rest (proposed), or per-tenant
@@ -204,8 +210,9 @@ today.
 
 **Answered 2026-12-01** by `@nabbisen`, question by question:
 1. *"It is just an option. Consider carefully. Users, workflows, request pathways. It is very important design."* Considered
-   in [`addressing-considered-2026-12-01.md`](../handoffs/025-multi-tenant-expansion/addressing-considered-2026-12-01.md).
-   **Open.**
+   in [`addressing-considered-2026-12-01.md`](../handoffs/025-multi-tenant-expansion/addressing-considered-2026-12-01.md), with
+   a survey. **Decided 2026-12-01**: tenants by path by default, with a tenant's own host name as a later option
+   (*"Yes. Authorized. Proceed."*). §R4 states the design.
 2. *"Accepted. However, the future plan should be recorded and controlled."* Recorded in the ROADMAP's register,
    *Deferred by decision*, with its trigger, its carrier and its control. The control is T's contract of deployment-level
    routes, and a test that refuses any other route not scoped to a tenant.
