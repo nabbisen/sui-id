@@ -2,7 +2,6 @@
 use diesel::QueryableByName;
 use diesel::result::Error;
 use diesel::sql_types::{BigInt, Text};
-use diesel_async::scoped_futures::ScopedFutureExt;
 use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl, SimpleAsyncConnection};
 
 #[derive(QueryableByName)]
@@ -30,8 +29,8 @@ pub async fn setup(s: &str) -> AsyncPgConnection {
 pub async fn append(c: &mut AsyncPgConnection, s: &str, v: &str, locked: bool, foreign_await: bool) -> Result<(), Error> {
     let s = s.to_string();
     let v = v.to_string();
-    c.transaction::<_, Error, _>(|c| {
-        async move {
+    c.transaction::<_, Error, _>(async move |c| {
+        {
             let q = if locked { common::lock_head(&s) } else { common::unlocked_head(&s) };
             let h: Head = diesel::sql_query(q).get_result(c).await?;
             if foreign_await {
@@ -52,7 +51,6 @@ pub async fn append(c: &mut AsyncPgConnection, s: &str, v: &str, locked: bool, f
             }
             Ok(())
         }
-        .scope_boxed()
     })
     .await
 }

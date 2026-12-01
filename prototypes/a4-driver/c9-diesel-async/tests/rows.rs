@@ -1,6 +1,5 @@
 use c9_diesel_async::*;
 use diesel::sql_types::Text;
-use diesel_async::scoped_futures::ScopedFutureExt;
 use diesel_async::{AsyncConnection, RunQueryDsl};
 
 async fn concurrent(s: &str, locked: bool) -> (i64, i64) {
@@ -48,15 +47,12 @@ async fn row3_read_only_refuses_a_write() {
     let r: Result<(), diesel::result::Error> = c
         .build_transaction()
         .read_only()
-        .run(|c| {
-            async move {
-                diesel::sql_query(common::insert_effect("c9_r3"))
-                    .bind::<Text, _>("x".to_string())
-                    .execute(c)
-                    .await
-                    .map(|_| ())
-            }
-            .scope_boxed()
+        .run(async |c| {
+            diesel::sql_query(common::insert_effect("c9_r3"))
+                .bind::<Text, _>("x".to_string())
+                .execute(c)
+                .await
+                .map(|_| ())
         })
         .await;
     let msg = format!("{:?}", r);
@@ -68,13 +64,10 @@ async fn row3_read_only_refuses_a_write() {
 async fn row5_commit_failure_rolls_back() {
     let mut c = setup("c9_r5").await;
     let r: Result<(), diesel::result::Error> = c
-        .transaction(|c| {
-            async move {
-                diesel::sql_query(common::insert_effect("c9_r5")).bind::<Text, _>("r5".to_string()).execute(c).await?;
-                diesel::sql_query(common::insert_fail("c9_r5")).execute(c).await?;
-                Ok(())
-            }
-            .scope_boxed()
+        .transaction(async |c| {
+            diesel::sql_query(common::insert_effect("c9_r5")).bind::<Text, _>("r5".to_string()).execute(c).await?;
+            diesel::sql_query(common::insert_fail("c9_r5")).execute(c).await?;
+            Ok(())
         })
         .await;
     let n = diesel::sql_query(common::effect_count("c9_r5"))
