@@ -1,6 +1,6 @@
 # `0.97.0`, cycle R: the scope, measured
 
-> ## Whose turn it is: **the implementation role's, on `0.97.0`'s series 1** (R0, R1, R2): [dispatch](../150-an-administrator-can-edit-a-user/0.97.0-series-1-backup-edit-rename-2026-12-01.md). Start now.
+> ## Whose turn it is: **the architect's, on R3's dispatch** (RFC 101: verifying an address). **Series 1 landed 2026-12-02** (`b55c9ff`): R0, R1 and R2, after one fix round.
 
 **Written.** 2026-12-01, by the architect, at `@nabbisen`'s request: *"Scope 0.97 carefully with my fundamental philosophy
 kept in mind."*

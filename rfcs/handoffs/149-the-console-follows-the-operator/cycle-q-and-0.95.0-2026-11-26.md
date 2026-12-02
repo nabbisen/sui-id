@@ -1,6 +1,6 @@
 # Cycles Q and R: `0.95.0` and `0.96.0`, the plan
 
-> ## Whose turn it is: **the implementation role's, on `0.97.0`'s series 1** (R0, R1, R2): [dispatch](../150-an-administrator-can-edit-a-user/0.97.0-series-1-backup-edit-rename-2026-12-01.md). Start now.
+> ## Whose turn it is: **the architect's, on R3's dispatch** (RFC 101: verifying an address). **Series 1 landed 2026-12-02** (`b55c9ff`): R0, R1 and R2, after one fix round.
 > **`0.96.0` was released 2026-12-01** (tag at `4ec647e`, publish run `46613633811`). RFC 152 moved to `done/`
 > ([closure assessment](../152-what-a-relying-party-can-rely-on/closure-assessment-0.96.0-2026-11-30.md)). Its stages: Q6a
 > (`2790d98`), Q6 (`30d4654`), Q6b (`3662e7e`), and the Q6c–Q8 series (`0410934`).
