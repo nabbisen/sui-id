@@ -215,9 +215,7 @@ async fn create_initial_admin_inner(
         .await
         .map_err(|e| match e {
             sui_id_store::StoreError::AlreadyInitialized => CoreError::AlreadyInitialized,
-            sui_id_store::StoreError::Conflict => {
-                CoreError::Conflict("username already in use".into())
-            }
+            sui_id_store::StoreError::Conflict => CoreError::UsernameInUse,
             other => other.into(),
         })?;
 

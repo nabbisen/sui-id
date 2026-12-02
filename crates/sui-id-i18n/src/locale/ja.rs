@@ -813,6 +813,8 @@ pub static STRINGS_JA: Strings = Strings {
     help_rename_methods_body: "認証アプリとパスキーは引き続き古い名前を表示し、問題なく機能します。",
     rename_submit_button: "名前を変更",
     rename_reserved_error: "この名前は以前使用されており、予約済みです。管理者は「ユーザー管理 → 予約済みの名前」からこの名前を解放できます。",
+    username_in_use_error: "この名前は既に使用されています。",
+    rename_empty_error: "名前を入力してください。",
     nav_retired_names_link: "予約済みの名前",
     retired_names_page_title: "予約済みの名前",
     retired_names_empty: "現在予約されている名前はありません。",

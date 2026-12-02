@@ -187,6 +187,204 @@ async fn rename_updates_sign_in_and_keeps_the_existing_session() {
     );
 }
 
+/// RFC 150 R2 review, D1: an empty (or all-whitespace) name is
+/// refused, and nothing is written -- not accepted as the free name
+/// `""`.
+/// Mutation: drop the handler's (or the command's) empty-name check.
+#[tokio::test]
+async fn rename_to_an_empty_name_is_refused_and_writes_nothing() {
+    let state = test_app();
+    let admin_session = complete_setup_and_login(&state).await;
+    let admin_id = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin")
+        .id;
+    let target = make_target(&state, admin_id, "r150-r2-empty", "empty-target-password-1").await;
+
+    let before = audit_row_count(&state).await;
+    let csrf = fetch_csrf(&state, &admin_session).await;
+    let resp = post_rename(&state, &admin_session, &csrf, target, "   ").await;
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "expected the form to re-render, got {}",
+        resp.status()
+    );
+    assert_eq!(audit_row_count(&state).await, before, "no command ran");
+    let user = sui_id_store::repos::users::get(&state.db, target)
+        .await
+        .expect("target still exists");
+    assert_eq!(
+        user.username, "r150-r2-empty",
+        "the name must not have changed to empty"
+    );
+}
+
+/// RFC 150 R2 review, D4: renaming to a name already held by another
+/// live user re-renders the form with a translated "in use" message,
+/// rather than a generic error page -- distinct from the "reserved"
+/// case (D1's sibling fix, same shape as `UsernameReserved` already
+/// had).
+/// Mutation: route `StoreError::Conflict` to the generic error page.
+#[tokio::test]
+async fn rename_to_a_name_held_by_another_user_rerenders_the_form() {
+    let state = test_app();
+    let admin_session = complete_setup_and_login(&state).await;
+    let admin_id = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin")
+        .id;
+    let _other = make_target(&state, admin_id, "r150-r2-taken", "other-password-1").await;
+    let target = make_target(&state, admin_id, "r150-r2-wants-taken", "target-password-1").await;
+
+    let before = audit_row_count(&state).await;
+    let csrf = fetch_csrf(&state, &admin_session).await;
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/admin/users/{target}/rename"))
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header(header::ACCEPT_LANGUAGE, "en")
+                .header(
+                    header::COOKIE,
+                    format!("sui_id_session={admin_session}; sui_id_csrf={csrf}"),
+                )
+                .body(Body::from(format!(
+                    "_csrf={csrf}&new_username={}",
+                    utf8_encode("r150-r2-taken")
+                )))
+                .expect("req"),
+        )
+        .await
+        .expect("resp");
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "expected the form to re-render, got {}",
+        resp.status()
+    );
+    assert_eq!(audit_row_count(&state).await, before, "no command ran");
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    let html = String::from_utf8_lossy(&body);
+    assert!(
+        html.contains("already in use"),
+        "expected the translated in-use message, got: {html}"
+    );
+    assert!(
+        !html.contains("is reserved"),
+        "a name held by a live user is not reserved: {html}"
+    );
+}
+
+/// RFC 150 R2 review, D5: renaming to the user's own current name is
+/// treated as unchanged, same as R1's display-name/language fields --
+/// nothing is written, and the admin lands back on the user's page.
+/// Mutation: drop the unchanged-name check, letting it reach the
+/// command (which would then refuse with `Conflict`, since the
+/// target already holds that name).
+#[tokio::test]
+async fn rename_to_the_same_name_writes_nothing_and_redirects() {
+    let state = test_app();
+    let admin_session = complete_setup_and_login(&state).await;
+    let admin_id = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin")
+        .id;
+    let target = make_target(
+        &state,
+        admin_id,
+        "r150-r2-unchanged",
+        "unchanged-password-1",
+    )
+    .await;
+
+    let before = audit_row_count(&state).await;
+    let csrf = fetch_csrf(&state, &admin_session).await;
+    let resp = post_rename(&state, &admin_session, &csrf, target, "r150-r2-unchanged").await;
+    assert_eq!(resp.status(), StatusCode::SEE_OTHER, "expected a redirect");
+    assert_eq!(location(&resp), format!("/admin/users/{target}"));
+    assert_eq!(audit_row_count(&state).await, before, "nothing changed");
+}
+
+/// RFC 150 R2 review, D6: creating a user with a name already in use,
+/// or one retired by a rename, re-renders the create form with a
+/// translated message, never the English literal a lower layer used
+/// to build directly.
+/// Mutation: route `CoreError::UsernameInUse`/`UsernameReserved`
+/// through the generic error page instead of
+/// `username_conflict_refusal`'s translated text.
+#[tokio::test]
+async fn create_with_an_in_use_or_reserved_name_shows_a_translated_message() {
+    let state = test_app();
+    let admin_session = complete_setup_and_login(&state).await;
+    let admin_session_id =
+        sui_id_shared::ids::SessionId::from_str(&admin_session).expect("parse session id");
+    let admin_id = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin")
+        .id;
+    let _taken = make_target(&state, admin_id, "r150-r2-d6-taken", "taken-password-1").await;
+    let retiree = make_target(&state, admin_id, "r150-r2-d6-alias", "alias-password-1").await;
+    sui_id_store::commands::change_username(
+        &state.db,
+        admin_id,
+        admin_session_id,
+        retiree,
+        "r150-r2-d6-alias-moved".into(),
+        chrono::Utc::now(),
+    )
+    .await
+    .expect("rename away, retiring r150-r2-d6-alias");
+
+    let csrf = fetch_csrf(&state, &admin_session).await;
+    let create = async |username: &str| {
+        build_router(state.clone())
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/admin/users")
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .header(header::ACCEPT_LANGUAGE, "en")
+                    .header(
+                        header::COOKIE,
+                        format!("sui_id_session={admin_session}; sui_id_csrf={csrf}"),
+                    )
+                    .body(Body::from(format!(
+                        "_csrf={csrf}&username={}",
+                        utf8_encode(username)
+                    )))
+                    .expect("req"),
+            )
+            .await
+            .expect("resp")
+    };
+
+    let in_use = create("r150-r2-d6-taken").await;
+    assert_eq!(in_use.status(), StatusCode::CONFLICT);
+    let body = axum::body::to_bytes(in_use.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    let html = String::from_utf8_lossy(&body);
+    assert!(
+        html.contains("already in use"),
+        "expected the translated in-use message, got: {html}"
+    );
+
+    let reserved = create("r150-r2-d6-alias").await;
+    assert_eq!(reserved.status(), StatusCode::CONFLICT);
+    let body = axum::body::to_bytes(reserved.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    let html = String::from_utf8_lossy(&body);
+    assert!(
+        html.contains("is reserved"),
+        "expected the translated reserved message, got: {html}"
+    );
+}
+
 /// RFC 150 R2 test table item 3: federation and directory first
 /// sign-in skip a retired name, exactly as the console-create path
 /// already does.

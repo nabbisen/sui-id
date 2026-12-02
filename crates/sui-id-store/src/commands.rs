@@ -2109,6 +2109,14 @@ pub async fn change_username(
     db.class_a(context, move |tx: &mut ClassATx<'_, U40>| {
         let conn = tx.tx();
         let step_up = session_step_up_evidence_within_tx(conn, session_id, admin, now)?;
+        // RFC 150 R2 review, D1: refused here too, not just by the
+        // HTTP handler that pre-empties it -- an empty name trims to
+        // `""`, which `username_state_within_tx` would find free.
+        if new_username.is_empty() {
+            return Err(crate::StoreError::InvalidData(
+                "username must not be empty".into(),
+            ));
+        }
         let (old_username, source) =
             crate::repos::users::get_username_and_source_within_tx(conn, target)?;
         if source == crate::models::UserSource::Ldap {

@@ -188,13 +188,16 @@ pub async fn users_create(
             created.id
         ))
         .into_response()),
-        Err(CoreError::Conflict(msg)) => {
-            // Duplicate username: re-render the create form with the error
-            // so the admin can correct it without re-entering everything.
+        Err(e @ (CoreError::UsernameInUse | CoreError::UsernameReserved)) => {
+            // Duplicate or reserved username: re-render the create form
+            // with the translated reason so the admin can correct it
+            // without re-entering everything (RFC 150 R2 review, D6).
+            let text = crate::handlers::username_conflict_refusal(&e, lang)
+                .unwrap_or_else(|| lang.strings().username_in_use_error.to_owned());
             let token = crate::csrf::ensure_token(&jar);
             let flash = Flash {
                 kind: FlashKind::Error,
-                text: msg,
+                text,
             };
             let resp = Html(render_users_new(
                 Some(flash),
@@ -1040,7 +1043,52 @@ pub async fn users_rename(
     }
     let target = UserId::from_str(&id)
         .map_err(|_| HttpError::html(CoreError::BadRequest("invalid user id".into())))?;
+    let user = users::get(&app.db, target)
+        .await
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+    // RFC 150 §2: never offered for a directory user -- a directory
+    // rename would be silently overwritten at the user's next
+    // sign-in. Pre-checked here, same as the GET handler, so a forged
+    // POST stays a clean client-error refusal; U40 refuses it again
+    // inside its own transaction regardless (RFC 150 R2 review, D4's
+    // note on why this pre-check matters: without it, an LDAP user's
+    // forged POST and a real name collision would both surface as the
+    // same `Conflict`, and the fix below would have to tell them apart
+    // after the fact).
+    if !user.source.is_local() {
+        return Err(HttpError::html(CoreError::BadRequest(
+            lang.strings().user_detail_display_name_ldap_note.to_owned(),
+        )));
+    }
     let new_username = sui_id_shared::trim_username(&form.new_username);
+
+    // RFC 150 R2 review, D5: unchanged, same as R1 treats an
+    // unchanged field -- nothing to write, nothing to say.
+    if new_username == user.username {
+        return Ok(Redirect::to(&format!("/admin/users/{id}")).into_response());
+    }
+
+    let rerender = |app: &crate::state::AppState, jar: &CookieJar, text: &'static str| {
+        let token = crate::csrf::ensure_token(jar);
+        let data = RenameUserData {
+            user_id: id.clone(),
+            username: user.username.clone(),
+            csrf_token: token.clone(),
+            admin_username: admin_username.clone(),
+            flash: Some(Flash {
+                kind: FlashKind::Error,
+                text: text.to_owned(),
+            }),
+        };
+        let resp = Html(render_rename_user(data, app.is_dev_mode, lang)).into_response();
+        with_csrf_cookie(resp, app, &token)
+    };
+
+    // RFC 150 R2 review, D1: refused here too (not just by the form),
+    // so a crafted or replayed POST can't write an empty name.
+    if new_username.is_empty() {
+        return Ok(rerender(&app, &jar, lang.strings().rename_empty_error));
+    }
 
     match sui_id_store::commands::change_username(
         &app.db,
@@ -1056,23 +1104,13 @@ pub async fn users_rename(
             audited.into_inner();
             Ok(Redirect::to(&format!("/admin/users/{id}")).into_response())
         }
+        // RFC 150 R2 review, D4: held by a live or deleted user --
+        // distinct from "reserved" (retired by an earlier rename).
+        Err(sui_id_store::StoreError::Conflict) => {
+            Ok(rerender(&app, &jar, lang.strings().username_in_use_error))
+        }
         Err(sui_id_store::StoreError::UsernameReserved) => {
-            let user = users::get(&app.db, target)
-                .await
-                .map_err(|e| HttpError::html(CoreError::from(e)))?;
-            let token = crate::csrf::ensure_token(&jar);
-            let data = RenameUserData {
-                user_id: id,
-                username: user.username,
-                csrf_token: token.clone(),
-                admin_username,
-                flash: Some(Flash {
-                    kind: FlashKind::Error,
-                    text: lang.strings().rename_reserved_error.to_owned(),
-                }),
-            };
-            let resp = Html(render_rename_user(data, app.is_dev_mode, lang)).into_response();
-            Ok(with_csrf_cookie(resp, &app, &token))
+            Ok(rerender(&app, &jar, lang.strings().rename_reserved_error))
         }
         Err(e) => Err(HttpError::html(CoreError::from(e))),
     }

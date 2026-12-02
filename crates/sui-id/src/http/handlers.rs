@@ -987,6 +987,25 @@ pub fn password_length_refusal(
     }
 }
 
+/// RFC 150 R2 review, D6: the one mapping from a chosen-username
+/// refusal to the page's own language, used by both the create-user
+/// page and the rename page, so the two reasons a name can be
+/// refused ("in use" vs "reserved") are never echoed as the English
+/// literal a lower layer happened to build.
+pub fn username_conflict_refusal(
+    e: &sui_id_core::errors::CoreError,
+    lang: sui_id_i18n::Locale,
+) -> Option<String> {
+    let t = lang.strings();
+    match e {
+        sui_id_core::errors::CoreError::UsernameInUse => Some(t.username_in_use_error.to_owned()),
+        sui_id_core::errors::CoreError::UsernameReserved => {
+            Some(t.rename_reserved_error.to_owned())
+        }
+        _ => None,
+    }
+}
+
 /// Verify the audit-log chain's most recent `limit` rows and return the
 /// result in the shape both pages that show it render (RFC 121). The one
 /// call every consumer goes through: `sui_id_core::audit_chain::check`

@@ -850,6 +850,14 @@ pub struct Strings {
     /// RFC 150 §2's exact wording: a refusal because the name is
     /// reserved (retired, not free) names where to release it.
     pub rename_reserved_error: &'static str,
+    /// RFC 150 R2 review, D4: a refusal because the name is already
+    /// held by a live or deleted user (not reserved) — also used by
+    /// the create-user page (D6: a typed error, not an English
+    /// literal).
+    pub username_in_use_error: &'static str,
+    /// RFC 150 R2 review, D1: a rename submitted with an empty (or
+    /// all-whitespace) name.
+    pub rename_empty_error: &'static str,
     /// Link from the user list page to the Retired Names page.
     pub nav_retired_names_link: &'static str,
     pub retired_names_page_title: &'static str,

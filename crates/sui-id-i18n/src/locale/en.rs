@@ -824,6 +824,8 @@ pub static STRINGS_EN: Strings = Strings {
     help_rename_methods_body: "Authenticator apps and passkeys go on showing the old name, and still work.",
     rename_submit_button: "Rename",
     rename_reserved_error: "This name was used before and is reserved. An administrator can release it from People → Retired names.",
+    username_in_use_error: "This name is already in use.",
+    rename_empty_error: "Enter a name.",
     nav_retired_names_link: "Retired names",
     retired_names_page_title: "Retired names",
     retired_names_empty: "No names are currently retired.",

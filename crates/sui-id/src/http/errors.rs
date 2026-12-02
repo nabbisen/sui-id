@@ -313,6 +313,12 @@ fn safe_user_message(err: &CoreError) -> String {
         CoreError::NotFound => "The requested resource does not exist.".into(),
         CoreError::Conflict(msg) => msg.clone(),
         CoreError::BadRequest(msg) => msg.clone(),
+        // RFC 150 R2 review, D6: this generic, English-only path is a
+        // fallback for any caller that does not localize the error
+        // itself (the create-user and rename handlers do, via
+        // `username_conflict_refusal`).
+        CoreError::UsernameInUse => "This username is already in use.".into(),
+        CoreError::UsernameReserved => "This username was used before and is reserved.".into(),
         // RFC 151: this generic, English-only path is a fallback for
         // any caller that does not localize the error itself (the
         // reset/self-service-change handlers do, via their own flash).

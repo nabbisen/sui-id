@@ -98,24 +98,57 @@ pub enum UsernameState {
     },
 }
 
-/// The one function both store inserts (`create_within_tx`,
-/// `upsert_shadow`) and the merged automatic-name resolver
-/// (`crate::federation_identity::resolve_shadow_username`, in the
-/// `sui-id` crate) call to decide this — never `find_by_username`
-/// alone, which cannot see `retired_usernames` at all.
-pub fn username_state_within_tx(
-    conn: &rusqlite::Connection,
-    username: &str,
-) -> StoreResult<UsernameState> {
-    use rusqlite::OptionalExtension;
-    if let Some((id, is_deleted)) = conn
-        .query_row(
-            "SELECT id, is_deleted FROM users WHERE username = ?1",
-            [username],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
-        )
-        .optional()?
+/// RFC 150 R2 review, D7: the one thing a transaction's
+/// `&rusqlite::Connection` and an out-of-transaction
+/// [`crate::read_conn::ReadConn`] both offer that
+/// [`username_state_query`] needs — an optional single-row read — so
+/// that function can run the one decision against either, instead of
+/// `username_state_within_tx` and `username_state` each carrying their
+/// own copy of the same two queries (which can drift against each
+/// other, exactly the thing this type's existence is meant to make
+/// impossible). Not a general-purpose abstraction: this is the one
+/// pair of queries RFC 150 §2's review asked to be unified, not a
+/// replacement for the `count_admins`/`count_admins_within_tx`
+/// duplication this module's history already accepted elsewhere.
+trait OptionalRow {
+    fn query_row_opt<T, P, F>(&self, sql: &str, params: P, f: F) -> StoreResult<Option<T>>
+    where
+        P: rusqlite::Params,
+        F: FnOnce(&rusqlite::Row<'_>) -> rusqlite::Result<T>;
+}
+
+impl OptionalRow for rusqlite::Connection {
+    fn query_row_opt<T, P, F>(&self, sql: &str, params: P, f: F) -> StoreResult<Option<T>>
+    where
+        P: rusqlite::Params,
+        F: FnOnce(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
     {
+        use rusqlite::OptionalExtension;
+        Ok(self.query_row(sql, params, f).optional()?)
+    }
+}
+
+impl OptionalRow for crate::read_conn::ReadConn<'_> {
+    fn query_row_opt<T, P, F>(&self, sql: &str, params: P, f: F) -> StoreResult<Option<T>>
+    where
+        P: rusqlite::Params,
+        F: FnOnce(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+    {
+        use rusqlite::OptionalExtension;
+        Ok(self.prepare(sql)?.query_row(params, f).optional()?)
+    }
+}
+
+/// Whether a username is free to give to a new or renamed user —
+/// the one decision [`username_state_within_tx`] and [`username_state`]
+/// both reduce to, against either a transaction's connection or a
+/// read-only one (RFC 150 R2 review, D7).
+fn username_state_query<C: OptionalRow>(conn: &C, username: &str) -> StoreResult<UsernameState> {
+    if let Some((id, is_deleted)) = conn.query_row_opt(
+        "SELECT id, is_deleted FROM users WHERE username = ?1",
+        [username],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+    )? {
         let id: UserId = id.parse().map_err(|e| {
             StoreError::from(rusqlite::Error::FromSqlConversionFailure(
                 0,
@@ -129,72 +162,52 @@ pub fn username_state_within_tx(
             UsernameState::HeldByLive(id)
         });
     }
-    if let Some(r) = crate::repos::retired_usernames::find_within_tx(conn, username)? {
+    if let Some((last_holder_id, retired_at)) = conn.query_row_opt(
+        "SELECT last_holder_id, retired_at FROM retired_usernames WHERE username = ?1",
+        [username],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, chrono::DateTime<chrono::Utc>>(1)?,
+            ))
+        },
+    )? {
+        let last_holder_id: UserId = last_holder_id.parse().map_err(|e| {
+            StoreError::from(rusqlite::Error::FromSqlConversionFailure(
+                0,
+                rusqlite::types::Type::Text,
+                Box::new(e),
+            ))
+        })?;
         return Ok(UsernameState::Retired {
-            last_holder_id: r.last_holder_id,
-            retired_at: r.retired_at,
+            last_holder_id,
+            retired_at,
         });
     }
     Ok(UsernameState::Free)
 }
 
+/// The one function both store inserts (`create_within_tx`,
+/// `upsert_shadow`) and the merged automatic-name resolver
+/// (`crate::federation_identity::resolve_shadow_username`, in the
+/// `sui-id` crate) call to decide this — never `find_by_username`
+/// alone, which cannot see `retired_usernames` at all.
+pub fn username_state_within_tx(
+    conn: &rusqlite::Connection,
+    username: &str,
+) -> StoreResult<UsernameState> {
+    username_state_query(conn, username)
+}
+
 /// Async form of [`username_state_within_tx`], for a caller with no
-/// transaction of its own (the automatic-name resolvers). Its own
-/// inline query, not a call into the `_within_tx` form: `with_read`
-/// hands the closure a [`crate::read_conn::ReadConn`], not a bare
-/// `&rusqlite::Connection` -- the same reason `count_admins` duplicates
-/// `count_admins_within_tx`'s SQL rather than calling it.
+/// transaction of its own (the automatic-name resolvers). Runs the
+/// same [`username_state_query`] against the read-only
+/// [`crate::read_conn::ReadConn`] `with_read` hands out, so the two
+/// forms can never disagree (RFC 150 R2 review, D7).
 pub async fn username_state(db: &Database, username: &str) -> StoreResult<UsernameState> {
-    use rusqlite::OptionalExtension;
     let username = username.to_owned();
-    db.with_read(move |conn| {
-        if let Some((id, is_deleted)) = conn
-            .prepare("SELECT id, is_deleted FROM users WHERE username = ?1")?
-            .query_row([&username], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-            })
-            .optional()?
-        {
-            let id: UserId = id.parse().map_err(|e| {
-                StoreError::from(rusqlite::Error::FromSqlConversionFailure(
-                    0,
-                    rusqlite::types::Type::Text,
-                    Box::new(e),
-                ))
-            })?;
-            return Ok(if is_deleted != 0 {
-                UsernameState::HeldByDeleted(id)
-            } else {
-                UsernameState::HeldByLive(id)
-            });
-        }
-        if let Some((last_holder_id, retired_at)) = conn
-            .prepare(
-                "SELECT last_holder_id, retired_at FROM retired_usernames WHERE username = ?1",
-            )?
-            .query_row([&username], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, chrono::DateTime<chrono::Utc>>(1)?,
-                ))
-            })
-            .optional()?
-        {
-            let last_holder_id: UserId = last_holder_id.parse().map_err(|e| {
-                StoreError::from(rusqlite::Error::FromSqlConversionFailure(
-                    0,
-                    rusqlite::types::Type::Text,
-                    Box::new(e),
-                ))
-            })?;
-            return Ok(UsernameState::Retired {
-                last_holder_id,
-                retired_at,
-            });
-        }
-        Ok(UsernameState::Free)
-    })
-    .await
+    db.with_read(move |conn| username_state_query(conn, &username))
+        .await
 }
 
 pub async fn create(db: &Database, user: &UserRow) -> StoreResult<()> {

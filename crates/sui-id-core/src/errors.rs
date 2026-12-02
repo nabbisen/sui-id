@@ -23,6 +23,19 @@ pub enum CoreError {
     #[error("conflict: {0}")]
     Conflict(String),
 
+    /// RFC 150 R2 review, D6: a chosen username is already held by a
+    /// live or deleted user. Typed, like [`Self::PasswordTooShort`],
+    /// so the HTTP layer can localize the message instead of echoing
+    /// an English literal built by the caller.
+    #[error("username already in use")]
+    UsernameInUse,
+
+    /// RFC 150 §2 / R2 review, D6: a chosen username was retired by a
+    /// rename and must be released (People → Retired names) before it
+    /// can be used again.
+    #[error("username was used before and is reserved")]
+    UsernameReserved,
+
     #[error("invalid request: {0}")]
     BadRequest(String),
 
@@ -133,7 +146,9 @@ impl CoreError {
             Self::InvalidCredentials | Self::Unauthenticated => ApiErrorCode::Unauthorized,
             Self::Forbidden => ApiErrorCode::Forbidden,
             Self::NotFound => ApiErrorCode::NotFound,
-            Self::Conflict(_) => ApiErrorCode::Conflict,
+            Self::Conflict(_) | Self::UsernameInUse | Self::UsernameReserved => {
+                ApiErrorCode::Conflict
+            }
             Self::BadRequest(_) | Self::PasswordTooShort { .. } | Self::PasswordTooLong { .. } => {
                 ApiErrorCode::BadRequest
             }

@@ -794,6 +794,83 @@ async fn u40_refuses_a_directory_user_inside_the_command() {
     assert_eq!(audit_rows(&db).await, before, "no audit row either");
 }
 
+/// RFC 150 R2 review, D7: `username_state_within_tx` and
+/// `username_state` now share one implementation
+/// (`username_state_query`), so this pins that they still agree
+/// across every state the type can hold.
+/// Mutation: give one of the two forms its own query again, e.g. drop
+/// the `is_deleted` check from `username_state`'s path alone.
+#[tokio::test]
+async fn username_state_within_tx_and_username_state_agree_on_every_state() {
+    let db = fresh_db();
+
+    let free_name = "r150-r2-d7-free".to_owned();
+
+    let live = a_user();
+    repos::users::create(&db, &live).await.expect("create live");
+
+    let deleted = a_user();
+    repos::users::create(&db, &deleted)
+        .await
+        .expect("create deleted");
+    repos::users::soft_delete(&db, deleted.id)
+        .await
+        .expect("soft delete");
+
+    let (admin, session) = an_admin_session(&db).await;
+    let retiree = a_user();
+    repos::users::create(&db, &retiree)
+        .await
+        .expect("create retiree");
+    let retired_name = retiree.username.clone();
+    change_username(
+        &db,
+        admin,
+        session,
+        retiree.id,
+        "r150-r2-d7-renamed".into(),
+        Utc::now(),
+    )
+    .await
+    .expect("rename away, retiring retired_name");
+
+    for name in [
+        free_name,
+        live.username.clone(),
+        deleted.username.clone(),
+        retired_name,
+    ] {
+        let via_tx = db
+            .with_conn({
+                let name = name.clone();
+                move |conn| repos::users::username_state_within_tx(conn, &name)
+            })
+            .await
+            .expect("within_tx");
+        let via_async = repos::users::username_state(&db, &name)
+            .await
+            .expect("async");
+        assert_eq!(via_tx, via_async, "must agree for {name:?}");
+    }
+}
+
+/// RFC 150 R2 review, D1: the command's own backstop against an empty
+/// name, independent of the HTTP handler's pre-check -- `""` trims to
+/// itself and would otherwise be found free.
+/// Mutation: drop this check.
+#[tokio::test]
+async fn u40_refuses_an_empty_name_inside_the_command() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    let user = a_user();
+    repos::users::create(&db, &user).await.expect("create");
+    let before = audit_rows(&db).await;
+
+    let result = change_username(&db, admin, session, user.id, "".into(), Utc::now()).await;
+    assert!(result.is_err(), "an empty name must be refused");
+    assert_eq!(audit_rows(&db).await, before, "no audit row either");
+}
+
 /// Test table item 4: taking back one's own retired name is the one
 /// exception to "the new name must be free".
 /// Mutation: refuse it.

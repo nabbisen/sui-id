@@ -807,6 +807,8 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     help_rename_methods_body: "身份验证器应用和通行密钥会继续显示旧名称，并仍可正常使用。",
     rename_submit_button: "重命名",
     rename_reserved_error: "该名称之前已被使用，目前已保留。管理员可以从「用户 → 已保留的用户名」释放该名称。",
+    username_in_use_error: "该名称已被使用。",
+    rename_empty_error: "请输入名称。",
     nav_retired_names_link: "已保留的用户名",
     retired_names_page_title: "已保留的用户名",
     retired_names_empty: "目前没有已保留的用户名。",
