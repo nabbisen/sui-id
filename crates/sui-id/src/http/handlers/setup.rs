@@ -269,13 +269,14 @@ pub async fn admin_post(
 
     let display = trimmed_or_none(&form.display_name);
     let email = trimmed_or_none(&form.email);
+    let username = sui_id_shared::trim_username(&form.username);
 
     let outcome = setup::create_initial_admin(
         &app.db,
         &app.clock,
         &app.setup_token,
         form.setup_token.expose_secret().trim(),
-        form.username.trim(),
+        &username,
         form.password.expose_secret(),
         display,
         email,
@@ -291,7 +292,7 @@ pub async fn admin_post(
             let session_row = session::login(
                 &app.db,
                 &app.clock,
-                form.username.trim(),
+                &username,
                 form.password.expose_secret(),
                 app.config.security.max_lockout.as_secs(),
             )

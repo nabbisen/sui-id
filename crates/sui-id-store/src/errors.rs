@@ -19,6 +19,13 @@ pub enum StoreError {
     #[error("requested operation conflicts with current state")]
     Conflict,
 
+    /// RFC 150 §2: the name was used before and is retired, not free --
+    /// distinct from [`Self::Conflict`] (held by a live or deleted
+    /// user) so the HTTP layer can give the specific "an administrator
+    /// can release it" message rather than a generic conflict.
+    #[error("username was used before and is reserved")]
+    UsernameReserved,
+
     /// RFC 096-B2 S2b: a command whose entire purpose is to change
     /// something found nothing to change (C23's trust policy already
     /// matches, or C25's provider is already disabled). Not an error

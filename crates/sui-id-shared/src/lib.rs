@@ -28,3 +28,12 @@ pub use secrets::{CodeHash, FamilyId, RawRefreshToken, RefreshTokenHash, Refresh
 pub fn normalize_email(input: &str) -> String {
     input.trim().to_lowercase()
 }
+
+/// A username is the input trimmed at both ends, then compared exactly
+/// (RFC 150 §2) — unlike [`normalize_email`], case still counts. Every
+/// entry point that accepts a username (console create and rename, both
+/// setups, sign-in, and the CLI's own user-naming commands) uses this,
+/// so none of them can diverge on what "the same name" means.
+pub fn trim_username(input: &str) -> String {
+    input.trim().to_owned()
+}

@@ -612,6 +612,32 @@ event = ["user.language_change"]
 descriptor = ["U39_LANGUAGE_CHANGE"]
 
 [[command]]
+id = "U40"
+class = "A"
+status = "implemented"  # implemented | target-absent | target-legacy
+sealed = true
+owner = "Admin rename a user (RFC 150 §2, `users_rename`, `POST /admin/users/{id}/rename`)"
+rationale = "`user.username_change`; with step-up; refuses a directory (LDAP) user's target inside the transaction (RFC 150 §2); refuses a name held by a live or deleted user, or retired from a different user; the one exception is taking back a name retired from this same user, which also removes its `retired_usernames` row; otherwise the old name is written to `retired_usernames`"
+mutation_surface = "`users::set_username_within_tx`, `retired_usernames::insert_within_tx`, `retired_usernames::remove_within_tx` (via `commands::change_username`)"
+files = ["crates/sui-id-store/src/repos/users.rs", "crates/sui-id-store/src/repos/retired_usernames.rs"]
+test_id = "`u40_rename_updates_username_and_retires_the_old_one_recording_old_and_new`, `u40_refuses_a_directory_user_inside_the_command`, `u40_takes_back_its_own_retired_name_and_removes_the_retired_row`, `u40_refuses_another_users_retired_name`, `u40_injected_failure_before_append_rolls_back_the_rename`"
+event = ["user.username_change"]
+descriptor = ["U40_USERNAME_CHANGE"]
+
+[[command]]
+id = "U41"
+class = "A"
+status = "implemented"  # implemented | target-absent | target-legacy
+sealed = true
+owner = "Admin release a retired or deleted user's name (RFC 150 §2, §5, `users_release`, `POST /admin/users/retired-names/{username}/release`)"
+rationale = "`user.username_release`; with step-up; a name retired by a rename removes its `retired_usernames` row; a name still held by a deleted user's row sets that row's `username` to its own id (the column is `NOT NULL UNIQUE`, and no person types a UUID as a name); refuses a live user's name"
+mutation_surface = "`retired_usernames::remove_within_tx`, `users::release_deleted_users_name_within_tx` (via `commands::release_username`)"
+files = ["crates/sui-id-store/src/repos/retired_usernames.rs", "crates/sui-id-store/src/repos/users.rs"]
+test_id = "`u41_releases_a_renamed_away_name_removing_its_retired_row`, `u41_releases_a_deleted_users_name_setting_its_username_to_its_own_id`, `u41_refuses_a_live_users_name`, `u41_injected_failure_before_append_rolls_back_the_release`"
+event = ["user.username_release"]
+descriptor = ["U41_USERNAME_RELEASE"]
+
+[[command]]
 id = "C01"
 class = "A"
 status = "implemented"  # implemented | target-absent | target-legacy

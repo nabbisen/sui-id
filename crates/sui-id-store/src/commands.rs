@@ -2014,6 +2014,247 @@ pub async fn change_user_language(
     .await
 }
 
+// ── U40 — admin username change / rename (RFC 150 R2) ───────────────────
+//
+// Old and new attributes, always populated in practice (unlike U38/
+// U39's genuinely-optional pair) but declared `required: false` like
+// every other non-`step_up` attribute in this file (B4's own
+// invariant: nothing else is ever schema-required). Refuses a
+// directory user's target inside
+// the transaction, same reasoning as U38. The new name must be free,
+// or retired from this same target (taking back one's own old name
+// removes it from `retired_usernames` in the same transaction); held
+// by anyone else, live or deleted, or retired from someone else, is
+// refused. The old name is retired, not freed, so a federated or
+// directory first sign-in can never be handed it next. Step-up is the
+// handler's own gate (RFC 058), same as `users_delete`/`users_mfa_
+// reset` -- this command has no notion of it.
+
+static U40_USERNAME_CHANGE: EventDescriptor = EventDescriptor {
+    kind: AuditEventKind::UserUsernameChange,
+    name: "user.username_change",
+    class: AuditClass::Atomic,
+    actor: ActorRequirement::Required,
+    target: TargetRequirement::Required,
+    attributes: &[
+        AttributeSpec {
+            name: "old_username",
+            description: "the user's username before the rename",
+            required: false,
+        },
+        AttributeSpec {
+            name: "new_username",
+            description: "the user's username after the rename",
+            required: false,
+        },
+        STEP_UP_ATTRIBUTE,
+    ],
+};
+
+crate::declare_write_command! {
+    /// U40 — admin username change (rename).
+    command U40 = "U40" {
+        system_principal: forbidden;
+        enum U40Event {
+            UsernameChanged {
+                user_id: UserId,
+                old_username: String,
+                new_username: String,
+                step_up: SessionStepUpEvidence,
+            } => &U40_USERNAME_CHANGE,
+        }
+    }
+}
+
+impl SealedCommandEvent<U40> for U40Event {
+    fn target(&self) -> Option<AuditTarget> {
+        let Self::UsernameChanged { user_id, .. } = self;
+        Some(AuditTarget(user_id.to_string()))
+    }
+
+    fn result(&self) -> AuditResult {
+        AuditResult::Ok
+    }
+
+    fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
+        let Self::UsernameChanged {
+            old_username,
+            new_username,
+            step_up,
+            ..
+        } = self;
+        AuditAttributes::builder()
+            .attribute("old_username", old_username.clone())
+            .attribute("new_username", new_username.clone())
+            .attribute("step_up", step_up.as_attribute())
+            .build()
+    }
+}
+
+/// Run U40 (admin username rename) through the Class-A runner.
+/// `new_username` is already trimmed by the caller
+/// (`sui_id_shared::trim_username`); this takes it as given and is the
+/// defensive backstop for everything else: the directory refusal and
+/// the free/retired-by-self decision both run inside this same
+/// transaction, not just in the handler that offers the page.
+pub async fn change_username(
+    db: &crate::Database,
+    admin: UserId,
+    session_id: sui_id_shared::ids::SessionId,
+    target: UserId,
+    new_username: String,
+    now: chrono::DateTime<chrono::Utc>,
+) -> StoreResult<crate::registry::Audited<()>> {
+    let context = AuthorizedCommandContext::<U40>::for_authorized_actor(admin, None);
+    db.class_a(context, move |tx: &mut ClassATx<'_, U40>| {
+        let conn = tx.tx();
+        let step_up = session_step_up_evidence_within_tx(conn, session_id, admin, now)?;
+        let (old_username, source) =
+            crate::repos::users::get_username_and_source_within_tx(conn, target)?;
+        if source == crate::models::UserSource::Ldap {
+            return Err(crate::StoreError::Conflict);
+        }
+        match crate::repos::users::username_state_within_tx(conn, &new_username)? {
+            crate::repos::users::UsernameState::Free => {}
+            crate::repos::users::UsernameState::Retired { last_holder_id, .. }
+                if last_holder_id == target =>
+            {
+                crate::repos::retired_usernames::remove_within_tx(conn, &new_username)?;
+            }
+            crate::repos::users::UsernameState::Retired { .. } => {
+                return Err(crate::StoreError::UsernameReserved);
+            }
+            crate::repos::users::UsernameState::HeldByLive(_)
+            | crate::repos::users::UsernameState::HeldByDeleted(_) => {
+                return Err(crate::StoreError::Conflict);
+            }
+        }
+        crate::repos::users::set_username_within_tx(conn, target, &new_username)?;
+        crate::repos::retired_usernames::insert_within_tx(
+            conn,
+            &old_username,
+            target,
+            chrono::Utc::now(),
+        )?;
+        Ok((
+            (),
+            U40Event::UsernameChanged {
+                user_id: target,
+                old_username,
+                new_username,
+                step_up,
+            },
+        ))
+    })
+    .await
+}
+
+// ── U41 — admin username release (RFC 150 R2) ────────────────────────────
+//
+// One name at a time. A name retired by a rename loses its
+// `retired_usernames` row; a name still held by a deleted user's row
+// has that row's own username set to its own id instead (`NOT NULL
+// UNIQUE`, and a UUID is unique by construction and untypeable by a
+// person, so it can never collide and never needs releasing itself).
+// A live user's name is refused outright. Step-up is the handler's
+// gate, same as U40.
+
+static U41_USERNAME_RELEASE: EventDescriptor = EventDescriptor {
+    kind: AuditEventKind::UserUsernameRelease,
+    name: "user.username_release",
+    class: AuditClass::Atomic,
+    actor: ActorRequirement::Required,
+    target: TargetRequirement::None,
+    attributes: &[
+        AttributeSpec {
+            name: "username",
+            description: "the released username",
+            required: false,
+        },
+        AttributeSpec {
+            name: "last_holder_id",
+            description: "the id of the user who last held it",
+            required: false,
+        },
+        STEP_UP_ATTRIBUTE,
+    ],
+};
+
+crate::declare_write_command! {
+    /// U41 — admin username release.
+    command U41 = "U41" {
+        system_principal: forbidden;
+        enum U41Event {
+            Released {
+                username: String,
+                last_holder_id: UserId,
+                step_up: SessionStepUpEvidence,
+            } => &U41_USERNAME_RELEASE,
+        }
+    }
+}
+
+impl SealedCommandEvent<U41> for U41Event {
+    fn target(&self) -> Option<AuditTarget> {
+        None
+    }
+
+    fn result(&self) -> AuditResult {
+        AuditResult::Ok
+    }
+
+    fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
+        let Self::Released {
+            username,
+            last_holder_id,
+            step_up,
+        } = self;
+        AuditAttributes::builder()
+            .attribute("username", username.clone())
+            .attribute("last_holder_id", last_holder_id.to_string())
+            .attribute("step_up", step_up.as_attribute())
+            .build()
+    }
+}
+
+/// Run U41 (admin username release) through the Class-A runner.
+pub async fn release_username(
+    db: &crate::Database,
+    admin: UserId,
+    session_id: sui_id_shared::ids::SessionId,
+    username: String,
+    now: chrono::DateTime<chrono::Utc>,
+) -> StoreResult<crate::registry::Audited<()>> {
+    let context = AuthorizedCommandContext::<U41>::for_authorized_actor(admin, None);
+    db.class_a(context, move |tx: &mut ClassATx<'_, U41>| {
+        let conn = tx.tx();
+        let step_up = session_step_up_evidence_within_tx(conn, session_id, admin, now)?;
+        let last_holder_id = match crate::repos::users::username_state_within_tx(conn, &username)? {
+            crate::repos::users::UsernameState::Free => return Err(crate::StoreError::NotFound),
+            crate::repos::users::UsernameState::HeldByLive(_) => {
+                return Err(crate::StoreError::Conflict);
+            }
+            crate::repos::users::UsernameState::HeldByDeleted(id) => {
+                crate::repos::users::release_deleted_users_name_within_tx(conn, id)?;
+                id
+            }
+            crate::repos::users::UsernameState::Retired { last_holder_id, .. } => {
+                crate::repos::retired_usernames::remove_within_tx(conn, &username)?;
+                last_holder_id
+            }
+        };
+        Ok((
+            (),
+            U41Event::Released {
+                username: username.clone(),
+                last_holder_id,
+                step_up,
+            },
+        ))
+    })
+    .await
+}
+
 // ── T04 — refresh-token rotation / reuse revocation (closed branches) ───
 
 static T04_ROTATED: EventDescriptor = EventDescriptor {

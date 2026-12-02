@@ -82,6 +82,121 @@ const SELECT_USER: &str = "SELECT id, username, display_name, is_admin, is_disab
                            source, external_stable_id \
                            FROM users";
 
+/// RFC 150 §2: whether a username is free to give to a new or renamed
+/// user. `users.username` is unique across every row, deleted ones
+/// included, so a name is held by at most one row at a time; a name
+/// retired by a rename (U40) lives in `retired_usernames` instead,
+/// since the row that used to hold it no longer does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UsernameState {
+    Free,
+    HeldByLive(UserId),
+    HeldByDeleted(UserId),
+    Retired {
+        last_holder_id: UserId,
+        retired_at: chrono::DateTime<chrono::Utc>,
+    },
+}
+
+/// The one function both store inserts (`create_within_tx`,
+/// `upsert_shadow`) and the merged automatic-name resolver
+/// (`crate::federation_identity::resolve_shadow_username`, in the
+/// `sui-id` crate) call to decide this — never `find_by_username`
+/// alone, which cannot see `retired_usernames` at all.
+pub fn username_state_within_tx(
+    conn: &rusqlite::Connection,
+    username: &str,
+) -> StoreResult<UsernameState> {
+    use rusqlite::OptionalExtension;
+    if let Some((id, is_deleted)) = conn
+        .query_row(
+            "SELECT id, is_deleted FROM users WHERE username = ?1",
+            [username],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+        )
+        .optional()?
+    {
+        let id: UserId = id.parse().map_err(|e| {
+            StoreError::from(rusqlite::Error::FromSqlConversionFailure(
+                0,
+                rusqlite::types::Type::Text,
+                Box::new(e),
+            ))
+        })?;
+        return Ok(if is_deleted != 0 {
+            UsernameState::HeldByDeleted(id)
+        } else {
+            UsernameState::HeldByLive(id)
+        });
+    }
+    if let Some(r) = crate::repos::retired_usernames::find_within_tx(conn, username)? {
+        return Ok(UsernameState::Retired {
+            last_holder_id: r.last_holder_id,
+            retired_at: r.retired_at,
+        });
+    }
+    Ok(UsernameState::Free)
+}
+
+/// Async form of [`username_state_within_tx`], for a caller with no
+/// transaction of its own (the automatic-name resolvers). Its own
+/// inline query, not a call into the `_within_tx` form: `with_read`
+/// hands the closure a [`crate::read_conn::ReadConn`], not a bare
+/// `&rusqlite::Connection` -- the same reason `count_admins` duplicates
+/// `count_admins_within_tx`'s SQL rather than calling it.
+pub async fn username_state(db: &Database, username: &str) -> StoreResult<UsernameState> {
+    use rusqlite::OptionalExtension;
+    let username = username.to_owned();
+    db.with_read(move |conn| {
+        if let Some((id, is_deleted)) = conn
+            .prepare("SELECT id, is_deleted FROM users WHERE username = ?1")?
+            .query_row([&username], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })
+            .optional()?
+        {
+            let id: UserId = id.parse().map_err(|e| {
+                StoreError::from(rusqlite::Error::FromSqlConversionFailure(
+                    0,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                ))
+            })?;
+            return Ok(if is_deleted != 0 {
+                UsernameState::HeldByDeleted(id)
+            } else {
+                UsernameState::HeldByLive(id)
+            });
+        }
+        if let Some((last_holder_id, retired_at)) = conn
+            .prepare(
+                "SELECT last_holder_id, retired_at FROM retired_usernames WHERE username = ?1",
+            )?
+            .query_row([&username], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, chrono::DateTime<chrono::Utc>>(1)?,
+                ))
+            })
+            .optional()?
+        {
+            let last_holder_id: UserId = last_holder_id.parse().map_err(|e| {
+                StoreError::from(rusqlite::Error::FromSqlConversionFailure(
+                    0,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                ))
+            })?;
+            return Ok(UsernameState::Retired {
+                last_holder_id,
+                retired_at,
+            });
+        }
+        Ok(UsernameState::Free)
+    })
+    .await
+}
+
 pub async fn create(db: &Database, user: &UserRow) -> StoreResult<()> {
     let user = user.clone();
     db.with_conn(move |conn| create_within_tx(conn, &user))
@@ -94,6 +209,16 @@ pub async fn create(db: &Database, user: &UserRow) -> StoreResult<()> {
 /// (`create`'s own use, via deref) or a `WriteTx`'s transaction —
 /// `rusqlite::Transaction` derefs to `Connection`.
 pub fn create_within_tx(conn: &rusqlite::Connection, user: &UserRow) -> StoreResult<()> {
+    // RFC 150 §2: a retired name is reserved, not free -- the UNIQUE
+    // constraint below only catches a name a live or deleted row still
+    // holds, never one that sits in `retired_usernames` instead.
+    match username_state_within_tx(conn, &user.username)? {
+        UsernameState::Free => {}
+        UsernameState::Retired { .. } => return Err(StoreError::UsernameReserved),
+        UsernameState::HeldByLive(_) | UsernameState::HeldByDeleted(_) => {
+            return Err(StoreError::Conflict);
+        }
+    }
     let email_normalized = user.email.as_deref().map(sui_id_shared::normalize_email);
     conn.execute(
         "INSERT INTO users(id, username, display_name, is_admin, role, is_disabled, is_deleted, \
@@ -176,6 +301,21 @@ pub async fn find_by_username(db: &Database, username: &str) -> StoreResult<User
                 rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
                 other => StoreError::from(other),
             })
+    })
+    .await
+}
+
+/// Every deleted user's row, newest-deleted first. RFC 150 R2's
+/// Retired-names page's second source: a deleted user's current
+/// username is unavailable exactly like a retired one, until U41
+/// releases it.
+pub async fn list_deleted(db: &Database) -> StoreResult<Vec<UserRow>> {
+    db.with_read(|conn| {
+        let mut stmt = conn.prepare(&format!(
+            "{SELECT_USER} WHERE is_deleted = 1 ORDER BY updated_at DESC"
+        ))?;
+        let rows: Result<Vec<_>, _> = stmt.query_map([], map_row)?.collect();
+        Ok(rows?)
     })
     .await
 }
@@ -1048,6 +1188,71 @@ pub fn set_preferred_lang_within_tx(
     Ok(())
 }
 
+/// RFC 150 U40: the user's current username and directory source, read
+/// from the same transaction the rename runs in -- same shape as
+/// [`get_display_name_and_source_within_tx`], for the same reason (the
+/// directory refusal and the old-value attribute come from one query).
+pub fn get_username_and_source_within_tx(
+    conn: &rusqlite::Connection,
+    user_id: UserId,
+) -> StoreResult<(String, crate::models::UserSource)> {
+    conn.query_row(
+        "SELECT username, source FROM users WHERE id = ?1 AND is_deleted = 0",
+        [user_id.to_string()],
+        |row| {
+            let username: String = row.get(0)?;
+            let source: String = row.get(1)?;
+            Ok((
+                username,
+                crate::models::UserSource::parse(&source).unwrap_or_default(),
+            ))
+        },
+    )
+    .map_err(|e| match e {
+        rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+        other => StoreError::from(other),
+    })
+}
+
+/// RFC 150 U40. `new_username` is already trimmed and checked non-free
+/// by the caller (`crate::commands::change_username`); this just writes
+/// what it is given.
+pub fn set_username_within_tx(
+    conn: &rusqlite::Connection,
+    user_id: UserId,
+    new_username: &str,
+) -> StoreResult<()> {
+    let rows = conn.execute(
+        "UPDATE users SET username = ?2, updated_at = datetime('now') \
+         WHERE id = ?1 AND is_deleted = 0",
+        params![user_id.to_string(), new_username],
+    )?;
+    if rows == 0 {
+        return Err(StoreError::NotFound);
+    }
+    Ok(())
+}
+
+/// RFC 150 U41: release a deleted user's name by giving the row its
+/// own id as a username instead -- the architect's decision. The
+/// column is `NOT NULL UNIQUE`; a UUID is unique by construction and
+/// unattainable by a human typing a name, so it can never collide with
+/// a real request and never needs releasing itself. Only ever applied
+/// to a row `username_state_within_tx` already found deleted.
+pub fn release_deleted_users_name_within_tx(
+    conn: &rusqlite::Connection,
+    user_id: UserId,
+) -> StoreResult<()> {
+    let rows = conn.execute(
+        "UPDATE users SET username = ?1 WHERE id = ?1 AND is_deleted = 1",
+        [user_id.to_string()],
+    )?;
+    if rows == 0 {
+        return Err(StoreError::NotFound);
+    }
+    Ok(())
+}
+
 /// RFC 071: Count non-deleted users whose role = 'admin'.
 /// Used by the last-admin safeguard before a demotion is permitted.
 pub async fn count_admins(db: &Database) -> StoreResult<usize> {
@@ -1181,7 +1386,18 @@ fn upsert_shadow(
             Ok(id)
         }
         None => {
-            // First sign-in: create a password-less shadow row.
+            // First sign-in: create a password-less shadow row. RFC 150
+            // §2: the merged resolver (`crate::federation_identity::
+            // resolve_shadow_username`, in the `sui-id` crate) already
+            // picked a free name; this is the same defensive backstop
+            // U38's own in-transaction LDAP check is -- a resolver
+            // race, not the expected path.
+            if !matches!(
+                username_state_within_tx(conn, &data.username)?,
+                UsernameState::Free
+            ) {
+                return Err(StoreError::Conflict);
+            }
             let new_id = match expected_id {
                 Some(id) => id,
                 None => UserId::new(),

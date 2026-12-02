@@ -17,6 +17,7 @@ use super::common::*;
 use super::r120_routes::routes;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
+use std::str::FromStr;
 use sui_id::{AppState, build_router};
 use sui_id_shared::ids::UserId;
 use sui_id_store::models::{FederationProviderRow, ProvisionMode, ValidationStatus};
@@ -221,6 +222,10 @@ struct Seed {
     /// The CSRF token the pending email change was created under — the
     /// confirm step must reuse it, not a freshly fetched one.
     email_csrf: String,
+    /// RFC 150 R2: a name retired by a rename, for the Release-confirm
+    /// page's own route (it 404s/errors on a name that is not
+    /// actually retired or held by a deleted user).
+    retired_username: String,
 }
 
 async fn seed(state: &AppState) -> Seed {
@@ -355,6 +360,34 @@ async fn seed(state: &AppState) -> Seed {
         step_up_resp.status()
     );
 
+    // RFC 150 R2: a name retired by a rename, for the Release-confirm
+    // route's own row below.
+    let to_be_renamed = create_user_with_password(
+        &state.db,
+        &sui_id_core::time::system_clock(),
+        &admin_actor_for(admin.id),
+        sui_id_core::admin::CreateUserSpec {
+            username: "q2-retiree",
+            display_name: None,
+            email: None,
+            is_admin: false,
+        },
+        "q2-retiree-password-1",
+    )
+    .await
+    .expect("create retiree");
+    sui_id_store::commands::change_username(
+        &state.db,
+        admin.id,
+        sui_id_shared::ids::SessionId::from_str(&session).expect("parse session id"),
+        to_be_renamed.id,
+        "q2-retiree-renamed".into(),
+        chrono::Utc::now(),
+    )
+    .await
+    .expect("retire q2-retiree");
+    let retired_username = "q2-retiree".to_string();
+
     Seed {
         session,
         client_id,
@@ -366,6 +399,7 @@ async fn seed(state: &AppState) -> Seed {
         linked_user: linked_user.id,
         email_confirm_path,
         email_csrf,
+        retired_username,
     }
 }
 
@@ -382,6 +416,9 @@ fn expected_current_for(path_template: &str) -> Option<&'static str> {
         "/admin/users/{id}/delete-confirm" => Some("/admin/users"),
         "/admin/users/{id}/mfa-reset-confirm" => Some("/admin/users"),
         "/admin/users/{id}/recovery-link-confirm" => Some("/admin/users"),
+        "/admin/users/{id}/rename" => Some("/admin/users"),
+        "/admin/users/retired-names" => Some("/admin/users"),
+        "/admin/users/retired-names/{username}/release-confirm" => Some("/admin/users"),
         "/admin/users/{user_id}/federation/{provider_id}/unlink-confirm" => Some("/admin/users"),
         "/admin/clients" => Some("/admin/clients"),
         "/admin/clients/new" => Some("/admin/clients"),
@@ -496,6 +533,18 @@ fn concrete_console_routes(seed: &Seed) -> Vec<(String, &'static str)> {
         format!(
             "/admin/users/{}/federation/{}/unlink-confirm",
             seed.linked_user, seed.enabled_provider_id
+        ),
+        "/admin/users",
+    ));
+    out.push((
+        format!("/admin/users/{}/rename", seed.target_user),
+        "/admin/users",
+    ));
+    out.push(("/admin/users/retired-names".to_string(), "/admin/users"));
+    out.push((
+        format!(
+            "/admin/users/retired-names/{}/release-confirm",
+            seed.retired_username
         ),
         "/admin/users",
     ));

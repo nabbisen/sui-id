@@ -53,7 +53,7 @@ Every dangerous action is gated by:
 
 ## Operation catalogue
 
-The table below lists the eight actions and what each gate does in
+The table below lists the ten actions and what each gate does in
 practice.
 
 | Action | HTTP route | Reversible? | Audit action | What gets revoked along with the primary effect |
@@ -67,6 +67,8 @@ practice.
 | **Issue a recovery link** | `POST /admin/users/{id}/recovery-link` | no⁴ | `user.recovery_link.issued` | Every earlier outstanding recovery or password-reset link for the target. Nothing else is revoked at issuance; when the user completes the link, their sessions, refresh tokens and authorisation codes are revoked, as for any password reset. |
 | **Rotate signing key** | `POST /admin/signing-keys/rotate` | yes³ | `signing_key.rotate` | A new active key is generated; the previous key is retired but kept in JWKS so already-issued tokens remain valid until expiry. |
 | **Delete signing key** | `POST /admin/signing-keys/{id}/delete` | no | `signing_key.delete` | The retired key row is permanently removed. **Will refuse** to delete the currently active key (rotate first). |
+| **Rename a user** | `POST /admin/users/{id}/rename` | yes⁵ | `user.username_change` | Nothing is revoked: sessions are bound to the user's id, not their name, and keep working under the new name. The old name is **retired**, not freed — it stays reserved under *People → Retired names* until an administrator releases it (see below). |
+| **Release a retired or deleted user's name** | `POST /admin/users/retired-names/{username}/release` | no⁶ | `user.username_release` | Nothing is revoked. A name retired by a rename simply stops being reserved. A name still held by a deleted user's row is reassigned off that row (to the row's own id) so the name itself becomes creatable again. |
 
 ¹ "Reversible" in the sense that the user can re-enrol; no permanent
 data is lost. But once removed, the codes/passkeys can't be put back.
@@ -80,6 +82,17 @@ to the extent that you can keep both keys published.
 
 ⁴ A link cannot be recalled once it has been handed over. Issuing another
 link, or disabling or deleting the user, makes it stop working.
+
+⁵ The rename itself can be undone by renaming back, which also takes back
+the old (now retired) name — the one exception to "a retired name must be
+released before it can be used again." Anything outside sui-id that still
+refers to the old name (a note, a support ticket, another system keyed on
+it) does not update itself.
+
+⁶ Once released, the name is free for anyone to take, including a
+federated or directory first sign-in — there is no way to reserve it again
+for the person it used to belong to short of them (or an administrator)
+re-taking it before someone else does.
 
 ## Issuing a recovery link
 

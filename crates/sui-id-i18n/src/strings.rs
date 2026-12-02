@@ -832,6 +832,40 @@ pub struct Strings {
     /// change did not (or the reverse) — RFC 150 R1's two-transaction
     /// form never merges the two commands, so this case is real.
     pub user_detail_identity_partial_failure: &'static str,
+    // ---- Rename and retired names (RFC 150 §2) ----
+    /// Link on the user's page opening the rename page. Not shown for
+    /// a directory (LDAP) user.
+    pub user_detail_rename_link: &'static str,
+    pub rename_page_title: &'static str,
+    pub rename_new_username_label: &'static str,
+    /// Always shown (RFC 149 §3's first layer).
+    pub rename_note_old_name_stops: &'static str,
+    /// Always shown, second item.
+    pub rename_note_apps_receive_new_name: &'static str,
+    /// The `?` control's accessible name (RFC 149 §3's second layer).
+    pub help_about_rename_methods: &'static str,
+    /// The `?` control's body text.
+    pub help_rename_methods_body: &'static str,
+    pub rename_submit_button: &'static str,
+    /// RFC 150 §2's exact wording: a refusal because the name is
+    /// reserved (retired, not free) names where to release it.
+    pub rename_reserved_error: &'static str,
+    /// Link from the user list page to the Retired Names page.
+    pub nav_retired_names_link: &'static str,
+    pub retired_names_page_title: &'static str,
+    pub retired_names_empty: &'static str,
+    pub retired_names_th_username: &'static str,
+    pub retired_names_th_last_holder: &'static str,
+    pub retired_names_th_retired_at: &'static str,
+    pub retired_names_release_link: &'static str,
+    pub release_confirm_title: &'static str,
+    pub release_confirm_last_holder_label: &'static str,
+    pub release_confirm_retired_at_label: &'static str,
+    /// RFC 150 §5, as corrected.
+    pub release_confirm_warning_external: &'static str,
+    /// RFC 150 §5, as corrected.
+    pub release_confirm_warning_app_keys: &'static str,
+    pub release_confirm_button: &'static str,
     // ---- Settings: common sections (RFC 029 second pass) ----
     pub settings_page_title_template: &'static str, // "{tab} — Settings"
     // Basic tab sections

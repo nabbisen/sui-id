@@ -66,6 +66,10 @@ refusing on a mismatch. See the [CLI
 reference](../reference/cli.md#backup-restore) and the [operator's
 guide](operators.md#backing-up-and-restoring-when-the-key-lives-in-sui_id_master_key).
 
+**One migration, `0059`.** Creates `retired_usernames`, which starts
+empty: a name released from a renamed-away or deleted user's row. No
+existing data is touched.
+
 ### v0.96.x
 
 See the [`0.96.0` CHANGELOG

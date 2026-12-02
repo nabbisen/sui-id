@@ -358,6 +358,7 @@ pub(crate) async fn run_admin_unlock_user(
     policy: PreMigrationBackup,
     username: &str,
 ) -> Result<()> {
+    let username = &sui_id_shared::trim_username(username);
     let cfg = Config::load(config_path)
         .with_context(|| format!("loading config from {}", config_path.display()))?;
     let (db, _key_origin, _db_lock) =
@@ -386,6 +387,7 @@ pub(crate) async fn run_admin_reset_mfa(
     username: &str,
     reason: &str,
 ) -> Result<()> {
+    let username = &sui_id_shared::trim_username(username);
     if reason.trim().is_empty() {
         bail!("admin user reset-mfa requires a non-empty --reason TEXT");
     }
@@ -427,6 +429,7 @@ pub(crate) async fn run_admin_issue_recovery_link(
     username: &str,
     reason: &str,
 ) -> Result<()> {
+    let username = &sui_id_shared::trim_username(username);
     let cfg = Config::load(config_path)
         .with_context(|| format!("loading config from {}", config_path.display()))?;
     let (db, _key_origin, _db_lock) =
@@ -951,11 +954,13 @@ pub(crate) async fn run_setup(
     admin_email: Option<&str>,
     admin_display_name: Option<&str>,
 ) -> Result<()> {
-    let username = if admin_username.trim().is_empty() {
+    // RFC 150 §2: the one place that trimmed neither; every other
+    // entry point already did.
+    let trimmed_username = sui_id_shared::trim_username(admin_username);
+    if trimmed_username.is_empty() {
         bail!("setup requires a non-empty --admin-username NAME");
-    } else {
-        admin_username
-    };
+    }
+    let username = trimmed_username.as_str();
 
     let cfg = Config::load(config_path)
         .with_context(|| format!("loading config from {}", config_path.display()))?;

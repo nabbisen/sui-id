@@ -48,20 +48,26 @@ pub fn derive_username(capability: &IdentityCapability) -> String {
     capability.sub().chars().take(16).collect()
 }
 
-/// Conflict-resolve a proposed username (P7): append numeric suffix until free.
+/// Conflict-resolve a proposed username (P7): append numeric suffix until
+/// free. Shared by both automatic-name resolvers (federation provisioning
+/// and the directory first-sign-in shadow, RFC 150 R2) -- there was one
+/// copy of this per caller before; merging them means a retired name
+/// (`sui_id_store::repos::users::UsernameState::Retired`) is skipped by
+/// both the same way a live or deleted holder already was.
 pub async fn resolve_shadow_username(db: &sui_id_store::Database, proposed: &str) -> String {
-    if sui_id_store::repos::users::find_by_username(db, proposed)
-        .await
-        .is_err()
-    {
+    use sui_id_store::repos::users::UsernameState;
+    if matches!(
+        sui_id_store::repos::users::username_state(db, proposed).await,
+        Ok(UsernameState::Free)
+    ) {
         return proposed.to_owned();
     }
     for n in 2u32..=1000 {
         let candidate = format!("{proposed}{n}");
-        if sui_id_store::repos::users::find_by_username(db, &candidate)
-            .await
-            .is_err()
-        {
+        if matches!(
+            sui_id_store::repos::users::username_state(db, &candidate).await,
+            Ok(UsernameState::Free)
+        ) {
             return candidate;
         }
     }

@@ -117,6 +117,7 @@ allowed_files = [
     "crates/sui-id-store/src/repos/password_reset_tokens.rs",
     "crates/sui-id-store/src/repos/pending_settings_change.rs",
     "crates/sui-id-store/src/repos/refresh_tokens.rs",
+    "crates/sui-id-store/src/repos/retired_usernames.rs",
     "crates/sui-id-store/src/repos/revoked_access_tokens.rs",
     "crates/sui-id-store/src/repos/scope_definition.rs",
     "crates/sui-id-store/src/repos/server_settings.rs",

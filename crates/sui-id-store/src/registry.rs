@@ -260,6 +260,12 @@ pub enum AuditEventKind {
     UserDisplayNameChange,
     /// `user.language_change` — U39 (RFC 150 §1).
     UserLanguageChange,
+    /// `user.username_change` — U40, an administrator's rename (RFC 150
+    /// §2).
+    UserUsernameChange,
+    /// `user.username_release` — U41, releasing a retired or
+    /// deleted-user's name (RFC 150 §2).
+    UserUsernameRelease,
     /// `auth.mfa.success` — L02, the second-factor sign-in (RFC 102 Part A).
     AuthMfaSuccess,
     /// `auth.mfa.failure` — L07, below-threshold branch.

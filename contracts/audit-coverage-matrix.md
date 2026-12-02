@@ -150,6 +150,8 @@ it when RFC 094 converts it.*
 | `user.role_change` | Admin role change | admin user id | target user id | `old_role=… new_role=…` | A |
 | `user.display_name_change` | Admin edit a user's display name (RFC 150 §1); refused inside the transaction for a directory (LDAP) user's target | admin user id | target user id | `old_display_name=…` (optional), `new_display_name=…` (optional) | A |
 | `user.language_change` | Admin edit a user's preferred language (RFC 150 §1) | admin user id | target user id | `old_language=…` (optional), `new_language=…` (optional) | A |
+| `user.username_change` | Admin rename a user (RFC 150 §2); refused inside the transaction for a directory (LDAP) user's target, and for a name held by a live or deleted user, or retired from a different user | admin user id | target user id | `old_username=…` (optional), `new_username=…` (optional); `step_up` (required) | A |
+| `user.username_release` | Admin release a name retired by a rename, or still held by a deleted user's row (RFC 150 §2, §5); refused for a live user's name | admin user id | none (the username is not necessarily a live user) | `username=…` (optional), `last_holder_id=…` (optional); `step_up` (required) | A |
 
 > **`user.role_change` row added 2026-09-08, reviewed and settled.** RFC
 > 094's U05 conversion (`sui-id-store::commands::change_user_role`) is the

@@ -174,9 +174,13 @@ fn bare_none_empty_state_calls(src: &str) -> Vec<usize> {
 
 #[test]
 fn every_bare_none_empty_state_is_on_the_named_list() {
-    // The only reasoned exception RFC 147 §2 names: an empty audit log
-    // has no next step, since nothing a user does produces one.
-    const ALLOWED: &[&str] = &["audit.rs"];
+    // RFC 147 §2's own reasoned exception: an empty audit log has no
+    // next step, since nothing a user does produces one. RFC 150 §2's
+    // retired-names list is the same shape -- a retired or released
+    // name is a side effect of a rename or a deletion elsewhere, never
+    // something added directly, so an empty list has no action to
+    // offer either.
+    const ALLOWED: &[&str] = &["audit.rs", "users.rs"];
 
     for (name, src) in page_sources() {
         let lines = bare_none_empty_state_calls(&src);
@@ -191,12 +195,14 @@ fn every_bare_none_empty_state_is_on_the_named_list() {
     }
 }
 
-/// RFC 147 §2's own confirmation: these four already pass a real action
+/// RFC 147 §2's own confirmation: these already pass a real action
 /// (not a bare `None`), so the fix needed was in `federation_providers.rs`
-/// and `signing_keys.rs` alone.
+/// and `signing_keys.rs` alone. `users.rs` moved to the other test's
+/// `ALLOWED` list once RFC 150 §2 gave it a second, actionless
+/// `empty_state` call (the retired-names list) alongside this one.
 #[test]
 fn pages_the_rfc_says_already_pass_an_action_do() {
-    for name in ["clients.rs", "users.rs", "dashboard.rs"] {
+    for name in ["clients.rs", "dashboard.rs"] {
         let src = fs::read_to_string(pages_dir().join(name)).expect("read page source");
         assert!(
             src.contains("empty_state("),
@@ -390,12 +396,12 @@ fn every_help_block_is_at_most_three_sentences() {
         }
     }
     assert_eq!(
-        checked, 10,
-        "expected 10 help blocks (Q3's 9 plus Q4's redirect-uri and additional-scopes blocks, \
-         minus the rotation block RFC 152 Q7 moved to help_details_owned — its body is \
-         computed, not a string literal, so this census (which only scans help_details(...) \
-         calls with a literal t.help_*_body) cannot see it), found {checked} — a page was \
-         added, removed, or stopped calling help_details"
+        checked, 11,
+        "expected 11 help blocks (Q3's 9 plus Q4's redirect-uri and additional-scopes blocks, \
+         plus RFC 150 §2's rename-methods block, minus the rotation block RFC 152 Q7 moved \
+         to help_details_owned — its body is computed, not a string literal, so this census \
+         (which only scans help_details(...) calls with a literal t.help_*_body) cannot see \
+         it), found {checked} — a page was added, removed, or stopped calling help_details"
     );
 }
 
@@ -488,8 +494,8 @@ fn every_learn_more_link_resolves() {
         }
     }
     assert_eq!(
-        checked, 15,
-        "expected 15 github_doc_url! call sites, found {checked} — one was added or removed"
+        checked, 16,
+        "expected 16 github_doc_url! call sites, found {checked} — one was added or removed"
     );
     // Q4's review: until Q4, every anchor was skipped (the `)` closing
     // the macro sat between it and the call), and the test still passed.

@@ -23,11 +23,13 @@ use sui_id_web::{
     pages::{
         ConfirmDeleteUserData, ConfirmDisableData, ConfirmRecoveryLinkData, ConfirmResetMfaData,
         ConfirmUnlinkFederationData, RecoveryLinkIssuedData, RecoveryLinkRefusedData,
-        RecoveryRefusedKind, UserDetailData, UserDetailFederatedLink, UserDetailSession,
+        RecoveryRefusedKind, ReleaseUsernameConfirmData, RenameUserData, RetiredNameRow,
+        RetiredNamesData, UserDetailData, UserDetailFederatedLink, UserDetailSession,
     },
     render_confirm_delete_user, render_confirm_disable_user, render_confirm_recovery_link,
     render_confirm_reset_mfa, render_confirm_unlink_federation, render_recovery_link_issued,
-    render_recovery_link_refused, render_user_detail, render_users, render_users_new,
+    render_recovery_link_refused, render_release_username_confirm, render_rename_user,
+    render_retired_names, render_user_detail, render_users, render_users_new,
 };
 
 /// RFC 149 Q5 §2: users and apps page 50 at a time.
@@ -172,7 +174,7 @@ pub async fn users_create(
         &app.clock,
         admin_actor,
         CreateUserSpec {
-            username: form.username.trim(),
+            username: &sui_id_shared::trim_username(&form.username),
             display_name: display,
             email,
             is_admin,
@@ -971,6 +973,254 @@ pub struct CsrfIdentityForm {
     pub _csrf: String,
     pub display_name: Option<String>,
     pub language: Option<String>,
+}
+
+// ── RFC 150 §2: rename ──────────────────────────────────────────────────
+
+pub async fn users_rename_get(
+    state_ext: AppStateExt,
+    CurrentAdminOrAuditor(_admin_id, _role, ref actor, admin_username): CurrentAdminOrAuditor,
+    crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
+    ctx: crate::handlers::SessionContext,
+    jar: CookieJar,
+    Path(id): Path<String>,
+) -> Result<Response, HttpError> {
+    if !actor.can_write() {
+        return Err(crate::errors::HttpError::html_403_auditor());
+    }
+    let State(app) = state_ext;
+    let return_to = format!("/admin/users/{id}/rename");
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
+        return Ok(redirect);
+    }
+    let target = UserId::from_str(&id)
+        .map_err(|_| HttpError::html(CoreError::BadRequest("invalid user id".into())))?;
+    let user = users::get(&app.db, target)
+        .await
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+    // RFC 150 §2: never offered for a directory user -- a directory
+    // rename would be silently overwritten at the user's next sign-in.
+    if !user.source.is_local() {
+        return Err(HttpError::html(CoreError::BadRequest(
+            lang.strings().user_detail_display_name_ldap_note.to_owned(),
+        )));
+    }
+    let token = crate::csrf::ensure_token(&jar);
+    let data = RenameUserData {
+        user_id: id,
+        username: user.username,
+        csrf_token: token.clone(),
+        admin_username,
+        flash: None,
+    };
+    let resp = Html(render_rename_user(data, app.is_dev_mode, lang)).into_response();
+    Ok(with_csrf_cookie(resp, &app, &token))
+}
+
+#[derive(serde::Deserialize)]
+pub struct RenameForm {
+    pub _csrf: String,
+    pub new_username: String,
+}
+
+pub async fn users_rename(
+    state_ext: AppStateExt,
+    CurrentAdmin(admin_id, _, admin_username): CurrentAdmin,
+    crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
+    ctx: crate::handlers::SessionContext,
+    jar: CookieJar,
+    Path(id): Path<String>,
+    Form(form): Form<RenameForm>,
+) -> Result<Response, HttpError> {
+    let State(app) = state_ext;
+    crate::handlers::enforce_csrf(&jar, Some(&form._csrf))?;
+    let return_to = format!("/admin/users/{id}/rename");
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
+        return Ok(redirect);
+    }
+    let target = UserId::from_str(&id)
+        .map_err(|_| HttpError::html(CoreError::BadRequest("invalid user id".into())))?;
+    let new_username = sui_id_shared::trim_username(&form.new_username);
+
+    match sui_id_store::commands::change_username(
+        &app.db,
+        admin_id,
+        ctx.session_id,
+        target,
+        new_username,
+        app.clock.now(),
+    )
+    .await
+    {
+        Ok(audited) => {
+            audited.into_inner();
+            Ok(Redirect::to(&format!("/admin/users/{id}")).into_response())
+        }
+        Err(sui_id_store::StoreError::UsernameReserved) => {
+            let user = users::get(&app.db, target)
+                .await
+                .map_err(|e| HttpError::html(CoreError::from(e)))?;
+            let token = crate::csrf::ensure_token(&jar);
+            let data = RenameUserData {
+                user_id: id,
+                username: user.username,
+                csrf_token: token.clone(),
+                admin_username,
+                flash: Some(Flash {
+                    kind: FlashKind::Error,
+                    text: lang.strings().rename_reserved_error.to_owned(),
+                }),
+            };
+            let resp = Html(render_rename_user(data, app.is_dev_mode, lang)).into_response();
+            Ok(with_csrf_cookie(resp, &app, &token))
+        }
+        Err(e) => Err(HttpError::html(CoreError::from(e))),
+    }
+}
+
+// ── RFC 150 §2: retired names ────────────────────────────────────────────
+
+pub async fn users_retired_names_get(
+    state_ext: AppStateExt,
+    CurrentAdminOrAuditor(_admin_id, _role, ref actor, admin_username): CurrentAdminOrAuditor,
+    crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
+    jar: CookieJar,
+) -> Result<Response, HttpError> {
+    let State(app) = state_ext;
+    let mut rows: Vec<RetiredNameRow> = sui_id_store::repos::retired_usernames::list(&app.db)
+        .await
+        .map_err(|e| HttpError::html(CoreError::from(e)))?
+        .into_iter()
+        .map(|r| RetiredNameRow {
+            username: r.username,
+            last_holder_id: r.last_holder_id.to_string(),
+            retired_at: r.retired_at,
+        })
+        .collect();
+    rows.extend(
+        users::list_deleted(&app.db)
+            .await
+            .map_err(|e| HttpError::html(CoreError::from(e)))?
+            .into_iter()
+            .map(|u| RetiredNameRow {
+                username: u.username,
+                last_holder_id: u.id.to_string(),
+                retired_at: u.updated_at,
+            }),
+    );
+    rows.sort_by_key(|r| std::cmp::Reverse(r.retired_at));
+    let token = crate::csrf::ensure_token(&jar);
+    let data = RetiredNamesData {
+        rows,
+        can_write: actor.can_write(),
+        csrf_token: token.clone(),
+        admin_username,
+        dev_mode: app.is_dev_mode,
+    };
+    let resp = Html(render_retired_names(data, lang)).into_response();
+    Ok(with_csrf_cookie(resp, &app, &token))
+}
+
+pub async fn users_release_confirm_get(
+    state_ext: AppStateExt,
+    CurrentAdminOrAuditor(_admin_id, _role, ref actor, admin_username): CurrentAdminOrAuditor,
+    crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
+    ctx: crate::handlers::SessionContext,
+    jar: CookieJar,
+    Path(username): Path<String>,
+) -> Result<Response, HttpError> {
+    if !actor.can_write() {
+        return Err(crate::errors::HttpError::html_403_auditor());
+    }
+    let State(app) = state_ext;
+    let return_to = format!(
+        "/admin/users/retired-names/{}/release-confirm",
+        urlencoding_path_segment(&username)
+    );
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
+        return Ok(redirect);
+    }
+    let (last_holder_id, retired_at) = lookup_retired_or_deleted(&app, &username)
+        .await
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+    let token = crate::csrf::ensure_token(&jar);
+    let data = ReleaseUsernameConfirmData {
+        username,
+        last_holder_id: last_holder_id.to_string(),
+        retired_at,
+        csrf_token: token.clone(),
+        admin_username,
+        dev_mode: app.is_dev_mode,
+    };
+    let resp = Html(render_release_username_confirm(data, lang)).into_response();
+    Ok(with_csrf_cookie(resp, &app, &token))
+}
+
+pub async fn users_release(
+    state_ext: AppStateExt,
+    CurrentAdmin(admin_id, _, _): CurrentAdmin,
+    ctx: crate::handlers::SessionContext,
+    jar: CookieJar,
+    Path(username): Path<String>,
+    Form(form): Form<ConfirmedForm>,
+) -> Result<Response, HttpError> {
+    let State(app) = state_ext;
+    crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
+    crate::handlers::require_confirmed(&form.confirmed)?;
+    let return_to = format!(
+        "/admin/users/retired-names/{}/release-confirm",
+        urlencoding_path_segment(&username)
+    );
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
+        return Ok(redirect);
+    }
+    sui_id_store::commands::release_username(
+        &app.db,
+        admin_id,
+        ctx.session_id,
+        username,
+        app.clock.now(),
+    )
+    .await
+    .map_err(|e| HttpError::html(CoreError::from(e)))?
+    .into_inner();
+    Ok(Redirect::to("/admin/users/retired-names").into_response())
+}
+
+/// The confirm page's own small, local percent-encoder for a username
+/// segment -- the same byte set the list page's own link already
+/// encodes with, so round-tripping through a redirect never changes
+/// the target.
+fn urlencoding_path_segment(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// Either source the Retired-Names listing draws from (RFC 150 §2):
+/// retired by a rename, or still held by a deleted user's row.
+async fn lookup_retired_or_deleted(
+    app: &crate::state::AppState,
+    username: &str,
+) -> sui_id_store::StoreResult<(UserId, chrono::DateTime<chrono::Utc>)> {
+    match sui_id_store::repos::users::username_state(&app.db, username).await? {
+        sui_id_store::repos::users::UsernameState::Retired {
+            last_holder_id,
+            retired_at,
+        } => Ok((last_holder_id, retired_at)),
+        sui_id_store::repos::users::UsernameState::HeldByDeleted(id) => {
+            let row = sui_id_store::repos::users::get(&app.db, id).await?;
+            Ok((id, row.updated_at))
+        }
+        _ => Err(sui_id_store::StoreError::NotFound),
+    }
 }
 
 // ── C20 — unlink a federation provider (RFC 096-B2 S6 §B) ──────────────────

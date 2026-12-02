@@ -52,6 +52,11 @@ pub(crate) const SEEDED_TABLES: &[&str] = &[
     "federation_provider",
     "federation_link",
     "revoked_access_tokens",
+    // RFC 150 R2 (migration 0059): a name an administrator retired by
+    // a rename, held nowhere else once the rename commits -- losing it
+    // would hand a federated or directory sign-in a name someone else
+    // used to hold.
+    "retired_usernames",
 ];
 
 /// Tables created by some migration that are deliberately **not** seeded
@@ -557,7 +562,11 @@ fn derive_ranges_matches_the_accepted_stage1_table() {
     let starts: Vec<i32> = ranges.iter().map(|r| r.start).collect();
     assert_eq!(
         starts,
-        vec![1, 3, 4, 5, 14, 16, 22, 25, 36, 37, 38],
+        // RFC 150 R2 (migration 0059): extends the list once more, to
+        // 59 -- 0059 creates `retired_usernames`, a newly seeded
+        // table, so this opens a genuinely new range rather than
+        // extending the last one's end.
+        vec![1, 3, 4, 5, 14, 16, 22, 25, 36, 37, 38, 59],
         "range starts changed -- full ranges: {ranges:#?}"
     );
     let ends: Vec<i32> = ranges.iter().map(|r| r.end).collect();
@@ -618,7 +627,10 @@ fn derive_ranges_matches_the_accepted_stage1_table() {
         // RFC 152 D5 (Q7, migration 0058): extends it again, to 58.
         // `signing_keys` drops two columns, both resolved above as not
         // opening a boundary -- same mechanical move.
-        vec![2, 3, 4, 13, 15, 21, 24, 35, 36, 37, 58],
+        // RFC 150 R2 (migration 0059): closes the {38..58} range at
+        // 58 (unchanged) and opens a new one, {59..59}, for the same
+        // reason the starts vector above does.
+        vec![2, 3, 4, 13, 15, 21, 24, 35, 36, 37, 58, 59],
         "range ends changed -- full ranges: {ranges:#?}"
     );
 
@@ -676,6 +688,7 @@ fn derive_ranges_matches_the_accepted_stage1_table() {
     assert!(tables_at(36).contains(&"client_registration_token"));
     assert!(tables_at(37).contains(&"federation_provider"));
     assert!(tables_at(38).contains(&"federation_link"));
+    assert!(tables_at(59).contains(&"retired_usernames"));
     // The 22-24 range: no table joins, but the rebuild is still its own
     // range (opened by the resolved CHECK event, not a new table).
     assert_eq!(

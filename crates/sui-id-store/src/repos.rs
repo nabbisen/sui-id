@@ -21,6 +21,7 @@ pub mod login_pending_mfa;
 pub mod password_reset_tokens;
 pub mod pending_settings_change;
 pub mod refresh_tokens;
+pub mod retired_usernames;
 pub mod revoked_access_tokens;
 pub mod scope_definition;
 pub mod server_settings;

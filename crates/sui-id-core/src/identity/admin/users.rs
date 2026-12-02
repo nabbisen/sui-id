@@ -75,6 +75,13 @@ pub async fn create_user(
             sui_id_store::StoreError::Conflict => {
                 CoreError::Conflict("username already in use".into())
             }
+            // RFC 150 §2: a name retired by a rename, not merely
+            // taken -- the exact wording names where to release it.
+            sui_id_store::StoreError::UsernameReserved => CoreError::Conflict(
+                "This name was used before and is reserved. An administrator can release it \
+                 from People → Retired names."
+                    .into(),
+            ),
             other => CoreError::from(other),
         })?;
     Ok(row)

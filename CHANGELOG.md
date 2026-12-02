@@ -20,6 +20,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   environment-origin backup's master key to `PATH` (mode `0600`),
   printing that the file holds it in the clear — for recovering onto a
   host that has lost `SUI_ID_MASTER_KEY` (RFC 150 R0).
+- **An administrator can rename a user, and release a reserved name**
+  from `/admin/users/{id}/rename` and `/admin/users/retired-names`: a
+  rename retires the old name rather than freeing it, so a federated or
+  directory first sign-in can never be handed it; taking back one's own
+  retired name (undoing a mistaken rename) is the one exception to
+  "a retired name must be released first." Both require a fresh
+  step-up (`user.username_change`, `user.username_release`). A directory
+  (LDAP) user's name is never offered for rename (RFC 150 §2).
 
 ### Changed
 
@@ -40,6 +48,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is given, and a key-file-origin backup restored while
   `SUI_ID_MASTER_KEY` is set leaves its key file unwritten too, since
   it would never be read (RFC 150 R0).
+- **`sui-id setup --admin-username`, and every CLI command naming a
+  user by username (`admin user unlock`, `admin user reset-mfa`,
+  `admin user recovery-link`), now trim the name**, matching every
+  other entry point; `sui-id setup --admin-username " admin "` used to
+  create a user literally named `" admin "` (RFC 150 §2).
 
 ## [0.96.0] — 2026-12-01
 

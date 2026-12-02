@@ -278,7 +278,11 @@ pub async fn try_login_with_cascade(
                 CascadeOutcome::Matched(record) => {
                     // Resolve (or create) the local shadow row.
                     let shadow_data = sui_id_store::repos::users::LdapShadowData {
-                        username: resolve_shadow_username(&app.db, &record.display_username).await,
+                        username: crate::federation_identity::resolve_shadow_username(
+                            &app.db,
+                            &record.display_username,
+                        )
+                        .await,
                         display_name: record.display_name.clone(),
                         email: record.email.clone(),
                         external_stable_id: record.stable_id.clone(),
@@ -497,34 +501,6 @@ async fn directory_session(
     Ok(LoginOutcome::SessionEstablished(session_row))
 }
 
-/// Resolve a display_username for a new shadow row.
-///
-/// If `proposed` is already taken (another local user), appends numeric
-/// suffixes until a free name is found.  This is best-effort: in the
-/// extremely unlikely case of 1000 collisions we fall back to a UUID-derived
-/// name.
-async fn resolve_shadow_username(db: &sui_id_store::Database, proposed: &str) -> String {
-    // Check the proposed name first (fast path).
-    if sui_id_store::repos::users::find_by_username(db, proposed)
-        .await
-        .is_err()
-    {
-        return proposed.to_owned();
-    }
-    // Conflict: try "alice2", "alice3", …
-    for n in 2u32..=1000 {
-        let candidate = format!("{proposed}{n}");
-        if sui_id_store::repos::users::find_by_username(db, &candidate)
-            .await
-            .is_err()
-        {
-            return candidate;
-        }
-    }
-    // Extreme fallback: use a UUID suffix.
-    format!("{proposed}-{}", uuid::Uuid::new_v4().simple())
-}
-
 pub async fn login_post(
     state_ext: AppStateExt,
     crate::handlers::ClientIp(ip): crate::handlers::ClientIp,
@@ -574,9 +550,10 @@ pub async fn login_post(
     };
     // RFC 005: local-first cascade; falls back to external user-sources
     // when the username is not found locally.
+    let username = sui_id_shared::trim_username(&form.username);
     match try_login_with_cascade(
         &app,
-        form.username.trim(),
+        &username,
         form.password.expose_secret(),
         audience,
         crate::handlers::presented_session_id(&jar),

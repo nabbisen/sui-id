@@ -692,3 +692,360 @@ async fn u39_injected_failure_before_append_rolls_back_the_language_change() {
     assert_eq!(row.preferred_lang, Some("ja".into()));
     record_rollback_coverage("U39");
 }
+
+// ── RFC 150 R2: a retired name is reserved, not free ────────────────────
+
+/// Test table item 2: `create_within_tx`'s own check, not only the
+/// `username_state` function it calls.
+/// Mutation: skip the retired check in `create_within_tx`.
+#[tokio::test]
+async fn create_refuses_a_retired_username() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    let user = a_user();
+    let old_username = user.username.clone();
+    repos::users::create(&db, &user).await.expect("create");
+    change_username(
+        &db,
+        admin,
+        session,
+        user.id,
+        "renamed-away".into(),
+        Utc::now(),
+    )
+    .await
+    .expect("rename")
+    .into_inner();
+
+    let mut other = a_user();
+    other.username = old_username;
+    let result = repos::users::create(&db, &other).await;
+    assert!(
+        matches!(result, Err(StoreError::UsernameReserved)),
+        "a retired name must be refused at create, got {result:?}"
+    );
+}
+
+// ── U40 — admin username change / rename (RFC 150 R2) ───────────────────
+
+/// Test table item 1 (store half; the HTTP e2e suite covers sign-in and
+/// session survival): one audit row carrying both names, and the old
+/// name is retired rather than freed.
+/// Mutation: do not retire the old name.
+#[tokio::test]
+async fn u40_rename_updates_username_and_retires_the_old_one_recording_old_and_new() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    let user = a_user();
+    let old_username = user.username.clone();
+    repos::users::create(&db, &user).await.expect("create");
+    let before = audit_rows(&db).await;
+
+    let audited = change_username(&db, admin, session, user.id, "renamed".into(), Utc::now())
+        .await
+        .expect("rename");
+    audited.into_inner();
+
+    let row = repos::users::get(&db, user.id).await.expect("get");
+    assert_eq!(row.username, "renamed");
+
+    let tail = repos::audit::recent(&db, 1)
+        .await
+        .expect("audit tail")
+        .into_iter()
+        .next()
+        .expect("row");
+    assert_eq!(tail.action, "user.username_change");
+    assert_eq!(
+        tail.note.as_deref(),
+        Some(
+            format!(
+                "old_username={old_username} new_username=renamed \
+                 step_up=not_required:no_second_factor"
+            )
+            .as_str()
+        )
+    );
+    assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
+
+    assert!(
+        matches!(
+            repos::users::username_state(&db, &old_username).await,
+            Ok(repos::users::UsernameState::Retired { last_holder_id, .. }) if last_holder_id == user.id
+        ),
+        "the old name must be retired, not free"
+    );
+    record_exactly_once_coverage("U40");
+}
+
+/// Mutation: let the command accept a directory user's target.
+#[tokio::test]
+async fn u40_refuses_a_directory_user_inside_the_command() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    let user_id = super::recovery::seed_user(&db, |u| {
+        u.source = crate::models::UserSource::Ldap;
+    })
+    .await;
+    let before = audit_rows(&db).await;
+
+    let result = change_username(&db, admin, session, user_id, "hijacked".into(), Utc::now()).await;
+    assert!(result.is_err(), "a directory user's rename must be refused");
+    assert_eq!(audit_rows(&db).await, before, "no audit row either");
+}
+
+/// Test table item 4: taking back one's own retired name is the one
+/// exception to "the new name must be free".
+/// Mutation: refuse it.
+#[tokio::test]
+async fn u40_takes_back_its_own_retired_name_and_removes_the_retired_row() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    let user = a_user();
+    let original = user.username.clone();
+    repos::users::create(&db, &user).await.expect("create");
+    change_username(&db, admin, session, user.id, "temporary".into(), Utc::now())
+        .await
+        .expect("rename away")
+        .into_inner();
+
+    change_username(&db, admin, session, user.id, original.clone(), Utc::now())
+        .await
+        .expect("take back own retired name")
+        .into_inner();
+
+    let row = repos::users::get(&db, user.id).await.expect("get");
+    assert_eq!(row.username, original, "the original name is held again");
+    assert!(
+        matches!(
+            repos::users::username_state(&db, &original).await,
+            Ok(repos::users::UsernameState::HeldByLive(id)) if id == user.id
+        ),
+        "the taken-back name is no longer retired"
+    );
+    assert!(
+        matches!(
+            repos::users::username_state(&db, "temporary").await,
+            Ok(repos::users::UsernameState::Retired { last_holder_id, .. }) if last_holder_id == user.id
+        ),
+        "renaming back away retires the intermediate name in turn"
+    );
+}
+
+/// Test table item 5: a retired name belongs to the one user it was
+/// retired from, not to any renamer.
+/// Mutation: allow any retired name.
+#[tokio::test]
+async fn u40_refuses_another_users_retired_name() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    let owner = a_user();
+    let retired_name = owner.username.clone();
+    repos::users::create(&db, &owner)
+        .await
+        .expect("create owner");
+    change_username(
+        &db,
+        admin,
+        session,
+        owner.id,
+        "owner-renamed".into(),
+        Utc::now(),
+    )
+    .await
+    .expect("owner renames away")
+    .into_inner();
+
+    let other = a_user();
+    repos::users::create(&db, &other)
+        .await
+        .expect("create other");
+    let result = change_username(&db, admin, session, other.id, retired_name, Utc::now()).await;
+    assert!(
+        result.is_err(),
+        "a name retired from a different user must be refused"
+    );
+}
+
+#[tokio::test]
+async fn u40_injected_failure_before_append_rolls_back_the_rename() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    let user = a_user();
+    let old_username = user.username.clone();
+    repos::users::create(&db, &user).await.expect("create");
+    let before_audit = latest_audit_action(&db).await;
+
+    db.fault_injector().fail_before_next_append();
+    let result = change_username(&db, admin, session, user.id, "renamed".into(), Utc::now()).await;
+    assert!(result.is_err(), "injected failure must surface as Err");
+
+    let row = repos::users::get(&db, user.id).await.expect("get");
+    assert_eq!(row.username, old_username, "the rename rolled back");
+    assert_eq!(latest_audit_action(&db).await, before_audit);
+    assert!(
+        matches!(
+            repos::users::username_state(&db, "renamed").await,
+            Ok(repos::users::UsernameState::Free)
+        ),
+        "the new name must not have been reserved either"
+    );
+
+    // Control: the same call, with no failure injected, really does
+    // rename.
+    change_username(&db, admin, session, user.id, "renamed".into(), Utc::now())
+        .await
+        .expect("the control succeeds");
+    let row = repos::users::get(&db, user.id).await.expect("get");
+    assert_eq!(row.username, "renamed");
+    record_rollback_coverage("U40");
+}
+
+// ── U41 — admin username release (RFC 150 R2) ───────────────────────────
+
+/// Test table item 6: releasing a renamed-away name removes its
+/// `retired_usernames` row and frees it for reuse.
+#[tokio::test]
+async fn u41_releases_a_renamed_away_name_removing_its_retired_row() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    let user = a_user();
+    let old_username = user.username.clone();
+    repos::users::create(&db, &user).await.expect("create");
+    change_username(
+        &db,
+        admin,
+        session,
+        user.id,
+        "renamed-away".into(),
+        Utc::now(),
+    )
+    .await
+    .expect("rename")
+    .into_inner();
+    let before = audit_rows(&db).await;
+
+    let audited = release_username(&db, admin, session, old_username.clone(), Utc::now())
+        .await
+        .expect("release");
+    audited.into_inner();
+
+    let tail = repos::audit::recent(&db, 1)
+        .await
+        .expect("audit tail")
+        .into_iter()
+        .next()
+        .expect("row");
+    assert_eq!(tail.action, "user.username_release");
+    assert_eq!(
+        tail.note.as_deref(),
+        Some(
+            format!(
+                "username={old_username} last_holder_id={} \
+                 step_up=not_required:no_second_factor",
+                user.id
+            )
+            .as_str()
+        )
+    );
+    assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
+    assert!(
+        matches!(
+            repos::users::username_state(&db, &old_username).await,
+            Ok(repos::users::UsernameState::Free)
+        ),
+        "the released name must be free"
+    );
+
+    let mut other = a_user();
+    other.username = old_username;
+    repos::users::create(&db, &other)
+        .await
+        .expect("a released name must be creatable again");
+    record_exactly_once_coverage("U41");
+}
+
+/// Test table item 7: releasing a deleted user's name sets that row's
+/// `username` to its own `id`, and the name becomes creatable again.
+#[tokio::test]
+async fn u41_releases_a_deleted_users_name_setting_its_username_to_its_own_id() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    let user = a_user();
+    let username = user.username.clone();
+    let id = user.id;
+    repos::users::create(&db, &user).await.expect("create");
+    repos::users::soft_delete(&db, id).await.expect("delete");
+
+    release_username(&db, admin, session, username.clone(), Utc::now())
+        .await
+        .expect("release")
+        .into_inner();
+
+    let row = repos::users::get(&db, id).await.expect("get");
+    assert_eq!(row.username, id.to_string(), "username became its own id");
+
+    let mut other = a_user();
+    other.username = username;
+    repos::users::create(&db, &other)
+        .await
+        .expect("a released name must be creatable again");
+}
+
+/// Mutation: allow releasing a live user's name.
+#[tokio::test]
+async fn u41_refuses_a_live_users_name() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    let user = a_user();
+    let username = user.username.clone();
+    repos::users::create(&db, &user).await.expect("create");
+
+    let result = release_username(&db, admin, session, username, Utc::now()).await;
+    assert!(result.is_err(), "a live user's name must not be releasable");
+}
+
+#[tokio::test]
+async fn u41_injected_failure_before_append_rolls_back_the_release() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    let user = a_user();
+    let old_username = user.username.clone();
+    repos::users::create(&db, &user).await.expect("create");
+    change_username(
+        &db,
+        admin,
+        session,
+        user.id,
+        "renamed-away".into(),
+        Utc::now(),
+    )
+    .await
+    .expect("rename")
+    .into_inner();
+    let before_audit = latest_audit_action(&db).await;
+
+    db.fault_injector().fail_before_next_append();
+    let result = release_username(&db, admin, session, old_username.clone(), Utc::now()).await;
+    assert!(result.is_err(), "injected failure must surface as Err");
+
+    assert!(
+        matches!(
+            repos::users::username_state(&db, &old_username).await,
+            Ok(repos::users::UsernameState::Retired { last_holder_id, .. }) if last_holder_id == user.id
+        ),
+        "the release rolled back: the name is still retired"
+    );
+    assert_eq!(latest_audit_action(&db).await, before_audit);
+
+    // Control: the same call, with no failure injected, really does
+    // release.
+    release_username(&db, admin, session, old_username.clone(), Utc::now())
+        .await
+        .expect("the control succeeds");
+    assert!(matches!(
+        repos::users::username_state(&db, &old_username).await,
+        Ok(repos::users::UsernameState::Free)
+    ));
+    record_rollback_coverage("U41");
+}

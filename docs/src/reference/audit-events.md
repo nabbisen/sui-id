@@ -60,6 +60,8 @@ the administrator is asked to step up again.
 | `user.role_change` | — | Administrator changed a user's role (admin, auditor or user). The mutation and this row commit in one transaction; the note records the old and new role. |
 | `user.display_name_change` | — | Administrator changed a user's display name. Refused, inside the same transaction, for a directory (LDAP) user — their name is refreshed from the directory on every sign-in. The note records the old and new display name, each omitted when absent. |
 | `user.language_change` | — | Administrator changed a user's preferred language. The note records the old and new language, each omitted when absent. |
+| `user.username_change` | — | Administrator renamed a user. Requires a fresh step-up. Refused, inside the same transaction, for a directory (LDAP) user, or a name already held or reserved by someone else. The old name is retired, not freed — see **Admin panel → People → Retired names**. The note records the old and new username, each omitted when absent. |
+| `user.username_release` | — | Administrator released a name retired by a rename, or still held by a deleted user's row, making it available again. Requires a fresh step-up. Refused for a name still held by a live user. The note records the released username and its last holder's id, each omitted when absent. |
 
 ## Client management events
 

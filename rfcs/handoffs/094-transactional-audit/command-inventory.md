@@ -211,6 +211,51 @@ merged into one command (RFC 150 R1's own stop condition), so a partial
 failure — the first field's command succeeds, the second's does not — is
 possible and surfaced to the admin rather than hidden.
 
+## RFC 150 rename/reserve/release commands
+
+`U40` (`user.username_change`) and `U41` (`user.username_release`) are
+Class A, added for RFC 150 §2 (rename, reserve, release). Both are gated
+on a fresh step-up, carrying the `step_up` attribute every gated command's
+descriptor declares (`STEP_UP_ATTRIBUTE`) — the freshness check itself
+runs at the HTTP handler, same as `users_delete`/`users_mfa_reset`, but the
+command still records the session's own evidence
+(`session_step_up_evidence_within_tx`) in the audit row, exactly as
+U02/U04/U07 already do.
+
+A name is the input trimmed at both ends (`sui_id_shared::trim_username`),
+then compared exactly — case still counts, unlike `normalize_email`'s
+lowercasing. `username_state`/`username_state_within_tx`
+(`sui-id-store/src/repos/users.rs`) is the one function that answers
+*free*, *held by a live user*, *held by a deleted user*, or *retired from a
+user*; both commands call it, and so does the merged federation/directory
+first-sign-in resolver (`federation_identity::resolve_shadow_username`),
+so a retired name is never handed to anyone by any path.
+
+U40 refuses a directory (LDAP) user's target inside its own transaction,
+same reasoning as U38. The new name must be free, with one exception:
+taking back a name retired from this same target is allowed, and removes
+that name's `retired_usernames` row in the same transaction (undoing a
+mistaken rename). A name held by a live or deleted user, or retired from a
+*different* user, is refused. The old name is written to
+`retired_usernames`, not freed outright — a federated or directory first
+sign-in must never be handed a name someone else used to hold.
+
+U41 releases one name at a time. A name retired by a rename simply loses
+its `retired_usernames` row. A name still held by a deleted user's row has
+that row's own `username` set to its own `id` instead — the column is
+`NOT NULL UNIQUE`, and a UUID is unique by construction and untypeable by a
+person, so it can never collide and never itself needs releasing. A live
+user's name is refused outright; U41 has no notion of an LDAP refusal,
+since it never touches a live user's row.
+
+Only `users::set_username_within_tx` and
+`users::release_deleted_users_name_within_tx` ever write `users.username`;
+only `retired_usernames::remove_within_tx` ever deletes from
+`retired_usernames` (called by both U40's take-back and U41). A scan test
+(`no_production_write_to_username_or_retired_usernames_outside_the_two_repo_functions`,
+`sui-id`'s e2e suite) pins this, mirroring R1's own
+`no_production_call_to_update_email`.
+
 ## Settings, setup, keys, and operational state
 
 **Removed 2026-07-28 — master-key rotation.** `K04` (master-key database

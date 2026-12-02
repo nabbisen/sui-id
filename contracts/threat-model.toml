@@ -122,7 +122,7 @@ stores = ["audit_log"]
 id = "personal-data"
 name = "Account personal data (display name, email, federation identity link)"
 classification = "personal"
-stores = ["users", "federation_link"]
+stores = ["users", "federation_link", "retired_usernames"]
 
 # ── boundaries ──────────────────────────────────────────────────────────
 # Every entry_points string is "METHOD /path" (an HTTP route) or
@@ -202,6 +202,9 @@ entry_points = [
   "GET /admin/users",
   "POST /admin/users",
   "GET /admin/users/new",
+  "GET /admin/users/retired-names",
+  "POST /admin/users/retired-names/{username}/release",
+  "GET /admin/users/retired-names/{username}/release-confirm",
   "GET /admin/users/{id}",
   "POST /admin/users/{id}/delete",
   "GET /admin/users/{id}/delete-confirm",
@@ -212,6 +215,8 @@ entry_points = [
   "GET /admin/users/{id}/mfa-reset-confirm",
   "POST /admin/users/{id}/recovery-link",
   "GET /admin/users/{id}/recovery-link-confirm",
+  "GET /admin/users/{id}/rename",
+  "POST /admin/users/{id}/rename",
   "POST /admin/users/{id}/role",
   "POST /admin/users/{user_id}/federation/{provider_id}/unlink",
   "GET /admin/users/{user_id}/federation/{provider_id}/unlink-confirm",
@@ -275,6 +280,7 @@ stores = [
   "user_consent",
   "forgot_password_requests",
   "clients",
+  "retired_usernames",
 ]
 
 [[boundary]]

@@ -190,6 +190,22 @@ pub fn build_router(app: AppState) -> Router {
             "/admin/users/{id}/identity",
             post(admin::users_update_identity),
         )
+        .route(
+            "/admin/users/{id}/rename",
+            get(admin::users_rename_get).post(admin::users_rename),
+        )
+        .route(
+            "/admin/users/retired-names",
+            get(admin::users_retired_names_get),
+        )
+        .route(
+            "/admin/users/retired-names/{username}/release-confirm",
+            get(admin::users_release_confirm_get),
+        )
+        .route(
+            "/admin/users/retired-names/{username}/release",
+            post(admin::users_release),
+        )
         // RFC 122 D3: the POST here shows a freshly generated client secret
         // once; this route's whole response is unstorable, the same pattern
         // `/reset-password` uses.

@@ -100,6 +100,11 @@ pub fn render_users(
                 </header>
                 {flash_banner(flash)}
 
+                // RFC 150 §2 / RFC 147: findable from the people list.
+                <p class="mb-4">
+                    <a href="/admin/users/retired-names">{t.nav_retired_names_link}</a>
+                </p>
+
                 <section>
                     <h2>{t.users_table_section}</h2>
                     <div class="table-wrap">
@@ -518,6 +523,18 @@ pub fn render_user_detail(
                     }}
                 </section>
 
+                // RFC 150 §2: rename, admin-only and never for a
+                // directory user (a directory rename would be
+                // silently overwritten at the user's next sign-in).
+                {(can_write && data.is_local).then(|| {
+                    let rename_url = format!("/admin/users/{uid}/rename");
+                    view! {
+                        <p class="mb-4">
+                            <a href=rename_url>{t.user_detail_rename_link}</a>
+                        </p>
+                    }
+                })}
+
                 // RFC-MI-051 danger zone; RFC 071: hidden for auditors.
                 {can_write.then(|| {
                     // RFC 071: role-change section (above the danger zone so the
@@ -710,6 +727,228 @@ pub fn render_confirm_unlink_federation(
                 {flash_banner(flash)}
                 {body}
                 {offer}
+            </Shell>
+        }
+    })
+}
+
+// ── RFC 150 §2: rename ──────────────────────────────────────────────────
+
+pub struct RenameUserData {
+    pub user_id: String,
+    pub username: String,
+    pub csrf_token: String,
+    pub admin_username: String,
+    /// Set when the page re-renders after a refused submission (the
+    /// name was reserved, or another refusal) — the GET handler
+    /// passes `None`.
+    pub flash: Option<Flash>,
+}
+
+pub fn render_rename_user(
+    data: RenameUserData,
+    dev_mode: bool,
+    lang: sui_id_i18n::Locale,
+) -> String {
+    render(move || {
+        let t = lang.strings();
+        let admin_username = data.admin_username.clone();
+        let action_url = format!("/admin/users/{}/rename", data.user_id);
+        view! {
+            <Shell title=t.rename_page_title.to_string()
+                   nav=Chrome::Console{username: admin_username, item: NavItem::Users}
+                   dev_mode=dev_mode lang=lang csrf_token=data.csrf_token.clone()>
+                <div class="auth-card max-w-card">
+                    <h1>{t.rename_page_title}</h1>
+                    <p><strong>{data.username.clone()}</strong></p>
+                    {flash_banner(data.flash.clone())}
+                    <p class="confirm-impact">{t.rename_note_old_name_stops}</p>
+                    <p class="confirm-impact">
+                        {t.rename_note_apps_receive_new_name}
+                        {crate::components::help_details(
+                            t,
+                            t.help_about_rename_methods.to_string(),
+                            t.help_rename_methods_body,
+                            crate::github_doc_url!("docs/src/guides/dangerous-operations.md"),
+                        )}
+                    </p>
+                    <form method="post" action=action_url class="stack mt-4">
+                        <input type="hidden" name="_csrf" value=data.csrf_token.clone() />
+                        <label>
+                            {t.rename_new_username_label}
+                            <input type="text" name="new_username" required=true />
+                        </label>
+                        <div class="row gap-2">
+                            <button type="submit" class="btn">{t.rename_submit_button}</button>
+                            <a href=format!("/admin/users/{}", data.user_id) class="button secondary">
+                                {t.confirm_cancel}
+                            </a>
+                        </div>
+                    </form>
+                </div>
+            </Shell>
+        }
+    })
+}
+
+// ── RFC 150 §2: retired names ────────────────────────────────────────────
+
+pub struct RetiredNameRow {
+    pub username: String,
+    pub last_holder_id: String,
+    pub retired_at: chrono::DateTime<chrono::Utc>,
+}
+
+pub struct RetiredNamesData {
+    pub rows: Vec<RetiredNameRow>,
+    pub can_write: bool,
+    pub csrf_token: String,
+    pub admin_username: String,
+    pub dev_mode: bool,
+}
+
+pub fn render_retired_names(data: RetiredNamesData, lang: sui_id_i18n::Locale) -> String {
+    render(move || {
+        let t = lang.strings();
+        let admin_username = data.admin_username.clone();
+        let can_write = data.can_write;
+        let rows: Vec<_> = data
+            .rows
+            .iter()
+            .map(|r| {
+                let username = r.username.clone();
+                let retired_at = fmt_time(r.retired_at);
+                let release_cell = if can_write {
+                    let url = format!(
+                        "/admin/users/retired-names/{}/release-confirm",
+                        urlencode_segment(&username)
+                    );
+                    view! {
+                        <td><a href=url class="button secondary">{t.retired_names_release_link}</a></td>
+                    }
+                    .into_any()
+                } else {
+                    view! { <td></td> }.into_any()
+                };
+                view! {
+                    <tr>
+                        <td class="code">{username}</td>
+                        <td class="muted">{r.last_holder_id.clone()}</td>
+                        <td class="muted">{retired_at}</td>
+                        {release_cell}
+                    </tr>
+                }
+            })
+            .collect();
+        view! {
+            <Shell title=t.retired_names_page_title.to_string()
+                   nav=Chrome::Console{username: admin_username, item: NavItem::Users}
+                   dev_mode=data.dev_mode lang=lang csrf_token=data.csrf_token.clone()>
+                <div class="mb-3">
+                    <a href="/admin/users" class="muted">{t.user_detail_back}</a>
+                </div>
+                <header class="page-header">
+                    <h1 class="page-header__title">{t.retired_names_page_title}</h1>
+                </header>
+                <section>
+                    <div class="table-wrap">
+                        {if rows.is_empty() {
+                            empty_state(t.retired_names_empty, None).into_any()
+                        } else {
+                            view! {
+                                <table>
+                                    <thead>
+                                        <tr>
+                                            <th>{t.retired_names_th_username}</th>
+                                            <th>{t.retired_names_th_last_holder}</th>
+                                            <th>{t.retired_names_th_retired_at}</th>
+                                            <th></th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>{rows}</tbody>
+                                </table>
+                            }.into_any()
+                        }}
+                    </div>
+                </section>
+            </Shell>
+        }
+    })
+}
+
+/// `username` can contain characters a raw path segment must not
+/// (`/`, `?`, `#`); percent-encode it the same way a browser's own
+/// form submission would, so a link built from one survives the round
+/// trip Axum's path extractor decodes on the way back in.
+fn urlencode_segment(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+// ── RFC 150 §2: release confirmation ─────────────────────────────────────
+
+pub struct ReleaseUsernameConfirmData {
+    pub username: String,
+    pub last_holder_id: String,
+    pub retired_at: chrono::DateTime<chrono::Utc>,
+    pub csrf_token: String,
+    pub admin_username: String,
+    pub dev_mode: bool,
+}
+
+pub fn render_release_username_confirm(
+    data: ReleaseUsernameConfirmData,
+    lang: sui_id_i18n::Locale,
+) -> String {
+    render(move || {
+        let t = lang.strings();
+        let admin_username = data.admin_username.clone();
+        let retired_at = fmt_time(data.retired_at);
+        let body = confirm_screen(
+            ConfirmScreenData {
+                title: t.release_confirm_title.into(),
+                identity: data.username.clone(),
+                impact: Some(format!(
+                    "{}: {}  ·  {}: {retired_at}",
+                    t.release_confirm_last_holder_label,
+                    data.last_holder_id,
+                    t.release_confirm_retired_at_label,
+                )),
+                impact_count: None,
+                impact_link: None,
+                badge: None,
+                reversibility_text: None,
+                action_url: format!(
+                    "/admin/users/retired-names/{}/release",
+                    urlencode_segment(&data.username)
+                ),
+                csrf_token: data.csrf_token.clone(),
+                extra_hidden: vec![],
+                include_reason_field: false,
+                reason_required: false,
+                notice: Some(format!(
+                    "{} {}",
+                    t.release_confirm_warning_external, t.release_confirm_warning_app_keys
+                )),
+                button_label: t.release_confirm_button.into(),
+                button_danger: true,
+                cancel_url: "/admin/users/retired-names".into(),
+            },
+            lang,
+        );
+        view! {
+            <Shell title=t.release_confirm_title.to_string()
+                   nav=Chrome::Console{username: admin_username, item: NavItem::Users}
+                   dev_mode=data.dev_mode lang=lang csrf_token=data.csrf_token.clone()>
+                {body}
             </Shell>
         }
     })

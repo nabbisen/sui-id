@@ -46,6 +46,8 @@ fn all_descriptors() -> Vec<&'static EventDescriptor> {
         &U37_ISSUED,
         &U38_DISPLAY_NAME_CHANGE,
         &U39_LANGUAGE_CHANGE,
+        &U40_USERNAME_CHANGE,
+        &U41_USERNAME_RELEASE,
         &T04_ROTATED,
         &T04_THEFT_DETECTED,
         &L06_FAILURE,
@@ -150,6 +152,8 @@ fn actor_requirement_agrees_with_system_principal_for_every_command() {
     check("U37", true, &[&U37_ISSUED]);
     check("U38", false, &[&U38_DISPLAY_NAME_CHANGE]);
     check("U39", false, &[&U39_LANGUAGE_CHANGE]);
+    check("U40", false, &[&U40_USERNAME_CHANGE]);
+    check("U41", false, &[&U41_USERNAME_RELEASE]);
     check("T04", true, &[&T04_ROTATED, &T04_THEFT_DETECTED]);
     check("L05", false, &[&L05_SUCCESS]);
     check("L06", false, &[&L06_FAILURE, &L06_SESSION_REVOKED]);
@@ -304,6 +308,8 @@ fn event_names_match_command_inventory() {
         "auth.federation.provisioned",
         "user.display_name_change",
         "user.language_change",
+        "user.username_change",
+        "user.username_release",
     ];
     let mut actual: Vec<&str> = all_descriptors().iter().map(|d| d.name).collect();
     actual.sort_unstable();

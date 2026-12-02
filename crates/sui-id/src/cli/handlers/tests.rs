@@ -494,3 +494,53 @@ mod preview_upgrade_render {
         );
     }
 }
+
+/// RFC 150 R2 test table item 12: command-line setup now trims the
+/// admin username, the same rule every other entry point already
+/// followed. Mutation: remove the trim (bind `username` to the
+/// untrimmed `admin_username` again) -- the row would then exist
+/// under `" admin "` and this lookup by the trimmed name would fail.
+#[tokio::test]
+async fn command_line_setup_with_padded_username_creates_the_trimmed_name() {
+    use sui_id_store::Database;
+    use sui_id_store::crypto::MasterKey;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let db_path = tmp.path().join("cli-r150-setup.sqlite");
+    let key_path = tmp.path().join("cli-r150-setup.key");
+    let key = MasterKey::generate();
+    std::fs::write(&key_path, key.to_base64()).expect("write key");
+
+    let config_path = tmp.path().join("sui-id.toml");
+    std::fs::write(
+        &config_path,
+        format!(
+            "[storage]\ndb_path = {db_path:?}\nkey_file = {key_path:?}\n\n[server]\n\
+             listen_addr = \"127.0.0.1:0\"\nissuer = \"https://idp.test\"\n"
+        ),
+    )
+    .expect("write config");
+
+    run_setup(
+        &config_path,
+        PreMigrationBackup::Take,
+        " admin ",
+        None,
+        None,
+    )
+    .await
+    .expect("setup");
+
+    let key2 = crate::keyring::resolve(&key_path).expect("resolve key").key;
+    let db2 = Database::open(&db_path, key2).expect("reopen db");
+    let row = sui_id_store::repos::users::find_by_username(&db2, "admin")
+        .await
+        .expect("the trimmed name must exist");
+    assert_eq!(row.username, "admin");
+    assert!(
+        sui_id_store::repos::users::find_by_username(&db2, " admin ")
+            .await
+            .is_err(),
+        "the untrimmed name must not exist"
+    );
+}
