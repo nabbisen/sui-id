@@ -7380,6 +7380,18 @@ static RESEALED_EVENT: EventDescriptor = EventDescriptor {
             description: "rows re-sealed in `email_outbox`",
             required: false,
         },
+        // Held finding R: every other registered sealed column
+        // (`pending_settings_change`, `federation_provider`,
+        // `federation_login_attempt`, `federation_mfa_pending`,
+        // `federation_webauthn_ceremony` at the time of this fix --
+        // see `sealed_columns::SEALED_COLUMNS` for the live list).
+        // Reported as one sum, not named individually, so a column
+        // added to the registry later needs no new attribute here.
+        AttributeSpec {
+            name: "other_sealed_rows",
+            description: "rows re-sealed across every other registered sealed column",
+            required: false,
+        },
         // RFC 100 `0.94.0` P1 §2, retired P2: named for K08
         // (`reseal_master_key_for_rotation`), the event's only writer
         // since K07's own retirement -- optional because an older,
@@ -7407,6 +7419,13 @@ pub struct RotationReport {
     pub smtp_config: u64,
     /// Rows resealed in `email_outbox` (RFC 001).
     pub email_outbox_rows: u64,
+    /// Held finding R: rows resealed across every other registered
+    /// sealed column (`pending_settings_change`, `federation_provider`,
+    /// `federation_login_attempt`, `federation_mfa_pending`,
+    /// `federation_webauthn_ceremony` at the time of this fix) --
+    /// summed, not broken out, so a column the registry gains later
+    /// needs no new field here. See `sealed_columns::SEALED_COLUMNS`.
+    pub other_sealed_rows: u64,
 }
 
 impl RotationReport {
@@ -7418,6 +7437,7 @@ impl RotationReport {
             + self.user_webauthn_credentials
             + self.smtp_config
             + self.email_outbox_rows
+            + self.other_sealed_rows
     }
 }
 
@@ -7450,6 +7470,7 @@ crate::declare_write_command! {
                 user_webauthn_credentials: u64,
                 smtp_config: u64,
                 email_outbox_rows: u64,
+                other_sealed_rows: u64,
             } => &RESEALED_EVENT,
         }
     }
@@ -7474,6 +7495,7 @@ impl SealedCommandEvent<K08> for K08Event {
             user_webauthn_credentials,
             smtp_config,
             email_outbox_rows,
+            other_sealed_rows,
         } = self;
         AuditAttributes::builder()
             .attribute("rotation_id", rotation_id.clone())
@@ -7490,6 +7512,7 @@ impl SealedCommandEvent<K08> for K08Event {
             )
             .attribute("smtp_config", smtp_config.to_string())
             .attribute("email_outbox_rows", email_outbox_rows.to_string())
+            .attribute("other_sealed_rows", other_sealed_rows.to_string())
             .build()
     }
 }
@@ -7526,22 +7549,51 @@ pub async fn reseal_master_key_for_rotation(
                 // including the row insert's own refusals, already
                 // pending or a fingerprint mismatch -- rolls the reseal
                 // back too. Nothing commits until both have succeeded.
-                let signing_keys =
-                    crate::repos::signing_keys::reseal_all(tx.tx(), &old_key, &new_key)?;
-                let refresh_tokens =
-                    crate::repos::refresh_tokens::reseal_all(tx.tx(), &old_key, &new_key)?;
-                let (user_totp_secrets, user_totp_recovery_codes) =
-                    crate::repos::user_totp::reseal_all(tx.tx(), &old_key, &new_key)?;
-                let user_webauthn_credentials =
-                    crate::repos::user_webauthn_credentials::reseal_all(
-                        tx.tx(),
-                        &old_key,
-                        &new_key,
-                    )?;
-                let smtp_config =
-                    crate::repos::smtp_config::reseal_all(tx.tx(), &old_key, &new_key)?;
-                let email_outbox_rows =
-                    crate::repos::email_outbox::reseal_all(tx.tx(), &old_key, &new_key)? as u64;
+                //
+                // Held finding R: every registered column is resealed
+                // here, from `sealed_columns::SEALED_COLUMNS` -- nothing
+                // is listed by hand beyond that one array. The six
+                // legacy named fields below are read back out of this
+                // map purely for the report/audit shape existing callers
+                // already depend on; a column the registry gains later
+                // needs no new line here, only `other_sealed_rows`.
+                let mut counts: std::collections::HashMap<(&'static str, &'static str), u64> =
+                    std::collections::HashMap::new();
+                for col in crate::sealed_columns::SEALED_COLUMNS {
+                    let n = (col.reseal_all)(tx.tx(), &old_key, &new_key)?;
+                    counts.insert((col.table, col.column), n);
+                }
+                let get = |table: &str, column: &str| -> u64 {
+                    counts.get(&(table, column)).copied().unwrap_or(0)
+                };
+                let signing_keys = get("signing_keys", "private_key_enc");
+                let refresh_tokens = get("refresh_tokens", "token_enc");
+                let user_totp_secrets = get("user_totp", "secret_enc");
+                let user_totp_recovery_codes = get("user_totp", "recovery_codes_enc");
+                let user_webauthn_credentials = get("user_webauthn_credentials", "passkey_enc");
+                let smtp_config = get("smtp_config", "password_enc");
+                // A row count, not a column count: `recipient_enc` and
+                // `payload_enc` are both `NOT NULL` on every row, so
+                // either one's count is the table's row count (summing
+                // both would double-count it).
+                let email_outbox_rows = get("email_outbox", "recipient_enc");
+                let legacy: std::collections::HashSet<(&'static str, &'static str)> = [
+                    ("signing_keys", "private_key_enc"),
+                    ("refresh_tokens", "token_enc"),
+                    ("user_totp", "secret_enc"),
+                    ("user_totp", "recovery_codes_enc"),
+                    ("user_webauthn_credentials", "passkey_enc"),
+                    ("smtp_config", "password_enc"),
+                    ("email_outbox", "recipient_enc"),
+                    ("email_outbox", "payload_enc"),
+                ]
+                .into_iter()
+                .collect();
+                let other_sealed_rows: u64 = counts
+                    .iter()
+                    .filter(|(key, _)| !legacy.contains(*key))
+                    .map(|(_, n)| *n)
+                    .sum();
                 crate::master_key_check::reseal_sentinel_within_tx(tx.tx(), &old_key, &new_key)?;
                 crate::master_key_rotation::insert_pending_within_tx(
                     tx.tx(),
@@ -7558,6 +7610,7 @@ pub async fn reseal_master_key_for_rotation(
                     user_webauthn_credentials,
                     smtp_config,
                     email_outbox_rows,
+                    other_sealed_rows,
                 };
                 let event = K08Event::Resealed {
                     rotation_id: record.rotation_id.clone(),
@@ -7568,6 +7621,7 @@ pub async fn reseal_master_key_for_rotation(
                     user_webauthn_credentials: report.user_webauthn_credentials,
                     smtp_config: report.smtp_config,
                     email_outbox_rows: report.email_outbox_rows,
+                    other_sealed_rows: report.other_sealed_rows,
                 };
                 Ok((report, event))
             },

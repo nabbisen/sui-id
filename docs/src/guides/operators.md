@@ -336,11 +336,28 @@ After rotation:
 - The new key file is written with `0600` permissions on Unix.
 
 **Sealed columns covered:** signing keys, refresh tokens, TOTP
-secrets, TOTP recovery codes, WebAuthn passkeys, and the SMTP
-configuration password. The `password_reset_tokens` table holds
+secrets, TOTP recovery codes, WebAuthn passkeys, the SMTP
+configuration password, the email outbox's recipient address and
+payload, a pending settings change's payload, a federation provider's
+client secret, a federation login attempt's PKCE verifier, a
+federation MFA challenge's continuation state, and a federation
+WebAuthn ceremony's state. The `password_reset_tokens` table holds
 SHA-256 hashes (not encrypted) and is unaffected. Encrypted backup
 tarballs are not re-keyed by this command — they have their own
 passphrase and are the operator's to refresh as needed.
+
+Rotation re-seals every row above in the database, in one transaction
+— but the server process that ran (or was running during) the
+rotation keeps using the key it already has in memory until it is
+restarted; only the next start reads the new key file. A row that
+process writes after rotation but before its own restart is still
+sealed under the old key: a pending SMTP password change sealed that
+way stays under the old key until it is confirmed or expires, and a
+federation provider's client secret until the next start. A federated
+sign-in already in flight when a rotation lands will fail outright
+instead — the row it is using was just re-sealed under the new key by
+the rotation itself, which the still-running process's old in-memory
+key can no longer open — and needs to be retried from the start.
 
 If the re-seal step fails for any reason (disk full, schema drift,
 etc), the SQLite transaction rolls back and you can retry with the

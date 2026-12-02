@@ -70,6 +70,14 @@ guide](operators.md#backing-up-and-restoring-when-the-key-lives-in-sui_id_master
 empty: a name released from a renamed-away or deleted user's row. No
 existing data is touched.
 
+**If you have rotated the master key before:** rotations made before
+`0.97.0` may have left five columns under the old key — a pending
+settings change, a federation provider's client secret, and three
+federation sign-in tables. The next rotation reseals them; the
+federation client secret is also picked up under the new key at the
+server's next start, whichever rotation it follows. See the [operator's
+guide](operators.md#rotating-the-master-key).
+
 ### v0.96.x
 
 See the [`0.96.0` CHANGELOG

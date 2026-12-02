@@ -100,6 +100,12 @@ allowed_files = [
     # run inside K08's and K05's own transactions in `commands.rs`, the
     # same relationship `master_key_check.rs` has to K08.
     "crates/sui-id-store/src/master_key_rotation.rs",
+    # Held finding R (0.97.0): the sealed-column registry's two
+    # function-pointer field types name `&rusqlite::Transaction`/
+    # `&rusqlite::Connection` directly, matching the signatures of the
+    # `repos/*.rs` functions they point to -- it stores references to
+    # those functions, not a write of its own.
+    "crates/sui-id-store/src/sealed_columns.rs",
     "crates/sui-id-store/src/repos/audit.rs",
     "crates/sui-id-store/src/repos/auth_codes.rs",
     "crates/sui-id-store/src/repos/client_registration_token.rs",

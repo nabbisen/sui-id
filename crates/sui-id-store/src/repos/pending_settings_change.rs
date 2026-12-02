@@ -25,6 +25,13 @@ use sui_id_shared::ids::{PendingChangeId, SessionId, UserId};
 
 use crate::{Database, StoreError, StoreResult};
 
+/// AAD bound into `payload_enc`. Lives here, not beside its callers in
+/// `sui-id-core`'s `settings::pending_change`, because the master-key
+/// rotation's reseal (held finding R) runs in this crate and cannot
+/// depend on `sui-id-core`; `pending_change.rs` imports this constant
+/// rather than keeping its own copy, so the two can never drift apart.
+pub const AAD: &[u8] = b"sui-id:pending_settings_change:v1";
+
 // ── Row type ─────────────────────────────────────────────────────────────────
 
 /// A stored pending-settings-change record as returned by `get` or `consume`.
@@ -375,6 +382,51 @@ pub async fn purge_expired(db: &Database, now: DateTime<Utc>) -> StoreResult<usi
         Ok(n)
     })
     .await
+}
+
+// ── Master-key rotation (held finding R) ────────────────────────────────────
+
+/// Re-seal every `payload_enc` row under `new_key`. Used by master-key
+/// rotation through the [`crate::sealed_columns`] registry; does not
+/// commit.
+pub fn reseal_all(
+    tx: &rusqlite::Transaction<'_>,
+    old_key: &crate::crypto::MasterKey,
+    new_key: &crate::crypto::MasterKey,
+) -> StoreResult<u64> {
+    let rows: Vec<(String, Vec<u8>)> = {
+        let mut stmt = tx.prepare("SELECT id, payload_enc FROM pending_settings_change")?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    let mut count = 0u64;
+    for (id, enc) in rows {
+        let plain = crate::crypto::open(old_key, &enc, AAD)?;
+        let resealed = crate::crypto::seal(new_key, &plain, AAD)?;
+        tx.execute(
+            "UPDATE pending_settings_change SET payload_enc = ?1 WHERE id = ?2",
+            params![resealed, id],
+        )?;
+        count += 1;
+    }
+    Ok(count)
+}
+
+/// One sealed `payload_enc` value and its AAD, for the startup key
+/// check's "open one sealed row" step — see
+/// `signing_keys::first_for_key_check`'s doc comment for the shared
+/// rationale.
+pub fn first_for_key_check(
+    conn: &rusqlite::Connection,
+) -> rusqlite::Result<Option<(Vec<u8>, Vec<u8>)>> {
+    use rusqlite::OptionalExtension;
+    conn.query_row(
+        "SELECT payload_enc FROM pending_settings_change LIMIT 1",
+        [],
+        |r| r.get::<_, Vec<u8>>(0),
+    )
+    .optional()
+    .map(|opt| opt.map(|enc| (enc, AAD.to_vec())))
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────

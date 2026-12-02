@@ -80,10 +80,14 @@ pub const PENDING_CHANGE_TTL_SECS: i64 = 300;
 
 // ── AAD label for AES-GCM ────────────────────────────────────────────────────
 
-/// Additional-authenticated-data string for `seal`/`open`.
-/// Ties the ciphertext to this specific use; prevents re-use of other
-/// encrypted blobs stored in the database.
-const PENDING_CHANGE_AAD: &[u8] = b"sui-id:pending_settings_change:v1";
+/// Additional-authenticated-data string for `seal`/`open`. Ties the
+/// ciphertext to this specific use; prevents re-use of other encrypted
+/// blobs stored in the database.
+///
+/// Held finding R: defined in `sui-id-store`'s own `pending_settings_change`
+/// repo, not here, because master-key rotation's reseal runs in that crate
+/// and cannot depend on this one; this re-export is the only copy.
+use sui_id_store::repos::pending_settings_change::AAD as PENDING_CHANGE_AAD;
 
 // ── Public return type ────────────────────────────────────────────────────────
 

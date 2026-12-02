@@ -196,53 +196,83 @@ pub async fn requeue_stuck_sending(
     .await
 }
 
-/// Re-seal `recipient_enc` and `payload_enc` with a new master key.
-/// Called by the key-rotation harness.
-pub fn reseal_all(
+/// Re-seal `recipient_enc` alone, with a new master key. Used by
+/// master-key rotation through the [`crate::sealed_columns`] registry;
+/// does not commit. Split from `payload_enc`'s own [`reseal_all_payload`]
+/// (held finding R) so each registered column has one resealer with a
+/// uniform signature, even though both still live in the same table.
+pub fn reseal_all_recipient(
     tx: &rusqlite::Transaction<'_>,
     old_key: &crate::crypto::MasterKey,
     new_key: &crate::crypto::MasterKey,
-) -> StoreResult<usize> {
-    use crate::crypto::{open, seal};
-    let rows = {
-        let mut stmt = tx.prepare("SELECT id, recipient_enc, payload_enc FROM email_outbox")?;
-        let rows: Vec<(String, Vec<u8>, Vec<u8>)> = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-            .collect::<rusqlite::Result<_>>()?;
-        rows
+) -> StoreResult<u64> {
+    let rows: Vec<(String, Vec<u8>)> = {
+        let mut stmt = tx.prepare("SELECT id, recipient_enc FROM email_outbox")?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?
     };
-    let n = rows.len();
-    for (id, rec_enc, pay_enc) in rows {
-        let rec_plain = open(old_key, &rec_enc, RECIPIENT_AAD)
-            .map_err(|_| crate::errors::StoreError::Crypto)?;
-        let pay_plain =
-            open(old_key, &pay_enc, PAYLOAD_AAD).map_err(|_| crate::errors::StoreError::Crypto)?;
-        let new_rec = seal(new_key, &rec_plain, RECIPIENT_AAD)
-            .map_err(|_| crate::errors::StoreError::Crypto)?;
-        let new_pay = seal(new_key, &pay_plain, PAYLOAD_AAD)
-            .map_err(|_| crate::errors::StoreError::Crypto)?;
+    let mut count = 0u64;
+    for (id, rec_enc) in rows {
+        let plain = crate::crypto::open(old_key, &rec_enc, RECIPIENT_AAD)?;
+        let resealed = crate::crypto::seal(new_key, &plain, RECIPIENT_AAD)?;
         tx.execute(
-            "UPDATE email_outbox SET recipient_enc = ?1, payload_enc = ?2 WHERE id = ?3",
-            rusqlite::params![new_rec, new_pay, id],
+            "UPDATE email_outbox SET recipient_enc = ?1 WHERE id = ?2",
+            rusqlite::params![resealed, id],
         )?;
+        count += 1;
     }
-    Ok(n)
+    Ok(count)
+}
+
+/// Re-seal `payload_enc` alone, with a new master key. See
+/// [`reseal_all_recipient`].
+pub fn reseal_all_payload(
+    tx: &rusqlite::Transaction<'_>,
+    old_key: &crate::crypto::MasterKey,
+    new_key: &crate::crypto::MasterKey,
+) -> StoreResult<u64> {
+    let rows: Vec<(String, Vec<u8>)> = {
+        let mut stmt = tx.prepare("SELECT id, payload_enc FROM email_outbox")?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    let mut count = 0u64;
+    for (id, pay_enc) in rows {
+        let plain = crate::crypto::open(old_key, &pay_enc, PAYLOAD_AAD)?;
+        let resealed = crate::crypto::seal(new_key, &plain, PAYLOAD_AAD)?;
+        tx.execute(
+            "UPDATE email_outbox SET payload_enc = ?1 WHERE id = ?2",
+            rusqlite::params![resealed, id],
+        )?;
+        count += 1;
+    }
+    Ok(count)
 }
 
 /// RFC 100 stage 1: one sealed `recipient_enc` value and its AAD, for the
 /// startup key check's "open one sealed row" step — see
 /// `signing_keys::first_for_key_check`'s doc comment for the shared
-/// rationale. `payload_enc` is not probed: `recipient_enc` is `NOT NULL`
-/// on every row this table has, so it alone is enough to tell "this
-/// table has a sealed row."
-pub fn first_for_key_check(
+/// rationale.
+pub fn first_for_key_check_recipient(
     conn: &rusqlite::Connection,
-) -> rusqlite::Result<Option<(Vec<u8>, &'static [u8])>> {
+) -> rusqlite::Result<Option<(Vec<u8>, Vec<u8>)>> {
     conn.query_row("SELECT recipient_enc FROM email_outbox LIMIT 1", [], |r| {
         r.get::<_, Vec<u8>>(0)
     })
     .optional()
-    .map(|opt| opt.map(|enc| (enc, RECIPIENT_AAD)))
+    .map(|opt| opt.map(|enc| (enc, RECIPIENT_AAD.to_vec())))
+}
+
+/// Held finding R: the same probe as [`first_for_key_check_recipient`],
+/// for `payload_enc`.
+pub fn first_for_key_check_payload(
+    conn: &rusqlite::Connection,
+) -> rusqlite::Result<Option<(Vec<u8>, Vec<u8>)>> {
+    conn.query_row("SELECT payload_enc FROM email_outbox LIMIT 1", [], |r| {
+        r.get::<_, Vec<u8>>(0)
+    })
+    .optional()
+    .map(|opt| opt.map(|enc| (enc, PAYLOAD_AAD.to_vec())))
 }
 
 // ── tests ─────────────────────────────────────────────────────────────────────

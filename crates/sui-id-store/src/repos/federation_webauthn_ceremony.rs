@@ -237,6 +237,128 @@ pub fn delete_for_provider_within_tx(
     Ok(n)
 }
 
+// ── Master-key rotation (held finding R) ────────────────────────────────────
+
+/// Re-seal every `ceremony_state_sealed` row under `new_key`. Used by
+/// master-key rotation through the [`crate::sealed_columns`] registry;
+/// does not commit. The AAD is rebuilt from each row's own identifiers
+/// with [`build_aad`], exactly as sealing does.
+pub fn reseal_all(
+    tx: &rusqlite::Transaction<'_>,
+    old_key: &crate::crypto::MasterKey,
+    new_key: &crate::crypto::MasterKey,
+) -> StoreResult<u64> {
+    #[allow(clippy::type_complexity)]
+    let rows: Vec<(String, String, String, i64, i64, String, Vec<u8>)> = {
+        let mut stmt = tx.prepare(
+            "SELECT id, pending_id, provider_id, provider_config_version, \
+             provider_activation_generation, user_id, ceremony_state_sealed \
+             FROM federation_webauthn_ceremony",
+        )?;
+        stmt.query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?
+    };
+    let mut count = 0u64;
+    for (
+        id_str,
+        pending_id_str,
+        provider_id_str,
+        config_version,
+        activation_generation,
+        user_id_str,
+        enc,
+    ) in rows
+    {
+        let pending_id: FederationMfaPendingId =
+            pending_id_str.parse().map_err(|_| StoreError::Crypto)?;
+        let provider_id: FederationProviderId =
+            provider_id_str.parse().map_err(|_| StoreError::Crypto)?;
+        let user_id: UserId = user_id_str.parse().map_err(|_| StoreError::Crypto)?;
+        let aad = build_aad(
+            pending_id,
+            provider_id,
+            config_version,
+            activation_generation,
+            user_id,
+        );
+        let plain = crate::crypto::open(old_key, &enc, &aad)?;
+        let resealed = crate::crypto::seal(new_key, &plain, &aad)?;
+        tx.execute(
+            "UPDATE federation_webauthn_ceremony SET ceremony_state_sealed = ?1 WHERE id = ?2",
+            params![resealed, id_str],
+        )?;
+        count += 1;
+    }
+    Ok(count)
+}
+
+/// One sealed `ceremony_state_sealed` value and its row-derived AAD, for
+/// the startup key check's "open one sealed row" step — see
+/// `federation_login_attempt::first_for_key_check`'s doc comment for the
+/// shared rationale.
+pub fn first_for_key_check(
+    conn: &rusqlite::Connection,
+) -> rusqlite::Result<Option<(Vec<u8>, Vec<u8>)>> {
+    use rusqlite::OptionalExtension;
+    #[allow(clippy::type_complexity)]
+    let row: Option<(String, String, String, i64, i64, String, Vec<u8>)> = conn
+        .query_row(
+            "SELECT id, pending_id, provider_id, provider_config_version, \
+             provider_activation_generation, user_id, ceremony_state_sealed \
+             FROM federation_webauthn_ceremony LIMIT 1",
+            [],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((
+        _id_str,
+        pending_id_str,
+        provider_id_str,
+        config_version,
+        activation_generation,
+        user_id_str,
+        enc,
+    )) = row
+    else {
+        return Ok(None);
+    };
+    let (Ok(pending_id), Ok(provider_id), Ok(user_id)) = (
+        pending_id_str.parse::<FederationMfaPendingId>(),
+        provider_id_str.parse::<FederationProviderId>(),
+        user_id_str.parse::<UserId>(),
+    ) else {
+        return Ok(None);
+    };
+    let aad = build_aad(
+        pending_id,
+        provider_id,
+        config_version,
+        activation_generation,
+        user_id,
+    );
+    Ok(Some((enc, aad)))
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests;

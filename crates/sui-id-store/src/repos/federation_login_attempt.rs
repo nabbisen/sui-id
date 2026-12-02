@@ -527,6 +527,76 @@ pub fn terminalize_failed_for_provider_within_tx(
     Ok(n)
 }
 
+// ── Master-key rotation (held finding R) ────────────────────────────────────
+
+/// Re-seal every `pkce_verifier_sealed` row under `new_key`. Used by
+/// master-key rotation through the [`crate::sealed_columns`] registry;
+/// does not commit. The AAD is rebuilt from each row's own identifiers
+/// with [`build_aad`], exactly as sealing does — not a fixed constant.
+pub fn reseal_all(
+    tx: &rusqlite::Transaction<'_>,
+    old_key: &crate::crypto::MasterKey,
+    new_key: &crate::crypto::MasterKey,
+) -> StoreResult<u64> {
+    #[allow(clippy::type_complexity)]
+    let rows: Vec<(String, String, i64, i64, Vec<u8>)> = {
+        let mut stmt = tx.prepare(
+            "SELECT id, provider_id, provider_config_version, \
+             provider_activation_generation, pkce_verifier_sealed FROM federation_login_attempt",
+        )?;
+        stmt.query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?
+    };
+    let mut count = 0u64;
+    for (id_str, provider_id_str, config_version, activation_generation, enc) in rows {
+        let id: FederationLoginAttemptId = id_str.parse().map_err(|_| StoreError::Crypto)?;
+        let provider_id: FederationProviderId =
+            provider_id_str.parse().map_err(|_| StoreError::Crypto)?;
+        let aad = build_aad(id, provider_id, config_version, activation_generation);
+        let plain = crate::crypto::open(old_key, &enc, &aad)?;
+        let resealed = crate::crypto::seal(new_key, &plain, &aad)?;
+        tx.execute(
+            "UPDATE federation_login_attempt SET pkce_verifier_sealed = ?1 WHERE id = ?2",
+            params![resealed, id_str],
+        )?;
+        count += 1;
+    }
+    Ok(count)
+}
+
+/// One sealed `pkce_verifier_sealed` value and its row-derived AAD, for
+/// the startup key check's "open one sealed row" step — see
+/// `signing_keys::first_for_key_check`'s doc comment for the shared
+/// rationale (that one AAD is a fixed constant; this one is rebuilt from
+/// the same row the ciphertext came from).
+pub fn first_for_key_check(
+    conn: &rusqlite::Connection,
+) -> rusqlite::Result<Option<(Vec<u8>, Vec<u8>)>> {
+    use rusqlite::OptionalExtension;
+    let row: Option<(String, String, i64, i64, Vec<u8>)> = conn
+        .query_row(
+            "SELECT id, provider_id, provider_config_version, \
+             provider_activation_generation, pkce_verifier_sealed \
+             FROM federation_login_attempt LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .optional()?;
+    let Some((id_str, provider_id_str, config_version, activation_generation, enc)) = row else {
+        return Ok(None);
+    };
+    let Ok(id) = id_str.parse::<FederationLoginAttemptId>() else {
+        return Ok(None);
+    };
+    let Ok(provider_id) = provider_id_str.parse::<FederationProviderId>() else {
+        return Ok(None);
+    };
+    let aad = build_aad(id, provider_id, config_version, activation_generation);
+    Ok(Some((enc, aad)))
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests;

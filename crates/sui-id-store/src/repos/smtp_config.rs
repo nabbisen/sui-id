@@ -6,7 +6,7 @@
 
 use crate::{
     Database, StoreError, StoreResult,
-    crypto::{MasterKey, open, seal},
+    crypto::MasterKey,
     models::{SmtpConfigRow, SmtpTlsMode},
 };
 use chrono::{DateTime, Utc};
@@ -166,7 +166,7 @@ pub async fn decrypt_password(
     let Some(ct) = row.password_enc.as_deref() else {
         return Ok(None);
     };
-    let plaintext = open(master_key, ct, SMTP_PASSWORD_AAD)?;
+    let plaintext = crate::crypto::open(master_key, ct, SMTP_PASSWORD_AAD)?;
     let s = String::from_utf8(plaintext).map_err(|_| StoreError::Crypto)?;
     Ok(Some(s))
 }
@@ -174,7 +174,7 @@ pub async fn decrypt_password(
 /// Seal an SMTP password for storage. Returns the ciphertext bytes
 /// suitable for `SmtpConfigRow.password_enc`.
 pub async fn seal_password(plaintext: &str, master_key: &MasterKey) -> StoreResult<Vec<u8>> {
-    seal(master_key, plaintext.as_bytes(), SMTP_PASSWORD_AAD)
+    crate::crypto::seal(master_key, plaintext.as_bytes(), SMTP_PASSWORD_AAD)
 }
 
 /// Re-seal the singleton `password_enc` (if present) under
@@ -216,7 +216,7 @@ pub fn reseal_all(
 /// distinction just above.
 pub fn first_for_key_check(
     conn: &rusqlite::Connection,
-) -> rusqlite::Result<Option<(Vec<u8>, &'static [u8])>> {
+) -> rusqlite::Result<Option<(Vec<u8>, Vec<u8>)>> {
     use rusqlite::OptionalExtension;
     let row: Option<Option<Vec<u8>>> = conn
         .query_row(
@@ -225,5 +225,5 @@ pub fn first_for_key_check(
             |r| r.get::<_, Option<Vec<u8>>>(0),
         )
         .optional()?;
-    Ok(row.flatten().map(|enc| (enc, SMTP_PASSWORD_AAD)))
+    Ok(row.flatten().map(|enc| (enc, SMTP_PASSWORD_AAD.to_vec())))
 }

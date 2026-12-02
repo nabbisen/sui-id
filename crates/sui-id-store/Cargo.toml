@@ -59,6 +59,9 @@ proptest                    = { workspace = true }
 tempfile                    = { workspace = true }
 trybuild                    = { workspace = true }
 rustversion                 = { workspace = true }
+# `sealed_columns`'s own completeness scan (held finding R): walks both
+# crates' source trees for `crypto::seal(`/`crypto::open(` call sites.
+walkdir                     = { workspace = true }
 # `commit_hook`, for RFC 094 Stage 2 item 2's genuine (not simulated)
 # commit-failure injection — see `backend::SqliteBackend::
 # fail_next_commit_for_test`. Dev-only: resolver v3 keeps this out of the

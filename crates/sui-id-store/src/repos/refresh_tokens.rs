@@ -8,7 +8,6 @@
 //! column NOT NULL. Plaintext tokens are returned to the API only at
 //! issuance.
 
-use crate::crypto::{open, seal};
 use crate::db::Database;
 use crate::errors::{StoreError, StoreResult};
 use crate::models::RefreshTokenRow;
@@ -61,7 +60,7 @@ pub async fn insert(
     row: &RefreshTokenRow,
     token: &RawRefreshToken,
 ) -> StoreResult<()> {
-    let sealed = seal(db.key(), token.expose().as_bytes(), AAD)?;
+    let sealed = crate::crypto::seal(db.key(), token.expose().as_bytes(), AAD)?;
     let hash = RefreshTokenHash::of(token).as_bytes().to_vec();
     let methods_json = serde_json::to_string(&row.auth_methods)?;
     let id = row.id.as_str().to_owned();
@@ -150,7 +149,7 @@ pub async fn find_active(db: &Database, token: &RawRefreshToken) -> StoreResult<
         .await?;
 
     for (row, enc) in candidates {
-        if let Ok(opened) = open(db.key(), &enc, AAD)
+        if let Ok(opened) = crate::crypto::open(db.key(), &enc, AAD)
             && opened.ct_eq(&pt_bytes).into()
         {
             return Ok(row);
@@ -296,7 +295,7 @@ pub async fn find_any(db: &Database, token: &RawRefreshToken) -> StoreResult<Ref
         .await?;
 
     for (row, enc) in candidates {
-        if let Ok(opened) = open(db.key(), &enc, AAD)
+        if let Ok(opened) = crate::crypto::open(db.key(), &enc, AAD)
             && opened.ct_eq(&pt_bytes).into()
         {
             return Ok(row);
@@ -482,7 +481,7 @@ pub fn prepare_refresh_token(
 ) -> StoreResult<PreparedRefreshToken> {
     let raw_token = RawRefreshToken::generate();
     let hash = RefreshTokenHash::of(&raw_token).as_bytes().to_vec();
-    let sealed = seal(key, raw_token.expose().as_bytes(), AAD)?;
+    let sealed = crate::crypto::seal(key, raw_token.expose().as_bytes(), AAD)?;
     Ok(PreparedRefreshToken {
         row,
         raw_token,
@@ -558,13 +557,13 @@ pub fn reseal_all(
 /// rationale.
 pub fn first_for_key_check(
     conn: &rusqlite::Connection,
-) -> rusqlite::Result<Option<(Vec<u8>, &'static [u8])>> {
+) -> rusqlite::Result<Option<(Vec<u8>, Vec<u8>)>> {
     use rusqlite::OptionalExtension;
     conn.query_row("SELECT token_enc FROM refresh_tokens LIMIT 1", [], |r| {
         r.get::<_, Vec<u8>>(0)
     })
     .optional()
-    .map(|opt| opt.map(|enc| (enc, AAD)))
+    .map(|opt| opt.map(|enc| (enc, AAD.to_vec())))
 }
 
 /// Backfill `token_hash` for rows that predate migration 0019 (where the
@@ -599,7 +598,7 @@ pub async fn backfill_token_hashes(db: &Database) -> StoreResult<usize> {
     let mut count = 0usize;
     for (id, enc) in rows_to_fill {
         let id_for_log = id.clone();
-        let plain = match open(db.key(), &enc, AAD) {
+        let plain = match crate::crypto::open(db.key(), &enc, AAD) {
             Ok(p) => p,
             Err(e) => {
                 tracing::warn!(

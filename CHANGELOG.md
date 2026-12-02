@@ -58,6 +58,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   other entry point; `sui-id setup --admin-username " admin "` used to
   create a user literally named `" admin "` (RFC 150 §2).
 
+### Security
+
+- **`/metrics` honoured a session after it had ended.** Off by default
+  (`server.metrics_enabled`); with it on, a revoked or expired session, or
+  one belonging to a since-disabled or deleted administrator or auditor,
+  still read the endpoint. It now resolves a session the same way every
+  other admin page does. What it exposes is aggregate counters only — sign-in
+  attempts, tokens issued and revoked, active sessions, outbox, signing
+  keys, request durations — no credential or personal data.
+- **Master-key rotation left five sealed columns under the old key.**
+  After a rotation, a pending SMTP password change stayed under the old
+  key until it was confirmed or expired, and a federation client secret
+  until the next start; federated sign-ins in flight across a rotation
+  failed. Rotation, and the startup key check, now reseal and probe
+  every registered sealed column from one registry, not six tables
+  named by hand.
+
 ## [0.96.0] — 2026-12-01
 
 **A relying party can now rely on `auth_time`, on `prompt` and `max_age` being honoured or refused, and on a
@@ -140,13 +157,6 @@ again once per app; and userinfo returns `preferred_username` and `name` only to
   CPU with AVX-512 IFMA, does: if you build sui-id that way, upgrade. Signatures
   are unchanged: a test now pins the signer to RFC 8032's test vector, and
   signing keys stored by earlier releases are read the same way.
-- **`/metrics` honoured a session after it had ended.** Off by default
-  (`server.metrics_enabled`); with it on, a revoked or expired session, or
-  one belonging to a since-disabled or deleted administrator or auditor,
-  still read the endpoint. It now resolves a session the same way every
-  other admin page does. What it exposes is aggregate counters only — sign-in
-  attempts, tokens issued and revoked, active sessions, outbox, signing
-  keys, request durations — no credential or personal data.
 
 ## [0.95.0] — 2026-11-28
 

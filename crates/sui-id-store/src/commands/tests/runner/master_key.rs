@@ -40,8 +40,9 @@ fn rotation_report_total_sums_columns() {
         user_webauthn_credentials: 2,
         smtp_config: 1,
         email_outbox_rows: 0,
+        other_sealed_rows: 7,
     };
-    assert_eq!(r.total(), 15);
+    assert_eq!(r.total(), 22);
 }
 
 /// **Added at review, cycle J stage 4, 2026-11-04, by the architect.**
@@ -219,6 +220,235 @@ async fn k08_reseals_every_one_of_the_six_tables() {
     assert_eq!(report.smtp_config, 1, "smtp_config not re-sealed");
     assert_eq!(report.email_outbox_rows, 1, "email_outbox not re-sealed");
     assert_eq!(report.total(), 7, "all seven sealed columns accounted for");
+}
+
+/// Held finding R: the five columns [`crate::sealed_columns::
+/// SEALED_COLUMNS`] added beyond the original six, resealed and probed
+/// through the registry itself (the same loop K08 and the startup key
+/// check both run over) rather than any hand-named list — the sibling
+/// `k08_reseals_every_one_of_the_six_tables` already covers the
+/// original six the same way. Seeds one row in each of the five,
+/// rotates, and asserts every one re-seals (`other_sealed_rows == 5`)
+/// and opens correctly under the new key. Mutation: comment out any one
+/// of the five `SEALED_COLUMNS` entries (or revert its `reseal_all` to
+/// a no-op) and this fails on `other_sealed_rows` or on the matching
+/// `open(new_key, ...)` below, the same way the sibling test fails on a
+/// dropped legacy column.
+#[tokio::test]
+async fn k08_reseals_every_registered_sealed_column() {
+    let db = fresh_db();
+    let now = Utc::now();
+
+    let user = a_user();
+    repos::users::create(&db, &user).await.expect("create user");
+
+    // 8 — pending_settings_change.payload_enc. No foreign key at all
+    // (migration's own `CREATE TABLE` has none) — an arbitrary session/
+    // actor id is fine.
+    let payload_plain = b"pending-settings-payload-placeholder";
+    let payload_enc =
+        crate::crypto::seal(db.key(), payload_plain, repos::pending_settings_change::AAD)
+            .expect("seal pending settings payload");
+    repos::pending_settings_change::insert(
+        &db,
+        &repos::pending_settings_change::PendingSettingsChangeRow {
+            id: sui_id_shared::ids::PendingChangeId::new(),
+            session_id: sui_id_shared::ids::SessionId::new(),
+            actor_id: user.id,
+            intent: "smtp_password_change".into(),
+            payload_enc,
+            summary: "held finding R fixture".into(),
+            csrf_token: "csrf-placeholder".into(),
+            expires_at: now + TimeDelta::minutes(10),
+            created_at: now,
+        },
+    )
+    .await
+    .expect("seed pending settings change");
+
+    // 9 — federation_provider.client_secret_enc.
+    let provider_id = sui_id_shared::ids::FederationProviderId::new();
+    let provider_row = crate::models::FederationProviderRow {
+        id: provider_id,
+        slug: format!("held-r-{}", uuid::Uuid::new_v4()),
+        display_name: "Held finding R provider".into(),
+        issuer: "https://held-r.example".into(),
+        client_id: "client-held-r".into(),
+        client_secret_enc: None,
+        scopes: "openid email".into(),
+        provision_mode: crate::models::ProvisionMode::LinkOnly,
+        enabled: false,
+        allowed_origins: "https://held-r.example".into(),
+        config_version: 0,
+        activation_generation: 0,
+        validation_status: crate::models::ValidationStatus::RequiresReview,
+        evidence_config_version: None,
+        evidence_activation_generation: None,
+        evidence_policy_digest: None,
+        evidence_observed_at: None,
+        evidence_metadata_fingerprint: None,
+        evidence_jwks_fingerprint: None,
+        created_at: now,
+        updated_at: now,
+        id_token_algs: None,
+    };
+    repos::federation_provider::create(&db, &provider_row, Some("federation-secret-placeholder"))
+        .await
+        .expect("seed federation provider");
+
+    // A federation_link row: federation_mfa_pending's own `FOREIGN KEY
+    // (user_id, provider_id) REFERENCES federation_link` (migration
+    // 0047) requires one to exist before a pending row can name this
+    // pair.
+    db.with_conn(move |conn| {
+        repos::federation_link::insert_within_tx(
+            conn,
+            &crate::models::FederationLinkRow {
+                user_id: user.id,
+                provider_id,
+                upstream_sub: format!("sub-{}", uuid::Uuid::new_v4()),
+                upstream_email: None,
+                linked_at: now,
+                last_seen_at: now,
+            },
+        )
+    })
+    .await
+    .expect("seed federation link");
+
+    // 10 — federation_login_attempt.pkce_verifier_sealed. `insert`
+    // seals internally.
+    repos::federation_login_attempt::insert(
+        &db,
+        provider_id,
+        0,
+        0,
+        [0xAAu8; 32],
+        [0xBBu8; 32],
+        [0xCCu8; 32],
+        b"pkce-verifier-placeholder",
+        "https://held-r.example/callback".into(),
+        None,
+        None,
+        now,
+    )
+    .await
+    .expect("seed federation login attempt");
+
+    // 11 — federation_mfa_pending.continuation_sealed.
+    let mfa_pending_id = sui_id_shared::ids::FederationMfaPendingId::new();
+    let mfa_expires_at = now + TimeDelta::seconds(300);
+    let continuation_aad =
+        repos::federation_mfa_pending::build_aad(mfa_pending_id, provider_id, 0, 0, user.id);
+    let continuation_sealed =
+        crate::crypto::seal(db.key(), b"", &continuation_aad).expect("seal continuation");
+    db.with_conn(move |conn| {
+        repos::federation_mfa_pending::insert_within_tx(
+            conn,
+            &crate::models::FederationMfaPendingRow {
+                id: mfa_pending_id,
+                provider_id,
+                provider_config_version: 0,
+                provider_activation_generation: 0,
+                user_id: user.id,
+                continuation_sealed: Some(continuation_sealed),
+                next_path: None,
+                browser_binding_sha256: [0xDDu8; 32],
+                csrf_binding_sha256: [0xEEu8; 32],
+                failure_count: 0,
+                status: crate::models::FederationMfaPendingStatus::Pending,
+                created_at: now,
+                expires_at: mfa_expires_at,
+            },
+        )
+    })
+    .await
+    .expect("seed federation mfa pending");
+
+    // 12 — federation_webauthn_ceremony.ceremony_state_sealed.
+    // `pending_expires_at` must equal the parent row's own `expires_at`
+    // for the composite FOREIGN KEY (migration 0047) to resolve.
+    let ceremony_aad =
+        repos::federation_webauthn_ceremony::build_aad(mfa_pending_id, provider_id, 0, 0, user.id);
+    let ceremony_state_sealed =
+        crate::crypto::seal(db.key(), b"ceremony-state-placeholder", &ceremony_aad)
+            .expect("seal ceremony state");
+    db.with_conn(move |conn| {
+        repos::federation_webauthn_ceremony::insert_or_replace_within_tx(
+            conn,
+            &crate::models::FederationWebauthnCeremonyRow {
+                id: sui_id_shared::ids::FederationWebauthnCeremonyId::new(),
+                pending_id: mfa_pending_id,
+                provider_id,
+                provider_config_version: 0,
+                provider_activation_generation: 0,
+                user_id: user.id,
+                ceremony_state_sealed,
+                rp_id: "held-r.example".into(),
+                origin: "https://held-r.example".into(),
+                created_at: now,
+                pending_expires_at: mfa_expires_at,
+                expires_at: now + TimeDelta::seconds(60),
+            },
+        )
+    })
+    .await
+    .expect("seed federation webauthn ceremony");
+
+    let old_key_copy = crate::crypto::MasterKey::from_bytes(*db.key().as_bytes());
+    let new_key = MasterKey::generate();
+    let report = crate::commands::reseal_master_key_for_rotation(
+        &db,
+        &new_key,
+        RotationRecord {
+            rotation_id: "r-k08-held-finding-r".into(),
+            old_fingerprint: crate::crypto::fingerprint(db.key()),
+            backup_filename: "key.pre-rotation".into(),
+            disposition: remove_after_verified(),
+        },
+    )
+    .await
+    .expect("reseal")
+    .into_inner();
+
+    assert_eq!(
+        report.other_sealed_rows, 5,
+        "all five held-finding-R columns not re-sealed"
+    );
+    assert_eq!(report.signing_keys, 0, "no legacy column seeded here");
+    assert_eq!(report.total(), 5, "nothing but the five held-R columns");
+
+    // Every registered column opens under the new key and not under the
+    // old one -- `SEALED_COLUMNS`'s own `first_for_key_check`, not a
+    // hand-written re-read, so this exercises the exact function the
+    // startup key check itself calls.
+    const HELD_FINDING_R_TABLES: &[&str] = &[
+        "pending_settings_change",
+        "federation_provider",
+        "federation_login_attempt",
+        "federation_mfa_pending",
+        "federation_webauthn_ceremony",
+    ];
+    for column in crate::sealed_columns::SEALED_COLUMNS
+        .iter()
+        .filter(|c| HELD_FINDING_R_TABLES.contains(&c.table))
+    {
+        let table = column.table;
+        let check = column.first_for_key_check;
+        let (enc, aad) = db
+            .with_conn(move |conn| Ok(check(conn)?))
+            .await
+            .expect("read sealed column")
+            .unwrap_or_else(|| panic!("{table} has no row to check"));
+        assert!(
+            crate::crypto::open(&new_key, &enc, &aad).is_ok(),
+            "{table} does not open under the new key"
+        );
+        assert!(
+            crate::crypto::open(&old_key_copy, &enc, &aad).is_err(),
+            "{table} still opens under the old key"
+        );
+    }
 }
 
 // ── `0.91.0` stage 1, addendum A2 — the reseal is durable on return ───────

@@ -741,6 +741,7 @@ pub(crate) async fn run_admin_rotate_key(
         report.user_webauthn_credentials
     );
     eprintln!("  smtp_config:                {}", report.smtp_config);
+    eprintln!("  other sealed columns:       {}", report.other_sealed_rows);
     eprintln!("  total:                      {}", report.total());
     eprintln!();
     match disposition {

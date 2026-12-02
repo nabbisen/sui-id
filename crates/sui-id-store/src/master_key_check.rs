@@ -160,22 +160,17 @@ pub fn reseal_sentinel_within_tx(
     Ok(())
 }
 
-/// Try each of the six tables K07 reseals, in this fixed order, and
-/// return the first sealed row found — its ciphertext and the AAD its
-/// own table seals under. `conn` may be a read-only connection. A
-/// database old enough that one of these six tables does not exist yet
-/// (each shipped in its own migration, from 0001 to 0023) has no sealed
-/// row in it either — treated the same as an empty table, not an error.
-pub fn first_sealed_row(conn: &Connection) -> rusqlite::Result<Option<(Vec<u8>, &'static [u8])>> {
-    for probe in [
-        crate::repos::signing_keys::first_for_key_check,
-        crate::repos::refresh_tokens::first_for_key_check,
-        crate::repos::user_totp::first_for_key_check,
-        crate::repos::user_webauthn_credentials::first_for_key_check,
-        crate::repos::smtp_config::first_for_key_check,
-        crate::repos::email_outbox::first_for_key_check,
-    ] {
-        match probe(conn) {
+/// Try each column in [`crate::sealed_columns::SEALED_COLUMNS`], in
+/// that fixed order, and return the first sealed row found — its
+/// ciphertext and the AAD its own column seals under (held finding R:
+/// previously a hand-written array of six tables' probes; a column
+/// added to the registry is probed here automatically). `conn` may be
+/// a read-only connection. A database old enough that one of these
+/// tables does not exist yet has no sealed row in it either — treated
+/// the same as an empty table, not an error.
+pub fn first_sealed_row(conn: &Connection) -> rusqlite::Result<Option<(Vec<u8>, Vec<u8>)>> {
+    for col in crate::sealed_columns::SEALED_COLUMNS {
+        match (col.first_for_key_check)(conn) {
             Ok(Some(found)) => return Ok(Some(found)),
             Ok(None) => continue,
             Err(e) if is_missing_table(&e) => continue,
@@ -195,10 +190,10 @@ pub enum Inspection {
     NoFile,
     /// A sentinel row exists.
     Sentinel(SentinelRow),
-    /// No sentinel, but at least one of the six sealed tables has a row
+    /// No sentinel, but at least one registered sealed column has a row
     /// — an upgrade from before this stage.
-    SealedNoSentinel { sample: Vec<u8>, aad: &'static [u8] },
-    /// No sentinel, and none of the six sealed tables has any row: this
+    SealedNoSentinel { sample: Vec<u8>, aad: Vec<u8> },
+    /// No sentinel, and no registered sealed column has any row: this
     /// database has never been sealed.
     EmptyNoSentinel,
 }
@@ -206,9 +201,9 @@ pub enum Inspection {
 /// Read `conn` (a read-only preview connection, or any connection) and
 /// decide which [`Inspection`] variant it is — never [`Inspection::NoFile`],
 /// which only the caller can know (it has no connection to ask). Checks
-/// the sentinel first; only if absent does it probe the six sealed
-/// tables, since a database recording a sentinel never needs them read
-/// to answer this question.
+/// the sentinel first; only if absent does it probe the registered
+/// sealed columns, since a database recording a sentinel never needs
+/// them read to answer this question.
 pub fn inspect(conn: &Connection) -> rusqlite::Result<Inspection> {
     if let Some(row) = read_sentinel(conn)? {
         return Ok(Inspection::Sentinel(row));

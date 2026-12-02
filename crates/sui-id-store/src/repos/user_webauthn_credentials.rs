@@ -8,7 +8,6 @@
 //! to be high-value, but the conservative default is to encrypt
 //! everything we can.
 
-use crate::crypto::{open, seal};
 use crate::db::Database;
 use crate::errors::{StoreError, StoreResult};
 use crate::models::UserWebauthnCredentialRow;
@@ -146,7 +145,7 @@ pub async fn create(
     row: &UserWebauthnCredentialRow,
     passkey_json_plain: &[u8],
 ) -> StoreResult<()> {
-    let enc = seal(db.key(), passkey_json_plain, AAD)?;
+    let enc = crate::crypto::seal(db.key(), passkey_json_plain, AAD)?;
     let row = row.clone();
     db.with_conn(move |conn| {
         conn.execute(
@@ -178,7 +177,7 @@ pub async fn create(
 
 /// Seal a serialised passkey for storage, before a transaction is opened.
 pub fn seal_passkey(db: &Database, passkey_json_plain: &[u8]) -> StoreResult<Vec<u8>> {
-    seal(db.key(), passkey_json_plain, AAD)
+    crate::crypto::seal(db.key(), passkey_json_plain, AAD)
 }
 
 /// [`create`] inside a caller-owned transaction, with the passkey already
@@ -216,7 +215,7 @@ pub async fn decrypt_passkey(
     db: &Database,
     row: &UserWebauthnCredentialRow,
 ) -> StoreResult<Vec<u8>> {
-    open(db.key(), &row.passkey_enc, AAD)
+    crate::crypto::open(db.key(), &row.passkey_enc, AAD)
 }
 
 /// Replace the sealed passkey blob (used after authentication when the
@@ -226,7 +225,7 @@ pub async fn update_passkey(
     id: WebauthnCredentialId,
     passkey_json_plain: &[u8],
 ) -> StoreResult<()> {
-    let enc = seal(db.key(), passkey_json_plain, AAD)?;
+    let enc = crate::crypto::seal(db.key(), passkey_json_plain, AAD)?;
     db.with_conn(move |conn| {
         let n = conn.execute(
             "UPDATE user_webauthn_credentials SET passkey_enc = ?1, last_used_at = ?2 WHERE id = ?3",
@@ -333,14 +332,14 @@ pub fn reseal_all(
 /// rationale.
 pub fn first_for_key_check(
     conn: &rusqlite::Connection,
-) -> rusqlite::Result<Option<(Vec<u8>, &'static [u8])>> {
+) -> rusqlite::Result<Option<(Vec<u8>, Vec<u8>)>> {
     conn.query_row(
         "SELECT passkey_enc FROM user_webauthn_credentials LIMIT 1",
         [],
         |r| r.get::<_, Vec<u8>>(0),
     )
     .optional()
-    .map(|opt| opt.map(|enc| (enc, AAD)))
+    .map(|opt| opt.map(|enc| (enc, AAD.to_vec())))
 }
 
 /// Rename a passkey credential (RFC 040) inside a caller-owned

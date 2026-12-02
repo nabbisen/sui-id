@@ -6,7 +6,7 @@ use crate::Database;
 fn sealed_no_sentinel() -> Inspection {
     Inspection::SealedNoSentinel {
         sample: vec![0u8; 8],
-        aad: b"probe",
+        aad: b"probe".to_vec(),
     }
 }
 
@@ -210,9 +210,10 @@ async fn inspect_sees_a_sealed_row_with_no_sentinel_as_the_upgrade_case() {
 async fn first_sealed_row_stops_at_the_first_table_in_its_fixed_order() {
     let key = MasterKey::generate();
     let db = Database::open_in_memory(key).expect("open");
-    // Seed only `email_outbox` (the last of the six probed) and confirm
-    // it is still found — proves the probe does not stop silently on an
-    // earlier, empty table.
+    // Seed only `email_outbox` (the last of the original six probed,
+    // still ahead of every column held finding R later added) and
+    // confirm it is still found — proves the probe does not stop
+    // silently on an earlier, empty table.
     db.with_conn({
         let key_bytes = *db.key().as_bytes();
         move |conn| {
@@ -238,6 +239,6 @@ async fn first_sealed_row_stops_at_the_first_table_in_its_fixed_order() {
         .await
         .expect("ok");
     let (bytes, aad) = found.expect("found a row");
-    assert_eq!(aad, b"email_outbox.recipient");
-    assert!(crate::crypto::open(db.key(), &bytes, aad).is_ok());
+    assert_eq!(aad, b"email_outbox.recipient".to_vec());
+    assert!(crate::crypto::open(db.key(), &bytes, &aad).is_ok());
 }

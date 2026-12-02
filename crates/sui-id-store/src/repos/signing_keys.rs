@@ -5,7 +5,6 @@
 //! and [`derive_state`] compute it fresh from `created_at` and the
 //! moment asked, every time.
 
-use crate::crypto::{open, seal};
 use crate::db::Database;
 use crate::errors::{StoreError, StoreResult};
 use crate::models::SigningKeyRow;
@@ -121,7 +120,7 @@ pub async fn insert_with_plaintext_at(
     public_key: &[u8],
     created_at: DateTime<Utc>,
 ) -> StoreResult<SigningKeyRow> {
-    let sealed = seal(db.key(), private_key_plain, AAD)?;
+    let sealed = crate::crypto::seal(db.key(), private_key_plain, AAD)?;
     let algorithm = algorithm.to_owned();
     let public_key = public_key.to_vec();
     let algorithm_copy = algorithm.clone();
@@ -247,7 +246,7 @@ pub fn delete_within_tx(
 
 /// Decrypt the private key bytes for a row.
 pub async fn unseal_private(db: &Database, row: &SigningKeyRow) -> StoreResult<Vec<u8>> {
-    open(db.key(), &row.private_key_enc, AAD)
+    crate::crypto::open(db.key(), &row.private_key_enc, AAD)
 }
 
 /// Re-seal every `private_key_enc` row under `new_key`. Used by
@@ -286,7 +285,7 @@ pub fn reseal_all(
 /// connection with no transaction, since this never writes.
 pub fn first_for_key_check(
     conn: &rusqlite::Connection,
-) -> rusqlite::Result<Option<(Vec<u8>, &'static [u8])>> {
+) -> rusqlite::Result<Option<(Vec<u8>, Vec<u8>)>> {
     use rusqlite::OptionalExtension;
     conn.query_row(
         "SELECT private_key_enc FROM signing_keys LIMIT 1",
@@ -294,14 +293,14 @@ pub fn first_for_key_check(
         |r| r.get::<_, Vec<u8>>(0),
     )
     .optional()
-    .map(|opt| opt.map(|enc| (enc, AAD)))
+    .map(|opt| opt.map(|enc| (enc, AAD.to_vec())))
 }
 
 /// Seal a signing key's private half for storage. Sealing needs only the
 /// master key, so the caller does it before K01's transaction (RFC 094:
 /// crypto work stays outside the write lock).
 pub fn seal_private_key(db: &Database, private_key_plain: &[u8]) -> StoreResult<Vec<u8>> {
-    seal(db.key(), private_key_plain, AAD)
+    crate::crypto::seal(db.key(), private_key_plain, AAD)
 }
 
 /// K01: insert the new key, atomically with its audit event. No more

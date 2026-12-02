@@ -6,7 +6,6 @@
 //! XChaCha20-Poly1305 helper as every other encrypted column. The
 //! plaintext does not appear in the row.
 
-use crate::crypto::{open, seal};
 use crate::db::Database;
 use crate::errors::{StoreError, StoreResult};
 use crate::models::UserTotpRow;
@@ -67,7 +66,7 @@ pub async fn upsert_pending(
     user_id: UserId,
     plaintext_secret: &[u8],
 ) -> StoreResult<()> {
-    let enc = seal(db.key(), plaintext_secret, AAD)?;
+    let enc = crate::crypto::seal(db.key(), plaintext_secret, AAD)?;
     db.with_conn(move |conn| {
         conn.execute(
             "INSERT OR REPLACE INTO user_totp \
@@ -81,7 +80,7 @@ pub async fn upsert_pending(
 
 /// Decrypt and return the raw TOTP secret. Caller must zero the buffer.
 pub async fn decrypt_secret(db: &Database, row: &UserTotpRow) -> StoreResult<Vec<u8>> {
-    open(db.key(), &row.secret_enc, AAD)
+    crate::crypto::open(db.key(), &row.secret_enc, AAD)
 }
 
 /// Mark the enrolment as confirmed and store the (already-hashed) recovery
@@ -99,7 +98,7 @@ pub async fn confirm_with_recovery(
     user_id: UserId,
     recovery_codes_json_plain: &[u8],
 ) -> StoreResult<()> {
-    let enc = seal(db.key(), recovery_codes_json_plain, RECOVERY_AAD)?;
+    let enc = crate::crypto::seal(db.key(), recovery_codes_json_plain, RECOVERY_AAD)?;
     db.with_conn(move |conn| {
         let n = conn.execute(
             "UPDATE user_totp SET enabled = 1, recovery_codes_enc = ?1, confirmed_at = ?2 \
@@ -120,7 +119,7 @@ pub fn seal_recovery_codes(
     db: &Database,
     recovery_codes_json_plain: &[u8],
 ) -> StoreResult<Vec<u8>> {
-    seal(db.key(), recovery_codes_json_plain, RECOVERY_AAD)
+    crate::crypto::seal(db.key(), recovery_codes_json_plain, RECOVERY_AAD)
 }
 
 /// [`confirm_with_recovery`] inside a caller-owned transaction, with the
@@ -213,7 +212,7 @@ pub async fn decrypt_recovery_codes(
     row: &UserTotpRow,
 ) -> StoreResult<Option<Vec<u8>>> {
     match &row.recovery_codes_enc {
-        Some(blob) => Ok(Some(open(db.key(), blob, RECOVERY_AAD)?)),
+        Some(blob) => Ok(Some(crate::crypto::open(db.key(), blob, RECOVERY_AAD)?)),
         None => Ok(None),
     }
 }
@@ -230,7 +229,7 @@ pub async fn set_recovery_codes(
     user_id: UserId,
     recovery_codes_json_plain: &[u8],
 ) -> StoreResult<()> {
-    let enc = seal(db.key(), recovery_codes_json_plain, RECOVERY_AAD)?;
+    let enc = crate::crypto::seal(db.key(), recovery_codes_json_plain, RECOVERY_AAD)?;
     db.with_conn(move |conn| {
         let n = conn.execute(
             "UPDATE user_totp SET recovery_codes_enc = ?1 WHERE user_id = ?2",
@@ -260,59 +259,88 @@ pub fn delete_within_tx(conn: &rusqlite::Connection, user_id: UserId) -> StoreRe
     Ok(n > 0)
 }
 
-/// Re-seal both `secret_enc` and `recovery_codes_enc` columns
-/// under `new_key`. Returns `(secrets, recovery)` counts. Used
-/// by master-key rotation; does not commit.
-pub fn reseal_all(
+/// Re-seal every `secret_enc` row under `new_key`. Used by master-key
+/// rotation through the [`crate::sealed_columns`] registry; does not
+/// commit. Split from `recovery_codes_enc`'s own
+/// [`reseal_all_recovery`] (held finding R) so each registered column
+/// has one resealer with a uniform signature.
+pub fn reseal_all_secret(
     tx: &rusqlite::Transaction<'_>,
     old_key: &crate::crypto::MasterKey,
     new_key: &crate::crypto::MasterKey,
-) -> StoreResult<(u64, u64)> {
-    let mut stmt = tx.prepare("SELECT user_id, secret_enc, recovery_codes_enc FROM user_totp")?;
-    let rows = stmt
-        .query_map([], |row| {
-            let user_id: String = row.get(0)?;
-            let secret: Vec<u8> = row.get(1)?;
-            let recovery: Option<Vec<u8>> = row.get(2)?;
-            Ok((user_id, secret, recovery))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    drop(stmt);
-    let mut secrets = 0u64;
-    let mut recoveries = 0u64;
-    for (user_id, sec_enc, rec_enc) in rows {
-        let sec_plain = crate::crypto::open(old_key, &sec_enc, AAD)?;
-        let sec_resealed = crate::crypto::seal(new_key, &sec_plain, AAD)?;
-        let rec_resealed = match rec_enc {
-            Some(rec) => {
-                let plain = crate::crypto::open(old_key, &rec, RECOVERY_AAD)?;
-                let r = crate::crypto::seal(new_key, &plain, RECOVERY_AAD)?;
-                recoveries += 1;
-                Some(r)
-            }
-            None => None,
-        };
+) -> StoreResult<u64> {
+    let rows: Vec<(String, Vec<u8>)> = {
+        let mut stmt = tx.prepare("SELECT user_id, secret_enc FROM user_totp")?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    let mut count = 0u64;
+    for (user_id, enc) in rows {
+        let plain = crate::crypto::open(old_key, &enc, AAD)?;
+        let resealed = crate::crypto::seal(new_key, &plain, AAD)?;
         tx.execute(
-            "UPDATE user_totp SET secret_enc = ?1, recovery_codes_enc = ?2 WHERE user_id = ?3",
-            rusqlite::params![sec_resealed, rec_resealed, user_id],
+            "UPDATE user_totp SET secret_enc = ?1 WHERE user_id = ?2",
+            rusqlite::params![resealed, user_id],
         )?;
-        secrets += 1;
+        count += 1;
     }
-    Ok((secrets, recoveries))
+    Ok(count)
+}
+
+/// Re-seal every non-`NULL` `recovery_codes_enc` row under `new_key`.
+/// See [`reseal_all_secret`].
+pub fn reseal_all_recovery(
+    tx: &rusqlite::Transaction<'_>,
+    old_key: &crate::crypto::MasterKey,
+    new_key: &crate::crypto::MasterKey,
+) -> StoreResult<u64> {
+    let rows: Vec<(String, Vec<u8>)> = {
+        let mut stmt = tx.prepare(
+            "SELECT user_id, recovery_codes_enc FROM user_totp \
+             WHERE recovery_codes_enc IS NOT NULL",
+        )?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    let mut count = 0u64;
+    for (user_id, enc) in rows {
+        let plain = crate::crypto::open(old_key, &enc, RECOVERY_AAD)?;
+        let resealed = crate::crypto::seal(new_key, &plain, RECOVERY_AAD)?;
+        tx.execute(
+            "UPDATE user_totp SET recovery_codes_enc = ?1 WHERE user_id = ?2",
+            rusqlite::params![resealed, user_id],
+        )?;
+        count += 1;
+    }
+    Ok(count)
 }
 
 /// RFC 100 stage 1: one sealed `secret_enc` value and its AAD, for the
 /// startup key check's "open one sealed row" step — see
 /// `signing_keys::first_for_key_check`'s doc comment for the shared
-/// rationale. `recovery_codes_enc` is not probed: `secret_enc` is
-/// `NOT NULL` on every row this table has, so it alone is enough to tell
-/// "this table has a sealed row."
-pub fn first_for_key_check(
+/// rationale.
+pub fn first_for_key_check_secret(
     conn: &rusqlite::Connection,
-) -> rusqlite::Result<Option<(Vec<u8>, &'static [u8])>> {
+) -> rusqlite::Result<Option<(Vec<u8>, Vec<u8>)>> {
     conn.query_row("SELECT secret_enc FROM user_totp LIMIT 1", [], |r| {
         r.get::<_, Vec<u8>>(0)
     })
     .optional()
-    .map(|opt| opt.map(|enc| (enc, AAD)))
+    .map(|opt| opt.map(|enc| (enc, AAD.to_vec())))
+}
+
+/// Held finding R (RFC 100's six-table reseal missed this second column):
+/// one sealed `recovery_codes_enc` value and its AAD, for the same
+/// purpose as [`first_for_key_check_secret`]. Nullable — a user who
+/// enrolled TOTP but never generated recovery codes has none.
+pub fn first_for_key_check_recovery(
+    conn: &rusqlite::Connection,
+) -> rusqlite::Result<Option<(Vec<u8>, Vec<u8>)>> {
+    conn.query_row(
+        "SELECT recovery_codes_enc FROM user_totp WHERE recovery_codes_enc IS NOT NULL LIMIT 1",
+        [],
+        |r| r.get::<_, Vec<u8>>(0),
+    )
+    .optional()
+    .map(|opt| opt.map(|enc| (enc, RECOVERY_AAD.to_vec())))
 }

@@ -809,6 +809,55 @@ pub static AUDIT_SIGNIN_DENIED_DESCRIPTOR: MustAttemptDescriptor = MustAttemptDe
     ],
 };
 
+// ── Master-key rotation (held finding R) ────────────────────────────────────
+
+/// Re-seal every non-`NULL` `client_secret_enc` under `new_key`. Used by
+/// master-key rotation through the [`crate::sealed_columns`] registry;
+/// does not commit. A public client's `NULL` secret is left alone.
+pub fn reseal_all(
+    tx: &rusqlite::Transaction<'_>,
+    old_key: &MasterKey,
+    new_key: &MasterKey,
+) -> StoreResult<u64> {
+    let rows: Vec<(String, Vec<u8>)> = {
+        let mut stmt = tx.prepare(
+            "SELECT id, client_secret_enc FROM federation_provider \
+             WHERE client_secret_enc IS NOT NULL",
+        )?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    let mut count = 0u64;
+    for (id, enc) in rows {
+        let plain = crypto::open(old_key, &enc, AAD)?;
+        let resealed = crypto::seal(new_key, &plain, AAD)?;
+        tx.execute(
+            "UPDATE federation_provider SET client_secret_enc = ?1 WHERE id = ?2",
+            params![resealed, id],
+        )?;
+        count += 1;
+    }
+    Ok(count)
+}
+
+/// One sealed `client_secret_enc` value and its AAD, for the startup key
+/// check's "open one sealed row" step — see
+/// `signing_keys::first_for_key_check`'s doc comment for the shared
+/// rationale.
+pub fn first_for_key_check(
+    conn: &rusqlite::Connection,
+) -> rusqlite::Result<Option<(Vec<u8>, Vec<u8>)>> {
+    use rusqlite::OptionalExtension;
+    conn.query_row(
+        "SELECT client_secret_enc FROM federation_provider \
+         WHERE client_secret_enc IS NOT NULL LIMIT 1",
+        [],
+        |r| r.get::<_, Vec<u8>>(0),
+    )
+    .optional()
+    .map(|opt| opt.map(|enc| (enc, AAD.to_vec())))
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests;
