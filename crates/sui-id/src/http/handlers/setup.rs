@@ -490,6 +490,13 @@ fn friendly_error_text(e: &CoreError, lang: sui_id_i18n::Locale) -> String {
     if let Some(text) = crate::handlers::password_length_refusal(e, lang) {
         return text;
     }
+    // RFC 150 R2 (review fold-in): the username refusals are typed now too.
+    // Without this, a name already in use or reserved fell through to
+    // `setup_generic_failure`, and the first administrator was no longer
+    // told why.
+    if let Some(text) = crate::handlers::username_conflict_refusal(e, lang) {
+        return text;
+    }
     let t = lang.strings();
     match e {
         CoreError::AlreadyInitialized => t.setup_already_initialized.into(),
@@ -499,3 +506,7 @@ fn friendly_error_text(e: &CoreError, lang: sui_id_i18n::Locale) -> String {
         _ => t.setup_generic_failure.into(),
     }
 }
+
+#[cfg(test)]
+#[path = "setup/tests.rs"]
+mod tests;
