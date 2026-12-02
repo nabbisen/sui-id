@@ -243,11 +243,19 @@ pub fn delete_for_provider_within_tx(
 /// master-key rotation through the [`crate::sealed_columns`] registry;
 /// does not commit. The AAD is rebuilt from each row's own identifiers
 /// with [`build_aad`], exactly as sealing does.
+///
+/// Review fix round 1 (H1): this table was never resealed before held
+/// finding R, so a row from before `0.97.0` can be sealed under a key
+/// older than `old_key`. Rather than propagate `StoreError::Crypto` and
+/// abort the whole rotation, delete the row: a WebAuthn ceremony this
+/// old has long since expired (and its parent `federation_mfa_pending`
+/// row, if it too is stuck under an older key, deletes this row by
+/// cascade on its own — see that table's `reseal_all`).
 pub fn reseal_all(
     tx: &rusqlite::Transaction<'_>,
     old_key: &crate::crypto::MasterKey,
     new_key: &crate::crypto::MasterKey,
-) -> StoreResult<u64> {
+) -> StoreResult<crate::sealed_columns::ResealCounts> {
     #[allow(clippy::type_complexity)]
     let rows: Vec<(String, String, String, i64, i64, String, Vec<u8>)> = {
         let mut stmt = tx.prepare(
@@ -268,7 +276,7 @@ pub fn reseal_all(
         })?
         .collect::<rusqlite::Result<_>>()?
     };
-    let mut count = 0u64;
+    let mut counts = crate::sealed_columns::ResealCounts::default();
     for (
         id_str,
         pending_id_str,
@@ -291,15 +299,26 @@ pub fn reseal_all(
             activation_generation,
             user_id,
         );
-        let plain = crate::crypto::open(old_key, &enc, &aad)?;
-        let resealed = crate::crypto::seal(new_key, &plain, &aad)?;
-        tx.execute(
-            "UPDATE federation_webauthn_ceremony SET ceremony_state_sealed = ?1 WHERE id = ?2",
-            params![resealed, id_str],
-        )?;
-        count += 1;
+        match crate::crypto::open(old_key, &enc, &aad) {
+            Ok(plain) => {
+                let resealed = crate::crypto::seal(new_key, &plain, &aad)?;
+                tx.execute(
+                    "UPDATE federation_webauthn_ceremony SET ceremony_state_sealed = ?1 WHERE id = ?2",
+                    params![resealed, id_str],
+                )?;
+                counts.resealed += 1;
+            }
+            Err(StoreError::Crypto) => {
+                tx.execute(
+                    "DELETE FROM federation_webauthn_ceremony WHERE id = ?1",
+                    params![id_str],
+                )?;
+                counts.deleted += 1;
+            }
+            Err(e) => return Err(e),
+        }
     }
-    Ok(count)
+    Ok(counts)
 }
 
 /// One sealed `ceremony_state_sealed` value and its row-derived AAD, for

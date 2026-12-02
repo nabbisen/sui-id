@@ -742,6 +742,18 @@ pub(crate) async fn run_admin_rotate_key(
     );
     eprintln!("  smtp_config:                {}", report.smtp_config);
     eprintln!("  other sealed columns:       {}", report.other_sealed_rows);
+    if report.rows_deleted_as_unopenable > 0 {
+        eprintln!(
+            "  deleted (unopenable, pre-0.97.0 rotation): {}",
+            report.rows_deleted_as_unopenable
+        );
+    }
+    if report.federation_provider_secrets_left > 0 {
+        eprintln!(
+            "  federation provider secrets left for the next start: {}",
+            report.federation_provider_secrets_left
+        );
+    }
     eprintln!("  total:                      {}", report.total());
     eprintln!();
     match disposition {

@@ -7380,16 +7380,34 @@ static RESEALED_EVENT: EventDescriptor = EventDescriptor {
             description: "rows re-sealed in `email_outbox`",
             required: false,
         },
-        // Held finding R: every other registered sealed column
-        // (`pending_settings_change`, `federation_provider`,
-        // `federation_login_attempt`, `federation_mfa_pending`,
-        // `federation_webauthn_ceremony` at the time of this fix --
-        // see `sealed_columns::SEALED_COLUMNS` for the live list).
-        // Reported as one sum, not named individually, so a column
-        // added to the registry later needs no new attribute here.
+        // Held finding R: every other registered sealed column that
+        // gets resealed (`pending_settings_change`, `federation_login_
+        // attempt`, `federation_mfa_pending`, `federation_webauthn_
+        // ceremony` at the time of this fix -- see `sealed_columns::
+        // SEALED_COLUMNS` for the live list). Reported as one sum, not
+        // named individually, so a column added to the registry later
+        // needs no new attribute here.
         AttributeSpec {
             name: "other_sealed_rows",
             description: "rows re-sealed across every other registered sealed column",
+            required: false,
+        },
+        // Review fix round 1 (H1): a row one of the columns above
+        // could not open under the old key -- left over from a
+        // rotation before `0.97.0`, which never registered it -- is
+        // deleted instead of aborting the rotation.
+        AttributeSpec {
+            name: "rows_deleted_as_unopenable",
+            description: "rows deleted because the old key could not open them",
+            required: false,
+        },
+        // Review fix round 1 (H1): `federation_provider.client_secret_
+        // enc` is never opened here at all; C23 re-seals it from its
+        // environment variable at the next start. This is only a count
+        // of rows still carrying one, for the audit note.
+        AttributeSpec {
+            name: "federation_provider_secrets_left",
+            description: "federation_provider rows with a client secret, left for C23 to re-seal at the next start",
             required: false,
         },
         // RFC 100 `0.94.0` P1 §2, retired P2: named for K08
@@ -7420,15 +7438,34 @@ pub struct RotationReport {
     /// Rows resealed in `email_outbox` (RFC 001).
     pub email_outbox_rows: u64,
     /// Held finding R: rows resealed across every other registered
-    /// sealed column (`pending_settings_change`, `federation_provider`,
-    /// `federation_login_attempt`, `federation_mfa_pending`,
-    /// `federation_webauthn_ceremony` at the time of this fix) --
-    /// summed, not broken out, so a column the registry gains later
-    /// needs no new field here. See `sealed_columns::SEALED_COLUMNS`.
+    /// sealed column (`pending_settings_change`, `federation_login_
+    /// attempt`, `federation_mfa_pending`, `federation_webauthn_
+    /// ceremony` at the time of this fix) -- summed, not broken out, so
+    /// a column the registry gains later needs no new field here. See
+    /// `sealed_columns::SEALED_COLUMNS`. Excludes `federation_provider`,
+    /// which this report never resealed (see `federation_provider_
+    /// secrets_left`), and excludes a row deleted instead of resealed
+    /// (see `rows_deleted_as_unopenable`).
     pub other_sealed_rows: u64,
+    /// Review fix round 1 (H1): rows deleted, across every column whose
+    /// `reseal_all` deletes rather than refuses a row the old key could
+    /// not open -- a pending settings change, or one of the three
+    /// federation sign-in tables, left over from a rotation before
+    /// `0.97.0` registered them. Summed the same way `other_sealed_
+    /// rows` is, for the same reason.
+    pub rows_deleted_as_unopenable: u64,
+    /// Review fix round 1 (H1): `federation_provider` rows still
+    /// carrying a `client_secret_enc`, left exactly as stored -- this
+    /// report never opens or reseals them. `reconcile_federation_
+    /// provider` (C23, `sui-id`'s own startup) re-seals each one from
+    /// its configured environment variable at the server's next start.
+    pub federation_provider_secrets_left: u64,
 }
 
 impl RotationReport {
+    /// Rows actually resealed under the new key. Deliberately excludes
+    /// `rows_deleted_as_unopenable` (never resealed, no longer exist)
+    /// and `federation_provider_secrets_left` (never opened at all).
     pub fn total(&self) -> u64 {
         self.signing_keys
             + self.refresh_tokens
@@ -7471,6 +7508,8 @@ crate::declare_write_command! {
                 smtp_config: u64,
                 email_outbox_rows: u64,
                 other_sealed_rows: u64,
+                rows_deleted_as_unopenable: u64,
+                federation_provider_secrets_left: u64,
             } => &RESEALED_EVENT,
         }
     }
@@ -7496,6 +7535,8 @@ impl SealedCommandEvent<K08> for K08Event {
             smtp_config,
             email_outbox_rows,
             other_sealed_rows,
+            rows_deleted_as_unopenable,
+            federation_provider_secrets_left,
         } = self;
         AuditAttributes::builder()
             .attribute("rotation_id", rotation_id.clone())
@@ -7513,6 +7554,14 @@ impl SealedCommandEvent<K08> for K08Event {
             .attribute("smtp_config", smtp_config.to_string())
             .attribute("email_outbox_rows", email_outbox_rows.to_string())
             .attribute("other_sealed_rows", other_sealed_rows.to_string())
+            .attribute(
+                "rows_deleted_as_unopenable",
+                rows_deleted_as_unopenable.to_string(),
+            )
+            .attribute(
+                "federation_provider_secrets_left",
+                federation_provider_secrets_left.to_string(),
+            )
             .build()
     }
 }
@@ -7557,14 +7606,19 @@ pub async fn reseal_master_key_for_rotation(
                 // map purely for the report/audit shape existing callers
                 // already depend on; a column the registry gains later
                 // needs no new line here, only `other_sealed_rows`.
-                let mut counts: std::collections::HashMap<(&'static str, &'static str), u64> =
-                    std::collections::HashMap::new();
+                let mut counts: std::collections::HashMap<
+                    (&'static str, &'static str),
+                    crate::sealed_columns::ResealCounts,
+                > = std::collections::HashMap::new();
                 for col in crate::sealed_columns::SEALED_COLUMNS {
                     let n = (col.reseal_all)(tx.tx(), &old_key, &new_key)?;
                     counts.insert((col.table, col.column), n);
                 }
                 let get = |table: &str, column: &str| -> u64 {
-                    counts.get(&(table, column)).copied().unwrap_or(0)
+                    counts
+                        .get(&(table, column))
+                        .map(|c| c.resealed)
+                        .unwrap_or(0)
                 };
                 let signing_keys = get("signing_keys", "private_key_enc");
                 let refresh_tokens = get("refresh_tokens", "token_enc");
@@ -7592,8 +7646,15 @@ pub async fn reseal_master_key_for_rotation(
                 let other_sealed_rows: u64 = counts
                     .iter()
                     .filter(|(key, _)| !legacy.contains(*key))
-                    .map(|(_, n)| *n)
+                    .map(|(_, c)| c.resealed)
                     .sum();
+                // Review fix round 1 (H1): summed the same way, across
+                // every registered column -- a legacy column's own
+                // `reseal_all` always leaves these at zero, so summing
+                // over all of them (not just the held-finding-R ones)
+                // needs no extra filtering as the registry grows.
+                let rows_deleted_as_unopenable: u64 = counts.values().map(|c| c.deleted).sum();
+                let federation_provider_secrets_left: u64 = counts.values().map(|c| c.left).sum();
                 crate::master_key_check::reseal_sentinel_within_tx(tx.tx(), &old_key, &new_key)?;
                 crate::master_key_rotation::insert_pending_within_tx(
                     tx.tx(),
@@ -7611,6 +7672,8 @@ pub async fn reseal_master_key_for_rotation(
                     smtp_config,
                     email_outbox_rows,
                     other_sealed_rows,
+                    rows_deleted_as_unopenable,
+                    federation_provider_secrets_left,
                 };
                 let event = K08Event::Resealed {
                     rotation_id: record.rotation_id.clone(),
@@ -7622,6 +7685,8 @@ pub async fn reseal_master_key_for_rotation(
                     smtp_config: report.smtp_config,
                     email_outbox_rows: report.email_outbox_rows,
                     other_sealed_rows: report.other_sealed_rows,
+                    rows_deleted_as_unopenable: report.rows_deleted_as_unopenable,
+                    federation_provider_secrets_left: report.federation_provider_secrets_left,
                 };
                 Ok((report, event))
             },

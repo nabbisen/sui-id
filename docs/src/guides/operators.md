@@ -346,18 +346,35 @@ SHA-256 hashes (not encrypted) and is unaffected. Encrypted backup
 tarballs are not re-keyed by this command — they have their own
 passphrase and are the operator's to refresh as needed.
 
-Rotation re-seals every row above in the database, in one transaction
-— but the server process that ran (or was running during) the
-rotation keeps using the key it already has in memory until it is
-restarted; only the next start reads the new key file. A row that
-process writes after rotation but before its own restart is still
-sealed under the old key: a pending SMTP password change sealed that
-way stays under the old key until it is confirmed or expires, and a
-federation provider's client secret until the next start. A federated
-sign-in already in flight when a rotation lands will fail outright
-instead — the row it is using was just re-sealed under the new key by
-the rotation itself, which the still-running process's old in-memory
-key can no longer open — and needs to be retried from the start.
+Rotation re-seals every row above, in one transaction, with one
+exception: a federation provider's client secret is never touched by
+rotation at all — it is re-sealed from its configured environment
+variable the next time the server starts, under whichever key is then
+current. A row that cannot be opened under the key rotation is
+replacing behaves differently depending on which column it is in.
+Signing keys, refresh tokens, TOTP secrets and recovery codes, WebAuthn
+passkeys, the SMTP password, and the email outbox's two columns have
+always been re-sealed by every rotation; a row there that does not
+open is damage, and rotation refuses and changes nothing, the same as
+a key file that does not match. A pending settings change and the
+three federation sign-in tables are different: short-lived by design,
+and (before `0.97.0`) never re-sealed by any earlier rotation at all —
+a row there that does not open under the key being replaced was
+already unreadable before this rotation ran, so rotation deletes it
+instead of refusing, and reports how many it deleted.
+
+Beyond that one-time cleanup, the server process that ran (or was
+running during) the rotation keeps using the key it already has in
+memory until it is restarted; only the next start reads the new key
+file. A row that process writes after rotation but before its own
+restart is still sealed under the old key: a pending SMTP password
+change sealed that way stays under the old key until it is confirmed
+or expires, and a federation provider's client secret until the next
+start. A federated sign-in already in flight when a rotation lands
+will fail outright instead — the row it is using was just re-sealed
+under the new key by the rotation itself, which the still-running
+process's old in-memory key can no longer open — and needs to be
+retried from the start.
 
 If the re-seal step fails for any reason (disk full, schema drift,
 etc), the SQLite transaction rolls back and you can retry with the

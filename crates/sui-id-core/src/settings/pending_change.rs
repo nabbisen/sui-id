@@ -290,7 +290,15 @@ pub async fn cancel(db: &Database, id: PendingChangeId, actor: &AdminActor) -> C
 
 /// Delete all pending changes whose `expires_at` is ≤ `now`.
 ///
-/// Called at startup. Returns the number of rows removed.
+/// Review fix round 1 (H1): this doc comment used to say "Called at
+/// startup," which was false -- nothing called this function, or the
+/// store-layer one it wraps, anywhere (full workspace grep, cycle J).
+/// `sui-id`'s GC task (`crates/sui-id/src/runtime/gc.rs`) now calls
+/// `sui_id_store::repos::pending_settings_change::purge_expired`
+/// directly on its own 15-minute cycle, the same way it already calls
+/// `federation_login_attempt`'s and `federation_mfa_pending`'s -- not
+/// through this `SharedClock`-typed wrapper, which still has no caller.
+/// Returns the number of rows removed.
 pub async fn purge_expired(db: &Database, clock: &SharedClock) -> CoreResult<usize> {
     pending_settings_change::purge_expired(db, clock.now())
         .await

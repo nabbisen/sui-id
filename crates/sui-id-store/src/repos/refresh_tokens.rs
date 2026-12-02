@@ -528,7 +528,7 @@ pub fn reseal_all(
     tx: &rusqlite::Transaction<'_>,
     old_key: &crate::crypto::MasterKey,
     new_key: &crate::crypto::MasterKey,
-) -> StoreResult<u64> {
+) -> StoreResult<crate::sealed_columns::ResealCounts> {
     let mut stmt = tx.prepare("SELECT id, token_enc FROM refresh_tokens")?;
     let rows = stmt
         .query_map([], |row| {
@@ -548,7 +548,7 @@ pub fn reseal_all(
         )?;
         count += 1;
     }
-    Ok(count)
+    Ok(crate::sealed_columns::ResealCounts::resealed(count))
 }
 
 /// RFC 100 stage 1: one sealed `token_enc` value and its AAD, for the

@@ -3,7 +3,8 @@
 //! sui-id is correct without these — the read paths already filter out
 //! expired entries. The GC keeps the on-disk representation tidy and
 //! prevents unbounded growth of single-use tables (`auth_codes`, `sessions`,
-//! `refresh_tokens`, `federation_login_attempt`, `federation_mfa_pending`).
+//! `refresh_tokens`, `federation_login_attempt`, `federation_mfa_pending`,
+//! `pending_settings_change`).
 //!
 //! The interval is fixed at 15 minutes to avoid one more configuration knob;
 //! the operator can shut down the binary if they need different behaviour.
@@ -12,7 +13,8 @@ use crate::AppState;
 use std::time::Duration;
 use sui_id_store::repos::{
     auth_codes, federation_login_attempt, federation_mfa_pending, login_pending_mfa,
-    password_reset_tokens, refresh_tokens, revoked_access_tokens, sessions, webauthn_pending,
+    password_reset_tokens, pending_settings_change, refresh_tokens, revoked_access_tokens,
+    sessions, webauthn_pending,
 };
 
 const GC_INTERVAL: Duration = Duration::from_secs(15 * 60);
@@ -102,5 +104,20 @@ pub async fn run_once(state: &AppState) {
         Ok(n) if n > 0 => tracing::info!(deleted = n, "gc: removed expired password-reset tokens"),
         Ok(_) => {}
         Err(e) => tracing::warn!(error = %e, "gc: password_reset_tokens purge failed"),
+    }
+    // Review fix round 1 (H1): this call was missing entirely, the same
+    // way `password_reset_tokens::delete_expired`'s was above --
+    // `pending_settings_change::purge_expired` existed, with a doc
+    // comment falsely claiming it was "Called at startup," but nothing
+    // anywhere called it. An expired pending settings change
+    // accumulated forever until this stage wired it in; K08 (master-key
+    // rotation) now relies on this running regularly too, since it
+    // deletes rather than refuses a row the old key cannot open.
+    match pending_settings_change::purge_expired(db, state.clock.now()).await {
+        Ok(n) if n > 0 => {
+            tracing::info!(deleted = n, "gc: removed expired pending settings changes")
+        }
+        Ok(_) => {}
+        Err(e) => tracing::warn!(error = %e, "gc: pending_settings_change purge failed"),
     }
 }

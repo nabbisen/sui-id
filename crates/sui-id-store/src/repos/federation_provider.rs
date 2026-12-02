@@ -811,33 +811,37 @@ pub static AUDIT_SIGNIN_DENIED_DESCRIPTOR: MustAttemptDescriptor = MustAttemptDe
 
 // ── Master-key rotation (held finding R) ────────────────────────────────────
 
-/// Re-seal every non-`NULL` `client_secret_enc` under `new_key`. Used by
-/// master-key rotation through the [`crate::sealed_columns`] registry;
-/// does not commit. A public client's `NULL` secret is left alone.
+/// Leave every `client_secret_enc` row exactly as stored, and count it.
+/// Used by master-key rotation through the [`crate::sealed_columns`]
+/// registry; does not commit.
+///
+/// Review fix round 1 (H1): this column used to be opened and resealed
+/// here like any other, but a row from before `0.97.0` can be sealed
+/// under a key older than `old_key`, and unlike the other four held-
+/// finding-R columns a federation provider's secret is not naturally
+/// short-lived — deleting it would disable federated sign-in for that
+/// provider outright, which is worse than leaving a stale secret in
+/// place for a little longer. `reconcile_federation_provider` (C23,
+/// `sui-id`'s own startup, `crates/sui-id/src/runtime/startup.rs`)
+/// already re-seals this column from the configured environment
+/// variable at every start, under whichever key is then current, so
+/// K08 does not need to touch it at all — it only counts the rows that
+/// still carry a secret, for the audit note.
 pub fn reseal_all(
     tx: &rusqlite::Transaction<'_>,
-    old_key: &MasterKey,
-    new_key: &MasterKey,
-) -> StoreResult<u64> {
-    let rows: Vec<(String, Vec<u8>)> = {
-        let mut stmt = tx.prepare(
-            "SELECT id, client_secret_enc FROM federation_provider \
-             WHERE client_secret_enc IS NOT NULL",
-        )?;
-        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<rusqlite::Result<_>>()?
-    };
-    let mut count = 0u64;
-    for (id, enc) in rows {
-        let plain = crypto::open(old_key, &enc, AAD)?;
-        let resealed = crypto::seal(new_key, &plain, AAD)?;
-        tx.execute(
-            "UPDATE federation_provider SET client_secret_enc = ?1 WHERE id = ?2",
-            params![resealed, id],
-        )?;
-        count += 1;
-    }
-    Ok(count)
+    _old_key: &MasterKey,
+    _new_key: &MasterKey,
+) -> StoreResult<crate::sealed_columns::ResealCounts> {
+    let left: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM federation_provider WHERE client_secret_enc IS NOT NULL",
+        [],
+        |r| r.get(0),
+    )?;
+    let left = left as u64;
+    Ok(crate::sealed_columns::ResealCounts {
+        left,
+        ..crate::sealed_columns::ResealCounts::default()
+    })
 }
 
 /// One sealed `client_secret_enc` value and its AAD, for the startup key

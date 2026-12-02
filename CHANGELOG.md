@@ -61,12 +61,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - **`/metrics` honoured a session after it had ended.** Off by default
-  (`server.metrics_enabled`); with it on, a revoked or expired session, or
-  one belonging to a since-disabled or deleted administrator or auditor,
-  still read the endpoint. It now resolves a session the same way every
-  other admin page does. What it exposes is aggregate counters only — sign-in
-  attempts, tokens issued and revoked, active sessions, outbox, signing
-  keys, request durations — no credential or personal data.
+  (`server.metrics_enabled`); with it on, anyone still holding the
+  cookie for a session that had been revoked or had expired, or that
+  belonged to a since-disabled or deleted administrator or auditor,
+  could still read the endpoint. It now resolves a session the same way
+  every other admin page does. What it exposes is aggregate counters
+  only — sign-in attempts, tokens issued and revoked, active sessions,
+  outbox, signing keys, request durations — no credential or personal
+  data. Every release from `0.76.10` through `0.96.0` is affected.
 - **Master-key rotation left five sealed columns under the old key.**
   After a rotation, a pending SMTP password change stayed under the old
   key until it was confirmed or expired, and a federation client secret

@@ -41,8 +41,30 @@ fn rotation_report_total_sums_columns() {
         smtp_config: 1,
         email_outbox_rows: 0,
         other_sealed_rows: 7,
+        rows_deleted_as_unopenable: 0,
+        federation_provider_secrets_left: 0,
     };
     assert_eq!(r.total(), 22);
+}
+
+/// Review fix round 1 (H1): `total()` must not count a row deleted
+/// instead of resealed, or a `federation_provider` row left untouched
+/// -- neither was actually resealed under the new key.
+#[test]
+fn rotation_report_total_excludes_deleted_and_left_rows() {
+    let r = crate::commands::RotationReport {
+        signing_keys: 1,
+        refresh_tokens: 0,
+        user_totp_secrets: 0,
+        user_totp_recovery_codes: 0,
+        user_webauthn_credentials: 0,
+        smtp_config: 0,
+        email_outbox_rows: 0,
+        other_sealed_rows: 0,
+        rows_deleted_as_unopenable: 4,
+        federation_provider_secrets_left: 2,
+    };
+    assert_eq!(r.total(), 1);
 }
 
 /// **Added at review, cycle J stage 4, 2026-11-04, by the architect.**
@@ -227,13 +249,19 @@ async fn k08_reseals_every_one_of_the_six_tables() {
 /// through the registry itself (the same loop K08 and the startup key
 /// check both run over) rather than any hand-named list — the sibling
 /// `k08_reseals_every_one_of_the_six_tables` already covers the
-/// original six the same way. Seeds one row in each of the five,
-/// rotates, and asserts every one re-seals (`other_sealed_rows == 5`)
-/// and opens correctly under the new key. Mutation: comment out any one
-/// of the five `SEALED_COLUMNS` entries (or revert its `reseal_all` to
-/// a no-op) and this fails on `other_sealed_rows` or on the matching
-/// `open(new_key, ...)` below, the same way the sibling test fails on a
-/// dropped legacy column.
+/// original six the same way. Seeds one row in each of the five, under
+/// the key this rotation treats as `old_key` (the normal case: each row
+/// was sealed by the immediately-prior rotation, or never rotated),
+/// rotates, and asserts: the four delete-on-failure columns re-seal
+/// (`other_sealed_rows == 4`) and open under the new key but not the
+/// old one; `federation_provider` is left untouched, still opening
+/// under the *old* key and counted in `federation_provider_secrets_
+/// left` (review fix round 1, H1 -- before that fix this column was
+/// resealed here same as the other four). Mutation: comment out any one
+/// of the four delete-on-failure `SEALED_COLUMNS` entries (or revert
+/// its `reseal_all` to a no-op) and this fails on `other_sealed_rows`
+/// or on the matching `open(new_key, ...)` below, the same way the
+/// sibling test fails on a dropped legacy column.
 #[tokio::test]
 async fn k08_reseals_every_registered_sealed_column() {
     let db = fresh_db();
@@ -412,26 +440,33 @@ async fn k08_reseals_every_registered_sealed_column() {
     .into_inner();
 
     assert_eq!(
-        report.other_sealed_rows, 5,
-        "all five held-finding-R columns not re-sealed"
+        report.other_sealed_rows, 4,
+        "all four delete-on-failure held-finding-R columns not re-sealed"
+    );
+    assert_eq!(
+        report.rows_deleted_as_unopenable, 0,
+        "every row here opened under old_key; none should be deleted"
+    );
+    assert_eq!(
+        report.federation_provider_secrets_left, 1,
+        "federation_provider's secret must be left, not resealed"
     );
     assert_eq!(report.signing_keys, 0, "no legacy column seeded here");
-    assert_eq!(report.total(), 5, "nothing but the five held-R columns");
+    assert_eq!(report.total(), 4, "nothing but the four re-sealed columns");
 
-    // Every registered column opens under the new key and not under the
-    // old one -- `SEALED_COLUMNS`'s own `first_for_key_check`, not a
-    // hand-written re-read, so this exercises the exact function the
-    // startup key check itself calls.
-    const HELD_FINDING_R_TABLES: &[&str] = &[
+    // The four delete-on-failure columns open under the new key and not
+    // under the old one -- `SEALED_COLUMNS`'s own `first_for_key_check`,
+    // not a hand-written re-read, so this exercises the exact function
+    // the startup key check itself calls.
+    const RESEALED_HELD_FINDING_R_TABLES: &[&str] = &[
         "pending_settings_change",
-        "federation_provider",
         "federation_login_attempt",
         "federation_mfa_pending",
         "federation_webauthn_ceremony",
     ];
     for column in crate::sealed_columns::SEALED_COLUMNS
         .iter()
-        .filter(|c| HELD_FINDING_R_TABLES.contains(&c.table))
+        .filter(|c| RESEALED_HELD_FINDING_R_TABLES.contains(&c.table))
     {
         let table = column.table;
         let check = column.first_for_key_check;
@@ -449,6 +484,433 @@ async fn k08_reseals_every_registered_sealed_column() {
             "{table} still opens under the old key"
         );
     }
+
+    // `federation_provider` is the opposite: review fix round 1 (H1)
+    // leaves it exactly as stored, so it still opens under the *old*
+    // key and not the new one. `reconcile_federation_provider` (C23,
+    // `sui-id`'s own startup) is what re-seals it, at the next start --
+    // out of reach of this K08-only test.
+    let (fp_enc, fp_aad) = db
+        .with_conn(move |conn| Ok(repos::federation_provider::first_for_key_check(conn)?))
+        .await
+        .expect("read federation_provider secret")
+        .expect("federation_provider has no row to check");
+    assert!(
+        crate::crypto::open(&old_key_copy, &fp_enc, &fp_aad).is_ok(),
+        "federation_provider's secret no longer opens under the old key"
+    );
+    assert!(
+        crate::crypto::open(&new_key, &fp_enc, &fp_aad).is_err(),
+        "federation_provider's secret was resealed by K08, but C23 should do that instead"
+    );
+}
+
+/// **Review fix round 1 (H1).** Before this fix, every held-finding-R
+/// `reseal_all` propagated `StoreError::Crypto` via `?` on a row the
+/// rotation's `old_key` could not open -- correct for the original
+/// eight columns, but these five were never resealed before `0.97.0`,
+/// so a deployment that rotated even once before this stage can hold a
+/// row sealed under a key *older* than `old_key`. That made the very
+/// first post-upgrade rotation abort, every time, on an already-
+/// unopenable row -- the regression this test is named for.
+///
+/// Seeds one row in each of the five held-finding-R columns, then
+/// re-seals each one in place under `ancient_key` -- a key distinct
+/// from both this rotation's `old_key` (`db.key()`) and its `new_key`
+/// -- before calling K08. Asserts rotation now **succeeds**: every row
+/// the four delete-on-failure columns held is gone
+/// (`rows_deleted_as_unopenable == 3`, not 4 -- `federation_webauthn_
+/// ceremony`'s own row is removed by `federation_mfa_pending`'s cascade
+/// before its `reseal_all` runs, so it never counts a deletion of its
+/// own; `ceremonies_left` confirms the row is gone either way),
+/// `federation_provider`'s secret is left in place and counted
+/// (`federation_provider_secrets_left == 1`), and every original
+/// (legacy) column, seeded under the real `old_key`, still re-seals
+/// normally.
+///
+/// Mutation: revert any one of the four delete-on-failure columns'
+/// `reseal_all` to propagate `crypto::open`'s error again (the pre-fix
+/// behavior) and this fails with a `StoreError::Crypto` from
+/// `reseal_master_key_for_rotation` instead of succeeding.
+#[tokio::test]
+async fn k08_succeeds_despite_a_held_finding_r_row_under_an_even_older_key() {
+    let db = fresh_db();
+    let now = Utc::now();
+    let ancient_key = MasterKey::generate();
+
+    let user = a_user();
+    repos::users::create(&db, &user).await.expect("create user");
+
+    // An original column too, sealed under the real `old_key` -- this
+    // rotation must still re-seal it normally, undisturbed by the four
+    // held-finding-R rows aborting nothing.
+    let signing_key_id = seed_a_signing_key(&db).await;
+
+    // pending_settings_change.payload_enc
+    let pending_id = sui_id_shared::ids::PendingChangeId::new();
+    let payload_enc_old = crate::crypto::seal(
+        db.key(),
+        b"pending-settings-payload-placeholder",
+        repos::pending_settings_change::AAD,
+    )
+    .expect("seal pending settings payload under old_key");
+    repos::pending_settings_change::insert(
+        &db,
+        &repos::pending_settings_change::PendingSettingsChangeRow {
+            id: pending_id,
+            session_id: sui_id_shared::ids::SessionId::new(),
+            actor_id: user.id,
+            intent: "smtp_password_change".into(),
+            payload_enc: payload_enc_old,
+            summary: "H1 fixture".into(),
+            csrf_token: "csrf-placeholder".into(),
+            expires_at: now + TimeDelta::minutes(10),
+            created_at: now,
+        },
+    )
+    .await
+    .expect("seed pending settings change");
+    let payload_enc_ancient = crate::crypto::seal(
+        &ancient_key,
+        b"pending-settings-payload-placeholder",
+        repos::pending_settings_change::AAD,
+    )
+    .expect("seal pending settings payload under ancient_key");
+    db.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE pending_settings_change SET payload_enc = ?1 WHERE id = ?2",
+            rusqlite::params![payload_enc_ancient, pending_id.to_string()],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("age pending settings change under ancient_key");
+
+    // federation_provider.client_secret_enc
+    let provider_id = sui_id_shared::ids::FederationProviderId::new();
+    let provider_row = crate::models::FederationProviderRow {
+        id: provider_id,
+        slug: format!("h1-{}", uuid::Uuid::new_v4()),
+        display_name: "H1 fixture provider".into(),
+        issuer: "https://h1-fixture.example".into(),
+        client_id: "client-h1-fixture".into(),
+        client_secret_enc: None,
+        scopes: "openid email".into(),
+        provision_mode: crate::models::ProvisionMode::LinkOnly,
+        enabled: false,
+        allowed_origins: "https://h1-fixture.example".into(),
+        config_version: 0,
+        activation_generation: 0,
+        validation_status: crate::models::ValidationStatus::RequiresReview,
+        evidence_config_version: None,
+        evidence_activation_generation: None,
+        evidence_policy_digest: None,
+        evidence_observed_at: None,
+        evidence_metadata_fingerprint: None,
+        evidence_jwks_fingerprint: None,
+        created_at: now,
+        updated_at: now,
+        id_token_algs: None,
+    };
+    repos::federation_provider::create(&db, &provider_row, Some("federation-secret-placeholder"))
+        .await
+        .expect("seed federation provider");
+    let fp_secret_enc_ancient = crate::crypto::seal(
+        &ancient_key,
+        b"federation-secret-placeholder",
+        repos::federation_provider::AAD,
+    )
+    .expect("seal federation secret under ancient_key");
+    db.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE federation_provider SET client_secret_enc = ?1 WHERE id = ?2",
+            rusqlite::params![fp_secret_enc_ancient, provider_id.to_string()],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("age federation provider secret under ancient_key");
+
+    db.with_conn(move |conn| {
+        repos::federation_link::insert_within_tx(
+            conn,
+            &crate::models::FederationLinkRow {
+                user_id: user.id,
+                provider_id,
+                upstream_sub: format!("sub-{}", uuid::Uuid::new_v4()),
+                upstream_email: None,
+                linked_at: now,
+                last_seen_at: now,
+            },
+        )
+    })
+    .await
+    .expect("seed federation link");
+
+    // federation_login_attempt.pkce_verifier_sealed
+    let login_attempt = repos::federation_login_attempt::insert(
+        &db,
+        provider_id,
+        0,
+        0,
+        [0xAAu8; 32],
+        [0xBBu8; 32],
+        [0xCCu8; 32],
+        b"pkce-verifier-placeholder",
+        "https://h1-fixture.example/callback".into(),
+        None,
+        None,
+        now,
+    )
+    .await
+    .expect("seed federation login attempt");
+    let login_attempt_aad = repos::federation_login_attempt::build_aad(
+        login_attempt.id,
+        provider_id,
+        login_attempt.provider_config_version,
+        login_attempt.provider_activation_generation,
+    );
+    let login_attempt_enc_ancient = crate::crypto::seal(
+        &ancient_key,
+        b"pkce-verifier-placeholder",
+        &login_attempt_aad,
+    )
+    .expect("seal pkce verifier under ancient_key");
+    let login_attempt_id = login_attempt.id;
+    db.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE federation_login_attempt SET pkce_verifier_sealed = ?1 WHERE id = ?2",
+            rusqlite::params![login_attempt_enc_ancient, login_attempt_id.to_string()],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("age federation login attempt under ancient_key");
+
+    // federation_mfa_pending.continuation_sealed
+    let mfa_pending_id = sui_id_shared::ids::FederationMfaPendingId::new();
+    let mfa_expires_at = now + TimeDelta::seconds(300);
+    let continuation_aad =
+        repos::federation_mfa_pending::build_aad(mfa_pending_id, provider_id, 0, 0, user.id);
+    let continuation_sealed_ancient =
+        crate::crypto::seal(&ancient_key, b"", &continuation_aad).expect("seal continuation");
+    db.with_conn(move |conn| {
+        repos::federation_mfa_pending::insert_within_tx(
+            conn,
+            &crate::models::FederationMfaPendingRow {
+                id: mfa_pending_id,
+                provider_id,
+                provider_config_version: 0,
+                provider_activation_generation: 0,
+                user_id: user.id,
+                continuation_sealed: Some(continuation_sealed_ancient),
+                next_path: None,
+                browser_binding_sha256: [0xDDu8; 32],
+                csrf_binding_sha256: [0xEEu8; 32],
+                failure_count: 0,
+                status: crate::models::FederationMfaPendingStatus::Pending,
+                created_at: now,
+                expires_at: mfa_expires_at,
+            },
+        )
+    })
+    .await
+    .expect("seed federation mfa pending under ancient_key");
+
+    // federation_webauthn_ceremony.ceremony_state_sealed
+    let ceremony_aad =
+        repos::federation_webauthn_ceremony::build_aad(mfa_pending_id, provider_id, 0, 0, user.id);
+    let ceremony_state_sealed_ancient =
+        crate::crypto::seal(&ancient_key, b"ceremony-state-placeholder", &ceremony_aad)
+            .expect("seal ceremony state under ancient_key");
+    db.with_conn(move |conn| {
+        repos::federation_webauthn_ceremony::insert_or_replace_within_tx(
+            conn,
+            &crate::models::FederationWebauthnCeremonyRow {
+                id: sui_id_shared::ids::FederationWebauthnCeremonyId::new(),
+                pending_id: mfa_pending_id,
+                provider_id,
+                provider_config_version: 0,
+                provider_activation_generation: 0,
+                user_id: user.id,
+                ceremony_state_sealed: ceremony_state_sealed_ancient,
+                rp_id: "h1-fixture.example".into(),
+                origin: "https://h1-fixture.example".into(),
+                created_at: now,
+                pending_expires_at: mfa_expires_at,
+                expires_at: now + TimeDelta::seconds(60),
+            },
+        )
+    })
+    .await
+    .expect("seed federation webauthn ceremony under ancient_key");
+
+    let new_key = MasterKey::generate();
+    let report = crate::commands::reseal_master_key_for_rotation(
+        &db,
+        &new_key,
+        RotationRecord {
+            rotation_id: "r-h1-even-older-key".into(),
+            old_fingerprint: crate::crypto::fingerprint(db.key()),
+            backup_filename: "key.pre-rotation".into(),
+            disposition: remove_after_verified(),
+        },
+    )
+    .await
+    .expect("rotation must succeed despite an even-older-key row")
+    .into_inner();
+
+    // Three, not four: `SEALED_COLUMNS` reseals `federation_mfa_pending`
+    // before `federation_webauthn_ceremony`, so this row's parent is
+    // already deleted (and cascades the ceremony row away with it, see
+    // `migration 0047`'s `ON DELETE CASCADE`) by the time the
+    // ceremony's own `reseal_all` runs -- it finds no row left to
+    // count as deleted itself. The end state is identical either way:
+    // `ceremonies_left` below confirms the row is gone regardless of
+    // which deletion removed it.
+    assert_eq!(
+        report.rows_deleted_as_unopenable, 3,
+        "pending_settings_change, federation_login_attempt and federation_mfa_pending's \
+         rows, unopenable under old_key, must be deleted"
+    );
+    assert_eq!(
+        report.federation_provider_secrets_left, 1,
+        "federation_provider's unopenable secret must be left, not deleted or refused"
+    );
+    assert_eq!(
+        report.signing_keys, 1,
+        "the original column, seeded under the real old_key, must still re-seal normally"
+    );
+
+    for (table, id_col, id_val) in [
+        ("pending_settings_change", "id", pending_id.to_string()),
+        (
+            "federation_login_attempt",
+            "id",
+            login_attempt_id.to_string(),
+        ),
+        ("federation_mfa_pending", "id", mfa_pending_id.to_string()),
+    ] {
+        let remaining: i64 = db
+            .with_conn(move |conn| {
+                conn.query_row(
+                    &format!("SELECT COUNT(*) FROM {table} WHERE {id_col} = ?1"),
+                    rusqlite::params![id_val],
+                    |r| r.get(0),
+                )
+                .map_err(Into::into)
+            })
+            .await
+            .expect("count remaining row");
+        assert_eq!(remaining, 0, "{table}'s unopenable row must be deleted");
+    }
+    // `federation_webauthn_ceremony` has no row of its own left either,
+    // via the cascade off its deleted `federation_mfa_pending` parent.
+    let ceremonies_left: i64 = db
+        .with_conn(move |conn| {
+            conn.query_row(
+                "SELECT COUNT(*) FROM federation_webauthn_ceremony WHERE pending_id = ?1",
+                rusqlite::params![mfa_pending_id.to_string()],
+                |r| r.get(0),
+            )
+            .map_err(Into::into)
+        })
+        .await
+        .expect("count remaining ceremonies");
+    assert_eq!(
+        ceremonies_left, 0,
+        "the ceremony row must be gone too, via cascade off its deleted parent"
+    );
+
+    // The signing key opens under the new key -- this rotation's one
+    // legacy row was undisturbed by the four deletions above it.
+    let signing_key_row = repos::signing_keys::list_published(&db)
+        .await
+        .expect("read signing keys")
+        .into_iter()
+        .find(|r| r.id == signing_key_id)
+        .expect("signing key row must still exist");
+    assert!(
+        crate::crypto::open(
+            &new_key,
+            &signing_key_row.private_key_enc,
+            repos::signing_keys::SIGNING_KEY_AAD,
+        )
+        .is_ok(),
+        "the legacy signing_keys row must still re-seal under the new key"
+    );
+}
+
+/// **Review fix round 1 (H1).** The mirror image of the test above: an
+/// *original* (always-refuse) column's row, sealed under a key older
+/// than this rotation's `old_key`, must still make the whole rotation
+/// refuse -- deleting it the way the five held-finding-R columns now
+/// do would silently destroy an original column's data, which none of
+/// those five ever held.
+///
+/// Mutation: change `signing_keys::reseal_all` to delete-on-failure
+/// instead of refusing (the held-finding-R columns' own shape) and
+/// this test fails: rotation succeeds instead of refusing.
+#[tokio::test]
+async fn k08_still_refuses_an_original_column_row_under_an_even_older_key() {
+    let db = fresh_db();
+    let ancient_key = MasterKey::generate();
+
+    let signing_key_id = seed_a_signing_key(&db).await;
+    let private_key_enc_ancient = crate::crypto::seal(
+        &ancient_key,
+        b"plaintext-signing-key",
+        repos::signing_keys::SIGNING_KEY_AAD,
+    )
+    .expect("seal signing key under ancient_key");
+    db.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE signing_keys SET private_key_enc = ?1 WHERE id = ?2",
+            rusqlite::params![private_key_enc_ancient, signing_key_id.to_string()],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("age signing key under ancient_key");
+
+    let new_key = MasterKey::generate();
+    let err = match crate::commands::reseal_master_key_for_rotation(
+        &db,
+        &new_key,
+        RotationRecord {
+            rotation_id: "r-h1-original-column-refuses".into(),
+            old_fingerprint: crate::crypto::fingerprint(db.key()),
+            backup_filename: "key.pre-rotation".into(),
+            disposition: remove_after_verified(),
+        },
+    )
+    .await
+    {
+        Ok(_) => panic!("rotation must still refuse on an original column it cannot open"),
+        Err(e) => e,
+    };
+    assert!(
+        matches!(err, StoreError::Crypto),
+        "expected StoreError::Crypto, got {err:?}"
+    );
+
+    // The row itself must be untouched -- refusing means refusing,
+    // not deleting-then-refusing.
+    let still_there = repos::signing_keys::list_published(&db)
+        .await
+        .expect("read signing keys")
+        .into_iter()
+        .find(|r| r.id == signing_key_id)
+        .expect("the refused row must still exist, unmodified");
+    assert!(
+        crate::crypto::open(
+            &ancient_key,
+            &still_there.private_key_enc,
+            repos::signing_keys::SIGNING_KEY_AAD,
+        )
+        .is_ok(),
+        "the refused row must still open under ancient_key, exactly as seeded"
+    );
 }
 
 // ── `0.91.0` stage 1, addendum A2 — the reseal is durable on return ───────

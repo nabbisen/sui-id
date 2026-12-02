@@ -205,7 +205,7 @@ pub fn reseal_all_recipient(
     tx: &rusqlite::Transaction<'_>,
     old_key: &crate::crypto::MasterKey,
     new_key: &crate::crypto::MasterKey,
-) -> StoreResult<u64> {
+) -> StoreResult<crate::sealed_columns::ResealCounts> {
     let rows: Vec<(String, Vec<u8>)> = {
         let mut stmt = tx.prepare("SELECT id, recipient_enc FROM email_outbox")?;
         stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -221,7 +221,7 @@ pub fn reseal_all_recipient(
         )?;
         count += 1;
     }
-    Ok(count)
+    Ok(crate::sealed_columns::ResealCounts::resealed(count))
 }
 
 /// Re-seal `payload_enc` alone, with a new master key. See
@@ -230,7 +230,7 @@ pub fn reseal_all_payload(
     tx: &rusqlite::Transaction<'_>,
     old_key: &crate::crypto::MasterKey,
     new_key: &crate::crypto::MasterKey,
-) -> StoreResult<u64> {
+) -> StoreResult<crate::sealed_columns::ResealCounts> {
     let rows: Vec<(String, Vec<u8>)> = {
         let mut stmt = tx.prepare("SELECT id, payload_enc FROM email_outbox")?;
         stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -246,7 +246,7 @@ pub fn reseal_all_payload(
         )?;
         count += 1;
     }
-    Ok(count)
+    Ok(crate::sealed_columns::ResealCounts::resealed(count))
 }
 
 /// RFC 100 stage 1: one sealed `recipient_enc` value and its AAD, for the

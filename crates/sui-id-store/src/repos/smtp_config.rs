@@ -184,7 +184,7 @@ pub fn reseal_all(
     tx: &rusqlite::Transaction<'_>,
     old_key: &crate::crypto::MasterKey,
     new_key: &crate::crypto::MasterKey,
-) -> StoreResult<u64> {
+) -> StoreResult<crate::sealed_columns::ResealCounts> {
     let row: Option<Vec<u8>> = tx
         .query_row(
             "SELECT password_enc FROM smtp_config WHERE id = 'singleton'",
@@ -196,7 +196,7 @@ pub fn reseal_all(
             other => Err(other),
         })?;
     let Some(enc) = row else {
-        return Ok(0);
+        return Ok(crate::sealed_columns::ResealCounts::resealed(0));
     };
     let plain = crate::crypto::open(old_key, &enc, SMTP_PASSWORD_AAD)?;
     let resealed = crate::crypto::seal(new_key, &plain, SMTP_PASSWORD_AAD)?;
@@ -204,7 +204,7 @@ pub fn reseal_all(
         "UPDATE smtp_config SET password_enc = ?1 WHERE id = 'singleton'",
         rusqlite::params![resealed],
     )?;
-    Ok(1)
+    Ok(crate::sealed_columns::ResealCounts::resealed(1))
 }
 
 /// RFC 100 stage 1: the sealed `password_enc` value and its AAD, for the

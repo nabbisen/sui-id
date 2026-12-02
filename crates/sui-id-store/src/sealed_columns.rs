@@ -34,14 +34,55 @@ use crate::repos::{
 /// whose AAD is per-row.
 type FirstForKeyCheckResult = rusqlite::Result<Option<(Vec<u8>, Vec<u8>)>>;
 
+/// What one column's `reseal_all` did with its rows — three disjoint
+/// counts, review fix round 1 (H1). Before this, `reseal_all` returned
+/// a bare resealed count and propagated `StoreError::Crypto` on any row
+/// the old key could not open, aborting K08's whole transaction. That
+/// is correct for the eight columns K08 always resealed — a row they
+/// cannot open is damage — but the five held-finding-R columns can
+/// legitimately hold a row sealed under an *earlier* key than "old",
+/// left there by any rotation before `0.97.0` (these five were never
+/// resealed before this stage), which made the very first post-upgrade
+/// rotation on such a deployment refuse forever.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ResealCounts {
+    /// Opened under the old key and re-sealed under the new one.
+    pub resealed: u64,
+    /// Could not be opened under the old key, so the row was deleted
+    /// instead of propagating the failure. Only the short-lived
+    /// columns (a pending settings change, the three federation
+    /// sign-in tables) use this: each is already unusable once its own
+    /// key is lost, and each is naturally bounded to live minutes, so
+    /// deleting it loses nothing a caller could still act on.
+    pub deleted: u64,
+    /// Left exactly as stored, never opened at all. Only
+    /// `federation_provider.client_secret_enc` uses this: C23
+    /// (`reconcile_federation_provider`, `sui-id`'s own startup)
+    /// re-seals it from the configured environment variable at every
+    /// start, so K08 attempting it too would only add a second way for
+    /// an old-old-key row to abort rotation, for no benefit.
+    pub left: u64,
+}
+
+impl ResealCounts {
+    pub fn resealed(n: u64) -> Self {
+        Self {
+            resealed: n,
+            ..Self::default()
+        }
+    }
+}
+
 /// One column this database seals with the master key.
 pub struct SealedColumn {
     pub table: &'static str,
     pub column: &'static str,
-    /// Re-seal every row's value in this column alone under a new key.
-    /// Returns the number of rows touched. Runs inside the caller's
+    /// Re-seal every row's value in this column alone under a new key,
+    /// deleting or leaving one the old key cannot open per its own
+    /// policy (see [`ResealCounts`]). Runs inside the caller's
     /// transaction; does not commit.
-    pub reseal_all: fn(&rusqlite::Transaction<'_>, &MasterKey, &MasterKey) -> StoreResult<u64>,
+    pub reseal_all:
+        fn(&rusqlite::Transaction<'_>, &MasterKey, &MasterKey) -> StoreResult<ResealCounts>,
     /// One sealed value from this column, with its AAD. `None` if the
     /// column has no row (table empty, this column entirely `NULL`, or
     /// the table does not exist yet on a database old enough to

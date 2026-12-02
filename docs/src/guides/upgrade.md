@@ -71,12 +71,20 @@ empty: a name released from a renamed-away or deleted user's row. No
 existing data is touched.
 
 **If you have rotated the master key before:** rotations made before
-`0.97.0` may have left five columns under the old key — a pending
-settings change, a federation provider's client secret, and three
-federation sign-in tables. The next rotation reseals them; the
-federation client secret is also picked up under the new key at the
-server's next start, whichever rotation it follows. See the [operator's
-guide](operators.md#rotating-the-master-key).
+`0.97.0` never touched five columns — a pending settings change, a
+federation provider's client secret, and three federation sign-in
+tables — so each can still hold a row sealed under an older key than
+your database's current one. The first rotation you run on `0.97.0`
+re-seals a row from the most recent rotation normally, same as any
+other column; a row left over from an *earlier* rotation was already
+permanently unreadable before this fix (nothing could open it either),
+so this first rotation deletes it instead — each of the three
+federation sign-in tables and the pending settings change is naturally
+short-lived, so nothing is lost that any caller could still act on.
+The federation provider's client secret is handled differently:
+rotation never touches it at all; restart the server after rotating,
+and it re-seals itself from its configured environment variable. See
+the [operator's guide](operators.md#rotating-the-master-key).
 
 ### v0.96.x
 

@@ -38,6 +38,7 @@ mod dev_mode;
 mod email_forgot;
 mod email_pwd_change;
 mod federation_fail_closed;
+mod held_finding_r_gc;
 mod hibp;
 mod i18n_auth_flow;
 mod i18n_basic;

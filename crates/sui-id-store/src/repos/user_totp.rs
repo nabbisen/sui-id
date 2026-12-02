@@ -268,7 +268,7 @@ pub fn reseal_all_secret(
     tx: &rusqlite::Transaction<'_>,
     old_key: &crate::crypto::MasterKey,
     new_key: &crate::crypto::MasterKey,
-) -> StoreResult<u64> {
+) -> StoreResult<crate::sealed_columns::ResealCounts> {
     let rows: Vec<(String, Vec<u8>)> = {
         let mut stmt = tx.prepare("SELECT user_id, secret_enc FROM user_totp")?;
         stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -284,7 +284,7 @@ pub fn reseal_all_secret(
         )?;
         count += 1;
     }
-    Ok(count)
+    Ok(crate::sealed_columns::ResealCounts::resealed(count))
 }
 
 /// Re-seal every non-`NULL` `recovery_codes_enc` row under `new_key`.
@@ -293,7 +293,7 @@ pub fn reseal_all_recovery(
     tx: &rusqlite::Transaction<'_>,
     old_key: &crate::crypto::MasterKey,
     new_key: &crate::crypto::MasterKey,
-) -> StoreResult<u64> {
+) -> StoreResult<crate::sealed_columns::ResealCounts> {
     let rows: Vec<(String, Vec<u8>)> = {
         let mut stmt = tx.prepare(
             "SELECT user_id, recovery_codes_enc FROM user_totp \
@@ -312,7 +312,7 @@ pub fn reseal_all_recovery(
         )?;
         count += 1;
     }
-    Ok(count)
+    Ok(crate::sealed_columns::ResealCounts::resealed(count))
 }
 
 /// RFC 100 stage 1: one sealed `secret_enc` value and its AAD, for the

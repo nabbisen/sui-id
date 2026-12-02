@@ -82,10 +82,11 @@ fn map(row: &rusqlite::Row<'_>) -> rusqlite::Result<PendingSettingsChangeRow> {
 /// log.
 ///
 /// Cycle J stage 10 (fix round): no production caller (the real path is
-/// `insert_within_tx`'s own doc, below). Kept for this crate's own
-/// in-crate test seeding, confirmed by a full-workspace grep to have no
-/// caller outside it.
-#[cfg(test)]
+/// `insert_within_tx`'s own doc, below). Kept for test seeding --
+/// confirmed by a full-workspace grep to have no caller outside it.
+/// Behind `test-support` (review fix round 1, H1), not just `#[cfg(test)]`,
+/// so `sui-id`'s own e2e suite can seed a row for the GC wiring test too.
+#[cfg(any(test, feature = "test-support"))]
 pub async fn insert(db: &Database, row: &PendingSettingsChangeRow) -> StoreResult<()> {
     let id = row.id.to_string();
     let sid = row.session_id.to_string();
@@ -389,27 +390,46 @@ pub async fn purge_expired(db: &Database, now: DateTime<Utc>) -> StoreResult<usi
 /// Re-seal every `payload_enc` row under `new_key`. Used by master-key
 /// rotation through the [`crate::sealed_columns`] registry; does not
 /// commit.
+///
+/// Review fix round 1 (H1): this table was never resealed before held
+/// finding R, so a row from any rotation before `0.97.0` can be sealed
+/// under a key older than `old_key` — unopenable here, but still a row
+/// nothing can do anything else with either, since a pending settings
+/// change this old has long since expired in every practical sense. A
+/// row that does not open is deleted rather than propagating
+/// `StoreError::Crypto` and aborting the whole rotation.
 pub fn reseal_all(
     tx: &rusqlite::Transaction<'_>,
     old_key: &crate::crypto::MasterKey,
     new_key: &crate::crypto::MasterKey,
-) -> StoreResult<u64> {
+) -> StoreResult<crate::sealed_columns::ResealCounts> {
     let rows: Vec<(String, Vec<u8>)> = {
         let mut stmt = tx.prepare("SELECT id, payload_enc FROM pending_settings_change")?;
         stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?
     };
-    let mut count = 0u64;
+    let mut counts = crate::sealed_columns::ResealCounts::default();
     for (id, enc) in rows {
-        let plain = crate::crypto::open(old_key, &enc, AAD)?;
-        let resealed = crate::crypto::seal(new_key, &plain, AAD)?;
-        tx.execute(
-            "UPDATE pending_settings_change SET payload_enc = ?1 WHERE id = ?2",
-            params![resealed, id],
-        )?;
-        count += 1;
+        match crate::crypto::open(old_key, &enc, AAD) {
+            Ok(plain) => {
+                let resealed = crate::crypto::seal(new_key, &plain, AAD)?;
+                tx.execute(
+                    "UPDATE pending_settings_change SET payload_enc = ?1 WHERE id = ?2",
+                    params![resealed, id],
+                )?;
+                counts.resealed += 1;
+            }
+            Err(StoreError::Crypto) => {
+                tx.execute(
+                    "DELETE FROM pending_settings_change WHERE id = ?1",
+                    params![id],
+                )?;
+                counts.deleted += 1;
+            }
+            Err(e) => return Err(e),
+        }
     }
-    Ok(count)
+    Ok(counts)
 }
 
 /// One sealed `payload_enc` value and its AAD, for the startup key
