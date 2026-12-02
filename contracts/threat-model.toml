@@ -207,6 +207,7 @@ entry_points = [
   "GET /admin/users/{id}/delete-confirm",
   "GET /admin/users/{id}/disable-confirm",
   "POST /admin/users/{id}/disabled",
+  "POST /admin/users/{id}/identity",
   "POST /admin/users/{id}/mfa-reset",
   "GET /admin/users/{id}/mfa-reset-confirm",
   "POST /admin/users/{id}/recovery-link",
