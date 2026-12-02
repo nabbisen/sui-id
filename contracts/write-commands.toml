@@ -586,6 +586,32 @@ event = ["user.recovery_link.issued"]
 descriptor = ["U37_ISSUED"]
 
 [[command]]
+id = "U38"
+class = "A"
+status = "implemented"  # implemented | target-absent | target-legacy
+sealed = true
+owner = "Admin edit a user's display name (RFC 150 §1, `users_update_identity`, `POST /admin/users/{id}/identity`)"
+rationale = "`user.display_name_change`; no step-up (a display name is not a credential); refuses a directory (LDAP) user's target inside the transaction (RFC 150 §1a) -- the handler's own form never offers the field for one, but the refusal is the command's own authority"
+mutation_surface = "`users::set_display_name_within_tx` (via `commands::change_user_display_name`)"
+files = ["crates/sui-id-store/src/repos/users.rs"]
+test_id = "`u38_display_name_change_updates_name_and_records_old_and_new`, `u38_refuses_a_directory_user_inside_the_command`, `u38_injected_failure_before_append_rolls_back_the_display_name_change`"
+event = ["user.display_name_change"]
+descriptor = ["U38_DISPLAY_NAME_CHANGE"]
+
+[[command]]
+id = "U39"
+class = "A"
+status = "implemented"  # implemented | target-absent | target-legacy
+sealed = true
+owner = "Admin edit a user's preferred language (RFC 150 §1, `users_update_identity`, `POST /admin/users/{id}/identity`)"
+rationale = "`user.language_change`; no step-up; not refused for a directory user -- the directory does not supply a language, so an administrator's choice here is never overwritten"
+mutation_surface = "`users::set_preferred_lang_within_tx` (via `commands::change_user_language`)"
+files = ["crates/sui-id-store/src/repos/users.rs"]
+test_id = "`u39_language_change_updates_language_and_records_old_and_new`, `u39_setting_language_to_none_clears_it`, `u39_injected_failure_before_append_rolls_back_the_language_change`"
+event = ["user.language_change"]
+descriptor = ["U39_LANGUAGE_CHANGE"]
+
+[[command]]
 id = "C01"
 class = "A"
 status = "implemented"  # implemented | target-absent | target-legacy

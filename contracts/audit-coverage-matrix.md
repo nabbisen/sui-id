@@ -148,6 +148,8 @@ it when RFC 094 converts it.*
 | `mfa.admin_reset` | Admin MFA reset (web), or operator MFA reset with `sui-id admin reset-mfa` (RFC 103 D12) | admin user id; none for the CLI | target user id | `totp=… passkeys=N reason=…`, plus `via=cli` for the CLI; `step_up` (required) | A |
 | `user.recovery_link.issued` | Account-recovery link issued (RFC 103): by an administrator on the web, or by the operator with `sui-id admin issue-recovery-link` | admin user id; none for the CLI | target user id | `reason=… via=web\|cli expires_at=… invalidated=N step_up=…`; `step_up` (required). Never the token or its hash | A |
 | `user.role_change` | Admin role change | admin user id | target user id | `old_role=… new_role=…` | A |
+| `user.display_name_change` | Admin edit a user's display name (RFC 150 §1); refused inside the transaction for a directory (LDAP) user's target | admin user id | target user id | `old_display_name=…` (optional), `new_display_name=…` (optional) | A |
+| `user.language_change` | Admin edit a user's preferred language (RFC 150 §1) | admin user id | target user id | `old_language=…` (optional), `new_language=…` (optional) | A |
 
 > **`user.role_change` row added 2026-09-08, reviewed and settled.** RFC
 > 094's U05 conversion (`sui-id-store::commands::change_user_role`) is the

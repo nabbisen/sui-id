@@ -519,3 +519,176 @@ async fn u05_injected_failure_before_append_rolls_back_the_role_change() {
     assert_eq!(row.role, crate::models::Role::User);
     record_rollback_coverage("U05");
 }
+
+// ── U38 — admin display-name change (RFC 150 §1, §1a) ──────────────────
+
+#[tokio::test]
+async fn u38_display_name_change_updates_name_and_records_old_and_new() {
+    let db = fresh_db();
+    let mut user = a_user();
+    user.display_name = Some("Ann".into());
+    repos::users::create(&db, &user).await.expect("create");
+    let before = audit_rows(&db).await;
+
+    let audited = change_user_display_name(&db, an_admin(), user.id, Some("Annie".into()))
+        .await
+        .expect("display name change");
+    audited.into_inner();
+
+    let row = repos::users::get(&db, user.id).await.expect("get");
+    assert_eq!(row.display_name, Some("Annie".into()));
+
+    let tail = repos::audit::recent(&db, 1)
+        .await
+        .expect("audit tail")
+        .into_iter()
+        .next()
+        .expect("row");
+    assert_eq!(tail.action, "user.display_name_change");
+    assert_eq!(
+        tail.note.as_deref(),
+        Some("old_display_name=Ann new_display_name=Annie")
+    );
+    assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
+    record_exactly_once_coverage("U38");
+}
+
+/// RFC 150 §1a: the command itself refuses a directory (LDAP) target,
+/// not only the handler that normally never offers the field for one
+/// (`crate::models::UserSource::Ldap` is refreshed from the directory on
+/// every sign-in; an administrator's edit here would be silently
+/// overwritten at the user's next sign-in).
+#[tokio::test]
+async fn u38_refuses_a_directory_user_inside_the_command() {
+    let db = fresh_db();
+    let user_id = super::recovery::seed_user(&db, |u| {
+        u.source = crate::models::UserSource::Ldap;
+        u.display_name = Some("Directory Ann".into());
+    })
+    .await;
+    let before = audit_rows(&db).await;
+
+    let result = change_user_display_name(&db, an_admin(), user_id, Some("Hijacked".into())).await;
+    assert!(result.is_err(), "a directory user's name must be refused");
+
+    let row = repos::users::get(&db, user_id).await.expect("get");
+    assert_eq!(
+        row.display_name,
+        Some("Directory Ann".into()),
+        "nothing was written"
+    );
+    assert_eq!(audit_rows(&db).await, before, "no audit row either");
+}
+
+#[tokio::test]
+async fn u38_injected_failure_before_append_rolls_back_the_display_name_change() {
+    let db = fresh_db();
+    let mut user = a_user();
+    user.display_name = Some("Ann".into());
+    repos::users::create(&db, &user).await.expect("create");
+    let before_audit = latest_audit_action(&db).await;
+
+    db.fault_injector().fail_before_next_append();
+    let result = change_user_display_name(&db, an_admin(), user.id, Some("Annie".into())).await;
+    assert!(result.is_err(), "injected failure must surface as Err");
+
+    let row = repos::users::get(&db, user.id).await.expect("get");
+    assert_eq!(
+        row.display_name,
+        Some("Ann".into()),
+        "the display-name change rolled back"
+    );
+    assert_eq!(latest_audit_action(&db).await, before_audit);
+
+    // Control: the same call, with no failure injected, really does
+    // change the name.
+    change_user_display_name(&db, an_admin(), user.id, Some("Annie".into()))
+        .await
+        .expect("the control succeeds");
+    let row = repos::users::get(&db, user.id).await.expect("get");
+    assert_eq!(row.display_name, Some("Annie".into()));
+    record_rollback_coverage("U38");
+}
+
+// ── U39 — admin language change (RFC 150 §1) ────────────────────────────
+
+#[tokio::test]
+async fn u39_language_change_updates_language_and_records_old_and_new() {
+    let db = fresh_db();
+    let mut user = a_user();
+    user.preferred_lang = Some("en".into());
+    repos::users::create(&db, &user).await.expect("create");
+    let before = audit_rows(&db).await;
+
+    let audited = change_user_language(&db, an_admin(), user.id, Some("ja".into()))
+        .await
+        .expect("language change");
+    audited.into_inner();
+
+    let row = repos::users::get(&db, user.id).await.expect("get");
+    assert_eq!(row.preferred_lang, Some("ja".into()));
+
+    let tail = repos::audit::recent(&db, 1)
+        .await
+        .expect("audit tail")
+        .into_iter()
+        .next()
+        .expect("row");
+    assert_eq!(tail.action, "user.language_change");
+    assert_eq!(
+        tail.note.as_deref(),
+        Some("old_language=en new_language=ja")
+    );
+    assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
+    record_exactly_once_coverage("U39");
+}
+
+/// RFC 150 §1: setting the language to *none* clears the stored
+/// preference -- it must read back as `NULL`/`None`, not an empty
+/// string (which `preferred_lang.is_some()` reads would then
+/// misreport as "a preference is set").
+#[tokio::test]
+async fn u39_setting_language_to_none_clears_it() {
+    let db = fresh_db();
+    let mut user = a_user();
+    user.preferred_lang = Some("ja".into());
+    repos::users::create(&db, &user).await.expect("create");
+
+    change_user_language(&db, an_admin(), user.id, None)
+        .await
+        .expect("language change")
+        .into_inner();
+
+    let row = repos::users::get(&db, user.id).await.expect("get");
+    assert_eq!(row.preferred_lang, None, "cleared, not an empty string");
+}
+
+#[tokio::test]
+async fn u39_injected_failure_before_append_rolls_back_the_language_change() {
+    let db = fresh_db();
+    let mut user = a_user();
+    user.preferred_lang = Some("en".into());
+    repos::users::create(&db, &user).await.expect("create");
+    let before_audit = latest_audit_action(&db).await;
+
+    db.fault_injector().fail_before_next_append();
+    let result = change_user_language(&db, an_admin(), user.id, Some("ja".into())).await;
+    assert!(result.is_err(), "injected failure must surface as Err");
+
+    let row = repos::users::get(&db, user.id).await.expect("get");
+    assert_eq!(
+        row.preferred_lang,
+        Some("en".into()),
+        "the language change rolled back"
+    );
+    assert_eq!(latest_audit_action(&db).await, before_audit);
+
+    // Control: the same call, with no failure injected, really does
+    // change the language.
+    change_user_language(&db, an_admin(), user.id, Some("ja".into()))
+        .await
+        .expect("the control succeeds");
+    let row = repos::users::get(&db, user.id).await.expect("get");
+    assert_eq!(row.preferred_lang, Some("ja".into()));
+    record_rollback_coverage("U39");
+}

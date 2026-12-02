@@ -144,6 +144,7 @@ mod r143_no_ca_certificates;
 mod r147_n1;
 mod r147_n1_consent_on_create;
 mod r150_r0_backup_env_key;
+mod r150_r1_identity;
 mod r152_q6_prompt_reauth;
 mod r152_q6a_sign_in_time;
 mod r152_q6b_federated_freshness;

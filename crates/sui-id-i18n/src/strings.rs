@@ -820,6 +820,17 @@ pub struct Strings {
     pub user_detail_role_change: &'static str,
     pub user_detail_role_saved: &'static str,
     pub user_detail_role_last_admin: &'static str,
+    // ---- Identity edit (RFC 150 §1) ----
+    pub user_detail_identity_section: &'static str,
+    pub user_detail_display_name_label: &'static str,
+    /// RFC 150 §1a's exact wording: a directory (LDAP) user's name and
+    /// email come from the directory, refreshed on every sign-in.
+    pub user_detail_display_name_ldap_note: &'static str,
+    pub user_detail_language_no_preference: &'static str,
+    /// Shown when the display-name change committed but the language
+    /// change did not (or the reverse) — RFC 150 R1's two-transaction
+    /// form never merges the two commands, so this case is real.
+    pub user_detail_identity_partial_failure: &'static str,
     // ---- Settings: common sections (RFC 029 second pass) ----
     pub settings_page_title_template: &'static str, // "{tab} — Settings"
     // Basic tab sections

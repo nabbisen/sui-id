@@ -1810,6 +1810,210 @@ pub async fn issue_recovery_link_as_operator(
     .await
 }
 
+// ── U38 — admin display-name change (RFC 150 §1, §1a) ───────────────────
+//
+// Old and new as separate optional attributes, U05's own choice (a
+// record with neither value is not reconstructable from the rest of the
+// audit log). No step-up: a display name is not a credential (RFC 150
+// §1). Refuses a directory (LDAP) user's target inside the transaction
+// (RFC 150 §1a) — the user's page does not offer the field for one, but
+// that is the handler's convenience, not this command's authority.
+
+static U38_DISPLAY_NAME_CHANGE: EventDescriptor = EventDescriptor {
+    kind: AuditEventKind::UserDisplayNameChange,
+    name: "user.display_name_change",
+    class: AuditClass::Atomic,
+    actor: ActorRequirement::Required,
+    target: TargetRequirement::Required,
+    attributes: &[
+        AttributeSpec {
+            name: "old_display_name",
+            description: "the user's display name before the change",
+            required: false,
+        },
+        AttributeSpec {
+            name: "new_display_name",
+            description: "the user's display name after the change",
+            required: false,
+        },
+    ],
+};
+
+crate::declare_write_command! {
+    /// U38 — admin display-name change.
+    command U38 = "U38" {
+        system_principal: forbidden;
+        enum U38Event {
+            DisplayNameChanged {
+                user_id: UserId,
+                old_display_name: Option<String>,
+                new_display_name: Option<String>,
+            } => &U38_DISPLAY_NAME_CHANGE,
+        }
+    }
+}
+
+impl SealedCommandEvent<U38> for U38Event {
+    fn target(&self) -> Option<AuditTarget> {
+        let Self::DisplayNameChanged { user_id, .. } = self;
+        Some(AuditTarget(user_id.to_string()))
+    }
+
+    fn result(&self) -> AuditResult {
+        AuditResult::Ok
+    }
+
+    fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
+        let Self::DisplayNameChanged {
+            old_display_name,
+            new_display_name,
+            ..
+        } = self;
+        let mut builder = AuditAttributes::builder();
+        if let Some(v) = old_display_name {
+            builder = builder.attribute("old_display_name", v.clone());
+        }
+        if let Some(v) = new_display_name {
+            builder = builder.attribute("new_display_name", v.clone());
+        }
+        builder.build()
+    }
+}
+
+/// Run U38 (admin display-name change) through the Class-A runner.
+/// `new_display_name` is already trimmed, empty collapsed to `None`
+/// (RFC 150 §1, "as at creation" — `CreateUserSpec`'s own contract) by
+/// the caller; this takes it as given.
+pub async fn change_user_display_name(
+    db: &crate::Database,
+    admin: UserId,
+    target: UserId,
+    new_display_name: Option<String>,
+) -> StoreResult<crate::registry::Audited<()>> {
+    let context = AuthorizedCommandContext::<U38>::for_authorized_actor(admin, None);
+    db.class_a(context, move |tx: &mut ClassATx<'_, U38>| {
+        let (old_display_name, source) =
+            crate::repos::users::get_display_name_and_source_within_tx(tx.tx(), target)?;
+        if source == crate::models::UserSource::Ldap {
+            return Err(crate::StoreError::Conflict);
+        }
+        crate::repos::users::set_display_name_within_tx(
+            tx.tx(),
+            target,
+            new_display_name.as_deref(),
+        )?;
+        Ok((
+            (),
+            U38Event::DisplayNameChanged {
+                user_id: target,
+                old_display_name,
+                new_display_name,
+            },
+        ))
+    })
+    .await
+}
+
+// ── U39 — admin language change (RFC 150 §1) ────────────────────────────
+//
+// Same shape as U38. Over `users::set_preferred_lang`'s own
+// within-transaction form — this becomes the only *administrator* write
+// path; the user's own `/me/security/language` page is unchanged and
+// keeps calling `set_preferred_lang` directly (RFC 150's own "what is
+// there" note: that page is left as it is). Not refused for a directory
+// user: the directory does not supply a language (RFC 150 §1a).
+
+static U39_LANGUAGE_CHANGE: EventDescriptor = EventDescriptor {
+    kind: AuditEventKind::UserLanguageChange,
+    name: "user.language_change",
+    class: AuditClass::Atomic,
+    actor: ActorRequirement::Required,
+    target: TargetRequirement::Required,
+    attributes: &[
+        AttributeSpec {
+            name: "old_language",
+            description: "the user's preferred language before the change",
+            required: false,
+        },
+        AttributeSpec {
+            name: "new_language",
+            description: "the user's preferred language after the change",
+            required: false,
+        },
+    ],
+};
+
+crate::declare_write_command! {
+    /// U39 — admin language change.
+    command U39 = "U39" {
+        system_principal: forbidden;
+        enum U39Event {
+            LanguageChanged {
+                user_id: UserId,
+                old_language: Option<String>,
+                new_language: Option<String>,
+            } => &U39_LANGUAGE_CHANGE,
+        }
+    }
+}
+
+impl SealedCommandEvent<U39> for U39Event {
+    fn target(&self) -> Option<AuditTarget> {
+        let Self::LanguageChanged { user_id, .. } = self;
+        Some(AuditTarget(user_id.to_string()))
+    }
+
+    fn result(&self) -> AuditResult {
+        AuditResult::Ok
+    }
+
+    fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
+        let Self::LanguageChanged {
+            old_language,
+            new_language,
+            ..
+        } = self;
+        let mut builder = AuditAttributes::builder();
+        if let Some(v) = old_language {
+            builder = builder.attribute("old_language", v.clone());
+        }
+        if let Some(v) = new_language {
+            builder = builder.attribute("new_language", v.clone());
+        }
+        builder.build()
+    }
+}
+
+/// Run U39 (admin language change) through the Class-A runner.
+/// `new_language` is already validated as one of `Locale::ALL`'s tags,
+/// or `None`, by the caller (`sui-id-store` cannot depend on
+/// `sui-id-i18n`'s `Locale`, RFC 094's standing layering constraint).
+pub async fn change_user_language(
+    db: &crate::Database,
+    admin: UserId,
+    target: UserId,
+    new_language: Option<String>,
+) -> StoreResult<crate::registry::Audited<()>> {
+    let context = AuthorizedCommandContext::<U39>::for_authorized_actor(admin, None);
+    db.class_a(context, move |tx: &mut ClassATx<'_, U39>| {
+        let old_language = crate::repos::users::get_preferred_lang_within_tx(tx.tx(), target)?;
+        crate::repos::users::set_preferred_lang_within_tx(
+            tx.tx(),
+            target,
+            new_language.as_deref(),
+        )?;
+        Ok((
+            (),
+            U39Event::LanguageChanged {
+                user_id: target,
+                old_language,
+                new_language,
+            },
+        ))
+    })
+    .await
+}
+
 // ── T04 — refresh-token rotation / reuse revocation (closed branches) ───
 
 static T04_ROTATED: EventDescriptor = EventDescriptor {

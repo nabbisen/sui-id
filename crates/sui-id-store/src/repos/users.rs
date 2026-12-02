@@ -967,6 +967,87 @@ pub fn get_role_within_tx(
     })
 }
 
+/// RFC 150 U38: the user's current display name and directory source,
+/// read from the same transaction the change itself runs in — the race
+/// `get_role_within_tx`'s own doc comment names does not apply here (no
+/// count is derived from this read), but the shape matches it, so U38's
+/// directory refusal and old-value attribute come from one query.
+pub fn get_display_name_and_source_within_tx(
+    conn: &rusqlite::Connection,
+    user_id: UserId,
+) -> StoreResult<(Option<String>, crate::models::UserSource)> {
+    conn.query_row(
+        "SELECT display_name, source FROM users WHERE id = ?1 AND is_deleted = 0",
+        [user_id.to_string()],
+        |row| {
+            let display_name: Option<String> = row.get(0)?;
+            let source: String = row.get(1)?;
+            Ok((
+                display_name,
+                crate::models::UserSource::parse(&source).unwrap_or_default(),
+            ))
+        },
+    )
+    .map_err(|e| match e {
+        rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+        other => StoreError::from(other),
+    })
+}
+
+/// RFC 150 U38. `display_name` trimmed and empty means *none* is the
+/// caller's job (`crate::commands::change_user_display_name`), matching
+/// `CreateUserSpec`'s own contract — this just writes what it is given.
+pub fn set_display_name_within_tx(
+    conn: &rusqlite::Connection,
+    user_id: UserId,
+    display_name: Option<&str>,
+) -> StoreResult<()> {
+    let rows = conn.execute(
+        "UPDATE users SET display_name = ?2, updated_at = datetime('now') \
+         WHERE id = ?1 AND is_deleted = 0",
+        params![user_id.to_string(), display_name],
+    )?;
+    if rows == 0 {
+        return Err(StoreError::NotFound);
+    }
+    Ok(())
+}
+
+/// RFC 150 U39: the user's current preferred language, read from the
+/// same transaction the change runs in, so old/new are attributed from
+/// one consistent snapshot.
+pub fn get_preferred_lang_within_tx(
+    conn: &rusqlite::Connection,
+    user_id: UserId,
+) -> StoreResult<Option<String>> {
+    conn.query_row(
+        "SELECT preferred_lang FROM users WHERE id = ?1 AND is_deleted = 0",
+        [user_id.to_string()],
+        |row| row.get(0),
+    )
+    .map_err(|e| match e {
+        rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+        other => StoreError::from(other),
+    })
+}
+
+/// RFC 150 U39, the sealed-transaction form of [`set_preferred_lang`].
+pub fn set_preferred_lang_within_tx(
+    conn: &rusqlite::Connection,
+    user_id: UserId,
+    lang: Option<&str>,
+) -> StoreResult<()> {
+    let rows = conn.execute(
+        "UPDATE users SET preferred_lang = ?2, updated_at = datetime('now') \
+         WHERE id = ?1 AND is_deleted = 0",
+        params![user_id.to_string(), lang],
+    )?;
+    if rows == 0 {
+        return Err(StoreError::NotFound);
+    }
+    Ok(())
+}
+
 /// RFC 071: Count non-deleted users whose role = 'admin'.
 /// Used by the last-admin safeguard before a demotion is permitted.
 pub async fn count_admins(db: &Database) -> StoreResult<usize> {

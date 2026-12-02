@@ -186,6 +186,31 @@ from the wrong command. Fault tests inject every write/event/commit point and
 reconcile attempt, pending-MFA, anti-replay, user, link, session, bookkeeping,
 session-cap, event, and chain state.
 
+## RFC 150 admin profile-edit commands
+
+`U38` (`user.display_name_change`) and `U39` (`user.language_change`) are
+Class A, added for RFC 150 §1 (an administrator can edit a user's display
+name and preferred language from `/admin/users/{id}`). Both follow U05's own
+shape: `system_principal: forbidden`, no step-up (neither field is a
+credential), old and new value recorded as separate optional attributes so a
+record with neither value stays distinguishable from one that changed
+nothing.
+
+U38 refuses a directory (LDAP) user's target inside its own transaction
+(RFC 150 §1a): a directory account's display name is refreshed from the
+directory on every sign-in, so an administrator's edit here would be
+silently overwritten at the user's next sign-in. The refusal is defensive —
+the handler's own form never offers the field for a directory user — and a
+mutation test targets the command directly, bypassing the handler, to prove
+it. U39 carries no such refusal: the directory does not supply a language,
+so an administrator's choice there is never overwritten.
+
+Each field submitted on the combined edit form runs as its own Class-A
+transaction; an unchanged field runs neither command. The two are never
+merged into one command (RFC 150 R1's own stop condition), so a partial
+failure — the first field's command succeeds, the second's does not — is
+possible and surfaced to the admin rather than hidden.
+
 ## Settings, setup, keys, and operational state
 
 **Removed 2026-07-28 — master-key rotation.** `K04` (master-key database

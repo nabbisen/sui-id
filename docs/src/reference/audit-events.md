@@ -58,6 +58,8 @@ the administrator is asked to step up again.
 | `user.recovery_link.issued` | Recovery link issued | An administrator (web), or the operator with `sui-id admin issue-recovery-link` (no actor, `via=cli`), issued a single-use account-recovery link for a user. The note records the `reason`, `via`, `expires_at`, how many of the user's earlier links this one `invalidated`, `provisioning=1` when the link was issued for a just-created account and counted against the provisioning ceiling rather than the ordinary five an hour (absent otherwise), and `step_up`. The link itself is never recorded. |
 | `admin.user.unlock` | Account unlocked | Administrator cleared a user's progressive lockout. |
 | `user.role_change` | — | Administrator changed a user's role (admin, auditor or user). The mutation and this row commit in one transaction; the note records the old and new role. |
+| `user.display_name_change` | — | Administrator changed a user's display name. Refused, inside the same transaction, for a directory (LDAP) user — their name is refreshed from the directory on every sign-in. The note records the old and new display name, each omitted when absent. |
+| `user.language_change` | — | Administrator changed a user's preferred language. The note records the old and new language, each omitted when absent. |
 
 ## Client management events
 

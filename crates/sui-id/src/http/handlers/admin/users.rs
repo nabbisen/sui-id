@@ -311,6 +311,27 @@ pub async fn users_detail_get(
     let State(app) = state_ext;
     let target = UserId::from_str(&id)
         .map_err(|_| HttpError::html(CoreError::BadRequest("invalid user id".into())))?;
+    let token = crate::csrf::ensure_token(&jar);
+    let data = build_user_detail_data(&app, &id, target, role, admin_username, token.clone(), None)
+        .await?;
+    let resp = Html(render_user_detail(role.is_admin(), data, lang)).into_response();
+    Ok(with_csrf_cookie(resp, &app, &token))
+}
+
+/// Shared by [`users_detail_get`] and the identity-edit POST handler's own
+/// error path (RFC 150 §1): a partial-failure re-render needs the exact
+/// same page the GET handler builds, plus a [`Flash`] the GET path never
+/// has.
+#[allow(clippy::too_many_arguments)]
+async fn build_user_detail_data(
+    app: &crate::state::AppState,
+    id: &str,
+    target: UserId,
+    role: sui_id_store::models::Role,
+    admin_username: String,
+    csrf_token: String,
+    flash: Option<Flash>,
+) -> Result<UserDetailData, HttpError> {
     let user = users::get(&app.db, target)
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)))?;
@@ -401,9 +422,8 @@ pub async fn users_detail_get(
         false
     };
 
-    let token = crate::csrf::ensure_token(&jar);
-    let data = UserDetailData {
-        user_id: id,
+    Ok(UserDetailData {
+        user_id: id.to_owned(),
         username: user.username,
         display_name: user.display_name,
         email: user.email,
@@ -420,18 +440,20 @@ pub async fn users_detail_get(
             && !user.is_disabled
             && !user.is_deleted
             && (!user.role.is_admin() || never_activated_admin),
+        // RFC 150 §1a: the identity-edit form's own gate for whether to
+        // offer the display-name field at all.
+        is_local: user.source.is_local(),
+        preferred_lang: user.preferred_lang,
         totp_enabled,
         passkey_count,
         sessions,
         recent_audit,
         federated_links,
         dev_mode: app.is_dev_mode,
-        csrf_token: token.clone(),
+        csrf_token,
         admin_username,
-    };
-
-    let resp = Html(render_user_detail(role.is_admin(), data, lang)).into_response();
-    Ok(with_csrf_cookie(resp, &app, &token))
+        flash,
+    })
 }
 
 // ---------- dangerous-op confirmation GET handlers (RFC 030) ----------
@@ -846,6 +868,109 @@ impl CsrfRoleForm {
     pub fn csrf_str(&self) -> &str {
         &self._csrf
     }
+}
+
+/// POST /admin/users/{id}/identity — edit a user's display name and
+/// preferred language (RFC 150 §1). Admin-only. Each changed field runs
+/// as its own Class-A transaction (U38, U39) -- RFC 150 R1's own stop
+/// condition forbids merging them into one -- so an unchanged field
+/// runs neither, and a failure after the first field's command already
+/// committed is shown as a partial-failure banner rather than hidden
+/// behind a generic error page: the admin needs to know which field
+/// actually changed.
+pub async fn users_update_identity(
+    State(app): AppStateExt,
+    CurrentAdmin(admin_id, _, admin_username): CurrentAdmin,
+    crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
+    jar: CookieJar,
+    Path(id): Path<String>,
+    Form(form): Form<CsrfIdentityForm>,
+) -> Result<Response, HttpError> {
+    crate::handlers::enforce_csrf(&jar, Some(form._csrf.as_str()))?;
+
+    let target = UserId::from_str(&id)
+        .map_err(|_| HttpError::html(CoreError::BadRequest("invalid user id".into())))?;
+
+    let user = users::get(&app.db, target)
+        .await
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+
+    // `None` here means the field was absent from the POST body -- the
+    // form never offers it for a directory user -- not "clear it";
+    // `Some(None)` is the real clear-it request. RFC 150 §1, "trimmed,
+    // empty means none, as at creation": trimmed only to decide
+    // emptiness, the untrimmed string is what gets stored, matching
+    // `CreateUserSpec`'s own contract.
+    let requested_display_name: Option<Option<String>> = form.display_name.as_ref().map(|raw| {
+        if raw.trim().is_empty() {
+            None
+        } else {
+            Some(raw.clone())
+        }
+    });
+    let new_language = form
+        .language
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+
+    if let Some(new_display_name) = requested_display_name
+        && new_display_name != user.display_name
+    {
+        // RFC 150 §1a: the form never offers this field for a
+        // directory user, so reaching here with a real change means
+        // the POST was forged or replayed. U38 refuses it again,
+        // inside its own transaction; this pre-check only turns that
+        // into a clean, localized refusal instead of a generic one.
+        if !user.source.is_local() {
+            return Err(HttpError::html(CoreError::BadRequest(
+                lang.strings().user_detail_display_name_ldap_note.to_owned(),
+            )));
+        }
+        sui_id_store::commands::change_user_display_name(
+            &app.db,
+            admin_id,
+            target,
+            new_display_name,
+        )
+        .await
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+    }
+
+    if new_language != user.preferred_lang
+        && sui_id_store::commands::change_user_language(&app.db, admin_id, target, new_language)
+            .await
+            .is_err()
+    {
+        let token = crate::csrf::ensure_token(&jar);
+        let data = build_user_detail_data(
+            &app,
+            &id,
+            target,
+            sui_id_store::models::Role::Admin,
+            admin_username,
+            token.clone(),
+            Some(Flash {
+                kind: FlashKind::Error,
+                text: lang
+                    .strings()
+                    .user_detail_identity_partial_failure
+                    .to_owned(),
+            }),
+        )
+        .await?;
+        let resp = Html(render_user_detail(true, data, lang)).into_response();
+        return Ok(with_csrf_cookie(resp, &app, &token));
+    }
+
+    Ok(Redirect::to(&format!("/admin/users/{id}")).into_response())
+}
+
+#[derive(serde::Deserialize)]
+pub struct CsrfIdentityForm {
+    pub _csrf: String,
+    pub display_name: Option<String>,
+    pub language: Option<String>,
 }
 
 // ── C20 — unlink a federation provider (RFC 096-B2 S6 §B) ──────────────────

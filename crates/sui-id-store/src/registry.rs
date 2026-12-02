@@ -256,6 +256,10 @@ pub enum AuditEventKind {
     /// `user.recovery_link.issued` — U37, the administrator-issued recovery
     /// link (RFC 103).
     UserRecoveryLinkIssued,
+    /// `user.display_name_change` — U38 (RFC 150 §1).
+    UserDisplayNameChange,
+    /// `user.language_change` — U39 (RFC 150 §1).
+    UserLanguageChange,
     /// `auth.mfa.success` — L02, the second-factor sign-in (RFC 102 Part A).
     AuthMfaSuccess,
     /// `auth.mfa.failure` — L07, below-threshold branch.

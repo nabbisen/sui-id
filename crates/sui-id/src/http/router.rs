@@ -186,6 +186,10 @@ pub fn build_router(app: AppState) -> Router {
             get(admin::users_recovery_link_confirm_get),
         )
         .route("/admin/users/{id}/role", post(admin::users_set_role))
+        .route(
+            "/admin/users/{id}/identity",
+            post(admin::users_update_identity),
+        )
         // RFC 122 D3: the POST here shows a freshly generated client secret
         // once; this route's whole response is unstorable, the same pattern
         // `/reset-password` uses.

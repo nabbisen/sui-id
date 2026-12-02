@@ -193,6 +193,10 @@ pub struct UserDetailData {
     pub display_name: Option<String>,
     pub email: Option<String>,
     pub is_admin: bool,
+    /// RFC 150 §1a: a directory (LDAP) user's display name is read-only
+    /// here — it is refreshed from the directory on every sign-in.
+    pub is_local: bool,
+    pub preferred_lang: Option<String>,
     /// RFC 071: explicit role for display and the role-change form.
     pub role: sui_id_store::models::Role,
     pub is_disabled: bool,
@@ -213,6 +217,11 @@ pub struct UserDetailData {
     /// for the account menu — distinct from `username` above, which
     /// names the user this page is about.
     pub admin_username: String,
+    /// RFC 150 §1: set only when the identity-edit form's own POST
+    /// handler re-renders this page directly after a partial failure
+    /// (the display-name change committed, the language change did
+    /// not, or the reverse) — the GET handler always passes `None`.
+    pub flash: Option<Flash>,
 }
 
 pub struct UserDetailSession {
@@ -344,6 +353,8 @@ pub fn render_user_detail(
                     </div>
                 </header>
 
+                {flash_banner(data.flash.clone())}
+
                 <section class="card mb-4">
                     <h2 class="card__title">{t.user_detail_auth_section}</h2>
                     <div class="table-wrap">
@@ -428,12 +439,68 @@ pub fn render_user_detail(
 
                 // RFC-MI-051 danger zone; RFC 071: hidden for auditors.
                 {can_write.then(|| {
+                    // RFC 150 §1: identity-edit section (above role-change, so
+                    // the flow is: identity → security → access → danger).
+                    let uid_for_identity = uid.clone();
+                    let csrf_for_identity = data.csrf_token.clone();
+                    let is_local = data.is_local;
+                    let current_display_name = display.clone();
+                    let cur_lang = data.preferred_lang.clone().unwrap_or_default();
+                    let cur_lang2 = cur_lang.clone();
+                    let cur_lang3 = cur_lang.clone();
+                    let cur_lang4 = cur_lang.clone();
+
                     // RFC 071: role-change section (above the danger zone so the
                     // flow is: identity → security → access → danger).
                     let current_role = data.role;
                     let uid_for_role = uid.clone();
                     let csrf_for_role = data.csrf_token.clone();
                     view! {
+                        <section class="form-section">
+                            <h2 class="form-section__title">{t.user_detail_identity_section}</h2>
+                            <form method="post"
+                                  action=format!("/admin/users/{}/identity", uid_for_identity)
+                                  class="form-actions">
+                                <input type="hidden" name="_csrf" value=csrf_for_identity />
+                                {if is_local {
+                                    view! {
+                                        <label>
+                                            {t.user_detail_display_name_label}
+                                            <input type="text" name="display_name"
+                                                   value=current_display_name.clone() />
+                                        </label>
+                                    }.into_any()
+                                } else {
+                                    view! {
+                                        <p class="muted">{t.user_detail_display_name_ldap_note}</p>
+                                    }.into_any()
+                                }}
+                                <div class="stack gap-2">
+                                    <label class="row row-gap2-center">
+                                        <input type="radio" name="language" value=""
+                                               checked=move || cur_lang.is_empty()/>
+                                        {t.user_detail_language_no_preference}
+                                    </label>
+                                    <label class="row row-gap2-center">
+                                        <input type="radio" name="language" value="ja"
+                                               checked=move || cur_lang2 == "ja"/>
+                                        {t.locale_native_ja}
+                                    </label>
+                                    <label class="row row-gap2-center">
+                                        <input type="radio" name="language" value="en"
+                                               checked=move || cur_lang3 == "en"/>
+                                        {t.locale_native_en}
+                                    </label>
+                                    <label class="row row-gap2-center">
+                                        <input type="radio" name="language" value="zh-Hans"
+                                               checked=move || cur_lang4 == "zh-Hans"/>
+                                        {t.locale_native_zh_hans}
+                                    </label>
+                                </div>
+                                <button type="submit">{t.button_save}</button>
+                            </form>
+                        </section>
+
                         <section class="form-section">
                             <h2 class="form-section__title">{t.user_detail_role_section}</h2>
                             <form method="post"

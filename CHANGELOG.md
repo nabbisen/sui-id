@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **An administrator can edit a user's display name and preferred
+  language** from `/admin/users/{id}`: each changed field commits in
+  its own transaction (`user.display_name_change`,
+  `user.language_change`), and an unchanged one writes nothing. A
+  directory (LDAP) user's name stays read-only — it is refreshed from
+  the directory on every sign-in — but their language is still editable
+  there (RFC 150 §1).
 - **`sui-id backup restore --key-to-file PATH`**: writes an
   environment-origin backup's master key to `PATH` (mode `0600`),
   printing that the file holds it in the clear — for recovering onto a

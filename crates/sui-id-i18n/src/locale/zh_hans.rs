@@ -792,6 +792,11 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     user_detail_role_change: "更改角色",
     user_detail_role_saved: "角色已更新。",
     user_detail_role_last_admin: "无法降级最后一位管理员。",
+    user_detail_identity_section: "身份信息",
+    user_detail_display_name_label: "显示名称",
+    user_detail_display_name_ldap_note: "此人的姓名和电子邮件来自目录，每次登录时都会更新。请在目录中修改。",
+    user_detail_language_no_preference: "未设置偏好",
+    user_detail_identity_partial_failure: "显示名称已保存，但语言更改失败。请检查此页面的当前值后重试。",
 
     // 设置页面分区键
     settings_page_title_template: "设置",
