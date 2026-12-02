@@ -823,6 +823,7 @@ pub struct Strings {
     // ---- Identity edit (RFC 150 §1) ----
     pub user_detail_identity_section: &'static str,
     pub user_detail_display_name_label: &'static str,
+    pub user_detail_language_label: &'static str,
     /// RFC 150 §1a's exact wording: a directory (LDAP) user's name and
     /// email come from the directory, refreshed on every sign-in.
     pub user_detail_display_name_ldap_note: &'static str,

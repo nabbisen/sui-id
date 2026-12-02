@@ -253,8 +253,12 @@ async fn auditor_sees_no_identity_form_and_a_post_is_refused() {
         .expect("body");
     let html = String::from_utf8_lossy(&body);
     assert!(
-        !html.contains(r#"action="/admin/users/"#) || !html.contains("/identity\""),
+        !html.contains(r#"name="display_name""#),
         "an auditor must not see the identity-edit form"
+    );
+    assert!(
+        html.contains("Ann"),
+        "an auditor must still see the display name value"
     );
 
     let before = audit_row_count(&state).await;

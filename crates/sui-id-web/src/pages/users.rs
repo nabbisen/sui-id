@@ -437,27 +437,20 @@ pub fn render_user_detail(
                     </div>
                 </section>
 
-                // RFC-MI-051 danger zone; RFC 071: hidden for auditors.
-                {can_write.then(|| {
-                    // RFC 150 §1: identity-edit section (above role-change, so
-                    // the flow is: identity → security → access → danger).
-                    let uid_for_identity = uid.clone();
-                    let csrf_for_identity = data.csrf_token.clone();
-                    let is_local = data.is_local;
-                    let current_display_name = display.clone();
-                    let cur_lang = data.preferred_lang.clone().unwrap_or_default();
-                    let cur_lang2 = cur_lang.clone();
-                    let cur_lang3 = cur_lang.clone();
-                    let cur_lang4 = cur_lang.clone();
-
-                    // RFC 071: role-change section (above the danger zone so the
-                    // flow is: identity → security → access → danger).
-                    let current_role = data.role;
-                    let uid_for_role = uid.clone();
-                    let csrf_for_role = data.csrf_token.clone();
-                    view! {
-                        <section class="form-section">
-                            <h2 class="form-section__title">{t.user_detail_identity_section}</h2>
+                // RFC 150 §1: identity section -- values always shown (an
+                // auditor sees them too); the editable form is admin-only.
+                <section class="form-section">
+                    <h2 class="form-section__title">{t.user_detail_identity_section}</h2>
+                    {if can_write {
+                        let uid_for_identity = uid.clone();
+                        let csrf_for_identity = data.csrf_token.clone();
+                        let is_local = data.is_local;
+                        let current_display_name = display.clone();
+                        let cur_lang = data.preferred_lang.clone().unwrap_or_default();
+                        let cur_lang2 = cur_lang.clone();
+                        let cur_lang3 = cur_lang.clone();
+                        let cur_lang4 = cur_lang.clone();
+                        view! {
                             <form method="post"
                                   action=format!("/admin/users/{}/identity", uid_for_identity)
                                   class="form-actions">
@@ -499,8 +492,40 @@ pub fn render_user_detail(
                                 </div>
                                 <button type="submit">{t.button_save}</button>
                             </form>
-                        </section>
+                        }.into_any()
+                    } else {
+                        let display_value = if display.is_empty() {
+                            t.muted_none.into_any()
+                        } else {
+                            display.clone().into_any()
+                        };
+                        let language_value = match data.preferred_lang.as_deref() {
+                            Some("ja") => t.locale_native_ja.into_any(),
+                            Some("en") => t.locale_native_en.into_any(),
+                            Some("zh-Hans") => t.locale_native_zh_hans.into_any(),
+                            _ => t.user_detail_language_no_preference.into_any(),
+                        };
+                        view! {
+                            <div class="table-wrap">
+                                <table>
+                                    <tbody>
+                                        {kv_row(t.user_detail_display_name_label, display_value)}
+                                        {kv_row(t.user_detail_language_label, language_value)}
+                                    </tbody>
+                                </table>
+                            </div>
+                        }.into_any()
+                    }}
+                </section>
 
+                // RFC-MI-051 danger zone; RFC 071: hidden for auditors.
+                {can_write.then(|| {
+                    // RFC 071: role-change section (above the danger zone so the
+                    // flow is: identity → security → access → danger).
+                    let current_role = data.role;
+                    let uid_for_role = uid.clone();
+                    let csrf_for_role = data.csrf_token.clone();
+                    view! {
                         <section class="form-section">
                             <h2 class="form-section__title">{t.user_detail_role_section}</h2>
                             <form method="post"

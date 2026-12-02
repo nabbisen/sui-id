@@ -800,6 +800,7 @@ pub static STRINGS_JA: Strings = Strings {
     user_detail_role_last_admin: "最後の管理者は降格できません。",
     user_detail_identity_section: "本人情報",
     user_detail_display_name_label: "表示名",
+    user_detail_language_label: "言語",
     user_detail_display_name_ldap_note: "この人物の氏名とメールアドレスはディレクトリから取得され、サインインごとに更新されます。変更はディレクトリ側で行ってください。",
     user_detail_language_no_preference: "指定なし",
     user_detail_identity_partial_failure: "表示名は保存されましたが、言語の変更に失敗しました。このページの現在の値を確認し、再度お試しください。",

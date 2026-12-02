@@ -811,6 +811,7 @@ pub static STRINGS_EN: Strings = Strings {
     user_detail_role_last_admin: "Cannot demote the last admin.",
     user_detail_identity_section: "Identity",
     user_detail_display_name_label: "Display name",
+    user_detail_language_label: "Language",
     user_detail_display_name_ldap_note: "This person's name and email come from your directory, and are updated each time they sign in. Change them there.",
     user_detail_language_no_preference: "No preference set",
     user_detail_identity_partial_failure: "The display name was saved, but the language change failed. Check this page's current values and try again.",
