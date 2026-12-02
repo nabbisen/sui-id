@@ -318,6 +318,130 @@ fn key_to_file_writes_the_key_mode_0600_and_it_opens_the_sentinel() {
 }
 
 #[test]
+fn key_to_file_refuses_to_overwrite_an_existing_file_without_force() {
+    let home = Home::new();
+    let cfg = home.config();
+    let key_b64 = fresh_key_b64();
+    home.bootstrap(&cfg, &[("SUI_ID_MASTER_KEY", &key_b64)]);
+
+    let out = home.dir.path().join("out.tar.enc");
+    let create = {
+        let mut cmd = Command::new(BIN);
+        cmd.args(["backup", "create", "--to"])
+            .arg(&out)
+            .args(["--encrypt", "--config"])
+            .arg(&cfg)
+            .env("SUI_ID_MASTER_KEY", &key_b64)
+            .env("SUI_ID_BACKUP_PASSPHRASE", PASS);
+        cmd.output().expect("run")
+    };
+    assert_eq!(create.status.code(), Some(0), "{}", stderr(&create));
+
+    let target = Home::new();
+    let target_cfg = target.config();
+    let key_to_file = target.dir.path().join("recovered.key");
+    std::fs::write(&key_to_file, b"some other deployment's key file\n").expect("seed existing");
+
+    let restore_without_force = {
+        let mut cmd = Command::new(BIN);
+        cmd.args(["backup", "restore", "--from"])
+            .arg(&out)
+            .args(["--decrypt", "--config"])
+            .arg(&target_cfg)
+            .arg("--key-to-file")
+            .arg(&key_to_file)
+            .env("SUI_ID_BACKUP_PASSPHRASE", PASS);
+        cmd.output().expect("run")
+    };
+    assert_ne!(
+        restore_without_force.status.code(),
+        Some(0),
+        "{}",
+        stdout(&restore_without_force)
+    );
+    assert!(
+        stderr(&restore_without_force).contains("--force"),
+        "{}",
+        stderr(&restore_without_force)
+    );
+    assert_eq!(
+        std::fs::read(&key_to_file).expect("still there"),
+        b"some other deployment's key file\n",
+        "refused, so the existing file must be untouched"
+    );
+    assert!(
+        !target.db().exists(),
+        "nothing else must be written on this refusal either"
+    );
+
+    let restore_with_force = {
+        let mut cmd = Command::new(BIN);
+        cmd.args(["backup", "restore", "--force", "--from"])
+            .arg(&out)
+            .args(["--decrypt", "--config"])
+            .arg(&target_cfg)
+            .arg("--key-to-file")
+            .arg(&key_to_file)
+            .env("SUI_ID_BACKUP_PASSPHRASE", PASS);
+        cmd.output().expect("run")
+    };
+    assert_eq!(
+        restore_with_force.status.code(),
+        Some(0),
+        "{}",
+        stderr(&restore_with_force)
+    );
+    let written = std::fs::read_to_string(&key_to_file).expect("read key file");
+    let key = MasterKey::from_base64(written.trim()).expect("valid key, so --force overwrote it");
+    Database::open(&target.db(), key).expect("the written key opens the restored database");
+}
+
+#[test]
+fn key_file_backup_restored_with_master_key_set_and_a_stale_key_file_present_is_not_refused() {
+    let home = Home::new();
+    let cfg = home.config();
+    // No SUI_ID_MASTER_KEY here: a key-file-origin source.
+    home.bootstrap(&cfg, &[]);
+    assert!(home.key().exists());
+    let key_b64 = std::fs::read_to_string(home.key()).expect("key file");
+
+    let out = home.dir.path().join("out.tar");
+    let create = {
+        let mut cmd = Command::new(BIN);
+        cmd.args(["backup", "create", "--to"])
+            .arg(&out)
+            .arg("--config")
+            .arg(&cfg);
+        cmd.output().expect("run")
+    };
+    assert_eq!(create.status.code(), Some(0), "{}", stderr(&create));
+
+    let target = Home::new();
+    let target_cfg = target.config();
+    // A key file already sits at the target's configured path. Restore
+    // will not write it (SUI_ID_MASTER_KEY is set below), so its mere
+    // existence must not trigger the --force refusal (RFC 150 R0's
+    // review, D3).
+    std::fs::write(target.key(), b"a stale key file\n").expect("seed stale key file");
+    let restore = {
+        let mut cmd = Command::new(BIN);
+        cmd.args(["backup", "restore", "--from"])
+            .arg(&out)
+            .arg("--config")
+            .arg(&target_cfg)
+            .env("SUI_ID_MASTER_KEY", key_b64.trim());
+        cmd.output().expect("run")
+    };
+    assert_eq!(restore.status.code(), Some(0), "{}", stderr(&restore));
+    assert!(target.db().exists());
+    assert_eq!(
+        std::fs::read(target.key()).expect("still there"),
+        b"a stale key file\n",
+        "not written, so the stale file is left exactly as it was"
+    );
+}
+
+#[test]
 fn key_file_backup_restored_with_master_key_set_writes_no_key_file() {
     let home = Home::new();
     let cfg = home.config();

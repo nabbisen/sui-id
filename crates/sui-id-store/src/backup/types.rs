@@ -254,6 +254,16 @@ pub enum BackupError {
          environment; it already restores to a file"
     )]
     KeyToFileMeaningless,
+    /// RFC 150 R0's review, D2: `--key-to-file` writes through
+    /// `write_atomic`, same as the database and key file, so it needs
+    /// the same existing-file refusal — a mistyped path, or one
+    /// pointing at another deployment's key file, must not be
+    /// silently replaced.
+    #[error(
+        "refusing to overwrite existing file at {} (pass --force to override)",
+        .0.display()
+    )]
+    KeyToFileExists(std::path::PathBuf),
 
     // ---- verify ----
     #[error("staging snapshot for integrity check")]

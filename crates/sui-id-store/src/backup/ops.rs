@@ -243,12 +243,27 @@ pub fn run_restore(
     let effective_key: &MasterKey = opts.env_key.as_ref().unwrap_or(&backup_key);
     let sentinel_checked = check_restore_key_against_sentinel(&db_bytes, effective_key)?;
 
+    // RFC 150 R0's review, D3: the key file is only ever written for a
+    // key-file-origin backup restored with no SUI_ID_MASTER_KEY set
+    // (the `(BackupKeyOrigin::KeyFile, false, None)` arm below) — refuse
+    // on an existing key file only in that case, not for every restore.
+    let will_write_key_file =
+        backup_key_origin == BackupKeyOrigin::KeyFile && opts.env_key.is_none();
+
     if !opts.force {
         if db_path.exists() {
             return Err(BackupError::DatabaseExists(db_path.to_path_buf()));
         }
-        if key_file.exists() {
+        if will_write_key_file && key_file.exists() {
             return Err(BackupError::KeyFileExists(key_file.to_path_buf()));
+        }
+        // RFC 150 R0's review, D2: --key-to-file writes through
+        // write_atomic just like the database and key file, so it
+        // needs the same refusal.
+        if let Some(path) = &opts.key_to_file
+            && path.exists()
+        {
+            return Err(BackupError::KeyToFileExists(path.clone()));
         }
     }
 

@@ -48,6 +48,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is given, and a key-file-origin backup restored while
   `SUI_ID_MASTER_KEY` is set leaves its key file unwritten too, since
   it would never be read (RFC 150 R0).
+- **`backup restore --key-to-file PATH` now refuses to overwrite an
+  existing file at `PATH`**, the same as it already refused to
+  overwrite the database or the key file, unless `--force` is also
+  given (RFC 150 R0 review).
 - **`sui-id setup --admin-username`, and every CLI command naming a
   user by username (`admin user unlock`, `admin user reset-mfa`,
   `admin user recovery-link`), now trim the name**, matching every

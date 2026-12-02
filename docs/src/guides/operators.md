@@ -147,9 +147,11 @@ non-secret identifier, never the key itself:
 ### Backing up and restoring when the key lives in `SUI_ID_MASTER_KEY`
 
 `sui-id backup create` and `sui-id backup restore` (RFC 150 R0) treat a
-key from `SUI_ID_MASTER_KEY` differently from one in the `key_file`,
-because that file is the only place a key file's backup can safely
-leave an unencrypted copy — the environment variable has no such place.
+key from `SUI_ID_MASTER_KEY` differently from one in the `key_file`. A
+key file already exists on disk, in the clear, on every host that uses
+one — a plain backup copying it changes nothing about where it lives.
+An environment-origin key exists nowhere on disk; a plain backup would
+be the first copy of it on disk, in the clear.
 
 - **`backup create` with the key in the environment requires
   `--encrypt`.** With it, the backup's own passphrase-derived encryption
@@ -163,7 +165,8 @@ leave an unencrypted copy — the environment variable has no such place.
   the key that will be in effect once the restore is done —
   `SUI_ID_MASTER_KEY`, if it is set, otherwise the key the backup itself
   carries — and, if the database being restored already has the
-  sentinel (every database does, except one backed up before `0.97.0`),
+  sentinel (every database that has ever been started by `0.93.0` or
+  later does, since that is the release migration `0052` added it in),
   checks that this key opens it. A mismatch refuses the whole restore,
   before the database or any key file is written, and names both
   fingerprints — never the key bytes — the same form the start-up
@@ -173,7 +176,9 @@ leave an unencrypted copy — the environment variable has no such place.
 - **Restore writes a key file only when one would actually be read.** A
   backup whose key came from the environment leaves no key file behind
   unless you pass `--key-to-file PATH` — for example, recovering onto a
-  host where `SUI_ID_MASTER_KEY` has been lost. Without the flag, and
+  host where `SUI_ID_MASTER_KEY` has been lost. `--key-to-file` refuses
+  to overwrite an existing file at `PATH`, the same as the database and
+  the key file, unless `--force` is also given. Without the flag, and
   without the variable set on the restore target either, restore writes
   only the database, and tells you sui-id will not start there until
   `SUI_ID_MASTER_KEY` holds the key, naming its fingerprint. A backup
