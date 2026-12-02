@@ -140,6 +140,13 @@ again once per app; and userinfo returns `preferred_username` and `name` only to
   CPU with AVX-512 IFMA, does: if you build sui-id that way, upgrade. Signatures
   are unchanged: a test now pins the signer to RFC 8032's test vector, and
   signing keys stored by earlier releases are read the same way.
+- **`/metrics` honoured a session after it had ended.** Off by default
+  (`server.metrics_enabled`); with it on, a revoked or expired session, or
+  one belonging to a since-disabled or deleted administrator or auditor,
+  still read the endpoint. It now resolves a session the same way every
+  other admin page does. What it exposes is aggregate counters only — sign-in
+  attempts, tokens issued and revoked, active sessions, outbox, signing
+  keys, request durations — no credential or personal data.
 
 ## [0.95.0] — 2026-11-28
 

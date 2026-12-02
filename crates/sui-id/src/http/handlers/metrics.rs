@@ -74,6 +74,11 @@ pub async fn metrics_get(
 
 /// Check whether the request carries a valid admin (or auditor) session cookie.
 /// Auditors are allowed to read metrics (read-only access).
+///
+/// Resolves through the same path every other admin page uses
+/// (`CurrentAdminOrAuditor`'s `session::resolve`), so a session that has
+/// ended — revoked, expired, or belonging to a since-disabled or deleted
+/// user — is refused here too, not just on the admin console.
 async fn is_session_authed(
     app: &crate::handlers::AppState,
     jar: &axum_extra::extract::cookie::CookieJar,
@@ -88,15 +93,11 @@ async fn is_session_authed(
     let Ok(sid) = SessionId::from_str(cookie.value()) else {
         return false;
     };
-    // Verify the session exists and resolves to an admin or auditor account.
-    match sui_id_store::repos::sessions::get(&app.db, sid).await {
-        Ok(session) => {
-            // Session must not be expired; also check the user has admin/auditor role.
-            match sui_id_store::repos::users::get(&app.db, session.user_id).await {
-                Ok(user) => user.role.can_read_admin(),
-                Err(_) => false,
-            }
-        }
+    let Ok(user_id) = sui_id_core::session::resolve(&app.db, &app.clock, sid).await else {
+        return false;
+    };
+    match sui_id_store::repos::users::get(&app.db, user_id).await {
+        Ok(user) => user.role.can_read_admin(),
         Err(_) => false,
     }
 }
