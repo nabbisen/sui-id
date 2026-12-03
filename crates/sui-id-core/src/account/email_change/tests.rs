@@ -207,6 +207,39 @@ async fn request_change_refuses_an_address_that_fails_the_shape_check() {
     assert_eq!(mailer.drain().await.len(), 0);
 }
 
+/// Dispatch §4 row 16: the 254-byte bound, exercised through the
+/// request itself rather than only through federation's own copy
+/// (`crates/sui-id/src/http/optional_claims/tests.rs`'s
+/// `an_email_over_254_bytes_is_refused`, same underlying
+/// `sui_id_shared::check_address`). Mutation: drop
+/// `sui_id_shared::check_address`'s call.
+#[tokio::test]
+async fn request_change_refuses_an_address_over_254_bytes() {
+    let db = fresh_db();
+    let user_id = seed_local_user(&db, "alice", Some("alice@test.invalid")).await;
+    let clock = system_clock();
+    let mailer = InMemoryMailSender::new();
+    let local = "a".repeat(250);
+    let too_long = format!("{local}@example.com");
+    assert!(too_long.len() > 254);
+
+    let outcome = request_change(
+        &db,
+        &clock,
+        &mailer,
+        "https://idp.test.invalid",
+        user_id,
+        user_id,
+        None,
+        &too_long,
+        None,
+    )
+    .await
+    .expect("request");
+    assert_eq!(outcome, RequestChangeOutcome::RefusedInvalidAddress);
+    assert_eq!(mailer.drain().await.len(), 0);
+}
+
 /// Mutation: drop the 24h relay-bound count check.
 #[tokio::test]
 async fn request_change_refuses_a_fourth_request_in_24_hours() {

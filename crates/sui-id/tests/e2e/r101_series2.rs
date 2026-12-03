@@ -456,10 +456,14 @@ async fn confirm_wrong_account_refused_then_owner_still_succeeds() {
     assert!(body.contains("alice-new@idp.test"), "{body}");
 }
 
-/// Dispatch §4 row 5: signed out, `GET /me/security/email/change`
-/// redirects to sign-in (it is behind `SessionContext`, not optional),
-/// and the POST is refused before the handler's own body runs.
-/// Mutation: make either route public.
+/// Not itself a dispatch §4 row -- `/me/security/email/change` is
+/// behind `SessionContext` like the rest of `/me/security/*`, so
+/// "signed out" here is an ordinary auth-gate redirect, not the
+/// "shows no address" case row 5 names (that is `/confirm-email-change`,
+/// covered separately below). Still worth a regression: signed out,
+/// `GET /me/security/email/change` does not reach the form, and the
+/// `POST` is refused before the handler's own body runs. Mutation:
+/// make either route public.
 #[tokio::test]
 async fn signed_out_request_route_is_refused() {
     let state = test_app();
@@ -484,6 +488,49 @@ async fn signed_out_request_route_is_refused() {
         resp.status(),
         StatusCode::OK,
         "a signed-out POST must be refused, not reach the handler's own refusal page"
+    );
+}
+
+/// Dispatch §4 row 5: signed out, `GET /confirm-email-change` shows no
+/// address (the page reuses `verify_email`'s own signed-out rendering,
+/// R3's own precedent), and the `POST` is refused before the handler's
+/// own body runs. Mutation: make either route public.
+#[tokio::test]
+async fn signed_out_confirm_route_shows_no_address_and_post_is_refused() {
+    let state = test_app();
+    complete_setup_and_login(&state).await;
+
+    let resp = get(&state, "/confirm-email-change", None).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_text(resp).await;
+    assert!(
+        !body.contains(r#"name="token""#),
+        "a signed-out GET must show no confirmation form, and no address \
+         (only the signed-in page has a token field): {body}"
+    );
+
+    let resp = confirm(&state, None, "irrelevant-csrf", "irrelevant-token").await;
+    assert_ne!(
+        resp.status(),
+        StatusCode::OK,
+        "a signed-out POST must be refused, not reach the handler's own refusal page"
+    );
+}
+
+/// Dispatch §4 row 18: with no live request, the confirm page shows no
+/// form -- just the "nothing is waiting" sentence. Mutation: always
+/// render the form, live request or not.
+#[tokio::test]
+async fn confirm_page_with_no_live_request_shows_no_form() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+
+    let resp = get(&state, "/confirm-email-change", Some(&session)).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_text(resp).await;
+    assert!(
+        !body.contains(r#"name="token""#),
+        "no live request means no form: {body}"
     );
 }
 
