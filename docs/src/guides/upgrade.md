@@ -75,10 +75,10 @@ existing data is touched.
 federation provider's client secret, and three federation sign-in
 tables — so each can still hold a row sealed under an older key than
 your database's current one. The first rotation you run on `0.97.0`
-re-seals a row from the most recent rotation normally, same as any
-other column; a row left over from an *earlier* rotation was already
-permanently unreadable before this fix (nothing could open it either),
-so this first rotation deletes it instead — each of the three
+re-seals a row written since your last rotation normally, same as any
+other column; a row written before your last rotation is still sealed
+under the key that rotation replaced, so nothing could open it, and this
+first rotation deletes it instead — each of the three
 federation sign-in tables and the pending settings change is naturally
 short-lived, so nothing is lost that any caller could still act on.
 The federation provider's client secret is handled differently:

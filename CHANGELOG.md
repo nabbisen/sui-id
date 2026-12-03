@@ -68,7 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   every other admin page does. What it exposes is aggregate counters
   only — sign-in attempts, tokens issued and revoked, active sessions,
   outbox, signing keys, request durations — no credential or personal
-  data. Every release from `0.76.10` through `0.96.0` is affected.
+  data. Every release from `0.76.0` through `0.96.0` is affected.
 - **Master-key rotation left five sealed columns under the old key.**
   After a rotation, a pending SMTP password change stayed under the old
   key until it was confirmed or expired, and a federation client secret
