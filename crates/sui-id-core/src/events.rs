@@ -145,9 +145,8 @@ impl SecurityEvent {
             Self::PasswordResetEmailSent { .. } => "auth.password.reset_email_sent",
             Self::PasswordResetEmailFailed { .. } => "auth.password.reset_email_failed",
             Self::PasswordResetCompleted { .. } => "auth.password.reset_completed",
-            Self::EmailVerificationIssued { .. } | Self::EmailVerificationRefused { .. } => {
-                "auth.email.verification_requested"
-            }
+            Self::EmailVerificationIssued { .. } => "auth.email.verification_requested",
+            Self::EmailVerificationRefused { .. } => "auth.email.verification_requested",
             Self::EmailVerificationEmailSent { .. } => "auth.email.verification_email_sent",
             Self::EmailVerificationEmailFailed { .. } => "auth.email.verification_email_failed",
         }
@@ -315,53 +314,5 @@ pub async fn emit(db: &Database, clock: &SharedClock, ctx: &Context, event: Secu
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Review fix round 1, E6: every `EmailVerificationRefusalReason`
-    /// has exactly one note -- there is no state, as the old
-    /// `Option<token_id>` / `Option<String>` pair admitted, for which
-    /// `SecurityEvent::note` has nothing (or two things) to say. No
-    /// mutation is attached: the type itself removes the impossible
-    /// states, so there is nothing a one-line edit could still reach.
-    #[test]
-    fn email_verification_refused_note_is_exact_per_reason() {
-        let user_id = UserId::new();
-        let cases = [
-            (
-                EmailVerificationRefusalReason::Directory,
-                "reason=directory",
-            ),
-            (
-                EmailVerificationRefusalReason::NoAddress,
-                "reason=no_address",
-            ),
-            (
-                EmailVerificationRefusalReason::AlreadyVerified,
-                "reason=already_verified",
-            ),
-            (
-                EmailVerificationRefusalReason::SmtpOff,
-                "reason=smtp_unconfigured",
-            ),
-            (
-                EmailVerificationRefusalReason::Outstanding(3),
-                "outstanding=3",
-            ),
-        ];
-        for (reason, expected) in cases {
-            let ev = SecurityEvent::EmailVerificationRefused { user_id, reason };
-            assert_eq!(ev.note().as_deref(), Some(expected));
-            assert!(matches!(ev.outcome(), Outcome::Failure));
-        }
-    }
-
-    #[test]
-    fn email_verification_issued_note_names_the_token() {
-        let user_id = UserId::new();
-        let token_id = EmailVerificationTokenId::new();
-        let ev = SecurityEvent::EmailVerificationIssued { user_id, token_id };
-        assert_eq!(ev.note(), Some(format!("token_id={token_id}")));
-        assert!(matches!(ev.outcome(), Outcome::Ok));
-    }
-}
+#[path = "events/tests.rs"]
+mod tests;
