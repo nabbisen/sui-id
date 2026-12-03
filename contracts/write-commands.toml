@@ -447,6 +447,17 @@ files = ["crates/sui-id-store/src/repos/password_reset_tokens.rs"]
 test_id = "`gc_removes_an_expired_reset_token_and_keeps_an_unexpired_one`"
 
 [[command]]
+id = "U43"
+class = "P"
+status = "implemented"  # implemented | target-absent | target-legacy
+sealed = false
+owner = "Email verification token issue and address-mismatch revoke (RFC 101 R3, `POST /me/security/email/verification`, `POST /verify-email`)"
+rationale = "one-time protocol state, the same footing as U34; request/mail events are Class B (`auth.email.verification_requested`, `_email_sent`, `_email_failed`); `revoke_within_tx` is the handler's own plain write when `POST /verify-email` refuses a link because the account's address has changed since it was issued (dispatch §3.4 step 4) -- not bundled into U42 because D5 names only setting a pending change, consuming a verification token, and changing the live address as Class-A, and revoking a now-irrelevant token is none of those"
+mutation_surface = "`email_verification_tokens::insert`, which calls the real primitive `email_verification_tokens::insert_within_tx`; `email_verification_tokens::revoke_within_tx`"
+files = ["crates/sui-id-store/src/repos/email_verification_tokens.rs"]
+test_id = "`request_verification_issues_a_token_for_a_verifiable_local_user`, `u42_guard_refuses_when_the_address_has_changed`"
+
+[[command]]
 id = "U35"
 class = "I"
 status = "implemented"  # implemented | target-absent | target-legacy
@@ -636,6 +647,19 @@ files = ["crates/sui-id-store/src/repos/retired_usernames.rs", "crates/sui-id-st
 test_id = "`u41_releases_a_renamed_away_name_removing_its_retired_row`, `u41_releases_a_deleted_users_name_setting_its_username_to_its_own_id`, `u41_refuses_a_live_users_name`, `u41_injected_failure_before_append_rolls_back_the_release`"
 event = ["user.username_release"]
 descriptor = ["U41_USERNAME_RELEASE"]
+
+[[command]]
+id = "U42"
+class = "A"
+status = "implemented"  # implemented | target-absent | target-legacy
+sealed = true
+owner = "Self-service email verification (RFC 101 R3 D1/D5, `POST /verify-email`)"
+rationale = "`auth.email.verified`; no step-up (D4 puts it on the address *change*, not on confirming an already-present one); the guarded `email_verification_tokens::mark_consumed_within_tx` re-validates ownership and that `address_normalized` still equals the account's current `email_normalized` in one statement -- a token that is unknown, consumed, revoked, expired, belongs to another account, or whose address has since changed, rolls back as `NotFound` and writes no event; `users::set_email_verified_within_tx` reads the verified address back from `email_normalized` itself rather than taking it as a second argument, so the two columns agree by construction; completing one link revokes the user's other outstanding links"
+mutation_surface = "`email_verification_tokens::mark_consumed_within_tx`, `users::set_email_verified_within_tx`, `email_verification_tokens::revoke_outstanding_for_user_within_tx` (via `commands::verify_email`)"
+files = ["crates/sui-id-store/src/repos/email_verification_tokens.rs", "crates/sui-id-store/src/repos/users.rs"]
+test_id = "`u42_verifies_the_current_address_and_records_the_token_id`, `u42_refuses_another_accounts_token_and_leaves_it_consumable`, `u42_guard_refuses_when_the_address_has_changed`, `u42_refuses_a_replay`, `u42_revokes_the_users_other_outstanding_links_on_success`, `u42_injected_failure_before_append_rolls_back_the_verification`"
+event = ["auth.email.verified"]
+descriptor = ["U42_VERIFIED"]
 
 [[command]]
 id = "C01"
@@ -1402,9 +1426,9 @@ status = "implemented"  # implemented | target-absent | target-legacy
 sealed = false
 owner = "Purge expired protocol rows"
 rationale = "retention housekeeping; count/error telemetry"
-mutation_surface = "`auth_codes::purge_expired`, `sessions::purge_expired`, `refresh_tokens::purge_expired`, `login_pending_mfa::purge_expired`, `webauthn_pending::purge_expired`, `revoked_access_tokens::purge_expired`, `federation_login_attempt::purge_expired`, `federation_mfa_pending::purge_expired`, `pending_settings_change::purge_expired`, `password_reset_tokens::delete_expired` -- all ten called from `runtime::gc::run_once`'s sweep except `pending_settings_change::purge_expired`, called from `sui-id-core`'s `settings::pending_change`. Cycle J stage 10: `password_reset_tokens::delete_expired` had zero callers anywhere, including this sweep, despite its own doc describing it as exactly this kind of periodic cleanup -- wired into `run_once` by this stage (a real retention gap this row's prose had already been claiming was closed)."
-files = ["crates/sui-id-store/src/repos/auth_codes.rs", "crates/sui-id-store/src/repos/sessions.rs", "crates/sui-id-store/src/repos/login_pending_mfa.rs", "crates/sui-id-store/src/repos/webauthn_pending.rs", "crates/sui-id-store/src/repos/password_reset_tokens.rs", "crates/sui-id-store/src/repos/pending_settings_change.rs", "crates/sui-id-store/src/repos/refresh_tokens.rs", "crates/sui-id-store/src/repos/revoked_access_tokens.rs", "crates/sui-id-store/src/repos/federation_login_attempt.rs", "crates/sui-id-store/src/repos/federation_mfa_pending.rs"]  # each file's own purge_expired
-test_id = "`auth_code_lifecycle_invariants`, `session_lifecycle_invariants`, `refresh_family_lifecycle_invariants`, `purge_deletes_exactly_the_old_rows_of_every_status_and_counts_them`, `purge_expired_removes_a_row_older_than_24_hours_past_expiry`, `purge_expired_removes_only_expired_rows`, `gc_removes_an_expired_reset_token_and_keeps_an_unexpired_one`, `purge_expired_removes_only_rows_whose_expiry_has_passed` (login_pending_mfa and webauthn_pending each have their own test of this name, in their own module), `purge_expired_removes_only_rows_whose_exp_has_passed` (revoked_access_tokens)"
+mutation_surface = "`auth_codes::purge_expired`, `sessions::purge_expired`, `refresh_tokens::purge_expired`, `login_pending_mfa::purge_expired`, `webauthn_pending::purge_expired`, `revoked_access_tokens::purge_expired`, `federation_login_attempt::purge_expired`, `federation_mfa_pending::purge_expired`, `pending_settings_change::purge_expired`, `password_reset_tokens::delete_expired`, `email_verification_tokens::delete_expired` -- all eleven called from `runtime::gc::run_once`'s sweep except `pending_settings_change::purge_expired`, called from `sui-id-core`'s `settings::pending_change`. Cycle J stage 10: `password_reset_tokens::delete_expired` had zero callers anywhere, including this sweep, despite its own doc describing it as exactly this kind of periodic cleanup -- wired into `run_once` by this stage (a real retention gap this row's prose had already been claiming was closed). RFC 101 R3 adds `email_verification_tokens::delete_expired` to the same sweep from the start, beside it."
+files = ["crates/sui-id-store/src/repos/auth_codes.rs", "crates/sui-id-store/src/repos/sessions.rs", "crates/sui-id-store/src/repos/login_pending_mfa.rs", "crates/sui-id-store/src/repos/webauthn_pending.rs", "crates/sui-id-store/src/repos/password_reset_tokens.rs", "crates/sui-id-store/src/repos/email_verification_tokens.rs", "crates/sui-id-store/src/repos/pending_settings_change.rs", "crates/sui-id-store/src/repos/refresh_tokens.rs", "crates/sui-id-store/src/repos/revoked_access_tokens.rs", "crates/sui-id-store/src/repos/federation_login_attempt.rs", "crates/sui-id-store/src/repos/federation_mfa_pending.rs"]  # each file's own purge_expired
+test_id = "`auth_code_lifecycle_invariants`, `session_lifecycle_invariants`, `refresh_family_lifecycle_invariants`, `purge_deletes_exactly_the_old_rows_of_every_status_and_counts_them`, `purge_expired_removes_a_row_older_than_24_hours_past_expiry`, `purge_expired_removes_only_expired_rows`, `gc_removes_an_expired_reset_token_and_keeps_an_unexpired_one`, `gc_removes_an_expired_verification_token_and_keeps_an_unexpired_one`, `purge_expired_removes_only_rows_whose_expiry_has_passed` (login_pending_mfa and webauthn_pending each have their own test of this name, in their own module), `purge_expired_removes_only_rows_whose_exp_has_passed` (revoked_access_tokens)"
 
 [[command]]
 id = "O04"

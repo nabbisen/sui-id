@@ -567,6 +567,10 @@ Each row below was checked against its command's descriptor on this date.
 | `auth.password.reset_email_failed` | Reset email failed to send | — | B |
 | `auth.password.reset_throttled` | Reset request throttled | — | B |
 | `auth.password.reset_completed` | Password reset completed; note field `hibp=warned` when the new password is in a known breach and the HIBP mode is `warn` (RFC 115 D9), and `lockout_cleared=<count>` only when the reset cleared a non-zero password failure count or a live password lock (RFC 118 D5) | — | **A** |
+| `auth.email.verification_requested` | `POST /me/security/email/verification` received, success or refusal (RFC 101 R3). Note field `token_id=<id>` on success; on refusal, `reason=<directory\|no_address\|already_verified\|smtp_unconfigured>` or, for the outstanding-link cap, `outstanding=<n>` | user id | B |
+| `auth.email.verification_email_sent` | Verification-link mail dispatched; note field `token_id=<id>` | user id | B |
+| `auth.email.verification_email_failed` | Verification-link mail failed to send; note field `token_id=<id>` | user id | B |
+| `auth.email.verified` | `U42`: a verification link was consumed while signed in as the account it was issued for (RFC 101 D1/D5); note field `token_id=<id>` (required) | user id | **A** |
 | `auth.refresh.rotated` | Refresh token rotated (the normal, routine case) | — | **A** |
 | `auth.refresh.theft_detected` | Replay of a rotated refresh token (family revoked) | — | **A** |
 

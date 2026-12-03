@@ -94,21 +94,27 @@ pub async fn find_by_hash(
     .await
 }
 
-/// Mark a token row as consumed, inside a caller-owned transaction.
-/// Idempotent in practice: the caller checks `consumed_at IS NULL` and
-/// `revoked_at IS NULL` before calling, and the row continues to exist
-/// post-consume so a replay attempt sees "consumed" rather than
-/// "missing" (same reasoning as `password_reset_tokens::mark_consumed_
-/// within_tx`).
+/// Mark a token row as consumed, inside a caller-owned transaction, iff it
+/// still belongs to `user_id` *and* its `address_normalized` still matches
+/// that user's current `email_normalized`. One guarded, atomic statement:
+/// the WHERE clause is U42's real re-validation (RFC 103 D13's pattern for
+/// U10), not the outer handler's own prior reads, which are only a fast
+/// path for choosing which refusal page to render. Idempotent in practice:
+/// the row continues to exist post-consume so a replay attempt sees
+/// "consumed" rather than "missing" (same reasoning as `password_reset_
+/// tokens::mark_consumed_within_tx`).
 pub fn mark_consumed_within_tx(
     tx: &rusqlite::Transaction<'_>,
     id: EmailVerificationTokenId,
+    user_id: UserId,
     consumed_at: DateTime<Utc>,
 ) -> StoreResult<()> {
     let n = tx.execute(
         "UPDATE email_verification_tokens SET consumed_at = ?1 \
-         WHERE id = ?2 AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > ?1",
-        params![consumed_at, id.to_string()],
+         WHERE id = ?2 AND user_id = ?3 AND consumed_at IS NULL AND revoked_at IS NULL \
+           AND expires_at > ?1 \
+           AND address_normalized = (SELECT email_normalized FROM users WHERE id = ?3)",
+        params![consumed_at, id.to_string(), user_id.to_string()],
     )?;
     if n == 0 {
         Err(StoreError::NotFound)

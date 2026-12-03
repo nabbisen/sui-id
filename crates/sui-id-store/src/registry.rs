@@ -597,6 +597,13 @@ pub enum AuditEventKind {
     /// knowable sign-in time. One record for the whole migration, carrying
     /// both counts.
     AuthTokensEndedAtUpgrade,
+    /// `auth.email.verified` — `U42` (RFC 101 R3, D5). The person's own
+    /// action: consuming a verification link while signed in as the
+    /// account it was issued for. The three Class-B request/mail events
+    /// (`auth.email.verification_requested`, `_email_sent`, `_email_
+    /// failed`) are not sealed commands and own no variant here —
+    /// `sui_id_core::events::SecurityEvent` writes them directly.
+    AuthEmailVerified,
 }
 
 /// The registry entry for one [`AuditEventKind`]. `descriptor()` on a

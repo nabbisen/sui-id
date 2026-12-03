@@ -1247,6 +1247,31 @@ pub fn set_username_within_tx(
     Ok(())
 }
 
+/// U42 (RFC 101 R3): mark the account's *current* address verified.
+/// `email_verified_address` is set to `email_normalized` itself, not a
+/// value the caller passes in — U42's own guarded consume
+/// (`email_verification_tokens::mark_consumed_within_tx`) already proved,
+/// inside this same transaction, that the token's `address_normalized`
+/// equals the row's current `email_normalized`; reading it back from the
+/// row here, rather than threading it through as a second argument, makes
+/// the two columns agree by construction instead of by two callers
+/// staying in sync.
+pub fn set_email_verified_within_tx(
+    conn: &rusqlite::Connection,
+    user_id: UserId,
+    verified_at: chrono::DateTime<chrono::Utc>,
+) -> StoreResult<()> {
+    let rows = conn.execute(
+        "UPDATE users SET email_verified_at = ?2, email_verified_address = email_normalized \
+         WHERE id = ?1",
+        params![user_id.to_string(), verified_at],
+    )?;
+    if rows == 0 {
+        return Err(StoreError::NotFound);
+    }
+    Ok(())
+}
+
 /// RFC 150 U41: release a deleted user's name by giving the row its
 /// own id as a username instead -- the architect's decision. The
 /// column is `NOT NULL UNIQUE`; a UUID is unique by construction and

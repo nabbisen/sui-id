@@ -256,6 +256,42 @@ only `retired_usernames::remove_within_tx` ever deletes from
 `sui-id`'s e2e suite) pins this, mirroring R1's own
 `no_production_call_to_update_email`.
 
+## RFC 101 R3 — self-service email verification
+
+`U42` (`auth.email.verified`) is Class A, added for RFC 101 R3 (D5): "every
+mutation here is Class-A" names three operations, and consuming a
+verification token is one of them (the other two, setting a pending change
+and changing the live address, are R4/R5's). `system_principal: forbidden`
+— always a specific authenticated user acting on their own account, the
+same shape U09 already has for self-service password change, not U01-U08's
+admin-on-another-user shape.
+
+No step-up (D4 puts it on the address *change*, not on confirming an
+already-present one): consuming the link already needs both the session
+and the mailbox. The command's own re-validation is one guarded statement
+— `email_verification_tokens::mark_consumed_within_tx`'s `UPDATE ... WHERE`
+checks `user_id` and a correlated `address_normalized = (SELECT email_
+normalized FROM users WHERE id = ?)` in the same atomic step, the pattern
+U10 already established for password-reset completion (D13): the caller's
+own prior reads (token lookup, account match, address match) choose which
+refusal page to render, but are not the authority. A token that is
+unknown, consumed, revoked, expired, belongs to another account, or whose
+address has since changed, rolls back the whole transaction as `NotFound`
+and writes no event.
+
+Revoking a token whose address no longer matches the account (RFC 101 R3's
+dispatch §3.4 step 4) is deliberately *not* part of U42: D5 names only the
+three operations above, and invalidating a now-irrelevant token is closer
+to GC than to a security mutation. It is `U43`'s plain, unsealed write
+(`email_verification_tokens::revoke_within_tx`), alongside the ordinary
+token-issue write `U34` already models for password reset
+(`email_verification_tokens::insert`). `U42` and `U43` only ever write
+`email_verification_tokens` and (`U42` only) `users.email_verified_at` /
+`users.email_verified_address` — the latter two set from `email_normalized`
+itself inside the same transaction that proved them equal, not threaded
+through as a second argument, so the two columns can never disagree by a
+caller's mistake.
+
 ## Settings, setup, keys, and operational state
 
 **Removed 2026-07-28 — master-key rotation.** `K04` (master-key database

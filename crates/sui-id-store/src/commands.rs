@@ -2263,6 +2263,110 @@ pub async fn release_username(
     .await
 }
 
+// ── U42 — self-service email verification (RFC 101 R3, D1/D5) ──────────
+//
+// Consuming a link is the person's own action, proving control of the
+// address *currently* on the account (D1's 2026-12-01 amendment): the
+// link takes effect only in a session signed in as the account it was
+// issued for. `system_principal: forbidden` — same reasoning as U09:
+// always a specific authenticated user acting on their own account,
+// never a system/CLI caller.
+//
+// The handler's own prior reads (token lookup, account match, address
+// match) are a fast path for choosing which refusal page to render —
+// not the authority. `mark_consumed_within_tx`'s guarded UPDATE, with
+// `user_id` and a correlated `address_normalized = email_normalized`
+// check baked into its own WHERE clause, is the one atomic re-validation
+// (RFC 103 D13's pattern for U10): a token that has since been consumed,
+// revoked, expired, reassigned to someone else's account, or whose
+// address has since changed, rolls back the whole transaction as
+// `NotFound` and writes no event — this command is never the one that
+// revokes a stale, address-mismatched token (the handler does that as
+// its own plain write; see RFC 101 R3's dispatch §3.4 step 4 and D5's
+// scope, which names only setting a pending change, consuming a
+// verification token, and changing the live address as Class-A).
+//
+// No step-up (RFC 101 D4 puts it on the *change*, not on confirming an
+// already-present address): consuming the link already needs both the
+// session and the mailbox.
+
+static U42_VERIFIED: EventDescriptor = EventDescriptor {
+    kind: AuditEventKind::AuthEmailVerified,
+    name: "auth.email.verified",
+    class: AuditClass::Atomic,
+    actor: ActorRequirement::Required,
+    target: TargetRequirement::Required,
+    attributes: &[AttributeSpec {
+        name: "token_id",
+        description: "the id of the verification token that was consumed",
+        required: true,
+    }],
+};
+
+crate::declare_write_command! {
+    /// U42 — self-service email verification.
+    command U42 = "U42" {
+        system_principal: forbidden;
+        enum U42Event {
+            Verified {
+                user_id: UserId,
+                token_id: sui_id_shared::ids::EmailVerificationTokenId,
+            } => &U42_VERIFIED,
+        }
+    }
+}
+
+impl SealedCommandEvent<U42> for U42Event {
+    fn target(&self) -> Option<AuditTarget> {
+        let Self::Verified { user_id, .. } = self;
+        Some(AuditTarget(user_id.to_string()))
+    }
+
+    fn result(&self) -> AuditResult {
+        AuditResult::Ok
+    }
+
+    fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
+        let Self::Verified { token_id, .. } = self;
+        AuditAttributes::builder()
+            .attribute("token_id", token_id.to_string())
+            .build()
+    }
+}
+
+/// Run U42 (self-service email verification) through the Class-A runner.
+/// `token_id` is read by the caller's own prior `find_by_hash` lookup; see
+/// this section's own doc comment for why the re-validation that matters
+/// is inside this transaction, not that earlier read.
+pub async fn verify_email(
+    db: &crate::Database,
+    user_id: UserId,
+    token_id: sui_id_shared::ids::EmailVerificationTokenId,
+    now: chrono::DateTime<chrono::Utc>,
+) -> StoreResult<crate::registry::Audited<()>> {
+    let context = AuthorizedCommandContext::<U42>::for_authorized_actor(user_id, None);
+    db.class_a(context, move |tx: &mut ClassATx<'_, U42>| {
+        crate::repos::email_verification_tokens::mark_consumed_within_tx(
+            tx.tx(),
+            token_id,
+            user_id,
+            now,
+        )?;
+        crate::repos::users::set_email_verified_within_tx(tx.tx(), user_id, now)?;
+        // RFC 101 R3's dispatch §3.4 step 5: completing one link
+        // invalidates the user's other outstanding links, the same way
+        // U10 invalidates the user's other outstanding reset links.
+        crate::repos::email_verification_tokens::revoke_outstanding_for_user_within_tx(
+            tx.tx(),
+            user_id,
+            Some(token_id),
+            now,
+        )?;
+        Ok(((), U42Event::Verified { user_id, token_id }))
+    })
+    .await
+}
+
 // ── T04 — refresh-token rotation / reuse revocation (closed branches) ───
 
 static T04_ROTATED: EventDescriptor = EventDescriptor {
