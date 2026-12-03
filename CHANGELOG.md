@@ -28,6 +28,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "a retired name must be released first." Both require a fresh
   step-up (`user.username_change`, `user.username_release`). A directory
   (LDAP) user's name is never offered for rename (RFC 150 §2).
+- **A person can verify their own email address** from their account
+  page: *Send verification link* mails a 24-hour link
+  (`/verify-email#t=...`); opened while signed in as that account, it
+  confirms the address (`auth.email.verified`). Refused, with no link
+  sent, for a directory (LDAP) account, an account with no address, an
+  already-verified address, or when the server cannot send mail. See
+  the upgrade guide's `v0.97.x` notes (RFC 101 R3).
 
 ### Changed
 
@@ -57,6 +64,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `admin user recovery-link`), now trim the name**, matching every
   other entry point; `sui-id setup --admin-username " admin "` used to
   create a user literally named `" admin "` (RFC 150 §2).
+- **A password-reset link is now sent only to a verified address**, from
+  this release, with no transition period: every address existing
+  before the upgrade starts out unverified. The forgot-password
+  confirmation page says so, in the same words whether the address is
+  unknown or simply not yet verified. See the upgrade guide's `v0.97.x`
+  notes (RFC 101 §6.5).
 
 ### Security
 

@@ -58,6 +58,14 @@ before upgrading across more than one or two of them.
 
 ### v0.97.x (unreleased)
 
+**Every email address on this server becomes unverified.** No existing
+address is backfilled as verified — a person verifies their own address
+from their account page, after which `email_verified` is `true` for it.
+Until they do, a password-reset link is not sent to that address; your
+administrator-issued recovery link (RFC 103) is the way back in during
+that window. Directory (LDAP) accounts are unaffected — their address is
+the directory's, never something sui-id verifies.
+
 **If you back up or restore with the master key in `SUI_ID_MASTER_KEY`
 rather than a key file:** `backup create` now requires `--encrypt` in
 that case, and `backup restore` checks the key that will be in effect
@@ -66,9 +74,11 @@ refusing on a mismatch. See the [CLI
 reference](../reference/cli.md#backup-restore) and the [operator's
 guide](operators.md#backing-up-and-restoring-when-the-key-lives-in-sui_id_master_key).
 
-**One migration, `0059`.** Creates `retired_usernames`, which starts
-empty: a name released from a renamed-away or deleted user's row. No
-existing data is touched.
+**Two migrations, `0059` and `0060`.** `0059` creates
+`retired_usernames`, which starts empty: a name released from a
+renamed-away or deleted user's row. `0060` adds verification columns to
+`users` and creates `email_verification_tokens`, also starting empty.
+Neither touches existing data.
 
 **If you have rotated the master key before:** rotations made before
 `0.97.0` never touched five columns — a pending settings change, a

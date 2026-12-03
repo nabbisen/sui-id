@@ -644,7 +644,7 @@ application's own session, which is outside sui-id's control.
 | **R2** | Store `auth_time` as its own field, never inferred from its own session's issue time | The issue time stops meaning authentication when silent renewal is added, and `max_age` checks answer with the wrong fact, silently. |
 | **R3** | Treat a re-authentication as true at that moment only, and ask again (`max_age`) when it needs recency later | A long-lived session minted from a `prompt=login` response voids the requirement it asked for. |
 | **R4** | Key accounts on `(iss, sub)`, never on the email or the username | Accounts merge or split when either changes. |
-| **R5** | Treat `email_verified = false` as unverified (every user, today) | An unverified address is trusted as an identity. |
+| **R5** | Treat `email_verified = false` as unverified (false until the person verifies that address themselves; always false for a directory/LDAP user) | An unverified address is trusted as an identity. |
 | **R6** | Keep only the newest refresh token | Presenting an old one is treated as theft: that grant's whole token family is revoked, and the user signs in again. |
 | **R7** | Refresh the JWKS once on an unknown `kid`, bypassing caches | Still good practice, rarely needed: a rotated key is published five minutes before it signs anything, so an RP that respects the JWKS `Cache-Control` already has it. A sign-in can still fail around rotation for an RP that caches the document indefinitely, or far past its stated `max-age`. |
 
