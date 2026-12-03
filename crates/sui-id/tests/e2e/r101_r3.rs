@@ -15,6 +15,7 @@ use sui_id_store::repos::{email_verification_tokens, users};
 use tower::ServiceExt;
 
 use super::common::*;
+use url::Url;
 
 async fn enable_smtp_row(state: &AppState) {
     use chrono::Utc;
@@ -636,4 +637,327 @@ async fn verify_email_get_signed_in_shows_no_form_for_no_address_verified_or_dir
     let body = body_text(resp).await;
     assert!(body.contains("managed by your directory"));
     assert!(!body.contains(r#"name="token""#));
+}
+
+// ---------- Review fix round 1, E5 ----------
+//
+// No test anywhere asserted `email_verified: true` from a claim site,
+// nor reached `POST /verify-email`'s success or its wrong-account
+// refusal through the real handler -- a function tested in isolation
+// (U42's own tests) says nothing about whether its callers use it.
+
+fn decode_jwt_payload(jwt: &str) -> serde_json::Value {
+    use base64ct::{Base64UrlUnpadded, Encoding};
+    let segments: Vec<&str> = jwt.split('.').collect();
+    assert_eq!(segments.len(), 3, "JWT must have header.payload.signature");
+    let payload = Base64UrlUnpadded::decode_vec(segments[1]).expect("base64url payload");
+    serde_json::from_slice(&payload).expect("payload JSON")
+}
+
+/// Drive one authorize -> token (authorization_code grant) round trip
+/// and return the full `/oauth2/token` JSON response (`access_token`,
+/// `refresh_token`, `id_token`). Each call needs its own PKCE pair and
+/// authorization code — codes are single-use.
+async fn authorize_and_exchange_code(
+    state: &AppState,
+    session: &str,
+    client_id: &str,
+    client_secret: &str,
+    scope: &str,
+) -> serde_json::Value {
+    let (verifier, challenge) = pkce_pair();
+    let scope_enc = urlencode(scope);
+    let auth_url = format!(
+        "/oauth2/authorize?client_id={client_id}\
+         &redirect_uri=https%3A%2F%2Frp.test%2Fcb\
+         &response_type=code&scope={scope_enc}&state=xyz&nonce=n0\
+         &code_challenge={challenge}&code_challenge_method=S256"
+    );
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(&auth_url)
+                .header(header::COOKIE, format!("sui_id_session={session}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("authorize");
+    assert!(resp.status().is_redirection());
+    let location = resp
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .expect("location")
+        .to_owned();
+    let code = Url::parse(&location)
+        .expect("url")
+        .query_pairs()
+        .find(|(k, _)| k == "code")
+        .map(|(_, v)| v.into_owned())
+        .expect("code");
+
+    let token_body = format!(
+        "grant_type=authorization_code&code={code}\
+         &redirect_uri=https%3A%2F%2Frp.test%2Fcb\
+         &client_id={client_id}&client_secret={client_secret}\
+         &code_verifier={verifier}"
+    );
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/oauth2/token")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(token_body))
+                .expect("req"),
+        )
+        .await
+        .expect("token");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = read_body(resp.into_body()).await;
+    serde_json::from_slice(&body).expect("json")
+}
+
+async fn refresh(
+    state: &AppState,
+    client_id: &str,
+    client_secret: &str,
+    refresh_token: &str,
+) -> serde_json::Value {
+    let body = format!(
+        "grant_type=refresh_token&refresh_token={refresh_token}\
+         &client_id={client_id}&client_secret={client_secret}"
+    );
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/oauth2/token")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(body))
+                .expect("req"),
+        )
+        .await
+        .expect("refresh");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = read_body(resp.into_body()).await;
+    serde_json::from_slice(&body).expect("json")
+}
+
+async fn userinfo(state: &AppState, access_token: &str) -> serde_json::Value {
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/oauth2/userinfo")
+                .header(header::AUTHORIZATION, format!("Bearer {access_token}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("userinfo");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = read_body(resp.into_body()).await;
+    serde_json::from_slice(&body).expect("json")
+}
+
+fn extract_verify_email_token(mail: &sui_id_core::mail::OutgoingMail) -> String {
+    let prefix = "/verify-email#t=";
+    let start = mail.text_body.find(prefix).expect("link in mail") + prefix.len();
+    let end = mail.text_body[start..]
+        .find(|c: char| c == '\n' || c.is_whitespace())
+        .map(|i| start + i)
+        .unwrap_or(mail.text_body.len());
+    mail.text_body[start..end].to_owned()
+}
+
+/// Review fix round 1, E5 (part 1): through the real flow -- ask for a
+/// link from the overview, take the token from the captured mail, and
+/// `POST /verify-email` signed in. `email_verified: true` must reach
+/// userinfo, the ID token from a code exchange, and the ID token from
+/// a refresh; changing the address afterward, while keeping
+/// `email_verified_at`, must flip it to `false` everywhere.
+/// Mutations: revert each of the three claim sites (`authorize.rs:632`,
+/// `:759`, `oidc.rs`'s userinfo) to `email_verified_at.is_some()` --
+/// each must fail.
+#[tokio::test]
+async fn verified_address_reaches_all_three_claim_sites_and_flips_false_after_a_change() {
+    let (state, mailer) = test_app_with_mailer();
+    let session = complete_setup_and_login(&state).await;
+    let admin = users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin");
+    enable_smtp_row(&state).await;
+    users::update_email(
+        &state.db,
+        admin.id,
+        Some("alice@idp.test"),
+        chrono::Utc::now(),
+    )
+    .await
+    .expect("set address");
+    let (client_id, client_secret) =
+        create_client_with_scopes(&state, &session, "openid email").await;
+
+    // Ask for a link, through the real handler.
+    let csrf = csrf_via_overview(&state, &session).await;
+    let resp = post_verification_request(&state, &session, &csrf).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let mail = mailer.last().await.expect("verification mail");
+    let token = extract_verify_email_token(&mail);
+
+    // Confirm it, signed in.
+    let csrf = csrf_via_overview(&state, &session).await;
+    let resp = post_verify_email(&state, Some(&session), &csrf, &token).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_text(resp).await;
+    assert!(body.contains("Email address verified"));
+
+    let tail = sui_id_store::repos::audit::recent_for_user(&state.db, admin.id, 5)
+        .await
+        .expect("audit")
+        .into_iter()
+        .find(|r| r.action == "auth.email.verified")
+        .expect("auth.email.verified row");
+    assert_eq!(tail.actor, Some(admin.id));
+    assert_eq!(tail.target.as_deref(), Some(admin.id.to_string().as_str()));
+    assert!(
+        tail.note.as_deref().unwrap_or("").starts_with("token_id="),
+        "note: {:?}",
+        tail.note
+    );
+    assert_eq!(tail.result, "ok");
+
+    // All three claim sites, verified.
+    let tokens1 =
+        authorize_and_exchange_code(&state, &session, &client_id, &client_secret, "openid email")
+            .await;
+    let access1 = tokens1["access_token"].as_str().expect("access_token");
+    let refresh1 = tokens1["refresh_token"].as_str().expect("refresh_token");
+    let id1 = decode_jwt_payload(tokens1["id_token"].as_str().expect("id_token"));
+    assert_eq!(
+        id1["email_verified"].as_bool(),
+        Some(true),
+        "code-exchange ID token: {id1}"
+    );
+
+    let info1 = userinfo(&state, access1).await;
+    assert_eq!(
+        info1["email_verified"].as_bool(),
+        Some(true),
+        "userinfo: {info1}"
+    );
+
+    let refreshed1 = refresh(&state, &client_id, &client_secret, refresh1).await;
+    let refresh2 = refreshed1["refresh_token"]
+        .as_str()
+        .expect("rotated refresh_token")
+        .to_owned();
+    let id2 = decode_jwt_payload(refreshed1["id_token"].as_str().expect("id_token"));
+    assert_eq!(
+        id2["email_verified"].as_bool(),
+        Some(true),
+        "refresh ID token: {id2}"
+    );
+
+    // A new address, keeping `email_verified_at` (RFC 101 D1/D2's "one
+    // rule" compares it against `email_normalized`, not against
+    // whether verification ever happened) -- `email_is_verified()`
+    // must now read false everywhere.
+    users::update_email(
+        &state.db,
+        admin.id,
+        Some("bob@idp.test"),
+        chrono::Utc::now(),
+    )
+    .await
+    .expect("change address");
+
+    let info2 = userinfo(&state, access1).await;
+    assert_eq!(
+        info2["email_verified"].as_bool(),
+        Some(false),
+        "userinfo after address change: {info2}"
+    );
+
+    let tokens2 =
+        authorize_and_exchange_code(&state, &session, &client_id, &client_secret, "openid email")
+            .await;
+    let id3 = decode_jwt_payload(tokens2["id_token"].as_str().expect("id_token"));
+    assert_eq!(
+        id3["email_verified"].as_bool(),
+        Some(false),
+        "code-exchange ID token after address change: {id3}"
+    );
+
+    let refreshed2 = refresh(&state, &client_id, &client_secret, &refresh2).await;
+    let id4 = decode_jwt_payload(refreshed2["id_token"].as_str().expect("id_token"));
+    assert_eq!(
+        id4["email_verified"].as_bool(),
+        Some(false),
+        "refresh ID token after address change: {id4}"
+    );
+}
+
+/// Review fix round 1, E5 (part 2): wrong account, through the
+/// handler -- not U42's own tests, which cover the command, not the
+/// handler's choice of page. Mutation: remove the handler's
+/// wrong-account branch (`row.user_id != user_id`) -- the second
+/// assertion must fail.
+#[tokio::test]
+async fn verify_email_post_wrong_account_shows_wrong_account_then_the_owner_still_succeeds() {
+    let (state, mailer) = test_app_with_mailer();
+    let admin_session = complete_setup_and_login(&state).await;
+    let admin = users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin");
+    enable_smtp_row(&state).await;
+    users::update_email(
+        &state.db,
+        admin.id,
+        Some("alice@idp.test"),
+        chrono::Utc::now(),
+    )
+    .await
+    .expect("set address");
+
+    let actor = admin_actor_for(admin.id);
+    let bob = create_user_with_password(
+        &state.db,
+        &state.clock,
+        &actor,
+        sui_id_core::admin::CreateUserSpec {
+            username: "bob",
+            display_name: None,
+            email: Some("bob@idp.test"),
+            is_admin: false,
+        },
+        "bob-password-long-enough",
+    )
+    .await
+    .expect("create bob");
+    let bob_session = sign_in_as(&state, bob.id).await;
+
+    // Alice's link.
+    let csrf = csrf_via_overview(&state, &admin_session).await;
+    let resp = post_verification_request(&state, &admin_session, &csrf).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let mail = mailer.last().await.expect("verification mail");
+    let token = extract_verify_email_token(&mail);
+
+    // Bob posts alice's token.
+    let csrf = csrf_via_overview(&state, &bob_session).await;
+    let resp = post_verify_email(&state, Some(&bob_session), &csrf, &token).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_text(resp).await;
+    assert!(body.contains("Wrong account"));
+
+    // The token stays usable by the account it was actually issued for.
+    let csrf = csrf_via_overview(&state, &admin_session).await;
+    let resp = post_verify_email(&state, Some(&admin_session), &csrf, &token).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_text(resp).await;
+    assert!(body.contains("Email address verified"));
 }

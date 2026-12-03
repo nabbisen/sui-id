@@ -261,7 +261,7 @@ async fn userinfo_returns_email_when_scope_email() {
     assert_eq!(
         info["email_verified"].as_bool(),
         Some(false),
-        "email_verified is false until a verification flow ships"
+        "this user's address was set but never verified (RFC 101 R3)"
     );
 }
 
