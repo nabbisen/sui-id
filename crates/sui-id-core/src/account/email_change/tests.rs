@@ -128,6 +128,35 @@ async fn request_change_refuses_a_directory_user() {
     assert_eq!(mailer.drain().await.len(), 0);
 }
 
+/// Dispatch §4: "a directory user is refused inside `U11`, for both
+/// actors" -- the self-service case is the test above; this is the
+/// same refusal reached through an administrator's own request on the
+/// directory user's behalf.
+#[tokio::test]
+async fn request_change_refuses_a_directory_user_requested_by_an_admin() {
+    let db = fresh_db();
+    let admin_id = UserId::new();
+    let user_id = seed_directory_user(&db, "ldap-bob@test.invalid").await;
+    let clock = system_clock();
+    let mailer = InMemoryMailSender::new();
+
+    let outcome = request_change(
+        &db,
+        &clock,
+        &mailer,
+        "https://idp.test.invalid",
+        admin_id,
+        user_id,
+        Some(admin_id),
+        "new@test.invalid",
+        None,
+    )
+    .await
+    .expect("request");
+    assert_eq!(outcome, RequestChangeOutcome::RefusedDirectory);
+    assert_eq!(mailer.drain().await.len(), 0);
+}
+
 /// Mutation: drop the same-address comparison.
 #[tokio::test]
 async fn request_change_refuses_the_accounts_own_current_address() {

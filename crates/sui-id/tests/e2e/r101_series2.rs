@@ -660,3 +660,26 @@ async fn admin_initiated_request_confirms_as_the_account_holder() {
         "confirming is always the account holder's own act (D1), never the admin's"
     );
 }
+
+/// Dispatch §4: "an administrator is refused on their own account" --
+/// an administrator changes their own address through R4, not R5, so
+/// `GET /admin/users/{admin_id}/email-change` redirects there rather
+/// than offering the admin form. Mutation: drop the
+/// `target == admin_id` check.
+#[tokio::test]
+async fn admin_targeting_their_own_account_redirects_to_self_service() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin");
+
+    let resp = get(
+        &state,
+        &format!("/admin/users/{}/email-change", admin.id),
+        Some(&session),
+    )
+    .await;
+    assert!(resp.status().is_redirection(), "{}", resp.status());
+    assert_eq!(location(&resp), "/me/security/email/change");
+}
