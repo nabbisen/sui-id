@@ -19,6 +19,7 @@ fn an_admin() -> UserId {
 
 fn a_user() -> UserRow {
     UserRow {
+        email_verified_address: None,
         id: UserId::new(),
         username: format!("user-{}", uuid::Uuid::new_v4()),
         display_name: None,

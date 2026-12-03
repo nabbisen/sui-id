@@ -30,6 +30,7 @@ async fn seed_db() -> (Database, UserId, ClientId) {
     users::create(
         &db,
         &UserRow {
+            email_verified_address: None,
             id: user_id,
             username: format!("test-{user_id}"),
             display_name: None,
@@ -379,6 +380,7 @@ async fn revoke_all_for_user_leaves_other_users_and_already_revoked_rows_alone()
     users::create(
         &db,
         &UserRow {
+            email_verified_address: None,
             id: other_uid,
             username: format!("test-{other_uid}"),
             display_name: None,

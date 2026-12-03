@@ -13,6 +13,7 @@ async fn seed_user(db: &Database) -> UserId {
     crate::repos::users::create(
         db,
         &UserRow {
+            email_verified_address: None,
             id,
             username: id.to_string(),
             display_name: None,

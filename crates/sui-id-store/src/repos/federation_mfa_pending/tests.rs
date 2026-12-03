@@ -53,6 +53,7 @@ async fn seed_user(db: &Database) -> UserId {
     let id = UserId::new();
     let now = Utc::now();
     let row = UserRow {
+        email_verified_address: None,
         id,
         username: id.to_string(),
         display_name: None,

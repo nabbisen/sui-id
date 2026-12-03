@@ -70,6 +70,7 @@ async fn seed_user(state: &AppState, username: &str, password: &str) -> UserId {
     users::create(
         &state.db,
         &UserRow {
+            email_verified_address: None,
             id: uid,
             username: username.into(),
             display_name: None,

@@ -12,6 +12,7 @@ async fn fresh_db_with_user() -> (Database, UserId) {
     users::create(
         &db,
         &UserRow {
+            email_verified_address: None,
             id: uid,
             username: "alice".into(),
             display_name: None,

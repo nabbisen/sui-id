@@ -1,0 +1,190 @@
+//! `email_verification_tokens` table — see migration 0060 (RFC 101 R3).
+//!
+//! The plaintext token is never stored. Callers compute SHA-256 and pass
+//! the hash bytes to [`find_by_hash`] / [`mark_consumed_within_tx`].
+//! Modeled directly on `password_reset_tokens`, the table this one was
+//! split off from rather than merged into (RFC 101 D6, this migration's
+//! own doc comment): same shape, same single-use/expiring/revocable
+//! lifecycle, deliberately a separate table.
+
+use crate::{Database, StoreError, StoreResult, models::EmailVerificationTokenRow};
+use chrono::{DateTime, Utc};
+use rusqlite::params;
+use sui_id_shared::ids::{EmailVerificationTokenId, UserId};
+
+fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<EmailVerificationTokenRow> {
+    let id_str: String = row.get(0)?;
+    let user_id_str: String = row.get(1)?;
+    Ok(EmailVerificationTokenRow {
+        id: id_str.parse().map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+        })?,
+        user_id: user_id_str.parse().map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, Box::new(e))
+        })?,
+        token_hash: row.get(2)?,
+        address_normalized: row.get(3)?,
+        issued_at: row.get::<_, DateTime<Utc>>(4)?,
+        expires_at: row.get::<_, DateTime<Utc>>(5)?,
+        consumed_at: row.get::<_, Option<DateTime<Utc>>>(6)?,
+        revoked_at: row.get::<_, Option<DateTime<Utc>>>(7)?,
+        requester_ip: row.get(8)?,
+    })
+}
+
+const SELECT_COLUMNS: &str = "id, user_id, token_hash, address_normalized, issued_at, \
+     expires_at, consumed_at, revoked_at, requester_ip";
+
+pub async fn insert(db: &Database, row: &EmailVerificationTokenRow) -> StoreResult<()> {
+    let row = row.clone();
+    db.with_conn(move |conn| insert_within_tx(conn, &row)).await
+}
+
+pub fn insert_within_tx(
+    conn: &rusqlite::Connection,
+    row: &EmailVerificationTokenRow,
+) -> StoreResult<()> {
+    conn.execute(
+        "INSERT INTO email_verification_tokens(id, user_id, token_hash, address_normalized, \
+                                                 issued_at, expires_at, consumed_at, \
+                                                 revoked_at, requester_ip) \
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            row.id.to_string(),
+            row.user_id.to_string(),
+            row.token_hash,
+            row.address_normalized,
+            row.issued_at,
+            row.expires_at,
+            row.consumed_at,
+            row.revoked_at,
+            row.requester_ip,
+        ],
+    )
+    .map_err(|e| match e {
+        rusqlite::Error::SqliteFailure(err, _)
+            if err.code == rusqlite::ErrorCode::ConstraintViolation =>
+        {
+            StoreError::Conflict
+        }
+        other => StoreError::from(other),
+    })?;
+    Ok(())
+}
+
+/// Look up a token row by its hashed value. Returns `None` if no row
+/// matches. The caller is responsible for checking that the row is
+/// unconsumed, unrevoked and not expired before honouring it.
+pub async fn find_by_hash(
+    db: &Database,
+    token_hash: &[u8],
+) -> StoreResult<Option<EmailVerificationTokenRow>> {
+    let token_hash = token_hash.to_vec();
+    db.with_read(move |conn| {
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {SELECT_COLUMNS} FROM email_verification_tokens WHERE token_hash = ?1"
+        ))?;
+        let res = stmt.query_row([token_hash], map_row);
+        match res {
+            Ok(row) => Ok(Some(row)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    })
+    .await
+}
+
+/// Mark a token row as consumed, inside a caller-owned transaction.
+/// Idempotent in practice: the caller checks `consumed_at IS NULL` and
+/// `revoked_at IS NULL` before calling, and the row continues to exist
+/// post-consume so a replay attempt sees "consumed" rather than
+/// "missing" (same reasoning as `password_reset_tokens::mark_consumed_
+/// within_tx`).
+pub fn mark_consumed_within_tx(
+    tx: &rusqlite::Transaction<'_>,
+    id: EmailVerificationTokenId,
+    consumed_at: DateTime<Utc>,
+) -> StoreResult<()> {
+    let n = tx.execute(
+        "UPDATE email_verification_tokens SET consumed_at = ?1 \
+         WHERE id = ?2 AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > ?1",
+        params![consumed_at, id.to_string()],
+    )?;
+    if n == 0 {
+        Err(StoreError::NotFound)
+    } else {
+        Ok(())
+    }
+}
+
+/// Revoke a single token by id, inside the caller's transaction, without
+/// consuming it. Used when U42 refuses a link because the account's
+/// address has changed since it was issued (RFC 101 R3's dispatch §3.4
+/// step 4): the link must never be presentable again, even though this
+/// request did not consume it.
+pub fn revoke_within_tx(
+    conn: &rusqlite::Connection,
+    id: EmailVerificationTokenId,
+    now: DateTime<Utc>,
+) -> StoreResult<()> {
+    conn.execute(
+        "UPDATE email_verification_tokens SET revoked_at = ?1 \
+         WHERE id = ?2 AND consumed_at IS NULL AND revoked_at IS NULL",
+        params![now, id.to_string()],
+    )?;
+    Ok(())
+}
+
+/// Invalidate the user's other outstanding tokens (unconsumed, unrevoked,
+/// unexpired at `now`) by setting `revoked_at`, on the caller's
+/// transaction. `except` spares the token U42 is in the middle of
+/// consuming. Returns how many were revoked.
+pub fn revoke_outstanding_for_user_within_tx(
+    conn: &rusqlite::Connection,
+    user_id: UserId,
+    except: Option<EmailVerificationTokenId>,
+    now: DateTime<Utc>,
+) -> StoreResult<usize> {
+    let except = except.map(|id| id.to_string());
+    Ok(conn.execute(
+        "UPDATE email_verification_tokens SET revoked_at = ?1 \
+         WHERE user_id = ?2 AND consumed_at IS NULL AND revoked_at IS NULL \
+           AND expires_at > ?1 AND (?3 IS NULL OR id != ?3)",
+        params![now, user_id.to_string(), except],
+    )?)
+}
+
+/// Count outstanding (unconsumed, unrevoked, unexpired) verification
+/// tokens for a user. The request handler refuses "issue another link"
+/// beyond a small ceiling (RFC 101 R3's dispatch §3.3).
+pub async fn count_active_for_user(
+    db: &Database,
+    user_id: UserId,
+    now: DateTime<Utc>,
+) -> StoreResult<i64> {
+    db.with_read(move |conn| {
+        let n: i64 = conn
+            .prepare(
+                "SELECT COUNT(*) FROM email_verification_tokens \
+             WHERE user_id = ?1 AND consumed_at IS NULL AND revoked_at IS NULL \
+               AND expires_at > ?2",
+            )?
+            .query_row(params![user_id.to_string(), now], |row| row.get(0))?;
+        Ok(n)
+    })
+    .await
+}
+
+/// Periodic cleanup helper: delete rows whose `expires_at` is in the
+/// past. The cutoff comes from the caller so the test suite can drive
+/// deterministic clocks.
+pub async fn delete_expired(db: &Database, before: DateTime<Utc>) -> StoreResult<usize> {
+    db.with_conn(move |conn| {
+        let n = conn.execute(
+            "DELETE FROM email_verification_tokens WHERE expires_at < ?1",
+            params![before],
+        )?;
+        Ok(n)
+    })
+    .await
+}

@@ -82,6 +82,10 @@ const EXCLUDED_TABLES: &[&str] = &[
     "federation_mfa_pending",
     "federation_webauthn_ceremony",
     "forgot_password_requests",
+    // RFC 101 R3 (migration 0060): single-use, expiring verification
+    // links, the same footing as password_reset_tokens just above —
+    // short-lived, GC'd, and holding nothing an upgrade must preserve.
+    "email_verification_tokens",
     // RFC 100 stage 1 (migration 0052): `master_key_sentinel` is a
     // system-written singleton the server itself seals and checks, not
     // operator- or end-user-authored data -- the same footing as
@@ -630,7 +634,16 @@ fn derive_ranges_matches_the_accepted_stage1_table() {
         // RFC 150 R2 (migration 0059): closes the {38..58} range at
         // 58 (unchanged) and opens a new one, {59..59}, for the same
         // reason the starts vector above does.
-        vec![2, 3, 4, 13, 15, 21, 24, 35, 36, 37, 58, 59],
+        // RFC 101 R3 (migration 0060): extends it again, to 60.
+        // `email_verification_tokens` is excluded (not seeded data,
+        // the same footing as `password_reset_tokens`), and the new
+        // `users.email_verified_address` column is nullable with a
+        // CHECK satisfied by construction for every existing row
+        // (`ALTER TABLE ADD COLUMN` sets it NULL, and every existing
+        // row's `email_verified_at` is NULL too -- measured, R3's
+        // dispatch §2) -- neither opens a new boundary; same
+        // mechanical move 0052 and 0057 already made.
+        vec![2, 3, 4, 13, 15, 21, 24, 35, 36, 37, 58, 60],
         "range ends changed -- full ranges: {ranges:#?}"
     );
 

@@ -109,6 +109,7 @@ async fn seed_provider(db: &Database, provision_mode: ProvisionMode) -> Federati
 async fn seed_local_user(db: &Database, email: &str) -> sui_id_shared::ids::UserId {
     let now = Utc::now();
     let row = UserRow {
+        email_verified_address: None,
         id: sui_id_shared::ids::UserId::new(),
         username: "existing-local-user".into(),
         display_name: None,

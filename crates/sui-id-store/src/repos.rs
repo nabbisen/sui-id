@@ -10,6 +10,7 @@ pub mod client_registration_token;
 pub mod clients;
 pub mod credentials;
 pub mod email_outbox;
+pub mod email_verification_tokens;
 pub mod federation_link;
 pub mod federation_login_attempt;
 pub mod federation_mfa_pending;

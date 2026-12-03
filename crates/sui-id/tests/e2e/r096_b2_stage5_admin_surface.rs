@@ -65,6 +65,7 @@ async fn link_user(state: &AppState, provider_id: FederationProviderId) -> UserI
     sui_id_store::repos::users::create(
         &state.db,
         &sui_id_store::models::UserRow {
+            email_verified_address: None,
             id: uid,
             username: "fed-user".into(),
             display_name: None,

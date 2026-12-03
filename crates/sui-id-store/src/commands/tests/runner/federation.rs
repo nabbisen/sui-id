@@ -93,6 +93,7 @@ async fn an_exchanging_attempt(
 fn a_federated_user(username: &str, email: Option<&str>) -> UserRow {
     let now = Utc::now();
     UserRow {
+        email_verified_address: None,
         id: UserId::new(),
         username: username.to_owned(),
         display_name: None,

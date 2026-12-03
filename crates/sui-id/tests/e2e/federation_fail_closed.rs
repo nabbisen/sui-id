@@ -228,6 +228,7 @@ pub(super) async fn linked_user_with_role(state: &AppState, issuer: &str, role: 
     sui_id_store::repos::users::create(
         &state.db,
         &UserRow {
+            email_verified_address: None,
             id: uid,
             username: "fed-user".into(),
             display_name: None,

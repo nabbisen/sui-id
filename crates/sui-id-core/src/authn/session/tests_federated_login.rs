@@ -26,6 +26,7 @@ async fn make_local_user(db: &Database, username: &str) -> UserId {
     users::create(
         db,
         &sui_id_store::models::UserRow {
+            email_verified_address: None,
             id,
             username: username.into(),
             display_name: None,

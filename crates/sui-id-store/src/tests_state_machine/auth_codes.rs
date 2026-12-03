@@ -49,6 +49,7 @@ fn make_seeded_db() -> SeededDb {
         users::create(
             &db,
             &UserRow {
+                email_verified_address: None,
                 id: user_id,
                 username: format!("sm-{user_id}"),
                 display_name: None,

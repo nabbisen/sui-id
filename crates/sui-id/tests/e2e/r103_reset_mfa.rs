@@ -31,6 +31,7 @@ async fn on_disk_instance(dir: &Path) -> (std::path::PathBuf, UserId) {
     sui_id_store::repos::users::create(
         &db,
         &UserRow {
+            email_verified_address: None,
             id: uid,
             username: "root".into(),
             display_name: None,

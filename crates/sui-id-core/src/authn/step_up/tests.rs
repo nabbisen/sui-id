@@ -16,6 +16,7 @@ async fn create_user(db: &Database) -> UserId {
     users::create(
         db,
         &UserRow {
+            email_verified_address: None,
             id,
             username: "u".into(),
             display_name: None,
@@ -332,6 +333,7 @@ async fn finish_webauthn_refuses_pending_for_other_user() {
         users::create(
             &db,
             &sui_id_store::models::UserRow {
+                email_verified_address: None,
                 id,
                 username: "imposter".into(),
                 display_name: None,

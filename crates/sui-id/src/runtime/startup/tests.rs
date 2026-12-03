@@ -239,6 +239,7 @@ async fn federation_links_survive_a_policy_change() {
     sui_id_store::repos::users::create(
         &db,
         &UserRow {
+            email_verified_address: None,
             id: user_id,
             username: "fed-user".into(),
             display_name: None,
@@ -456,6 +457,7 @@ async fn requires_review_provider_with_an_existing_link_says_so() {
     sui_id_store::repos::users::create(
         &db,
         &UserRow {
+            email_verified_address: None,
             id: user_id,
             username: "fed-user".into(),
             display_name: None,

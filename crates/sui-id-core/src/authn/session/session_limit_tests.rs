@@ -17,6 +17,7 @@ async fn make_user(db: &Database) -> UserId {
     users::create(
         db,
         &UserRow {
+            email_verified_address: None,
             id,
             username: "alice".into(),
             display_name: None,

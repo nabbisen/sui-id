@@ -1479,6 +1479,7 @@ pub async fn federated_callback(
                 preferred_lang: None,
                 email_normalized: None,
                 email_verified_at: None,
+                email_verified_address: None,
                 last_login_at: None,
                 // `source` stays the plain default, not `UserSource::Ldap`
                 // the legacy writer used -- unchanged from before this

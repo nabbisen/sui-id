@@ -67,6 +67,7 @@ async fn seed_unlinked_local_user_with_email(state: &AppState, email: &str) {
     sui_id_store::repos::users::create(
         &state.db,
         &UserRow {
+            email_verified_address: None,
             id: sui_id_shared::ids::UserId::new(),
             username: format!("existing-{}", uuid::Uuid::new_v4().simple()),
             display_name: None,

@@ -41,6 +41,7 @@ fn make_db() -> Seed {
         users::create(
             &db,
             &crate::models::UserRow {
+                email_verified_address: None,
                 id: user_id,
                 username: format!("sm-sess-{user_id}"),
                 display_name: None,

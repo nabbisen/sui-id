@@ -96,10 +96,16 @@ pub struct UserRow {
     /// (including forgot-password) so that "Alice@Example.com" and
     /// "alice@example.com" resolve to the same account.
     pub email_normalized: Option<String>,
-    /// Timestamp at which the email address was confirmed. NULL for all
-    /// users until an email-verification flow ships (future RFC). Present
-    /// now so userinfo can honestly report `email_verified: false`.
+    /// Timestamp at which an address was confirmed by consuming a
+    /// verification link (RFC 101 D1). Never set by an admin, never set
+    /// at creation, never inferred — see [`UserRow::email_is_verified`].
     pub email_verified_at: Option<DateTime<Utc>>,
+    /// The normalized address that was verified. Added in migration 0060
+    /// (RFC 101 R3); `NULL` exactly when `email_verified_at` is `NULL`
+    /// (migration 0060's CHECK). Distinct from `email_normalized`, which
+    /// is whatever address is currently on the account and may have
+    /// changed since verification — see [`UserRow::email_is_verified`].
+    pub email_verified_address: Option<String>,
     /// Preferred UI locale, BCP-47 tag (e.g. "ja", "en"). NULL =
     /// no preference; the application falls back through Cookie /
     /// Accept-Language / server default. Added in migration 0016.
@@ -137,6 +143,23 @@ pub struct UserRow {
     /// RFC 005: opaque stable identifier from the external source
     /// (objectGUID, entryUUID, DN).  `None` for `source='local'` users.
     pub external_stable_id: Option<String>,
+}
+
+impl UserRow {
+    /// The one rule for "is this user's email verified" (RFC 101 D1/D2,
+    /// R3's dispatch §3.2). True only when a verification link was
+    /// consumed for the address *currently* on the account — not merely
+    /// that one was consumed at some point in the past for whatever
+    /// address was live then.
+    ///
+    /// Every claim site (OIDC `email_verified`, forgot-password's
+    /// unverified-local filter, the account overview) must call this and
+    /// nothing else: reading `email_verified_at` directly elsewhere would
+    /// let an address change silently keep the old verification, which is
+    /// exactly the hole D1's amendment closes.
+    pub fn email_is_verified(&self) -> bool {
+        self.email_verified_at.is_some() && self.email_verified_address == self.email_normalized
+    }
 }
 
 // ── Federation (RFC 004) ────────────────────────────────────────────────────
@@ -936,6 +959,27 @@ pub struct PasswordResetTokenRow {
     pub issued_by: Option<sui_id_shared::ids::UserId>,
     /// Set when the token was invalidated without being used (RFC 103 D3).
     pub revoked_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// One row in `email_verification_tokens`. The plaintext token never
+/// touches the database; only its SHA-256 hash. See migration 0060
+/// (RFC 101 R3).
+#[derive(Debug, Clone)]
+pub struct EmailVerificationTokenRow {
+    pub id: sui_id_shared::ids::EmailVerificationTokenId,
+    pub user_id: sui_id_shared::ids::UserId,
+    pub token_hash: Vec<u8>,
+    /// The normalized address this link was sent to. U42 refuses a link
+    /// whose address no longer matches the account's current one (RFC 101
+    /// R3's dispatch §3.4 step 4), read from here rather than re-derived.
+    pub address_normalized: String,
+    pub issued_at: chrono::DateTime<chrono::Utc>,
+    pub expires_at: chrono::DateTime<chrono::Utc>,
+    pub consumed_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// Set when the token was invalidated without being used (e.g. a
+    /// competing request, or the address changing since).
+    pub revoked_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub requester_ip: Option<String>,
 }
 
 /// HIBP (Pwned Passwords) check operational mode. Stored as the

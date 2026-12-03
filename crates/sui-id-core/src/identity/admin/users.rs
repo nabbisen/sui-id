@@ -33,6 +33,7 @@ pub async fn create_user(
     }
     let now = clock.now();
     let row = UserRow {
+        email_verified_address: None,
         source: sui_id_store::models::UserSource::default(),
         external_stable_id: None,
         id: UserId::new(),

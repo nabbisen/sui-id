@@ -79,6 +79,11 @@ define_id!(
 );
 
 define_id!(
+    EmailVerificationTokenId,
+    "Identifier of an email-verification token row (RFC 101 R3). The token *value* itself is a 32-byte secret stored hashed; this id is the row's primary key."
+);
+
+define_id!(
     EmailOutboxId,
     "Identifier of a queued outbound email row in the persistent outbox."
 );

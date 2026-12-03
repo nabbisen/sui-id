@@ -35,6 +35,7 @@ async fn html_of(resp: axum::response::Response) -> String {
 
 fn seed_user_row(username: &str, created_at: chrono::DateTime<chrono::Utc>) -> UserRow {
     UserRow {
+        email_verified_address: None,
         id: UserId::new(),
         username: username.to_owned(),
         display_name: None,

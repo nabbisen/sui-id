@@ -14,6 +14,7 @@ async fn create_user_with_password(db: &Database, password: &str) -> UserId {
     users::create(
         db,
         &UserRow {
+            email_verified_address: None,
             id,
             username: "alice".into(),
             display_name: None,

@@ -315,6 +315,7 @@ async fn an_ordinary_user(state: &AppState) -> UserId {
     sui_id_store::repos::users::create(
         &state.db,
         &sui_id_store::models::UserRow {
+            email_verified_address: None,
             id: uid,
             username: format!("user-{uid}"),
             display_name: None,

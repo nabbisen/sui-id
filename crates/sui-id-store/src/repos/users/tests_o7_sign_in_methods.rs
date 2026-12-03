@@ -20,6 +20,7 @@ async fn a_user(db: &Database, source: crate::models::UserSource) -> UserId {
     create(
         db,
         &UserRow {
+            email_verified_address: None,
             id,
             username: format!("o7-{id}"),
             display_name: None,

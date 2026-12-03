@@ -72,6 +72,7 @@ fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<UserRow> {
             .and_then(crate::models::UserSource::parse)
             .unwrap_or_default(),
         external_stable_id: row.get::<_, Option<String>>(18)?,
+        email_verified_address: row.get::<_, Option<String>>(19)?,
     })
 }
 
@@ -79,7 +80,7 @@ const SELECT_USER: &str = "SELECT id, username, display_name, is_admin, is_disab
                            is_deleted, created_at, updated_at, user_uuid, \
                            failed_login_count, locked_until, email, preferred_lang, \
                            email_normalized, email_verified_at, role, last_login_at, \
-                           source, external_stable_id \
+                           source, external_stable_id, email_verified_address \
                            FROM users";
 
 /// RFC 150 §2: whether a username is free to give to a new or renamed

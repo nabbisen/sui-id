@@ -98,6 +98,7 @@ async fn seed_sendable_user(state: &AppState, username: &str, email: &str) -> Us
     users::create(
         &state.db,
         &UserRow {
+            email_verified_address: None,
             id: uid,
             username: username.into(),
             display_name: None,
@@ -226,6 +227,7 @@ async fn seed_user(
     users::create(
         &state.db,
         &UserRow {
+            email_verified_address: None,
             id: uid,
             username: username.into(),
             display_name: None,

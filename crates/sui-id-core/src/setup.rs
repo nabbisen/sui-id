@@ -155,6 +155,7 @@ async fn create_initial_admin_inner(
     let now = clock.now();
 
     let user = UserRow {
+        email_verified_address: None,
         source: sui_id_store::models::UserSource::default(),
         external_stable_id: None,
         id: UserId::new(),

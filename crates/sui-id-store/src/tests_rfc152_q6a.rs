@@ -30,6 +30,7 @@ async fn seed_user(db: &Database) -> UserId {
     users::create(
         db,
         &UserRow {
+            email_verified_address: None,
             id,
             username: format!("u-{id}"),
             display_name: None,
