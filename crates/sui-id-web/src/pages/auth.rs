@@ -6,7 +6,7 @@ use leptos::prelude::*;
 // RFC-MI-060: import the me_security tab helpers so render_password_change
 // can render the route-tab strip that the other five /me/security/* pages
 // already carry (deferred from RFC-MI-022).
-use super::me_security::{MeTab, me_security_tabs};
+use super::me_security::{EmailVerificationDisplay, MeTab, me_security_tabs};
 
 /// RFC 096-B2 S5b: one enabled federation provider, as the login page
 /// needs it — its route `slug` and the operator-chosen `display_name`
@@ -652,7 +652,15 @@ pub fn render_reset_password_invalid(lang: sui_id_i18n::Locale) -> String {
 /// `POST` compares it against — and offers one Confirm button.
 /// `verify-email.js` (mirroring `reset-password.js`) moves the link's
 /// fragment token into the hidden field before submit.
+///
+/// Review fix round 1 (E7): a confirm form the page could not
+/// honour — no address, already verified, or a directory account —
+/// promised what cannot happen (an empty-address sentence, or
+/// "expired or already used" for a link U42 itself revoked). `display`
+/// is the account's own current state; only [`EmailVerificationDisplay::
+/// NotVerified`] shows the form.
 pub fn render_verify_email_signed_in(
+    display: EmailVerificationDisplay,
     current_address: String,
     token: String,
     csrf_token: String,
@@ -660,20 +668,42 @@ pub fn render_verify_email_signed_in(
 ) -> String {
     render(move || {
         let t = lang.strings();
-        view! {
-            <crate::layout::AuthShell title=t.verify_email_signed_in_title.to_string() lang=lang>
-                <h1>{t.verify_email_signed_in_title}</h1>
+        let notice = match display {
+            EmailVerificationDisplay::NoAddress => Some(t.me_overview_email_state_no_address),
+            EmailVerificationDisplay::Verified => Some(t.me_overview_email_already_verified_flash),
+            EmailVerificationDisplay::Directory => {
+                Some(t.me_overview_email_refused_directory_flash)
+            }
+            EmailVerificationDisplay::NotVerified { .. } => None,
+        };
+        let body = if let Some(notice) = notice {
+            view! {
+                <p class="muted">{notice}</p>
+                <p class="mt-4">
+                    <a href="/me/security" class="button">{t.verify_email_back_to_account}</a>
+                </p>
+            }
+            .into_any()
+        } else {
+            view! {
                 <p class="muted">{(t.verify_email_signed_in_lede)(&current_address)}</p>
                 <form method="post" action="/verify-email" class="stack" autocomplete="off">
                     <input type="hidden" name="_csrf" value=csrf_token />
                     <div class="field" id="verify-email-token-field">
-                        <label for="verify-email-token" class="field__label">{t.reset_password_token_label}</label>
+                        <label for="verify-email-token" class="field__label">{t.verify_email_code_label}</label>
                         <input id="verify-email-token" name="token" type="text" required=true
                                value=token autocomplete="off" spellcheck="false" />
                     </div>
                     <button type="submit">{t.verify_email_confirm_button}</button>
                 </form>
                 <script src="/static/verify-email.js"></script>
+            }
+            .into_any()
+        };
+        view! {
+            <crate::layout::AuthShell title=t.verify_email_signed_in_title.to_string() lang=lang>
+                <h1>{t.verify_email_signed_in_title}</h1>
+                {body}
             </crate::layout::AuthShell>
         }
     })

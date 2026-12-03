@@ -48,9 +48,12 @@ pub async fn verify_email_get(
     let user = users::get(&app.db, user_id)
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+    let display =
+        crate::handlers::me_security::overview::email_verification_display(&app.db, &user).await;
     let current_address = user.email.unwrap_or_default();
     let csrf_tok = crate::csrf::ensure_token(&jar);
     let html = sui_id_web::render_verify_email_signed_in(
+        display,
         current_address,
         String::new(),
         csrf_tok.clone(),

@@ -591,3 +591,49 @@ async fn email_verification_request_refused_directory_says_so() {
     assert!(body.contains("managed by your directory"));
     assert!(!body.contains("could not be sent"));
 }
+
+/// Review fix round 1, E7: signed in, `GET /verify-email` must not
+/// promise what cannot happen -- no form, and no "This confirms that
+/// {address} is yours" sentence with an empty address or an address
+/// U42 already revoked every other link for. Mutation: render the
+/// form unconditionally (ignore `display`).
+#[tokio::test]
+async fn verify_email_get_signed_in_shows_no_form_for_no_address_verified_or_directory() {
+    let state = test_app();
+    let admin_session = complete_setup_and_login(&state).await;
+    let admin = users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin");
+
+    // No address yet.
+    let resp = get(&state, "/verify-email", Some(&admin_session)).await;
+    let body = body_text(resp).await;
+    assert!(body.contains("No email address on this account"));
+    assert!(!body.contains(r#"name="token""#));
+
+    // Already verified.
+    set_email_and_verify(&state, admin.id, "admin@test.invalid").await;
+    let resp = get(&state, "/verify-email", Some(&admin_session)).await;
+    let body = body_text(resp).await;
+    assert!(body.contains("already verified"));
+    assert!(!body.contains(r#"name="token""#));
+
+    // Directory account.
+    let ldap_id = users::upsert_ldap_shadow(
+        &state.db,
+        users::LdapShadowData {
+            username: "ldap-erin".into(),
+            display_name: None,
+            email: Some("erin@test.invalid".into()),
+            external_stable_id: "stable-erin".into(),
+        },
+        chrono::Utc::now(),
+    )
+    .await
+    .expect("ldap shadow");
+    let ldap_session = sign_in_as(&state, ldap_id).await;
+    let resp = get(&state, "/verify-email", Some(&ldap_session)).await;
+    let body = body_text(resp).await;
+    assert!(body.contains("managed by your directory"));
+    assert!(!body.contains(r#"name="token""#));
+}

@@ -27,7 +27,7 @@ mod language;
 #[path = "me_security/mfa.rs"]
 mod mfa;
 #[path = "me_security/overview.rs"]
-mod overview;
+pub(crate) mod overview;
 #[path = "me_security/passkey.rs"]
 mod passkey;
 #[path = "me_security/password.rs"]

@@ -18,7 +18,7 @@ use sui_id_web::pages::{
 /// should be shown, from the user's row and whether the server can send
 /// mail. Never reads `email_verified_at` directly — `email_is_verified`
 /// is the one rule.
-async fn email_verification_display(
+pub(crate) async fn email_verification_display(
     db: &sui_id_store::Database,
     user: &sui_id_store::models::UserRow,
 ) -> EmailVerificationDisplay {
