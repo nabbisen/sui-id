@@ -1019,9 +1019,11 @@ pub struct UserInfo {
     /// granted scope includes `email` and the user has an email on record.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
-    /// Whether the email has been confirmed (`email_verified_at IS NOT NULL`).
-    /// Omitted entirely when `email` is not returned (OIDC convention).
-    /// Always `false` until an email-verification flow is implemented.
+    /// Whether the email has been confirmed —
+    /// `sui_id_store::models::UserRow::email_is_verified` (RFC 101 D1/D2):
+    /// a verification link was consumed for the address currently on the
+    /// account. Omitted entirely when `email` is not returned (OIDC
+    /// convention).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub email_verified: Option<bool>,
 }
@@ -1067,7 +1069,7 @@ pub async fn userinfo(state_ext: AppStateExt, headers: HeaderMap) -> Result<Resp
     let (email_claim, email_verified_claim) = if scope_includes_email {
         match row.email.as_deref() {
             Some(addr) => {
-                let verified = row.email_verified_at.is_some();
+                let verified = row.email_is_verified();
                 (Some(addr.to_owned()), Some(verified))
             }
             None => (None, None),

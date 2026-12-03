@@ -448,6 +448,15 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     email_password_changed_intro: "您的 sui-id 账户密码已被更改。",
     email_password_changed_security_warning: "如果不是您本人操作，请立即撤销其他会话并联系管理员。",
     email_password_changed_link_security: "安全设置",
+    email_subject_verify_email: "验证您的邮箱地址 — sui-id",
+    email_verify_email_intro: |username| {
+        format!(
+            "此邮件用于验证您 sui-id 账户“{username}”的邮箱地址。以下链接 24 小时内有效，且仅在您以该账户\
+             身份登录后打开时才会生效。"
+        )
+    },
+    email_verify_email_link_label: "验证邮箱地址",
+    email_verify_email_disregard: "如果不是您本人操作，请忽略此邮件。",
 
     // Errors
     error_generic_title: "错误",

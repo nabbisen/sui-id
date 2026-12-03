@@ -451,6 +451,16 @@ pub static STRINGS_EN: Strings = Strings {
     email_password_changed_intro: "The password for your sui-id account was changed.",
     email_password_changed_security_warning: "If you didn't do this, please revoke other sessions immediately and contact support.",
     email_password_changed_link_security: "security settings",
+    email_subject_verify_email: "Verify your email address — sui-id",
+    email_verify_email_intro: |username| {
+        format!(
+            "This confirms the email address on your sui-id account \"{username}\". The link below \
+             works for 24 hours, and takes effect only when you open it while signed in to that \
+             account."
+        )
+    },
+    email_verify_email_link_label: "Verify your email address",
+    email_verify_email_disregard: "If you didn't request this, you can ignore this email.",
 
     // Errors
     error_generic_title: "Error",

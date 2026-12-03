@@ -646,6 +646,15 @@ pub struct Strings {
     pub email_password_changed_intro: &'static str,
     pub email_password_changed_security_warning: &'static str,
     pub email_password_changed_link_security: &'static str,
+    /// RFC 101 R3: the verification-link mail's subject.
+    pub email_subject_verify_email: &'static str,
+    /// What the link is for, which account it is for (the argument is the
+    /// username), that it works for 24 hours, and that it takes effect only
+    /// when opened while signed in to that account (RFC 101 R3's dispatch
+    /// §3.3).
+    pub email_verify_email_intro: fn(&str) -> String,
+    pub email_verify_email_link_label: &'static str,
+    pub email_verify_email_disregard: &'static str,
 
     // ---- Errors / generic (RFC 042 extended) ----
     pub error_generic_title: &'static str,

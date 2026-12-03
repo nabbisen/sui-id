@@ -31,6 +31,8 @@ pub mod cache;
 pub mod dashboard;
 #[path = "oidc/discovery.rs"]
 pub mod discovery;
+#[path = "account/email_verification.rs"]
+pub mod email_verification;
 pub mod errors;
 pub mod events;
 #[path = "authn/federated_mfa.rs"]

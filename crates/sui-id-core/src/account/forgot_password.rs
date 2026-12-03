@@ -524,7 +524,7 @@ pub async fn notify_password_changed(
     mailer.send(mail).await.map(|_| ())
 }
 
-fn html_escape(s: &str) -> String {
+pub(crate) fn html_escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")

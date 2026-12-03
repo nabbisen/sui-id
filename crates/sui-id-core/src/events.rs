@@ -1,15 +1,17 @@
 //! Structured security events: the password-reset flow's log-and-audit path.
 //!
 //! [`emit`] writes a structured `tracing` line and a best-effort `audit_log`
-//! row for a typed [`SecurityEvent`]. Its only users are the five
-//! `auth.password.reset_*` events emitted by `account/forgot_password.rs`.
-//! Every other audit event is written directly, and privileged mutations
-//! belong to RFC 094's transactional write commands
-//! (`sui-id-store/src/commands.rs`), which commit the audit row together with
-//! the mutation.
+//! row for a typed [`SecurityEvent`]. Its users are the five
+//! `auth.password.reset_*` events emitted by `account/forgot_password.rs`
+//! and the three `auth.email.verification_*` Class-B events emitted by
+//! `account/email_verification.rs` (RFC 101 R3; the fourth, `auth.email.
+//! verified`, is Class-A — U42, `sui-id-store/src/commands.rs`). Every other
+//! audit event is written directly, and privileged mutations belong to RFC
+//! 094's transactional write commands (`sui-id-store/src/commands.rs`),
+//! which commit the audit row together with the mutation.
 
 use crate::time::SharedClock;
-use sui_id_shared::ids::UserId;
+use sui_id_shared::ids::{EmailVerificationTokenId, UserId};
 use sui_id_store::Database;
 use sui_id_store::repos::audit;
 
@@ -73,6 +75,29 @@ pub enum SecurityEvent {
     PasswordResetEmailFailed { user_id: UserId, reason: String },
     /// User redeemed a reset token and a new password is in place.
     PasswordResetCompleted { user_id: UserId },
+    /// `POST /me/security/email/verification` was received (RFC 101 R3).
+    /// Emitted on both the success path and every refusal; `result`
+    /// distinguishes them (RFC 058: the note is never empty, and never the
+    /// address). Exactly one of `token_id` / `refusal_reason` is set.
+    EmailVerificationRequested {
+        user_id: UserId,
+        /// Set on success: the newly issued token's id, for the note.
+        token_id: Option<EmailVerificationTokenId>,
+        /// Set on refusal: `"directory"`, `"no_address"`,
+        /// `"already_verified"`, `"smtp_unconfigured"`, or (the cap)
+        /// `"outstanding=<n>"`.
+        refusal_reason: Option<String>,
+    },
+    /// The verification-link mail dispatched successfully.
+    EmailVerificationEmailSent {
+        user_id: UserId,
+        token_id: EmailVerificationTokenId,
+    },
+    /// The verification-link mail could not be dispatched.
+    EmailVerificationEmailFailed {
+        user_id: UserId,
+        token_id: EmailVerificationTokenId,
+    },
 }
 
 impl SecurityEvent {
@@ -86,6 +111,9 @@ impl SecurityEvent {
             Self::PasswordResetEmailSent { .. } => "auth.password.reset_email_sent",
             Self::PasswordResetEmailFailed { .. } => "auth.password.reset_email_failed",
             Self::PasswordResetCompleted { .. } => "auth.password.reset_completed",
+            Self::EmailVerificationRequested { .. } => "auth.email.verification_requested",
+            Self::EmailVerificationEmailSent { .. } => "auth.email.verification_email_sent",
+            Self::EmailVerificationEmailFailed { .. } => "auth.email.verification_email_failed",
         }
     }
 
@@ -98,6 +126,9 @@ impl SecurityEvent {
             | Self::PasswordResetEmailSent { user_id }
             | Self::PasswordResetEmailFailed { user_id, .. }
             | Self::PasswordResetCompleted { user_id } => Some(user_id.to_string()),
+            Self::EmailVerificationRequested { user_id, .. }
+            | Self::EmailVerificationEmailSent { user_id, .. }
+            | Self::EmailVerificationEmailFailed { user_id, .. } => Some(user_id.to_string()),
         }
     }
 
@@ -109,6 +140,15 @@ impl SecurityEvent {
             Self::PasswordResetThrottled { .. } | Self::PasswordResetEmailFailed { .. } => {
                 Outcome::Failure
             }
+            Self::EmailVerificationRequested { refusal_reason, .. } => {
+                if refusal_reason.is_some() {
+                    Outcome::Failure
+                } else {
+                    Outcome::Ok
+                }
+            }
+            Self::EmailVerificationEmailSent { .. } => Outcome::Ok,
+            Self::EmailVerificationEmailFailed { .. } => Outcome::Failure,
         }
     }
 
@@ -124,6 +164,20 @@ impl SecurityEvent {
                 Some(format!("outstanding={outstanding}"))
             }
             Self::PasswordResetEmailFailed { reason, .. } => Some(format!("reason={reason}")),
+            Self::EmailVerificationRequested {
+                token_id,
+                refusal_reason,
+                ..
+            } => match (token_id, refusal_reason) {
+                (Some(id), _) => Some(format!("token_id={id}")),
+                (None, Some(reason)) if reason.starts_with("outstanding=") => Some(reason.clone()),
+                (None, Some(reason)) => Some(format!("reason={reason}")),
+                (None, None) => None,
+            },
+            Self::EmailVerificationEmailSent { token_id, .. }
+            | Self::EmailVerificationEmailFailed { token_id, .. } => {
+                Some(format!("token_id={token_id}"))
+            }
             _ => None,
         }
     }

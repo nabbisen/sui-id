@@ -525,6 +525,7 @@ pub fn enforce_rate_limit(
         RateLimitKey::Token => &limiters.token,
         RateLimitKey::Setup => &limiters.setup,
         RateLimitKey::ForgotPassword => &limiters.forgot_password,
+        RateLimitKey::EmailVerification => &limiters.email_verification,
         RateLimitKey::StepUp => &limiters.step_up,
         RateLimitKey::IntrospectRevoke => &limiters.introspect_revoke_ip,
     };
@@ -599,6 +600,7 @@ pub enum RateLimitKey {
     Token,
     Setup,
     ForgotPassword,
+    EmailVerification,
     StepUp,
     /// RFC 123 D1: per-IP half of `/oauth2/introspect` and `/oauth2/revoke`'s
     /// two buckets. The per-claimed-client-id half is a different `Limiter<Id>`
@@ -613,6 +615,7 @@ impl RateLimitKey {
             Self::Token => "token",
             Self::Setup => "setup",
             Self::ForgotPassword => "forgot_password",
+            Self::EmailVerification => "email_verification",
             Self::StepUp => "step_up",
             Self::IntrospectRevoke => "introspect_revoke",
         }

@@ -628,7 +628,8 @@ async fn resolve_user(
     }
     let email = user
         .email
-        .map(|addr| (addr, user.email_verified_at.is_some()));
+        .clone()
+        .map(|addr| (addr, user.email_is_verified()));
     Ok(IssuableGrant {
         row,
         user_id: user.id,
@@ -755,7 +756,7 @@ pub async fn exchange_refresh(
         if preliminary.scope.split_whitespace().any(|s| s == "email") {
             match users::get(db, preliminary.user_id).await {
                 Ok(u) if !u.is_disabled && !u.is_deleted => {
-                    u.email.map(|addr| (addr, u.email_verified_at.is_some()))
+                    u.email.clone().map(|addr| (addr, u.email_is_verified()))
                 }
                 _ => None,
             }

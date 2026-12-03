@@ -447,6 +447,15 @@ pub static STRINGS_JA: Strings = Strings {
     email_password_changed_intro: "sui-id のあなたのアカウントのパスワードが変更されました。",
     email_password_changed_security_warning: "心当たりがない場合は、すぐに他のセッションを取り消し、サポートに連絡してください。",
     email_password_changed_link_security: "セキュリティ設定",
+    email_subject_verify_email: "メールアドレスの確認 — sui-id",
+    email_verify_email_intro: |username| {
+        format!(
+            "これは sui-id アカウント「{username}」のメールアドレスを確認するためのものです。以下のリンクは 24 時間有効で、\
+             そのアカウントにサインインした状態で開いた場合にのみ有効になります。"
+        )
+    },
+    email_verify_email_link_label: "メールアドレスを確認する",
+    email_verify_email_disregard: "このメールに心当たりがない場合は無視してください。",
 
     // Errors
     error_generic_title: "エラー",
