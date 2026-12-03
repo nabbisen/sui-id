@@ -329,7 +329,7 @@ pub static STRINGS_EN: Strings = Strings {
     forgot_password_sent_title: "Request received",
     forgot_password_sent_lede: "If an account exists for the address you provided, we have sent a reset link.",
     forgot_password_sent_lede2: "The link is valid for 30 minutes. If you don't see it, check your spam folder.",
-    forgot_password_sent_lede3: "If nothing arrives within a few minutes, the address you entered may not be the one registered to an account — double-check it, or ask your administrator for help.",
+    forgot_password_sent_lede3: "A link is sent only to an address that has been verified on its account page. If yours is not verified, or nothing arrives, ask your administrator for a recovery link.",
     reset_password_title: "Reset your password",
     reset_password_lede: "Enter your new password twice.",
     reset_password_new_label: "New password",
@@ -352,6 +352,24 @@ pub static STRINGS_EN: Strings = Strings {
     password_too_short_flash: |n| format!("The password must be at least {n} characters."),
     password_too_long_flash: |n| format!("The password is too long: at most {n} characters."),
     back_to_login: "Back to log in",
+
+    verify_email_signed_in_title: "Confirm your email address",
+    verify_email_signed_in_lede: |address| {
+        format!("This confirms that {address} is yours. Password reset links will be sent here.")
+    },
+    verify_email_confirm_button: "Confirm",
+    verify_email_signed_out_title: "Sign in to confirm your email address",
+    verify_email_signed_out_lede: "Sign in first, then open the link in the email again. It works until it expires.",
+    verify_email_signed_out_sign_in_link: "Sign in",
+    verify_email_invalid_title: "This link no longer works",
+    verify_email_invalid_lede: "This link has expired or was already used. Ask for a new one from your account page.",
+    verify_email_wrong_account_title: "Wrong account",
+    verify_email_wrong_account_lede: "This link was sent for a different account. Sign out, sign in as the account that asked for it, then open the link again.",
+    verify_email_address_changed_title: "Address no longer on this account",
+    verify_email_address_changed_lede: "This link was for an address that is no longer on this account. Ask for a new one from your account page.",
+    verify_email_success_title: "Email address verified",
+    verify_email_success_lede: "Your email address is now verified. Password reset links can be sent here.",
+    verify_email_back_to_account: "Back to your account",
 
     // Settings hub
     settings_title: "Settings",

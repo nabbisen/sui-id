@@ -461,6 +461,28 @@ pub async fn enable_smtp(state: &AppState) {
     .expect("upsert smtp");
 }
 
+/// Set a user's email address and mark it verified in the same call
+/// (RFC 101 R3 §6.5: `/forgot-password` sends a link only to a
+/// verified address, from 0.97.0, no transition period). Most
+/// existing fixtures that give a test user an address are testing
+/// something else entirely — a legitimate, eligible user requesting a
+/// reset — so they want this, not `users::update_email` alone. A test
+/// of the verification gate itself sets the address without calling
+/// this.
+pub async fn set_email_and_verify(state: &AppState, user_id: UserId, email: &str) {
+    let now = chrono::Utc::now();
+    sui_id_store::repos::users::update_email(&state.db, user_id, Some(email), now)
+        .await
+        .expect("set email");
+    state
+        .db
+        .with_conn(move |conn| {
+            sui_id_store::repos::users::set_email_verified_within_tx(conn, user_id, now)
+        })
+        .await
+        .expect("mark verified");
+}
+
 /// Poll `cond` until it returns `true`, or panic with `msg` once `timeout`
 /// elapses.
 ///

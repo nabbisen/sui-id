@@ -191,14 +191,7 @@ pub(super) async fn reset_app() -> (AppState, Arc<sui_id_core::mail::InMemoryMai
     let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await
         .expect("admin");
-    sui_id_store::repos::users::update_email(
-        &state.db,
-        admin.id,
-        Some("alice@test.invalid"),
-        chrono::Utc::now(),
-    )
-    .await
-    .expect("email");
+    set_email_and_verify(&state, admin.id, "alice@test.invalid").await;
     (state, mailer, admin.id)
 }
 

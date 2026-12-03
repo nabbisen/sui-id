@@ -65,6 +65,7 @@ caller away rather than trusting the classification alone.
 | `POST` | `/forgot-password` | uniform response; rate limit |
 | `GET` | `/reset-password` | a one-time reset token |
 | `POST` | `/reset-password` | a one-time reset token |
+| `GET` | `/verify-email` | renders different content signed in vs signed out; the page itself reads no actor |
 | `GET` | `/auth/federated/{slug}/start` | upstream sign-in start |
 | `GET` | `/auth/federated/callback` | upstream sign-in callback; a signed state cookie, a browser-binding cookie compared in constant time, and a one-time attempt row |
 | `GET` | `/metrics` | a bearer token or an administrator session, inline; mounted only when enabled |
@@ -80,10 +81,10 @@ other URL component (RFC 122 D1). Every route in the table below also carries
 `SetResponseHeaderLayer::overriding(CACHE_CONTROL, "no-store")`, attached to
 the named route rather than left to a handler to remember — so a
 back-forward cache or an intermediate proxy cannot retain the response
-either. `/reset-password` carries the same header for the same reason,
-protecting a one-time password-reset token rather than a shown secret; it is
-included because it uses the identical mechanism, not because it is one of
-the six.
+either. `/reset-password` and `/verify-email` carry the same header for the
+same reason, each protecting a one-time token rather than a shown secret;
+they are included because they use the identical mechanism, not because
+either is one of the six.
 
 Checked by `r122_routes::the_routes_carrying_the_no_store_layer_are_exactly_the_expected_set`
 (`crates/sui-id/tests/e2e/r122_routes.rs`), which parses `router.rs` for
@@ -94,6 +95,7 @@ has stopped carrying it.
 | Route | What it shows, once |
 |---|---|
 | `/reset-password` | RFC 103: a one-time reset token held in a resubmitted form field |
+| `/verify-email` | RFC 101 R3: a one-time verification token held in a resubmitted form field |
 | `/admin/clients` | RFC 122: POST shows a freshly generated client secret once |
 | `/admin/clients/{id}/rotate-secret` | RFC 122: renders the rotated client secret directly, once |
 | `/me/security/mfa/enroll/start` | RFC 122: shows the TOTP secret and QR code once |

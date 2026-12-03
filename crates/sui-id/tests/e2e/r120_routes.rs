@@ -150,6 +150,11 @@ const EXPECTED_WITHOUT_ACTOR: &[(&str, &str, &str)] = &[
     ("POST", "/reset-password", "a one-time reset token"),
     (
         "GET",
+        "/verify-email",
+        "renders different content signed in vs signed out; the page itself reads no actor",
+    ),
+    (
+        "GET",
         "/auth/federated/{slug}/start",
         "upstream sign-in start",
     ),

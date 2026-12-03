@@ -40,6 +40,8 @@ pub mod settings;
 pub mod setup;
 #[path = "handlers/step_up.rs"]
 pub mod step_up;
+#[path = "handlers/verify_email.rs"]
+pub mod verify_email;
 
 #[cfg(test)]
 #[path = "handlers/secret_forms_tests.rs"]

@@ -331,7 +331,7 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     forgot_password_sent_title: "请求已收到",
     forgot_password_sent_lede: "如果您提供的地址存在账户，我们已发送重置链接。",
     forgot_password_sent_lede2: "链接有效期为 30 分钟，如果收件箱中没有，请检查垃圾邮件文件夹。",
-    forgot_password_sent_lede3: "如果几分钟内仍未收到邮件，您输入的地址可能与账户注册的地址不同。请核对地址后重试，或联系管理员寻求帮助。",
+    forgot_password_sent_lede3: "链接只会发送到已在账户页面验证过的地址。如果您的地址尚未验证，或没有收到邮件，请联系管理员获取恢复链接。",
     reset_password_title: "重置密码",
     reset_password_lede: "请输入两次新密码。",
     reset_password_new_label: "新密码",
@@ -354,6 +354,24 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     password_too_short_flash: |n| format!("密码必须至少为 {n} 个字符。"),
     password_too_long_flash: |n| format!("密码过长（最多 {n} 个字符）。"),
     back_to_login: "返回登录",
+
+    verify_email_signed_in_title: "确认邮箱地址",
+    verify_email_signed_in_lede: |address| {
+        format!("这将确认 {address} 属于您。此后密码重置链接将发送到此地址。")
+    },
+    verify_email_confirm_button: "确认",
+    verify_email_signed_out_title: "请先登录以确认邮箱地址",
+    verify_email_signed_out_lede: "请先登录，然后再次打开邮件中的链接。该链接在过期前始终有效。",
+    verify_email_signed_out_sign_in_link: "登录",
+    verify_email_invalid_title: "此链接已失效",
+    verify_email_invalid_lede: "此链接已过期或已被使用。请在账户页面重新获取一个。",
+    verify_email_wrong_account_title: "账户不匹配",
+    verify_email_wrong_account_lede: "此链接是发送给另一个账户的。请先登出，使用请求该链接的账户登录，然后再次打开链接。",
+    verify_email_address_changed_title: "该地址已不在此账户上",
+    verify_email_address_changed_lede: "此链接对应的地址已不在此账户上。请在账户页面重新获取一个。",
+    verify_email_success_title: "邮箱地址已验证",
+    verify_email_success_lede: "您的邮箱地址现已验证。此后密码重置链接可以发送到此地址。",
+    verify_email_back_to_account: "返回账户页面",
 
     // Settings hub
     settings_title: "设置",

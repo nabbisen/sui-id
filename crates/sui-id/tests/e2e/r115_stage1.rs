@@ -274,7 +274,7 @@ async fn r115_d1_an_account_that_has_held_a_password_is_unaffected() {
     // account ever activated: credential rows are never deleted) is mailed
     // whether or not it has ever signed in.
     let (state, mailer, _admin) = reset_app().await;
-    seed(
+    let carol = seed(
         &state,
         "carol",
         "carol@test.invalid",
@@ -282,6 +282,10 @@ async fn r115_d1_an_account_that_has_held_a_password_is_unaffected() {
         Some("carol-correct-password"),
     )
     .await;
+    // RFC 101 R3 §6.5: a reset link is sent only to a verified address.
+    // This test's own subject is D1's credential-row check, not
+    // verification, so verify carol's address rather than exercise it.
+    set_email_and_verify(&state, carol, "carol@test.invalid").await;
     assert_eq!(
         forgot(&state, "carol@test.invalid").await.status,
         StatusCode::OK

@@ -487,7 +487,10 @@ pub struct Strings {
     pub forgot_password_sent_lede2: &'static str,
     /// RFC 124 D7: a route forward for the caller whose address is not
     /// registered, without revealing which caller that is — equally true
-    /// whether or not the address matched an account.
+    /// whether or not the address matched an account. RFC 101 §6.5 (R3's
+    /// dispatch §3.5) folded in a second, equally unrevealing cause: an
+    /// unverified address on a real account is refused the same way, so
+    /// this names both causes without distinguishing them.
     pub forgot_password_sent_lede3: &'static str,
     pub reset_password_title: &'static str,
     pub reset_password_lede: &'static str,
@@ -532,6 +535,28 @@ pub struct Strings {
     /// flows back to the login screen. Reused across multiple
     /// auth-flow views.
     pub back_to_login: &'static str,
+
+    // ---- /verify-email (RFC 101 R3 F1) ----
+    pub verify_email_signed_in_title: &'static str,
+    /// "This confirms that `<address>` is yours. Password reset links
+    /// will be sent here." The argument is the account's current
+    /// address — read fresh from the session, never from the token.
+    pub verify_email_signed_in_lede: fn(&str) -> String,
+    pub verify_email_confirm_button: &'static str,
+    pub verify_email_signed_out_title: &'static str,
+    /// "Sign in first, then open the link in the email again. It
+    /// works until it expires." No address shown signed out.
+    pub verify_email_signed_out_lede: &'static str,
+    pub verify_email_signed_out_sign_in_link: &'static str,
+    pub verify_email_invalid_title: &'static str,
+    pub verify_email_invalid_lede: &'static str,
+    pub verify_email_wrong_account_title: &'static str,
+    pub verify_email_wrong_account_lede: &'static str,
+    pub verify_email_address_changed_title: &'static str,
+    pub verify_email_address_changed_lede: &'static str,
+    pub verify_email_success_title: &'static str,
+    pub verify_email_success_lede: &'static str,
+    pub verify_email_back_to_account: &'static str,
 
     // ---- Settings hub ----
     pub settings_title: &'static str,

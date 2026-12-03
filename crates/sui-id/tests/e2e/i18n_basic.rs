@@ -291,12 +291,13 @@ async fn forgot_password_email_in_user_preferred_locale() {
         .await
         .expect("user");
     let user_id = user.id;
+    set_email_and_verify(&state, user_id, "alice@example.test").await;
     state
         .db
         .with_conn(move |conn| {
             conn.execute(
-                "UPDATE users SET email = ?1, email_normalized = lower(trim(?1)), preferred_lang = ?2 WHERE id = ?3",
-                rusqlite::params!["alice@example.test", "en", user_id.to_string()],
+                "UPDATE users SET preferred_lang = ?1 WHERE id = ?2",
+                rusqlite::params!["en", user_id.to_string()],
             )
             .expect("update");
             Ok(())

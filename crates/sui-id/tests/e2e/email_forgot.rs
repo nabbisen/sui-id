@@ -151,20 +151,7 @@ async fn forgot_password_post_sends_mail_for_known_email() {
     let user = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await
         .expect("alice");
-    let mut updated = user.clone();
-    updated.email = Some("alice@test.invalid".into());
-    updated.updated_at = chrono::Utc::now();
-    // No bulk update helper; round-trip a delete/create pair would
-    // complicate things, so we use a raw SQL UPDATE via the DB
-    // handle.
-    sui_id_store::repos::users::update_email(
-        &state.db,
-        user.id,
-        updated.email.as_deref(),
-        chrono::Utc::now(),
-    )
-    .await
-    .expect("set email");
+    set_email_and_verify(&state, user.id, "alice@test.invalid").await;
 
     // CSRF cookie via GET.
     let resp = build_router(state.clone())
@@ -245,14 +232,7 @@ async fn reset_password_full_flow_changes_password_and_sends_notification() {
     let user = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await
         .expect("alice");
-    sui_id_store::repos::users::update_email(
-        &state.db,
-        user.id,
-        Some("alice@test.invalid"),
-        chrono::Utc::now(),
-    )
-    .await
-    .expect("set email");
+    set_email_and_verify(&state, user.id, "alice@test.invalid").await;
 
     // 1) POST /forgot-password to mint a token + capture mail
     let resp = build_router(state.clone())
@@ -566,14 +546,7 @@ async fn forgot_password_reset_revokes_all_sessions_and_refresh_tokens() {
     let user = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await
         .expect("user");
-    sui_id_store::repos::users::update_email(
-        &state.db,
-        user.id,
-        Some("alice@reset.test"),
-        chrono::Utc::now(),
-    )
-    .await
-    .expect("set email");
+    set_email_and_verify(&state, user.id, "alice@reset.test").await;
 
     // Sign in again to get a second session.
     let _session_b = login_again_for_admin(&state, USERNAME, PASSWORD).await;
@@ -635,14 +608,7 @@ async fn forgot_password_reset_is_no_op_when_user_has_no_sessions() {
     let user = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await
         .expect("user");
-    sui_id_store::repos::users::update_email(
-        &state.db,
-        user.id,
-        Some("bob@reset.test"),
-        chrono::Utc::now(),
-    )
-    .await
-    .expect("set email");
+    set_email_and_verify(&state, user.id, "bob@reset.test").await;
     // Revoke the one session we created so we start with zero.
     let uid2 = user.id;
     state

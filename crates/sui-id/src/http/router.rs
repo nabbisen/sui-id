@@ -135,6 +135,18 @@ pub fn build_router(app: AppState) -> Router {
                     axum::http::HeaderValue::from_static("no-store"),
                 )),
         )
+        // RFC 101 R3 (F1): the verification-link confirmation page, same
+        // no-store treatment as /reset-password — the signed-in GET holds
+        // the account's current address.
+        .route(
+            "/verify-email",
+            get(crate::handlers::verify_email::verify_email_get)
+                .post(crate::handlers::verify_email::verify_email_post)
+                .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
+                    axum::http::header::CACHE_CONTROL,
+                    axum::http::HeaderValue::from_static("no-store"),
+                )),
+        )
         .route("/admin/logout", post(admin::logout))
         // RFC 055 (v0.44.0): /admin/profile consolidated onto /me/security/*.
         // GET stays as a 301 redirect to honour bookmarks; the POST

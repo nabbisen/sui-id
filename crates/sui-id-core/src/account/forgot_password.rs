@@ -134,6 +134,11 @@ pub async fn request_reset(
         },
         None => None,
     };
+    // RFC 101 §6.5 / R3's dispatch §3.5: from the day 0.97.0 ships, a
+    // password-reset link is sent only to a verified address — no
+    // transition period. An unverified local account gets exactly what
+    // an unknown address gets: the same Class-B event, no token, no mail.
+    let user_row = user_row.filter(|u| u.email_is_verified());
     let Some(user_row) = user_row else {
         events::emit(
             db,

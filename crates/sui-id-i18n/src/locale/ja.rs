@@ -328,7 +328,7 @@ pub static STRINGS_JA: Strings = Strings {
     forgot_password_sent_title: "リクエストを受け付けました",
     forgot_password_sent_lede: "アカウントが存在する場合、ご指定のメールアドレスにリセットリンクをお送りしています。",
     forgot_password_sent_lede2: "リンクは 30 分間有効です。届かない場合は迷惑メールフォルダもご確認ください。",
-    forgot_password_sent_lede3: "数分待っても届かない場合、入力したメールアドレスがアカウントに登録されているものと異なる可能性があります。アドレスをご確認のうえ、改めてお試しいただくか、管理者にお問い合わせください。",
+    forgot_password_sent_lede3: "リンクは、アカウントページで確認済みのアドレスにのみ送信されます。アドレスが未確認の場合、または届かない場合は、管理者に復旧用リンクの発行を依頼してください。",
     reset_password_title: "パスワードの再設定",
     reset_password_lede: "新しいパスワードを 2 回入力してください。",
     reset_password_new_label: "新しいパスワード",
@@ -351,6 +351,26 @@ pub static STRINGS_JA: Strings = Strings {
     password_too_short_flash: |n| format!("パスワードは {n} 文字以上にしてください。"),
     password_too_long_flash: |n| format!("パスワードが長すぎます（最大 {n} 文字）。"),
     back_to_login: "ログインに戻る",
+
+    verify_email_signed_in_title: "メールアドレスの確認",
+    verify_email_signed_in_lede: |address| {
+        format!(
+            "{address} がご本人のものであることを確認します。以後、パスワードリセットのリンクはこちらに送信されます。"
+        )
+    },
+    verify_email_confirm_button: "確認する",
+    verify_email_signed_out_title: "メールアドレスを確認するにはサインインしてください",
+    verify_email_signed_out_lede: "まずサインインしてから、メール内のリンクをもう一度開いてください。リンクは期限が切れるまで有効です。",
+    verify_email_signed_out_sign_in_link: "サインイン",
+    verify_email_invalid_title: "このリンクは使用できません",
+    verify_email_invalid_lede: "このリンクは期限切れ、または既に使用されています。アカウントページから新しいリンクをリクエストしてください。",
+    verify_email_wrong_account_title: "アカウントが一致しません",
+    verify_email_wrong_account_lede: "このリンクは別のアカウント宛てに送信されたものです。サインアウトし、リンクをリクエストしたアカウントでサインインしてから、リンクを再度開いてください。",
+    verify_email_address_changed_title: "このアカウントにはもう設定されていないアドレスです",
+    verify_email_address_changed_lede: "このリンクは、このアカウントにはもう設定されていないアドレス宛てのものです。アカウントページから新しいリンクをリクエストしてください。",
+    verify_email_success_title: "メールアドレスが確認されました",
+    verify_email_success_lede: "メールアドレスが確認されました。以後、パスワードリセットのリンクはこちらに送信できます。",
+    verify_email_back_to_account: "アカウントページに戻る",
 
     // Settings hub
     settings_title: "設定",

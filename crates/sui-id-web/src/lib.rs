@@ -44,6 +44,7 @@ pub use pages::{
     DashboardEventRow,
     DashboardSparkBucket,
     DashboardSparkline,
+    EmailVerificationDisplay,
     EmptyStateAction,
     // RFC 064 — empty-state primitives
     EmptyStateData,
@@ -86,6 +87,7 @@ pub use pages::{
     UserDetailData,
     UserDetailFederatedLink,
     UserDetailSession,
+    VerifyEmailOutcome,
     confirm_screen,
     hibp_mode_label,
     render_audit,
@@ -146,4 +148,7 @@ pub use pages::{
     render_user_detail,
     render_users,
     render_users_new,
+    render_verify_email_result,
+    render_verify_email_signed_in,
+    render_verify_email_signed_out,
 };

@@ -141,6 +141,20 @@ pub fn revoke_within_tx(
     Ok(())
 }
 
+/// Async wrapper around [`revoke_within_tx`] for the one caller
+/// (`POST /verify-email`'s address-changed refusal, §3.4 step 4) that
+/// is not already inside a transaction of its own. Plain write (U43,
+/// Class "P" — see `command-inventory.md`'s RFC 101 R3 section for why
+/// this one isn't part of U42's sealed transaction).
+pub async fn revoke(
+    db: &Database,
+    id: EmailVerificationTokenId,
+    now: DateTime<Utc>,
+) -> StoreResult<()> {
+    db.with_conn(move |conn| revoke_within_tx(conn, id, now))
+        .await
+}
+
 /// Invalidate the user's other outstanding tokens (unconsumed, unrevoked,
 /// unexpired at `now`) by setting `revoked_at`, on the caller's
 /// transaction. `except` spares the token U42 is in the middle of

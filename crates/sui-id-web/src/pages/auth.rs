@@ -646,3 +646,100 @@ pub fn render_reset_password_invalid(lang: sui_id_i18n::Locale) -> String {
         }
     })
 }
+
+/// `GET /verify-email`, signed in (RFC 101 R3's dispatch §3.4): names
+/// the account's *current* address — not the token's, which the
+/// `POST` compares it against — and offers one Confirm button.
+/// `verify-email.js` (mirroring `reset-password.js`) moves the link's
+/// fragment token into the hidden field before submit.
+pub fn render_verify_email_signed_in(
+    current_address: String,
+    token: String,
+    csrf_token: String,
+    lang: sui_id_i18n::Locale,
+) -> String {
+    render(move || {
+        let t = lang.strings();
+        view! {
+            <crate::layout::AuthShell title=t.verify_email_signed_in_title.to_string() lang=lang>
+                <h1>{t.verify_email_signed_in_title}</h1>
+                <p class="muted">{(t.verify_email_signed_in_lede)(&current_address)}</p>
+                <form method="post" action="/verify-email" class="stack" autocomplete="off">
+                    <input type="hidden" name="_csrf" value=csrf_token />
+                    <div class="field" id="verify-email-token-field">
+                        <label for="verify-email-token" class="field__label">{t.reset_password_token_label}</label>
+                        <input id="verify-email-token" name="token" type="text" required=true
+                               value=token autocomplete="off" spellcheck="false" />
+                    </div>
+                    <button type="submit">{t.verify_email_confirm_button}</button>
+                </form>
+                <script src="/static/verify-email.js"></script>
+            </crate::layout::AuthShell>
+        }
+    })
+}
+
+/// `GET /verify-email`, signed out. No address, no token field: the
+/// token never carries through sign-in (D1's 2026-12-01 amendment), so
+/// there's nothing this page can usefully hold onto. The email's link
+/// stays valid — the user opens it again once signed in.
+pub fn render_verify_email_signed_out(lang: sui_id_i18n::Locale) -> String {
+    render(move || {
+        let t = lang.strings();
+        view! {
+            <crate::layout::AuthShell title=t.verify_email_signed_out_title.to_string() lang=lang>
+                <h1>{t.verify_email_signed_out_title}</h1>
+                <p class="muted">{t.verify_email_signed_out_lede}</p>
+                <p class="mt-4">
+                    <a href="/admin/login" class="button">{t.verify_email_signed_out_sign_in_link}</a>
+                </p>
+            </crate::layout::AuthShell>
+        }
+    })
+}
+
+/// What `POST /verify-email` renders (RFC 101 R3's dispatch §3.4,
+/// steps 2-5). `InvalidOrExpired` covers an unknown, expired,
+/// consumed or revoked token alike — the dispatch names no reason to
+/// tell those apart on the page.
+#[derive(Debug, Clone, Copy)]
+pub enum VerifyEmailOutcome {
+    Verified,
+    InvalidOrExpired,
+    WrongAccount,
+    AddressChanged,
+}
+
+pub fn render_verify_email_result(
+    outcome: VerifyEmailOutcome,
+    lang: sui_id_i18n::Locale,
+) -> String {
+    render(move || {
+        let t = lang.strings();
+        let (title, lede) = match outcome {
+            VerifyEmailOutcome::Verified => {
+                (t.verify_email_success_title, t.verify_email_success_lede)
+            }
+            VerifyEmailOutcome::InvalidOrExpired => {
+                (t.verify_email_invalid_title, t.verify_email_invalid_lede)
+            }
+            VerifyEmailOutcome::WrongAccount => (
+                t.verify_email_wrong_account_title,
+                t.verify_email_wrong_account_lede,
+            ),
+            VerifyEmailOutcome::AddressChanged => (
+                t.verify_email_address_changed_title,
+                t.verify_email_address_changed_lede,
+            ),
+        };
+        view! {
+            <crate::layout::AuthShell title=title.to_string() lang=lang>
+                <h1>{title}</h1>
+                <p class="muted">{lede}</p>
+                <p class="mt-4">
+                    <a href="/me/security" class="button">{t.verify_email_back_to_account}</a>
+                </p>
+            </crate::layout::AuthShell>
+        }
+    })
+}

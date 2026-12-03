@@ -122,6 +122,15 @@ async fn seed_sendable_user(state: &AppState, username: &str, email: &str) -> Us
     )
     .await
     .expect("create user");
+    // "Sendable" (RFC 101 R3 §6.5, since 0.97.0): a reset link is sent
+    // only to a verified address. `users::create` itself ignores
+    // `UserRow`'s verification fields (see its own `INSERT`'s column
+    // list), so this takes a second write.
+    state
+        .db
+        .with_conn(move |conn| users::set_email_verified_within_tx(conn, uid, now))
+        .await
+        .expect("mark verified");
     credentials::upsert(
         &state.db,
         &CredentialRow {
@@ -466,7 +475,7 @@ async fn rfc124_a_recovery_request_survives_a_restart_before_the_worker_drains_i
     // request.
     let (state, mailer) = app_over_db(Database::open_in_memory(MasterKey::generate()).expect("db"));
     enable_smtp(&state).await;
-    seed_user(
+    let target = seed_user(
         &state,
         "restart-target",
         "restart-target@example.test",
@@ -475,6 +484,11 @@ async fn rfc124_a_recovery_request_survives_a_restart_before_the_worker_drains_i
         false,
     )
     .await;
+    // RFC 101 R3 §6.5: a reset link is sent only to a verified address.
+    // This test's subject is durability across a restart, not
+    // verification, so the account needs to be verified to reach the
+    // "mail sent" assertion below.
+    set_email_and_verify(&state, target, "restart-target@example.test").await;
 
     let resp = post_forgot_password(&state, "restart-target@example.test").await;
     assert_eq!(resp.status, StatusCode::OK);

@@ -148,14 +148,7 @@ async fn forgot_password_case_insensitive() {
     let user = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await
         .expect("find user");
-    sui_id_store::repos::users::update_email(
-        &state.db,
-        user.id,
-        Some("Alice@Example.com"),
-        chrono::Utc::now(),
-    )
-    .await
-    .expect("set mixed-case email");
+    set_email_and_verify(&state, user.id, "Alice@Example.com").await;
 
     let resp = post_forgot_password(&state, "alice@example.com").await;
     assert_eq!(resp.status(), StatusCode::OK);
