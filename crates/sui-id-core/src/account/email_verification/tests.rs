@@ -107,3 +107,126 @@ async fn request_verification_issues_a_token_for_a_verifiable_local_user() {
         "the token must never appear in a query string"
     );
 }
+
+async fn seed_directory_user_with_email(db: &Database, email: &str) -> UserId {
+    users::upsert_ldap_shadow(
+        db,
+        users::LdapShadowData {
+            username: format!("ldap-{}", uuid::Uuid::new_v4()),
+            display_name: None,
+            email: Some(email.into()),
+            external_stable_id: uuid::Uuid::new_v4().to_string(),
+        },
+        Utc::now(),
+    )
+    .await
+    .expect("upsert ldap shadow")
+}
+
+/// Table item 8: a directory (LDAP) user's own request is refused inside
+/// the handler — the account's own source, not merely the missing button
+/// on its account page. Mutation: drop the `UserSource::Ldap` check.
+#[tokio::test]
+async fn request_verification_refuses_a_directory_user() {
+    let db = fresh_db();
+    enable_smtp(&db).await;
+    let user_id = seed_directory_user_with_email(&db, "ldap-alice@test.invalid").await;
+    let clock = system_clock();
+    let mailer = InMemoryMailSender::new();
+
+    let outcome = request_verification(
+        &db,
+        &clock,
+        &mailer,
+        "https://idp.test.invalid",
+        user_id,
+        None,
+    )
+    .await
+    .expect("request");
+    assert_eq!(outcome, VerificationRequestOutcome::RefusedDirectory);
+    assert_eq!(mailer.drain().await.len(), 0);
+    let active = email_verification_tokens::count_active_for_user(&db, user_id, Utc::now())
+        .await
+        .expect("count");
+    assert_eq!(active, 0, "no token issued");
+}
+
+/// Table item 9: with SMTP off, the request is refused — not merely the
+/// account page's button missing. Mutation: drop the `smtp_config` check.
+#[tokio::test]
+async fn request_verification_refuses_when_smtp_is_off() {
+    let db = fresh_db();
+    // Deliberately not calling `enable_smtp`.
+    let user_id = seed_local_user_with_email(&db, "alice@test.invalid").await;
+    let clock = system_clock();
+    let mailer = InMemoryMailSender::new();
+
+    let outcome = request_verification(
+        &db,
+        &clock,
+        &mailer,
+        "https://idp.test.invalid",
+        user_id,
+        None,
+    )
+    .await
+    .expect("request");
+    assert_eq!(outcome, VerificationRequestOutcome::RefusedSmtpOff);
+    assert_eq!(mailer.drain().await.len(), 0);
+}
+
+/// Table item 7: a 4th request with 3 outstanding links is refused, and
+/// the refusal is itself recorded as a failure row (no token, no mail).
+/// Mutation: drop the outstanding-count check.
+#[tokio::test]
+async fn request_verification_refuses_a_fourth_request_with_three_outstanding() {
+    let db = fresh_db();
+    enable_smtp(&db).await;
+    let user_id = seed_local_user_with_email(&db, "alice@test.invalid").await;
+    let clock = system_clock();
+    let mailer = InMemoryMailSender::new();
+
+    for _ in 0..3 {
+        let outcome = request_verification(
+            &db,
+            &clock,
+            &mailer,
+            "https://idp.test.invalid",
+            user_id,
+            None,
+        )
+        .await
+        .expect("request");
+        assert_eq!(outcome, VerificationRequestOutcome::Sent);
+    }
+    mailer.drain().await;
+
+    let outcome = request_verification(
+        &db,
+        &clock,
+        &mailer,
+        "https://idp.test.invalid",
+        user_id,
+        None,
+    )
+    .await
+    .expect("4th request");
+    assert_eq!(outcome, VerificationRequestOutcome::RefusedOutstanding);
+    assert_eq!(mailer.drain().await.len(), 0, "no mail for the 4th request");
+
+    let active = email_verification_tokens::count_active_for_user(&db, user_id, Utc::now())
+        .await
+        .expect("count");
+    assert_eq!(active, 3, "still exactly the first three tokens");
+
+    let tail = sui_id_store::repos::audit::recent(&db, 1)
+        .await
+        .expect("audit tail")
+        .into_iter()
+        .next()
+        .expect("row");
+    assert_eq!(tail.action, "auth.email.verification_requested");
+    assert_eq!(tail.note.as_deref(), Some("outstanding=3"));
+    assert_eq!(tail.result, "failure", "a refusal row, not a success");
+}
