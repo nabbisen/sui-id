@@ -1011,6 +1011,18 @@ pub static STRINGS_EN: Strings = Strings {
     me_overview_recovery_completed_self: "You reset your password using an emailed link on {date}.",
     me_overview_recovery_completed_by_admin: "Your password was reset on {date}, using a link an administrator issued.",
     me_overview_recovery_completed_by_operator: "Your password was reset on {date}, using a link the host operator issued.",
+    me_overview_label_email: "Email address",
+    me_overview_email_state_verified: "Verified",
+    me_overview_email_state_not_verified: "Not verified",
+    me_overview_email_state_directory: "Managed by your directory",
+    me_overview_email_state_no_address: "No email address on this account",
+    me_overview_email_send_link_button: "Send verification link",
+    me_overview_email_not_verified_smtp_on: "Password reset links are sent only to a verified address.",
+    me_overview_email_not_verified_smtp_off: "Verification needs email, which this server does not send. Ask your administrator if you need to recover your account.",
+    me_overview_email_sent_flash: |address| {
+        format!("A link was sent to {address}. It works for 24 hours.")
+    },
+    me_overview_email_send_failed_flash: "The link could not be sent. Try again later, or ask your administrator.",
     setup_welcome_lang_picker_label: "Language picker",
     me_passkey_lede: "The passkeys registered to your own account — add or remove them here.",
     me_passkey_origin_warning: "Passkeys require HTTPS or localhost.",

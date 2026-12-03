@@ -999,6 +999,18 @@ pub static STRINGS_JA: Strings = Strings {
     me_overview_recovery_completed_self: "{date} に、メールで送られたリンクを使ってパスワードをリセットしました。",
     me_overview_recovery_completed_by_admin: "{date} に、管理者が発行したリンクを使ってパスワードがリセットされました。",
     me_overview_recovery_completed_by_operator: "{date} に、運用担当者が発行したリンクを使ってパスワードがリセットされました。",
+    me_overview_label_email: "メールアドレス",
+    me_overview_email_state_verified: "確認済み",
+    me_overview_email_state_not_verified: "未確認",
+    me_overview_email_state_directory: "ディレクトリによって管理されています",
+    me_overview_email_state_no_address: "このアカウントにはメールアドレスが設定されていません",
+    me_overview_email_send_link_button: "確認リンクを送信",
+    me_overview_email_not_verified_smtp_on: "パスワードリセットのリンクは、確認済みのアドレスにのみ送信されます。",
+    me_overview_email_not_verified_smtp_off: "確認にはメール送信が必要ですが、このサーバーはメールを送信しません。アカウントの復旧が必要な場合は管理者に連絡してください。",
+    me_overview_email_sent_flash: |address| {
+        format!("{address} にリンクを送信しました。24 時間有効です。")
+    },
+    me_overview_email_send_failed_flash: "リンクを送信できませんでした。しばらくしてから再度お試しいただくか、管理者にお問い合わせください。",
     setup_welcome_lang_picker_label: "言語選択",
     me_passkey_lede: "ご自身のアカウントに登録されたパスキーです。ここから追加・削除できます。",
     me_passkey_origin_warning: "パスキーは HTTPS または localhost 上でのみ使用できます。",

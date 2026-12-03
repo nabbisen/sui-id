@@ -1027,6 +1027,23 @@ pub struct Strings {
     pub me_overview_recovery_completed_self: &'static str,
     pub me_overview_recovery_completed_by_admin: &'static str,
     pub me_overview_recovery_completed_by_operator: &'static str,
+    // Account-page email verification (RFC 101 R3 F5)
+    pub me_overview_label_email: &'static str,
+    pub me_overview_email_state_verified: &'static str,
+    pub me_overview_email_state_not_verified: &'static str,
+    pub me_overview_email_state_directory: &'static str,
+    pub me_overview_email_state_no_address: &'static str,
+    pub me_overview_email_send_link_button: &'static str,
+    /// Shown with the button, SMTP on: password reset needs a verified
+    /// address, from this release.
+    pub me_overview_email_not_verified_smtp_on: &'static str,
+    /// Shown instead of the button, SMTP off: verification needs mail
+    /// this server cannot send.
+    pub me_overview_email_not_verified_smtp_off: &'static str,
+    /// `POST /me/security/email/verification` succeeded. The argument is
+    /// the address the link was sent to.
+    pub me_overview_email_sent_flash: fn(&str) -> String,
+    pub me_overview_email_send_failed_flash: &'static str,
     /// v0.48.2: aria-label for the setup-wizard welcome screen's
     /// language picker (`<nav>` containing 3 language links).
     pub setup_welcome_lang_picker_label: &'static str,

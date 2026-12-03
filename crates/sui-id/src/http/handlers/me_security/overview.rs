@@ -9,15 +9,38 @@ use sui_id_store::repos::{audit, sessions, user_totp};
 
 use crate::handlers::admin::with_csrf_cookie;
 use crate::handlers::{AppStateExt, CurrentUser};
-use sui_id_web::pages::{MeOverviewData, MeRecoveryEvent, MeShellData, MeTab};
+use sui_id_store::models::UserSource;
+use sui_id_web::pages::{
+    EmailVerificationDisplay, MeOverviewData, MeRecoveryEvent, MeShellData, MeTab,
+};
 
-/// Revoke a single session belonging to the current user.
-///
-/// The `id` path parameter is parsed and then cross-checked against
-/// the database: the row must exist *and* belong to the current
-/// user. We don't tell the caller which check failed — both refuse
-/// with the same 404-shaped redirect, so there's no oracle for
-/// guessing other people's session ids.
+/// RFC 101 R3 (F5): how the account's address and its verification state
+/// should be shown, from the user's row and whether the server can send
+/// mail. Never reads `email_verified_at` directly — `email_is_verified`
+/// is the one rule.
+async fn email_verification_display(
+    db: &sui_id_store::Database,
+    user: &sui_id_store::models::UserRow,
+) -> EmailVerificationDisplay {
+    if user.source == UserSource::Ldap {
+        return EmailVerificationDisplay::Directory;
+    }
+    if user.email_normalized.is_none() {
+        return EmailVerificationDisplay::NoAddress;
+    }
+    if user.email_is_verified() {
+        return EmailVerificationDisplay::Verified;
+    }
+    let smtp_enabled = sui_id_store::repos::smtp_config::get(db)
+        .await
+        .ok()
+        .flatten()
+        .map(|c| c.enabled)
+        .unwrap_or(false);
+    EmailVerificationDisplay::NotVerified { smtp_enabled }
+}
+
+/// `GET /me/security` — the account overview page.
 pub async fn overview_get(
     state_ext: AppStateExt,
     CurrentUser(user_id): CurrentUser,
@@ -25,12 +48,112 @@ pub async fn overview_get(
     crate::handlers::RequestLocale(req_locale): crate::handlers::RequestLocale,
 ) -> Result<Response, HttpError> {
     let State(app) = state_ext;
-    let lang = req_locale;
+    render_overview_with_flash(&app, user_id, jar, req_locale, None).await
+}
+
+/// `POST /me/security/email/verification` (RFC 101 R3's dispatch §3.3):
+/// ask for a link to verify the address currently on the account. Rate
+/// limited per IP, like `ForgotPassword`. Re-renders this same overview
+/// page with a flash naming the real outcome — unlike `/forgot-password`,
+/// there is nothing to enumerate here (the caller already knows which
+/// user they are), so the outcome is not hidden behind a constant
+/// response.
+#[derive(Debug, serde::Deserialize)]
+pub struct EmailVerificationRequestForm {
+    #[serde(rename = "_csrf", default)]
+    pub csrf: String,
+}
+
+pub async fn email_verification_request(
+    state_ext: AppStateExt,
+    CurrentUser(user_id): CurrentUser,
+    crate::handlers::ClientIp(ip): crate::handlers::ClientIp,
+    crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
+    jar: CookieJar,
+    axum::Form(form): axum::Form<EmailVerificationRequestForm>,
+) -> Result<Response, HttpError> {
+    let State(app) = state_ext;
+    crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
+    crate::handlers::enforce_rate_limit(
+        &app.limiters,
+        &app.clock,
+        crate::handlers::RateLimitKey::EmailVerification,
+        ip,
+        crate::handlers::ErrorAs::Html,
+    )?;
+
+    let ip_str = ip.to_string();
+    let outcome = sui_id_core::email_verification::request_verification(
+        &app.db,
+        &app.clock,
+        app.mailer.as_ref(),
+        &app.issuer(),
+        user_id,
+        Some(&ip_str),
+    )
+    .await
+    .map_err(|e| HttpError::html(e).with_lang(lang))?;
+
+    let t = lang.strings();
+    let flash = match outcome {
+        sui_id_core::email_verification::VerificationRequestOutcome::Sent => {
+            let user = sui_id_store::repos::users::get(&app.db, user_id)
+                .await
+                .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+            let addr = user.email.as_deref().unwrap_or("");
+            sui_id_web::Flash {
+                kind: sui_id_web::FlashKind::Info,
+                text: (t.me_overview_email_sent_flash)(addr),
+            }
+        }
+        sui_id_core::email_verification::VerificationRequestOutcome::MailFailed => {
+            sui_id_web::Flash {
+                kind: sui_id_web::FlashKind::Error,
+                text: t.me_overview_email_send_failed_flash.to_string(),
+            }
+        }
+        // RFC 101 R3's dispatch §3.3: the other refusals have no page
+        // text of their own -- the button and its sentence are simply
+        // not shown to a directory user, a user with no address, an
+        // already-verified user, or when SMTP is off, so reaching one of
+        // these from the overview page's own form is not an ordinary
+        // path. Render the page's own current state rather than invent
+        // page text the dispatch does not specify.
+        sui_id_core::email_verification::VerificationRequestOutcome::RefusedDirectory
+        | sui_id_core::email_verification::VerificationRequestOutcome::RefusedNoAddress
+        | sui_id_core::email_verification::VerificationRequestOutcome::RefusedAlreadyVerified
+        | sui_id_core::email_verification::VerificationRequestOutcome::RefusedSmtpOff => {
+            sui_id_web::Flash {
+                kind: sui_id_web::FlashKind::Warn,
+                text: t.me_overview_email_send_failed_flash.to_string(),
+            }
+        }
+        sui_id_core::email_verification::VerificationRequestOutcome::RefusedOutstanding => {
+            sui_id_web::Flash {
+                kind: sui_id_web::FlashKind::Warn,
+                text: t.me_overview_email_send_failed_flash.to_string(),
+            }
+        }
+    };
+
+    render_overview_with_flash(&app, user_id, jar, lang, Some(flash)).await
+}
+
+/// Shared render used by [`overview_get`] (with `flash: None`) and
+/// [`email_verification_request`] (with the request's own outcome).
+async fn render_overview_with_flash(
+    app: &crate::AppState,
+    user_id: sui_id_shared::ids::UserId,
+    jar: CookieJar,
+    lang: sui_id_i18n::Locale,
+    flash: Option<sui_id_web::Flash>,
+) -> Result<Response, HttpError> {
     let user = sui_id_store::repos::users::get(&app.db, user_id)
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+    let email_verification = email_verification_display(&app.db, &user).await;
     let shell = MeShellData {
-        username: user.username,
+        username: user.username.clone(),
         role: user.role,
         active_tab: MeTab::Overview,
     };
@@ -59,7 +182,6 @@ pub async fn overview_get(
             note: r.note,
         })
         .collect();
-    // RFC 103 5b: the user's own most recent recovery-link event, if any.
     let recovery_event = audit::most_recent_recovery_event_for_user(&app.db, user_id)
         .await
         .ok()
@@ -97,10 +219,13 @@ pub async fn overview_get(
             csrf_token: csrf_tok.clone(),
             last_login_at: user.last_login_at,
             recovery_event,
+            email: user.email,
+            email_verification,
+            flash,
         },
         app.is_dev_mode,
         lang,
     ))
     .into_response();
-    Ok(with_csrf_cookie(resp, &app, &csrf_tok))
+    Ok(with_csrf_cookie(resp, app, &csrf_tok))
 }

@@ -379,6 +379,10 @@ pub fn build_router(app: AppState) -> Router {
             get(crate::handlers::me_security::overview_get),
         )
         .route(
+            "/me/security/email/verification",
+            post(crate::handlers::me_security::email_verification_request),
+        )
+        .route(
             "/me/security/mfa",
             get(crate::handlers::me_security::mfa_get),
         )
