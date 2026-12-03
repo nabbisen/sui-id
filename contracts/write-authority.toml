@@ -111,6 +111,7 @@ allowed_files = [
     "crates/sui-id-store/src/repos/client_registration_token.rs",
     "crates/sui-id-store/src/repos/clients.rs",
     "crates/sui-id-store/src/repos/credentials.rs",
+    "crates/sui-id-store/src/repos/email_change_requests.rs",
     "crates/sui-id-store/src/repos/email_outbox.rs",
     "crates/sui-id-store/src/repos/email_verification_tokens.rs",
     "crates/sui-id-store/src/repos/federation_link.rs",

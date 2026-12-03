@@ -78,11 +78,25 @@ refusing on a mismatch. See the [CLI
 reference](../reference/cli.md#backup-restore) and the [operator's
 guide](operators.md#backing-up-and-restoring-when-the-key-lives-in-sui_id_master_key).
 
-**Two migrations, `0059` and `0060`.** `0059` creates
+**You, or an administrator, can now change the email address on an
+account.** From **Account → Security**, request a new address; a
+confirmation link goes to it, and (when the account had an address
+already) a notice goes to the old one too, so a change you didn't make
+is visible there. The address does not move until the link is
+confirmed, and confirming is always your own act, signed in, even when
+an administrator started the request on your behalf. An administrator
+starts the same flow from a user's own page, for an account that
+cannot receive its own mail (directory accounts are excluded, the same
+as verification). Confirming revokes any outstanding password-reset or
+verification link for the account — each was issued for an address the
+account no longer has, or is about to not have.
+
+**Three migrations, `0059`, `0060` and `0061`.** `0059` creates
 `retired_usernames`, which starts empty: a name released from a
 renamed-away or deleted user's row. `0060` adds verification columns to
 `users` and creates `email_verification_tokens`, also starting empty.
-Neither touches existing data.
+`0061` creates `email_change_requests`, also starting empty. None
+touches existing data.
 
 **If you have rotated the master key before:** rotations made before
 `0.97.0` never touched five columns — a pending settings change, a

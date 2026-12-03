@@ -12,9 +12,9 @@
 use crate::AppState;
 use std::time::Duration;
 use sui_id_store::repos::{
-    auth_codes, email_verification_tokens, federation_login_attempt, federation_mfa_pending,
-    login_pending_mfa, password_reset_tokens, pending_settings_change, refresh_tokens,
-    revoked_access_tokens, sessions, webauthn_pending,
+    auth_codes, email_change_requests, email_verification_tokens, federation_login_attempt,
+    federation_mfa_pending, login_pending_mfa, password_reset_tokens, pending_settings_change,
+    refresh_tokens, revoked_access_tokens, sessions, webauthn_pending,
 };
 
 const GC_INTERVAL: Duration = Duration::from_secs(15 * 60);
@@ -113,6 +113,15 @@ pub async fn run_once(state: &AppState) {
         }
         Ok(_) => {}
         Err(e) => tracing::warn!(error = %e, "gc: email_verification_tokens purge failed"),
+    }
+    // RFC 101 series 2 (R4/R5): wired in from the start, beside
+    // email_verification_tokens' own purge above.
+    match email_change_requests::delete_expired(db, state.clock.now()).await {
+        Ok(n) if n > 0 => {
+            tracing::info!(deleted = n, "gc: removed expired email-change requests")
+        }
+        Ok(_) => {}
+        Err(e) => tracing::warn!(error = %e, "gc: email_change_requests purge failed"),
     }
     // Review fix round 1 (H1): this call was missing entirely, the same
     // way `password_reset_tokens::delete_expired`'s was above --

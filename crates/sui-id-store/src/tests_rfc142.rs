@@ -86,6 +86,11 @@ const EXCLUDED_TABLES: &[&str] = &[
     // links, the same footing as password_reset_tokens just above —
     // short-lived, GC'd, and holding nothing an upgrade must preserve.
     "email_verification_tokens",
+    // RFC 101 series 2 (migration 0061): single-use, expiring email
+    // change requests, the same footing as email_verification_tokens
+    // just above — short-lived, GC'd, and holding nothing an upgrade
+    // must preserve.
+    "email_change_requests",
     // RFC 100 stage 1 (migration 0052): `master_key_sentinel` is a
     // system-written singleton the server itself seals and checks, not
     // operator- or end-user-authored data -- the same footing as
@@ -643,7 +648,13 @@ fn derive_ranges_matches_the_accepted_stage1_table() {
         // row's `email_verified_at` is NULL too -- measured, R3's
         // dispatch §2) -- neither opens a new boundary; same
         // mechanical move 0052 and 0057 already made.
-        vec![2, 3, 4, 13, 15, 21, 24, 35, 36, 37, 58, 60],
+        // RFC 101 series 2 (migration 0061): extends it again, to 61.
+        // `email_change_requests` is a brand-new table and excluded
+        // (not seeded data, the same footing as
+        // `email_verification_tokens` just above); no existing table or
+        // column is touched -- opens no new boundary; same mechanical
+        // move.
+        vec![2, 3, 4, 13, 15, 21, 24, 35, 36, 37, 58, 61],
         "range ends changed -- full ranges: {ranges:#?}"
     );
 

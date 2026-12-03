@@ -61,8 +61,12 @@ Signing in to a relying party and granting consent creates no account. The
 Auditor role is reached only by an admin changing an existing account's role.
 
 All three roles have access to `/me/security/*` (password, MFA, passkeys,
-sessions, and verifying their own email address — RFC 101) and `/me/apps`
-(review and revoke OAuth consent grants).
+sessions, verifying their own email address, and changing it — RFC 101)
+and `/me/apps` (review and revoke OAuth consent grants). Changing the
+address needs a confirmation link to the new one; an account that
+already had an address also gets a notice at the old one, so a change
+made on their behalf — by an administrator, from the user's own page in
+the admin panel — is still visible to them there.
 
 ### Supported flows
 

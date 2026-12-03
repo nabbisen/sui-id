@@ -982,6 +982,36 @@ pub struct EmailVerificationTokenRow {
     pub requester_ip: Option<String>,
 }
 
+/// One row in `email_change_requests`. The plaintext token never touches
+/// the database; only its SHA-256 hash. See migration 0061 (RFC 101
+/// series 2). A separate table from `email_verification_tokens`, for R3's
+/// own reason: a verification token must never change an address, and a
+/// change token must never verify the current one.
+#[derive(Debug, Clone)]
+pub struct EmailChangeRequestRow {
+    pub id: sui_id_shared::ids::EmailChangeRequestId,
+    pub user_id: sui_id_shared::ids::UserId,
+    pub new_address: String,
+    pub new_address_normalized: String,
+    /// The address on the account when this change was asked for, read
+    /// by the two notices to the old address (dispatch §3.3/§3.4) so they
+    /// still name the right mailbox even if the account's address is
+    /// written again before a notice is sent. `None` when there was no
+    /// address yet.
+    pub previous_address: Option<String>,
+    pub token_hash: Vec<u8>,
+    /// `None` for the person's own request; the administrator's user id
+    /// when they started it (RFC 101 §6.3, RFC 150 §3).
+    pub initiated_by: Option<sui_id_shared::ids::UserId>,
+    pub issued_at: chrono::DateTime<chrono::Utc>,
+    pub expires_at: chrono::DateTime<chrono::Utc>,
+    pub consumed_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// Set when the request was invalidated without being confirmed: a
+    /// competing request, or an explicit cancel.
+    pub cancelled_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub requester_ip: Option<String>,
+}
+
 /// HIBP (Pwned Passwords) check operational mode. Stored as the
 /// string `'off' | 'warn' | 'block'` in `server_settings.hibp_mode`
 /// (CHECK-constrained), see migration 0017.

@@ -21,15 +21,17 @@ use sui_id_store::repos::{federation_link, federation_provider, users};
 use sui_id_web::{
     Flash, FlashKind,
     pages::{
-        ConfirmDeleteUserData, ConfirmDisableData, ConfirmRecoveryLinkData, ConfirmResetMfaData,
+        AdminEmailChangeConfirmData, AdminEmailChangeFormData, ConfirmDeleteUserData,
+        ConfirmDisableData, ConfirmRecoveryLinkData, ConfirmResetMfaData,
         ConfirmUnlinkFederationData, RecoveryLinkIssuedData, RecoveryLinkRefusedData,
         RecoveryRefusedKind, ReleaseUsernameConfirmData, RenameUserData, RetiredNameRow,
         RetiredNamesData, UserDetailData, UserDetailFederatedLink, UserDetailSession,
     },
-    render_confirm_delete_user, render_confirm_disable_user, render_confirm_recovery_link,
-    render_confirm_reset_mfa, render_confirm_unlink_federation, render_recovery_link_issued,
-    render_recovery_link_refused, render_release_username_confirm, render_rename_user,
-    render_retired_names, render_user_detail, render_users, render_users_new,
+    render_admin_email_change_confirm, render_admin_email_change_form, render_confirm_delete_user,
+    render_confirm_disable_user, render_confirm_recovery_link, render_confirm_reset_mfa,
+    render_confirm_unlink_federation, render_recovery_link_issued, render_recovery_link_refused,
+    render_release_username_confirm, render_rename_user, render_retired_names, render_user_detail,
+    render_users, render_users_new,
 };
 
 /// RFC 149 Q5 §2: users and apps page 50 at a time.
@@ -427,11 +429,21 @@ async fn build_user_detail_data(
         false
     };
 
+    // RFC 150 §3 / RFC 101 series 2 (R5): same display the person's own
+    // overview page uses, shared so the two pages cannot drift.
+    let email_verification =
+        crate::handlers::me_security::overview::email_verification_display(&app.db, &user).await;
+    let pending_email_change =
+        crate::handlers::me_security::overview::pending_email_change_display(&app.db, target, app)
+            .await;
+
     Ok(UserDetailData {
         user_id: id.to_owned(),
         username: user.username,
         display_name: user.display_name,
         email: user.email,
+        email_verification,
+        pending_email_change,
         is_admin: user.is_admin,
         role: user.role, // RFC 071
         is_disabled: user.is_disabled,
@@ -1114,6 +1126,232 @@ pub async fn users_rename(
         }
         Err(e) => Err(HttpError::html(CoreError::from(e))),
     }
+}
+
+// ── RFC 101 series 2 (R5): admin email change, RFC 150 §3 ───────────────
+
+/// `GET /admin/users/{id}/email-change` (dispatch §3.6): behind a
+/// fresh step-up, same pattern as the rename form. Refused for a
+/// directory user and for the administrator's own account (their own
+/// change goes through R4, `/me/security/email/change`) -- both
+/// re-checked by `U11` itself; here only to avoid offering a page that
+/// cannot succeed.
+pub async fn users_email_change_get(
+    state_ext: AppStateExt,
+    CurrentAdminOrAuditor(admin_id, _role, ref actor, admin_username): CurrentAdminOrAuditor,
+    crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
+    ctx: crate::handlers::SessionContext,
+    jar: CookieJar,
+    Path(id): Path<String>,
+) -> Result<Response, HttpError> {
+    if !actor.can_write() {
+        return Err(HttpError::html_403_auditor());
+    }
+    let State(app) = state_ext;
+    let return_to = format!("/admin/users/{id}/email-change");
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
+        return Ok(redirect);
+    }
+    let target = UserId::from_str(&id)
+        .map_err(|_| HttpError::html(CoreError::BadRequest("invalid user id".into())))?;
+    let user = users::get(&app.db, target)
+        .await
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+    if !user.source.is_local() {
+        return Err(HttpError::html(CoreError::BadRequest(
+            lang.strings().user_detail_display_name_ldap_note.to_owned(),
+        )));
+    }
+    if target == admin_id {
+        return Ok(Redirect::to("/me/security/email/change").into_response());
+    }
+    let token = crate::csrf::ensure_token(&jar);
+    let data = AdminEmailChangeFormData {
+        user_id: id,
+        username: user.username,
+        csrf_token: token.clone(),
+        admin_username,
+        flash: None,
+    };
+    let resp = Html(render_admin_email_change_form(data, app.is_dev_mode, lang)).into_response();
+    Ok(with_csrf_cookie(resp, &app, &token))
+}
+
+#[derive(Deserialize)]
+pub struct AdminEmailChangeConfirmScreenForm {
+    pub _csrf: String,
+    pub new_address: String,
+}
+
+/// `POST /admin/users/{id}/email-change/confirm` (dispatch §3.6):
+/// writes nothing. The real submit is this screen's own form action,
+/// `POST /admin/users/{id}/email-change` below.
+pub async fn users_email_change_confirm_screen(
+    state_ext: AppStateExt,
+    CurrentAdminOrAuditor(_admin_id, _role, ref actor, admin_username): CurrentAdminOrAuditor,
+    crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
+    ctx: crate::handlers::SessionContext,
+    jar: CookieJar,
+    Path(id): Path<String>,
+    Form(form): Form<AdminEmailChangeConfirmScreenForm>,
+) -> Result<Response, HttpError> {
+    if !actor.can_write() {
+        return Err(HttpError::html_403_auditor());
+    }
+    let State(app) = state_ext;
+    crate::handlers::enforce_csrf(&jar, Some(&form._csrf))?;
+    let return_to = format!("/admin/users/{id}/email-change");
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
+        return Ok(redirect);
+    }
+    let target = UserId::from_str(&id)
+        .map_err(|_| HttpError::html(CoreError::BadRequest("invalid user id".into())))?;
+    let user = users::get(&app.db, target)
+        .await
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+    let token = crate::csrf::ensure_token(&jar);
+    let data = AdminEmailChangeConfirmData {
+        user_id: id,
+        username: user.username,
+        new_address: form.new_address,
+        current_address: user.email,
+        csrf_token: token.clone(),
+        admin_username,
+    };
+    let resp = Html(render_admin_email_change_confirm(
+        data,
+        app.is_dev_mode,
+        lang,
+    ))
+    .into_response();
+    Ok(with_csrf_cookie(resp, &app, &token))
+}
+
+#[derive(Deserialize)]
+pub struct AdminEmailChangeForm {
+    pub _csrf: String,
+    pub new_address: String,
+}
+
+/// `POST /admin/users/{id}/email-change` (dispatch §3.6): the real
+/// submit. A refusal that writes nothing re-renders the *form* with
+/// the reason, the same split `email_change_post` (R4) uses.
+#[allow(clippy::too_many_arguments)]
+pub async fn users_email_change(
+    state_ext: AppStateExt,
+    CurrentAdmin(admin_id, _, admin_username): CurrentAdmin,
+    crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
+    crate::handlers::ClientIp(ip): crate::handlers::ClientIp,
+    ctx: crate::handlers::SessionContext,
+    jar: CookieJar,
+    Path(id): Path<String>,
+    Form(form): Form<AdminEmailChangeForm>,
+) -> Result<Response, HttpError> {
+    let State(app) = state_ext;
+    crate::handlers::enforce_csrf(&jar, Some(&form._csrf))?;
+    let return_to = format!("/admin/users/{id}/email-change");
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
+        return Ok(redirect);
+    }
+    crate::handlers::enforce_rate_limit(
+        &app.limiters,
+        &app.clock,
+        crate::handlers::RateLimitKey::EmailChange,
+        ip,
+        crate::handlers::ErrorAs::Html,
+    )?;
+    let target = UserId::from_str(&id)
+        .map_err(|_| HttpError::html(CoreError::BadRequest("invalid user id".into())))?;
+
+    let ip_str = ip.to_string();
+    let outcome = sui_id_core::email_change::request_change(
+        &app.db,
+        &app.clock,
+        app.mailer.as_ref(),
+        app.issuer(),
+        admin_id,
+        target,
+        Some(admin_id),
+        &form.new_address,
+        Some(&ip_str),
+    )
+    .await
+    .map_err(|e| HttpError::html(e).with_lang(lang))?;
+
+    let t = lang.strings();
+    let refusal_text = match outcome {
+        sui_id_core::email_change::RequestChangeOutcome::RefusedDirectory => {
+            Some(t.me_overview_email_refused_directory_flash)
+        }
+        sui_id_core::email_change::RequestChangeOutcome::RefusedInvalidAddress => {
+            Some(t.me_email_change_refused_invalid_address)
+        }
+        sui_id_core::email_change::RequestChangeOutcome::RefusedSameAddress => {
+            Some(t.me_email_change_refused_same_address)
+        }
+        sui_id_core::email_change::RequestChangeOutcome::RefusedTooManyRequests => {
+            Some(t.me_email_change_refused_too_many)
+        }
+        sui_id_core::email_change::RequestChangeOutcome::Sent
+        | sui_id_core::email_change::RequestChangeOutcome::MailFailed => None,
+    };
+    if let Some(text) = refusal_text {
+        let user = users::get(&app.db, target)
+            .await
+            .map_err(|e| HttpError::html(CoreError::from(e)))?;
+        let token = crate::csrf::ensure_token(&jar);
+        let data = AdminEmailChangeFormData {
+            user_id: id.clone(),
+            username: user.username,
+            csrf_token: token.clone(),
+            admin_username,
+            flash: Some(Flash {
+                kind: FlashKind::Warn,
+                text: text.to_string(),
+            }),
+        };
+        let resp =
+            Html(render_admin_email_change_form(data, app.is_dev_mode, lang)).into_response();
+        return Ok(with_csrf_cookie(resp, &app, &token));
+    }
+
+    // Dispatch gives no further page state for `Sent`/`MailFailed` here
+    // -- the user's own page now shows the pending change (or doesn't,
+    // if the mail failed and the request was cancelled), the same way
+    // `users_rename`'s own successful redirect carries no flash either.
+    Ok(Redirect::to(&format!("/admin/users/{id}")).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct AdminEmailChangeCancelForm {
+    pub _csrf: String,
+}
+
+/// `POST /admin/users/{id}/email-change/cancel` (dispatch §3.5): CSRF
+/// only, no step-up. Cancelling nothing is not an error.
+pub async fn users_email_change_cancel(
+    state_ext: AppStateExt,
+    CurrentAdmin(admin_id, _, _admin_username): CurrentAdmin,
+    jar: CookieJar,
+    Path(id): Path<String>,
+    Form(form): Form<AdminEmailChangeCancelForm>,
+) -> Result<Response, HttpError> {
+    let State(app) = state_ext;
+    crate::handlers::enforce_csrf(&jar, Some(&form._csrf))?;
+    let target = UserId::from_str(&id)
+        .map_err(|_| HttpError::html(CoreError::BadRequest("invalid user id".into())))?;
+
+    sui_id_store::commands::cancel_email_change(
+        &app.db,
+        admin_id,
+        Some(admin_id),
+        target,
+        app.clock.now(),
+    )
+    .await
+    .map_err(|e| HttpError::html(CoreError::from(e)))?;
+
+    Ok(Redirect::to(&format!("/admin/users/{id}")).into_response())
 }
 
 // ── RFC 150 §2: retired names ────────────────────────────────────────────

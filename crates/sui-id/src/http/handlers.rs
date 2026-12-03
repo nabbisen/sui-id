@@ -18,6 +18,8 @@ use sui_id_store::repos::users;
 
 #[path = "handlers/admin.rs"]
 pub mod admin;
+#[path = "handlers/confirm_email_change.rs"]
+pub mod confirm_email_change;
 #[path = "handlers/dynamic_register.rs"]
 pub mod dynamic_register;
 #[path = "handlers/federation.rs"]
@@ -528,6 +530,7 @@ pub fn enforce_rate_limit(
         RateLimitKey::Setup => &limiters.setup,
         RateLimitKey::ForgotPassword => &limiters.forgot_password,
         RateLimitKey::EmailVerification => &limiters.email_verification,
+        RateLimitKey::EmailChange => &limiters.email_change,
         RateLimitKey::StepUp => &limiters.step_up,
         RateLimitKey::IntrospectRevoke => &limiters.introspect_revoke_ip,
     };
@@ -603,6 +606,9 @@ pub enum RateLimitKey {
     Setup,
     ForgotPassword,
     EmailVerification,
+    /// `POST /me/security/email/change` and
+    /// `POST /admin/users/{id}/email-change` (RFC 101 series 2, R4/R5).
+    EmailChange,
     StepUp,
     /// RFC 123 D1: per-IP half of `/oauth2/introspect` and `/oauth2/revoke`'s
     /// two buckets. The per-claimed-client-id half is a different `Limiter<Id>`
@@ -618,6 +624,7 @@ impl RateLimitKey {
             Self::Setup => "setup",
             Self::ForgotPassword => "forgot_password",
             Self::EmailVerification => "email_verification",
+            Self::EmailChange => "email_change",
             Self::StepUp => "step_up",
             Self::IntrospectRevoke => "introspect_revoke",
         }

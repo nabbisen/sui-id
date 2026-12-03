@@ -31,6 +31,8 @@ pub mod cache;
 pub mod dashboard;
 #[path = "oidc/discovery.rs"]
 pub mod discovery;
+#[path = "account/email_change.rs"]
+pub mod email_change;
 #[path = "account/email_verification.rs"]
 pub mod email_verification;
 pub mod errors;

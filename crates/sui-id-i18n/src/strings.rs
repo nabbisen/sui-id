@@ -562,6 +562,46 @@ pub struct Strings {
     pub verify_email_success_lede: &'static str,
     pub verify_email_back_to_account: &'static str,
 
+    // ---- /me/security/email/change, /confirm-email-change (RFC 101
+    //      series 2, R4) ----
+    pub me_email_change_form_title: &'static str,
+    pub me_email_change_form_label: &'static str,
+    pub me_email_change_form_button: &'static str,
+    pub me_email_change_refused_invalid_address: &'static str,
+    pub me_email_change_refused_same_address: &'static str,
+    pub me_email_change_refused_too_many: &'static str,
+    pub me_email_change_confirm_title: &'static str,
+    /// "A confirmation link will be sent to `<new>`." (dispatch §3.3).
+    pub me_email_change_confirm_lede: fn(&str) -> String,
+    /// "Your current address, `<current>`, stays in effect until you
+    /// open that link while signed in. Password reset links go to it
+    /// until then." (dispatch §3.3).
+    pub me_email_change_confirm_current_stays: fn(&str) -> String,
+    /// Replaces [`Self::me_email_change_confirm_current_stays`] when
+    /// there is no current address (dispatch §3.3).
+    pub me_email_change_confirm_no_current: &'static str,
+    pub me_email_change_confirm_button: &'static str,
+    pub me_email_change_confirm_cancel: &'static str,
+    pub me_overview_email_change_button: &'static str,
+    /// "Change to `<new>` waiting for confirmation, until `<expires>`"
+    /// (dispatch §3.7). Two arguments: new address, then the
+    /// formatted expiry.
+    pub me_overview_email_pending_change: fn(&str, &str) -> String,
+    pub me_overview_email_pending_cancel_button: &'static str,
+    pub confirm_email_change_signed_in_title: &'static str,
+    /// "This changes the email address on your account from
+    /// `<current>` to `<new>`. Password reset links will be sent to
+    /// `<new>`." (dispatch §3.4). Two arguments: current, then new.
+    pub confirm_email_change_signed_in_lede: fn(&str, &str) -> String,
+    /// "There is no change waiting on this account." (dispatch §3.4,
+    /// signed in with no live request).
+    pub confirm_email_change_no_live_request: &'static str,
+    pub confirm_email_change_address_taken_title: &'static str,
+    pub confirm_email_change_address_taken_lede: &'static str,
+    pub confirm_email_change_success_title: &'static str,
+    /// Names the new address the account now has.
+    pub confirm_email_change_success_lede: fn(&str) -> String,
+
     // ---- Settings hub ----
     pub settings_title: &'static str,
     pub settings_lede: &'static str,
@@ -689,6 +729,40 @@ pub struct Strings {
     /// the argument is the `/verify-email` page's own URL.
     pub email_verify_email_token_hint: fn(&str) -> String,
     pub email_verify_email_disregard: &'static str,
+
+    // ---- Email change mail (RFC 101 series 2, R4/R5) ----
+    /// The confirmation mail's subject, sent to the *new* address.
+    pub email_change_subject_confirm: &'static str,
+    /// What the link is for, which account it is for (the argument is
+    /// the username), that it works for 24 hours, and that it takes
+    /// effect only when opened while signed in to that account
+    /// (dispatch §3.3, mirroring `email_verify_email_intro`).
+    pub email_change_confirm_intro: fn(&str) -> String,
+    pub email_change_confirm_link_label: &'static str,
+    /// Subject of the mail sent to the new address when it is already
+    /// in use by another account (dispatch §3.3's enumeration-safe
+    /// branch).
+    pub email_change_in_use_subject: &'static str,
+    /// Says the address is already in use and nothing changed. The
+    /// argument is the username of the account that asked.
+    pub email_change_in_use_body: fn(&str) -> String,
+    /// Shared subject for both notices to the *previous* address
+    /// (dispatch §3.3 and §3.4 reuse one event name; this reuses one
+    /// subject for the same reason).
+    pub email_change_notice_subject: &'static str,
+    /// The request-time notice body when the account holder asked for
+    /// the change themselves. The argument is the username.
+    pub email_change_notice_requested_body_self: fn(&str) -> String,
+    /// The request-time notice body when an administrator started the
+    /// change (R5). The argument is the username.
+    pub email_change_notice_requested_body_admin: fn(&str) -> String,
+    /// The confirm-time notice body: the change has taken effect. The
+    /// argument is the username.
+    pub email_change_notice_changed_body: fn(&str) -> String,
+    /// "If it was not you: sign in, cancel it from your account page,
+    /// and change your password. If you cannot sign in, ask an
+    /// administrator for a recovery link." Appended to both notices.
+    pub email_change_notice_recovery_sentence: &'static str,
 
     // ---- Errors / generic (RFC 042 extended) ----
     pub error_generic_title: &'static str,
@@ -901,6 +975,45 @@ pub struct Strings {
     /// RFC 150 R2 review, D1: a rename submitted with an empty (or
     /// all-whitespace) name.
     pub rename_empty_error: &'static str,
+
+    // ---- Admin email change (RFC 101 series 2, R5; RFC 150 §3) ----
+    /// Link on the user's page opening the admin change-email form. Not
+    /// shown for a directory (LDAP) user.
+    pub user_detail_email_change_link: &'static str,
+    /// "Change to `<new>` waiting for confirmation, until `<expires>`",
+    /// the same shape as the person's own overview page. Two
+    /// arguments: new address, then the formatted expiry.
+    pub user_detail_email_pending_change: fn(&str, &str) -> String,
+    pub user_detail_email_pending_cancel_button: &'static str,
+    pub admin_email_change_form_title: &'static str,
+    pub admin_email_change_form_label: &'static str,
+    pub admin_email_change_form_button: &'static str,
+    pub admin_email_change_confirm_title: &'static str,
+    /// "A confirmation link will be sent to `<new>`. The address
+    /// changes only when `<username>` opens it while signed in. Until
+    /// then, `<current>` stays in effect." (dispatch §3.6). Three
+    /// arguments, in that order: new address, username, current
+    /// address.
+    pub admin_email_change_confirm_lede: fn(&str, &str, &str) -> String,
+    /// Shown when there is no current address to name in
+    /// [`Self::admin_email_change_confirm_lede`].
+    pub admin_email_change_confirm_no_current: fn(&str, &str) -> String,
+    pub admin_email_change_confirm_button: &'static str,
+    pub admin_email_change_confirm_cancel: &'static str,
+    /// "If `<username>` cannot sign in, issue a recovery link first."
+    /// (dispatch §3.6), with a link to the user's own page (which
+    /// carries the recovery-link action, RFC 103).
+    pub admin_email_change_cannot_sign_in_notice: fn(&str) -> String,
+    /// Link from the user's page to the admin page's own account.
+    pub user_detail_email_change_recovery_link: &'static str,
+    /// Shown on the user's page after an administrator's
+    /// `POST /admin/users/{id}/email-change` commits — identical for a
+    /// free or already-in-use address, the same enumeration-safety
+    /// reason as the person's own flash. The argument is the new
+    /// address.
+    pub user_detail_email_change_sent_flash: fn(&str) -> String,
+    pub user_detail_email_change_cancelled_flash: &'static str,
+
     /// Link from the user list page to the Retired Names page.
     pub nav_retired_names_link: &'static str,
     pub retired_names_page_title: &'static str,
@@ -1084,6 +1197,12 @@ pub struct Strings {
     pub me_overview_email_refused_outstanding_flash: fn(&str) -> String,
     pub me_overview_email_already_verified_flash: &'static str,
     pub me_overview_email_refused_directory_flash: &'static str,
+    /// `POST /me/security/email/change` committed (RFC 101 series 2,
+    /// R4): shown identically whether the address was free or already
+    /// in use by another account (dispatch §3.3's enumeration-safety
+    /// requirement) — the argument is the new address.
+    pub me_overview_email_change_sent_flash: fn(&str) -> String,
+    pub me_overview_email_change_cancelled_flash: &'static str,
     /// v0.48.2: aria-label for the setup-wizard welcome screen's
     /// language picker (`<nav>` containing 3 language links).
     pub setup_welcome_lang_picker_label: &'static str,

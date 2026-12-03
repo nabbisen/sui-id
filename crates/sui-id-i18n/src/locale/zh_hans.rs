@@ -374,6 +374,42 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     verify_email_success_lede: "您的邮箱地址现已验证。此后密码重置链接可以发送到此地址。",
     verify_email_back_to_account: "返回账户页面",
 
+    // /me/security/email/change, /confirm-email-change (RFC 101 series 2, R4)
+    me_email_change_form_title: "更改邮箱地址",
+    me_email_change_form_label: "新邮箱地址",
+    me_email_change_form_button: "继续",
+    me_email_change_refused_invalid_address: "这看起来不是一个邮箱地址。",
+    me_email_change_refused_same_address: "这已经是您当前的地址。",
+    me_email_change_refused_too_many: "过去24小时内请求过多，请稍后再试。",
+    me_email_change_confirm_title: "确认此更改",
+    me_email_change_confirm_lede: |new_address| format!("确认链接将发送到 {new_address}。"),
+    me_email_change_confirm_current_stays: |current| {
+        format!(
+            "在您登录状态下打开该链接之前，当前地址 {current} 将继续有效。在此之前，密码重置链接仍会发送到该地址。"
+        )
+    },
+    me_email_change_confirm_no_current: "在您登录状态下打开该链接之前，不会有任何更改。",
+    me_email_change_confirm_button: "发送确认链接",
+    me_email_change_confirm_cancel: "取消",
+    me_overview_email_change_button: "更改邮箱",
+    me_overview_email_pending_change: |new_address, expires| {
+        format!("正在等待确认更改为 {new_address}，截止 {expires}")
+    },
+    me_overview_email_pending_cancel_button: "取消",
+    confirm_email_change_signed_in_title: "确认您的新邮箱地址",
+    confirm_email_change_signed_in_lede: |current, new_address| {
+        format!(
+            "此操作会将账户的邮箱地址从 {current} 更改为 {new_address}。密码重置链接之后将发送到 {new_address}。"
+        )
+    },
+    confirm_email_change_no_live_request: "此账户没有待确认的更改。",
+    confirm_email_change_address_taken_title: "此地址已不可用",
+    confirm_email_change_address_taken_lede: "请从您的账户页面申请更改为另一个地址。",
+    confirm_email_change_success_title: "邮箱地址已更改",
+    confirm_email_change_success_lede: |new_address| {
+        format!("您的邮箱地址现在是 {new_address}，并已通过验证。")
+    },
+
     // Settings hub
     settings_title: "设置",
     settings_lede: "查看当前有效配置。",
@@ -479,6 +515,34 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
         format!("如果链接无法使用，请打开 {page} 并输入此验证码：")
     },
     email_verify_email_disregard: "如果不是您本人操作，请忽略此邮件。",
+
+    // Email change mail (RFC 101 series 2, R4/R5)
+    email_change_subject_confirm: "确认您的新邮箱地址 — sui-id",
+    email_change_confirm_intro: |username| {
+        format!(
+            "此链接用于确认 sui-id 账户“{username}”的新邮箱地址。该链接24小时内有效，且只有在您以该账户登录状态下打开时才会生效。"
+        )
+    },
+    email_change_confirm_link_label: "确认此邮箱地址",
+    email_change_in_use_subject: "此地址已被使用 — sui-id",
+    email_change_in_use_body: |username| {
+        format!(
+            "有人为 sui-id 账户“{username}”申请将邮箱更改为此地址，但该地址已被另一个账户使用。未进行任何更改。"
+        )
+    },
+    email_change_notice_subject: "您的邮箱地址更改通知 — sui-id",
+    email_change_notice_requested_body_self: |username| {
+        format!("您申请更改 sui-id 账户“{username}”的邮箱地址。在更改被确认之前，此地址仍然有效。")
+    },
+    email_change_notice_requested_body_admin: |username| {
+        format!(
+            "管理员申请更改 sui-id 账户“{username}”的邮箱地址。在更改被确认之前，此地址仍然有效。"
+        )
+    },
+    email_change_notice_changed_body: |username| {
+        format!("sui-id 账户“{username}”的邮箱地址已被更改。")
+    },
+    email_change_notice_recovery_sentence: "如果不是您本人操作：请登录并在账户页面取消此更改，然后修改密码。如果无法登录，请管理员发行恢复链接。",
 
     // Errors
     error_generic_title: "错误",
@@ -840,6 +904,36 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     rename_reserved_error: "该名称之前已被使用，目前已保留。管理员可以从「用户 → 已保留的用户名」释放该名称。",
     username_in_use_error: "该名称已被使用。",
     rename_empty_error: "请输入名称。",
+
+    // Admin email change (RFC 101 series 2, R5; RFC 150 §3)
+    user_detail_email_change_link: "更改邮箱",
+    user_detail_email_pending_change: |new_address, expires| {
+        format!("正在等待确认更改为 {new_address}，截止 {expires}")
+    },
+    user_detail_email_pending_cancel_button: "取消",
+    admin_email_change_form_title: "更改此用户的邮箱地址",
+    admin_email_change_form_label: "新邮箱地址",
+    admin_email_change_form_button: "继续",
+    admin_email_change_confirm_title: "确认此更改",
+    admin_email_change_confirm_lede: |new_address, username, current| {
+        format!(
+            "确认链接将发送到 {new_address}。只有当 {username} 在登录状态下打开该链接时，地址才会更改。在此之前，{current} 仍然有效。"
+        )
+    },
+    admin_email_change_confirm_no_current: |new_address, username| {
+        format!(
+            "确认链接将发送到 {new_address}。只有当 {username} 在登录状态下打开该链接时，地址才会更改。"
+        )
+    },
+    admin_email_change_confirm_button: "发送确认链接",
+    admin_email_change_confirm_cancel: "取消",
+    admin_email_change_cannot_sign_in_notice: |username| {
+        format!("如果 {username} 无法登录，请先为其发行恢复链接。")
+    },
+    user_detail_email_change_recovery_link: "发行恢复链接",
+    user_detail_email_change_sent_flash: |new_address| format!("确认链接已发送到 {new_address}。"),
+    user_detail_email_change_cancelled_flash: "已取消待确认的邮箱更改。",
+
     nav_retired_names_link: "已保留的用户名",
     retired_names_page_title: "已保留的用户名",
     retired_names_empty: "目前没有已保留的用户名。",
@@ -1033,6 +1127,8 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     },
     me_overview_email_already_verified_flash: "您的邮箱地址已经验证过了。",
     me_overview_email_refused_directory_flash: "此地址由目录管理，无法在此处验证。",
+    me_overview_email_change_sent_flash: |new_address| format!("确认链接已发送到 {new_address}。"),
+    me_overview_email_change_cancelled_flash: "已取消待确认的邮箱更改。",
     setup_welcome_lang_picker_label: "语言选择",
     me_passkey_lede: "已在你账户中注册的通行密钥——可在此添加或移除。",
     me_passkey_origin_warning: "通行密钥需要 HTTPS 或 localhost。",

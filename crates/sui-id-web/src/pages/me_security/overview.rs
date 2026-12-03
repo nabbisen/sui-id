@@ -18,6 +18,9 @@ pub struct MeOverviewData {
     /// RFC 101 R3 (F5): the account's address and its verification state.
     pub email: Option<String>,
     pub email_verification: EmailVerificationDisplay,
+    /// RFC 101 series 2 (R4): the account's pending email change, if
+    /// any. `None` when there is no live request.
+    pub pending_email_change: Option<PendingEmailChangeDisplay>,
     /// Set by `POST /me/security/email/verification`'s own render of this
     /// same page (RFC 101 R3's dispatch §3.3): what happened to the
     /// request. `None` on an ordinary `GET`.
@@ -39,6 +42,15 @@ pub enum EmailVerificationDisplay {
     /// A directory (LDAP) user: the address is the directory's.
     Directory,
     NoAddress,
+}
+
+/// A pending email change, as the overview page and the admin user page
+/// both show it (dispatch §3.7/§3.6): the new address and when the
+/// request expires. Never carries the token.
+#[derive(Debug, Clone)]
+pub struct PendingEmailChangeDisplay {
+    pub new_address: String,
+    pub expires_at: chrono::DateTime<chrono::Utc>,
 }
 
 pub struct MeAuditEntry {
@@ -79,6 +91,7 @@ pub fn render_me_overview(
             recovery_event,
             email,
             email_verification,
+            pending_email_change,
             flash,
             ..
         } = data;
@@ -188,6 +201,43 @@ pub fn render_me_overview(
             | EmailVerificationDisplay::Directory
             | EmailVerificationDisplay::NoAddress => None,
         };
+        // RFC 101 series 2 (R4, dispatch §3.7): "Change email" is not
+        // offered for a directory user; verification of the current
+        // address stays available while a change is pending (D2: the
+        // current address is still authoritative until confirmed), so
+        // this is additive to `email_action` above, never a replacement
+        // for it.
+        let csrf_for_email_change_cancel = data.csrf_token.clone();
+        let email_change_row = match (email_verification, pending_email_change) {
+            (EmailVerificationDisplay::Directory, _) => None,
+            (_, Some(pending)) => Some(
+                view! {
+                    <div class="row mt-2">
+                        <p class="muted text-caption">
+                            {(t.me_overview_email_pending_change)(
+                                &pending.new_address,
+                                &fmt_time(pending.expires_at),
+                            )}
+                        </p>
+                        <form method="post" action="/me/security/email/change/cancel" class="inline-el">
+                            <input type="hidden" name="_csrf" value=csrf_for_email_change_cancel />
+                            <button type="submit" class="secondary">{t.me_overview_email_pending_cancel_button}</button>
+                        </form>
+                    </div>
+                }
+                .into_any(),
+            ),
+            (_, None) => Some(
+                view! {
+                    <div class="row mt-2">
+                        <a href="/me/security/email/change" class="button secondary">
+                            {t.me_overview_email_change_button}
+                        </a>
+                    </div>
+                }
+                .into_any(),
+            ),
+        };
         view! {
             <Shell title=t.me_tab_overview.to_string() nav=Chrome::for_person(shell.username, shell.role) lang=lang csrf_token=data.csrf_token.clone()>
                 <header class="page-header">
@@ -213,6 +263,7 @@ pub fn render_me_overview(
                             </table>
                         </div>
                         {email_action}
+                        {email_change_row}
                     </section>
                     <section class="card">
                         <h2 class="card__title">{t.me_overview_section_activity}</h2>
@@ -232,6 +283,100 @@ pub fn render_me_overview(
                         }}
                     </section>
                 </div>
+            </Shell>
+        }
+    })
+}
+
+/// `GET /me/security/email/change` (RFC 101 series 2, R4, dispatch
+/// §3.3): the form that collects the new address, behind a fresh
+/// step-up. Submitting goes to the confirm screen below, which writes
+/// nothing — the real request is `POST /me/security/email/change`.
+pub struct MeEmailChangeFormData {
+    pub shell: MeShellData,
+    pub csrf_token: String,
+    /// Set when the form re-renders after a refusal (invalid address,
+    /// same as the current one, too many requests) — the GET handler
+    /// passes `None`.
+    pub flash: Option<Flash>,
+}
+
+pub fn render_me_email_change_form(
+    data: MeEmailChangeFormData,
+    lang: sui_id_i18n::Locale,
+) -> String {
+    render(move || {
+        let t = lang.strings();
+        view! {
+            <Shell title=t.me_email_change_form_title.to_string()
+                   nav=Chrome::for_person(data.shell.username.clone(), data.shell.role)
+                   lang=lang csrf_token=data.csrf_token.clone()>
+                <div class="auth-card max-w-card">
+                    <h1>{t.me_email_change_form_title}</h1>
+                    {flash_banner(data.flash.clone())}
+                    <form method="post" action="/me/security/email/change/confirm" class="stack mt-4">
+                        <input type="hidden" name="_csrf" value=data.csrf_token.clone() />
+                        <label>
+                            {t.me_email_change_form_label}
+                            <input type="email" name="new_address" required=true />
+                        </label>
+                        <div class="row gap-2">
+                            <button type="submit" class="btn">{t.me_email_change_form_button}</button>
+                            <a href="/me/security" class="button secondary">{t.me_email_change_confirm_cancel}</a>
+                        </div>
+                    </form>
+                </div>
+            </Shell>
+        }
+    })
+}
+
+/// `POST /me/security/email/change/confirm` (dispatch §3.3): writes
+/// nothing — the new address travels through as a hidden field, and
+/// the real submit is this screen's own form action.
+pub struct MeEmailChangeConfirmData {
+    pub shell: MeShellData,
+    pub new_address: String,
+    pub current_address: Option<String>,
+    pub csrf_token: String,
+}
+
+pub fn render_me_email_change_confirm(
+    data: MeEmailChangeConfirmData,
+    lang: sui_id_i18n::Locale,
+) -> String {
+    render(move || {
+        let t = lang.strings();
+        let impact = match &data.current_address {
+            Some(current) => (t.me_email_change_confirm_current_stays)(current),
+            None => t.me_email_change_confirm_no_current.to_string(),
+        };
+        let screen = crate::pages::confirm::confirm_screen(
+            crate::pages::confirm::ConfirmScreenData {
+                title: t.me_email_change_confirm_title.to_string(),
+                identity: data.new_address.clone(),
+                impact: Some(impact),
+                impact_count: None,
+                impact_link: None,
+                badge: None,
+                reversibility_text: None,
+                action_url: "/me/security/email/change".to_string(),
+                csrf_token: data.csrf_token.clone(),
+                extra_hidden: vec![("new_address".to_string(), data.new_address.clone())],
+                include_reason_field: false,
+                reason_required: false,
+                notice: None,
+                button_label: t.me_email_change_confirm_button.to_string(),
+                button_danger: false,
+                cancel_url: "/me/security".to_string(),
+            },
+            lang,
+        );
+        view! {
+            <Shell title=t.me_email_change_confirm_title.to_string()
+                   nav=Chrome::for_person(data.shell.username.clone(), data.shell.role)
+                   lang=lang csrf_token=data.csrf_token.clone()>
+                {screen}
             </Shell>
         }
     })

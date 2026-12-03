@@ -152,6 +152,8 @@ it when RFC 094 converts it.*
 | `user.language_change` | Admin edit a user's preferred language (RFC 150 §1) | admin user id | target user id | `old_language=…` (optional), `new_language=…` (optional) | A |
 | `user.username_change` | Admin rename a user (RFC 150 §2); refused inside the transaction for a directory (LDAP) user's target, and for a name held by a live or deleted user, or retired from a different user | admin user id | target user id | `old_username=…` (optional), `new_username=…` (optional); `step_up` (required) | A |
 | `user.username_release` | Admin release a name retired by a rename, or still held by a deleted user's row (RFC 150 §2, §5); refused for a live user's name | admin user id | none (the username is not necessarily a live user) | `username=…` (optional), `last_holder_id=…` (optional); `step_up` (required) | A |
+| `user.email_change_requested` | `U11`: administrator requests an email change on another account's behalf (RFC 101 series 2 R5) | admin user id | target user id | `change_request_id=<id>` on success, `outcome=address_in_use` when the address is already taken (D2 enumeration safety; the row is not written) | A |
+| `user.email_change_cancelled` | `U45`: administrator cancels a user's pending email change | admin user id | target user id | `change_request_id=<id>` | A |
 
 > **`user.role_change` row added 2026-09-08, reviewed and settled.** RFC
 > 094's U05 conversion (`sui-id-store::commands::change_user_role`) is the
@@ -571,6 +573,13 @@ Each row below was checked against its command's descriptor on this date.
 | `auth.email.verification_email_sent` | Verification-link mail dispatched; note field `token_id=<id>` | user id | B |
 | `auth.email.verification_email_failed` | Verification-link mail failed to send; note field `token_id=<id>` | user id | B |
 | `auth.email.verified` | `U42`: a verification link was consumed while signed in as the account it was issued for (RFC 101 D1/D5); note field `token_id=<id>` (required) | user id | **A** |
+| `auth.email.change_requested` | `U11`: self-service email change requested, `POST /me/security/email/change` (RFC 101 series 2 R4). Always commits (D2 enumeration safety); note field `change_request_id=<id>` on a real request, or `outcome=address_in_use` when the address is already taken by another account (no row is written) | user id | **A** |
+| `auth.email.change_email_sent` | Confirmation-link mail dispatched to the new address, or the "already in use" notice when `U11` found the address taken; note field `request_id=<id>`, or `outcome=address_in_use` for the latter (`request_id` is absent — there is no row) | user id | B |
+| `auth.email.change_email_failed` | Confirmation-link mail failed to send; note field `request_id=<id>` | user id | B |
+| `auth.email.change_notice_sent` | Request-time or confirm-time notice mailed to the account's *previous* address, when it had one; note field `request_id=<id>` | user id | B |
+| `auth.email.change_notice_failed` | A notice to the previous address failed to send; note field `request_id=<id>` | user id | B |
+| `auth.email.changed` | `U44`: a change request was confirmed while signed in as the account it was issued for (RFC 101 series 2 D1/D2/D7, `POST /confirm-email-change`); revokes the account's outstanding password-reset and email-verification tokens; note field `change_request_id=<id>` (required) | user id | **A** |
+| `auth.email.change_cancelled` | `U45`: self-service cancellation of a pending email change | user id | **A** |
 | `auth.refresh.rotated` | Refresh token rotated (the normal, routine case) | — | **A** |
 | `auth.refresh.theft_detected` | Replay of a rotated refresh token (family revoked) | — | **A** |
 

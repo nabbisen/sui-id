@@ -178,6 +178,7 @@ mod client_update_form;
 mod consent;
 mod credential_lockout;
 mod dynamic_registration;
+mod email_change;
 mod email_verification;
 mod federation;
 mod federation_provider;

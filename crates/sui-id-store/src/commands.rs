@@ -2367,6 +2367,543 @@ pub async fn verify_email(
     .await
 }
 
+// ── U11 — email change: request (RFC 101 series 2, R4/R5) ───────────────
+//
+// D2: a change is a new address in a pending state, not a mutation of
+// the live one -- this command's own write is `email_change_requests`,
+// never `users.email`. D6: cancels any earlier live request for the same
+// user before inserting the new one, in the same transaction (at most
+// one live request per user). `system_principal: forbidden` -- always a
+// specific authenticated actor: the account holder (R4) or an
+// administrator (R5, RFC 150 §3), never a system/CLI caller.
+//
+// The new address already being in use (dispatch §3.3) is this
+// command's own authority, not a caller pre-check (the same "ask the
+// database" instinct `U44`'s own in-transaction `UNIQUE` check follows
+// for the symmetric case at confirm time): checked here, inside the
+// same transaction as the cancel-and-insert, against `users.email_
+// normalized` directly (`email_normalized_in_use_within_tx`, which
+// finds a deleted user's row too -- RFC 101's reuse threat). When it is
+// in use, no row is written and no earlier live request is disturbed;
+// the event still commits, with `change_request_id: None` and an `outcome=
+// address_in_use` note instead -- the caller cannot tell this apart
+// from an ordinary successful request (enumeration safety), and the
+// person's own next request (to a different address) still finds no
+// competing live row in its way.
+
+static U11_SELF: EventDescriptor = EventDescriptor {
+    kind: AuditEventKind::AuthEmailChangeRequested,
+    name: "auth.email.change_requested",
+    class: AuditClass::Atomic,
+    actor: ActorRequirement::Required,
+    target: TargetRequirement::Required,
+    attributes: &[
+        AttributeSpec {
+            name: "request_id",
+            description: "the id of the pending change that was created",
+            required: false,
+        },
+        AttributeSpec {
+            name: "outcome",
+            description: "`address_in_use` when the target address already belongs to another \
+                account and no request was created",
+            required: false,
+        },
+    ],
+};
+
+static U11_ADMIN: EventDescriptor = EventDescriptor {
+    kind: AuditEventKind::UserEmailChangeRequested,
+    name: "user.email_change_requested",
+    class: AuditClass::Atomic,
+    actor: ActorRequirement::Required,
+    target: TargetRequirement::Required,
+    attributes: &[
+        AttributeSpec {
+            name: "request_id",
+            description: "the id of the pending change that was created",
+            required: false,
+        },
+        AttributeSpec {
+            name: "outcome",
+            description: "`address_in_use` when the target address already belongs to another \
+                account and no request was created",
+            required: false,
+        },
+    ],
+};
+
+crate::declare_write_command! {
+    /// U11 — email change request, self or administrator (RFC 101
+    /// §6.3, RFC 150 §3).
+    command U11 = "U11" {
+        system_principal: forbidden;
+        enum U11Event {
+            RequestedBySelf {
+                user_id: UserId,
+                change_request_id: Option<sui_id_shared::ids::EmailChangeRequestId>,
+            } => &U11_SELF,
+            RequestedByAdmin {
+                user_id: UserId,
+                admin_id: UserId,
+                change_request_id: Option<sui_id_shared::ids::EmailChangeRequestId>,
+            } => &U11_ADMIN,
+        }
+    }
+}
+
+impl SealedCommandEvent<U11> for U11Event {
+    fn target(&self) -> Option<AuditTarget> {
+        let user_id = match self {
+            Self::RequestedBySelf { user_id, .. } | Self::RequestedByAdmin { user_id, .. } => {
+                *user_id
+            }
+        };
+        Some(AuditTarget(user_id.to_string()))
+    }
+
+    fn result(&self) -> AuditResult {
+        AuditResult::Ok
+    }
+
+    fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
+        let change_request_id = match self {
+            Self::RequestedBySelf {
+                change_request_id, ..
+            }
+            | Self::RequestedByAdmin {
+                change_request_id, ..
+            } => *change_request_id,
+        };
+        match change_request_id {
+            Some(id) => AuditAttributes::builder()
+                .attribute("request_id", id.to_string())
+                .build(),
+            None => AuditAttributes::builder()
+                .attribute("outcome", "address_in_use")
+                .build(),
+        }
+    }
+}
+
+/// Run U11: cancel the target user's earlier live request (if any),
+/// then either insert `row` and record its id, or -- when `row`'s
+/// target address is already in use by any account, live or deleted --
+/// write nothing and record the enumeration-safe outcome instead.
+/// `admin_id` is `None` for the person's own request (R4); `Some` names
+/// the administrator who started it on the person's behalf (R5), in
+/// which case `actor` is the administrator's id, not the target's.
+///
+/// Returns whether the address was already in use, as the sealed
+/// command's own `T` (not reconstructed from the audit event — the
+/// caller needs this to decide which mail to send, and `Audited<T>`
+/// already exists for exactly this: letting the caller read back one
+/// value the transaction itself computed).
+pub async fn request_email_change(
+    db: &crate::Database,
+    actor: UserId,
+    admin_id: Option<UserId>,
+    row: crate::models::EmailChangeRequestRow,
+    now: chrono::DateTime<chrono::Utc>,
+) -> StoreResult<crate::registry::Audited<bool>> {
+    let target_user_id = row.user_id;
+    let context = AuthorizedCommandContext::<U11>::for_authorized_actor(actor, None);
+    db.class_a(context, move |tx: &mut ClassATx<'_, U11>| {
+        let in_use = crate::repos::users::email_normalized_in_use_within_tx(
+            tx.tx(),
+            &row.new_address_normalized,
+        )?;
+        let change_request_id = if in_use {
+            None
+        } else {
+            crate::repos::email_change_requests::cancel_live_for_user_within_tx(
+                tx.tx(),
+                target_user_id,
+                now,
+            )?;
+            crate::repos::email_change_requests::insert_within_tx(tx.tx(), &row)?;
+            Some(row.id)
+        };
+        let event = match admin_id {
+            None => U11Event::RequestedBySelf {
+                user_id: target_user_id,
+                change_request_id,
+            },
+            Some(admin_id) => U11Event::RequestedByAdmin {
+                user_id: target_user_id,
+                admin_id,
+                change_request_id,
+            },
+        };
+        Ok((in_use, event))
+    })
+    .await
+}
+
+// ── U44 — email change: confirm (RFC 101 series 2, R4/R5) ────────────────
+//
+// D1's amendment, same as U42: no step-up on confirmation -- the request
+// had it (RFC 058), and confirming already needs both the session and
+// the new mailbox. One guarded transaction (RFC 103 D13's pattern, same
+// split as U42: the handler's own prior `find_by_hash` lookup chooses
+// which refusal page to render, and is never the authority):
+//
+// 1. `email_change_requests::mark_consumed_within_tx`'s guarded `UPDATE`
+//    re-validates `id`, `user_id` and liveness in one atomic step. A
+//    token that is unknown, consumed, cancelled, expired, or belongs to
+//    another account rolls back as `NotFound` -- this command does not
+//    distinguish "wrong account" from "expired", the same conflation
+//    U42 already accepts for the same reason: the caller's own
+//    `WrongAccount` page (dispatch §3.4 step 2) is chosen before this
+//    command is even called.
+// 2. `users::set_email_change_confirmed_within_tx` writes the new
+//    address and verifies it in the same statement. A `UNIQUE` violation
+//    here -- the address was taken by another account since the request
+//    was issued (dispatch §3.4 step 3) -- surfaces as
+//    [`ConfirmEmailChangeErrorOrAddressTaken::AddressTaken`], which
+//    rolls the whole transaction back (so step 1's consume is undone
+//    too) rather than committing a half-finished change. The caller,
+//    [`confirm_email_change`], then cancels the request with its own
+//    plain write -- not Class-A, mirroring `email_verification_tokens::
+//    revoke`'s relationship to `U42`/`U43`: detecting the conflict is
+//    this transaction's job; tidying up the now-unusable request is not
+//    a second security mutation.
+// 3. On success: revoke every outstanding password-reset token (D7) and
+//    every outstanding email-verification token (R3's review, so an
+//    address no longer on the account stops counting against R3's own
+//    outstanding-link cap), cancel any other live request for this user
+//    (defence in depth -- D6 already keeps at most one), and append
+//    `auth.email.changed`.
+
+static U44_CHANGED: EventDescriptor = EventDescriptor {
+    kind: AuditEventKind::AuthEmailChanged,
+    name: "auth.email.changed",
+    class: AuditClass::Atomic,
+    actor: ActorRequirement::Required,
+    target: TargetRequirement::Required,
+    attributes: &[
+        AttributeSpec {
+            name: "request_id",
+            description: "the id of the change request that was confirmed",
+            required: true,
+        },
+        AttributeSpec {
+            name: "initiated_by",
+            description: "the administrator's user id, when the request was started from the \
+                user's page rather than by the account holder",
+            required: false,
+        },
+    ],
+};
+
+crate::declare_write_command! {
+    /// U44 — email change confirmation. Always the person's own act
+    /// (RFC 101 D1's 2026-12-01 amendment), even when an administrator
+    /// started the request.
+    command U44 = "U44" {
+        system_principal: forbidden;
+        enum U44Event {
+            Changed {
+                user_id: UserId,
+                change_request_id: sui_id_shared::ids::EmailChangeRequestId,
+                initiated_by: Option<UserId>,
+            } => &U44_CHANGED,
+        }
+    }
+}
+
+impl SealedCommandEvent<U44> for U44Event {
+    fn target(&self) -> Option<AuditTarget> {
+        let Self::Changed { user_id, .. } = self;
+        Some(AuditTarget(user_id.to_string()))
+    }
+
+    fn result(&self) -> AuditResult {
+        AuditResult::Ok
+    }
+
+    fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
+        let Self::Changed {
+            change_request_id,
+            initiated_by,
+            ..
+        } = self;
+        let builder =
+            AuditAttributes::builder().attribute("request_id", change_request_id.to_string());
+        let builder = match initiated_by {
+            Some(admin_id) => builder.attribute("initiated_by", admin_id.to_string()),
+            None => builder,
+        };
+        builder.build()
+    }
+}
+
+/// Refused ways to confirm, surfaced to [`confirm_email_change`]'s
+/// caller. `InvalidOrExpired` conflates unknown/consumed/cancelled/
+/// expired/wrong-account, the same way U42 does; the handler's own
+/// `WrongAccount` and `AddressChanged`-shaped pages come from its prior
+/// read, not from this command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfirmEmailChangeError {
+    InvalidOrExpired,
+    /// The target address was taken by another account between the
+    /// request and this confirmation (dispatch §3.4 step 3). The
+    /// request has already been cancelled by the time this is returned.
+    AddressTaken,
+    Storage,
+}
+
+impl std::fmt::Display for ConfirmEmailChangeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let msg = match self {
+            Self::InvalidOrExpired => "this link has expired or was already used",
+            Self::AddressTaken => "this address can no longer be used",
+            Self::Storage => "the change could not be completed; try again",
+        };
+        write!(f, "{msg}")
+    }
+}
+
+impl std::error::Error for ConfirmEmailChangeError {}
+
+/// `confirm_email_change`'s own closure needs a third outcome that is
+/// not one of [`ConfirmEmailChangeError`]'s own callers-facing variants:
+/// it must still carry the request id so the plain cancel-write below
+/// knows which row to cancel, and the `From<StoreError>` boundary
+/// `class_a` requires has nowhere else to put it.
+enum ConfirmEmailChangeErrorOrAddressTaken {
+    AddressTaken,
+    Err(ConfirmEmailChangeError),
+}
+
+impl From<StoreError> for ConfirmEmailChangeErrorOrAddressTaken {
+    fn from(e: StoreError) -> Self {
+        match e {
+            StoreError::Conflict => Self::AddressTaken,
+            StoreError::NotFound => Self::Err(ConfirmEmailChangeError::InvalidOrExpired),
+            other => {
+                tracing::error!(error = %other, "U44: storage failure, rolled back");
+                Self::Err(ConfirmEmailChangeError::Storage)
+            }
+        }
+    }
+}
+
+/// Run U44. `initiated_by` names the administrator who started the
+/// request being confirmed (read by the caller from the request row
+/// itself, not re-derived), for the event's own note.
+pub async fn confirm_email_change(
+    db: &crate::Database,
+    user_id: UserId,
+    change_request_id: sui_id_shared::ids::EmailChangeRequestId,
+    new_address: String,
+    new_address_normalized: String,
+    initiated_by: Option<UserId>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<crate::registry::Audited<()>, ConfirmEmailChangeError> {
+    let context = AuthorizedCommandContext::<U44>::for_authorized_actor(user_id, None);
+    let result = db
+        .class_a(context, move |tx: &mut ClassATx<'_, U44>| {
+            crate::repos::email_change_requests::mark_consumed_within_tx(
+                tx.tx(),
+                change_request_id,
+                user_id,
+                now,
+            )?;
+            crate::repos::users::set_email_change_confirmed_within_tx(
+                tx.tx(),
+                user_id,
+                &new_address,
+                &new_address_normalized,
+                now,
+            )?;
+            crate::repos::password_reset_tokens::revoke_outstanding_for_user_within_tx(
+                tx.tx(),
+                user_id,
+                None,
+                now,
+            )?;
+            crate::repos::email_verification_tokens::revoke_outstanding_for_user_within_tx(
+                tx.tx(),
+                user_id,
+                None,
+                now,
+            )?;
+            crate::repos::email_change_requests::cancel_live_for_user_within_tx(
+                tx.tx(),
+                user_id,
+                now,
+            )?;
+            Ok((
+                (),
+                U44Event::Changed {
+                    user_id,
+                    change_request_id,
+                    initiated_by,
+                },
+            ))
+        })
+        .await;
+    match result {
+        Ok(audited) => Ok(audited),
+        Err(ConfirmEmailChangeErrorOrAddressTaken::AddressTaken) => {
+            // Plain write, deliberately outside U44's own transaction
+            // (which already rolled back) -- see this section's own
+            // doc comment for why cancelling a now-unusable request is
+            // not a second Class-A mutation.
+            let _ =
+                crate::repos::email_change_requests::cancel(db, change_request_id, user_id, now)
+                    .await;
+            Err(ConfirmEmailChangeError::AddressTaken)
+        }
+        Err(ConfirmEmailChangeErrorOrAddressTaken::Err(e)) => Err(e),
+    }
+}
+
+// ── U45 — email change: cancel (RFC 101 series 2, R4/R5) ─────────────────
+//
+// "Cancelling nothing is not an error: nothing is written" (dispatch
+// §3.5) -- the same shape `disable_federation_provider`'s own `C17`
+// uses for "already disabled": a local wrapper carries a `NoChange`
+// outcome through `class_a`'s `E: From<StoreError>` boundary, and the
+// public function converts it to `Ok(None)` rather than propagating it.
+// No step-up: cancelling only removes a pending change, it does not by
+// itself move anything (RFC 101 D4's step-up concern is about the
+// change taking effect, not about retracting one).
+
+static U45_SELF: EventDescriptor = EventDescriptor {
+    kind: AuditEventKind::AuthEmailChangeCancelled,
+    name: "auth.email.change_cancelled",
+    class: AuditClass::Atomic,
+    actor: ActorRequirement::Required,
+    target: TargetRequirement::Required,
+    attributes: &[AttributeSpec {
+        name: "request_id",
+        description: "the id of the change request that was cancelled",
+        required: true,
+    }],
+};
+
+static U45_ADMIN: EventDescriptor = EventDescriptor {
+    kind: AuditEventKind::UserEmailChangeCancelled,
+    name: "user.email_change_cancelled",
+    class: AuditClass::Atomic,
+    actor: ActorRequirement::Required,
+    target: TargetRequirement::Required,
+    attributes: &[AttributeSpec {
+        name: "request_id",
+        description: "the id of the change request that was cancelled",
+        required: true,
+    }],
+};
+
+crate::declare_write_command! {
+    /// U45 — cancel a pending email change, self or administrator.
+    command U45 = "U45" {
+        system_principal: forbidden;
+        enum U45Event {
+            CancelledBySelf {
+                user_id: UserId,
+                change_request_id: sui_id_shared::ids::EmailChangeRequestId,
+            } => &U45_SELF,
+            CancelledByAdmin {
+                user_id: UserId,
+                admin_id: UserId,
+                change_request_id: sui_id_shared::ids::EmailChangeRequestId,
+            } => &U45_ADMIN,
+        }
+    }
+}
+
+impl SealedCommandEvent<U45> for U45Event {
+    fn target(&self) -> Option<AuditTarget> {
+        let user_id = match self {
+            Self::CancelledBySelf { user_id, .. } | Self::CancelledByAdmin { user_id, .. } => {
+                *user_id
+            }
+        };
+        Some(AuditTarget(user_id.to_string()))
+    }
+
+    fn result(&self) -> AuditResult {
+        AuditResult::Ok
+    }
+
+    fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
+        let change_request_id = match self {
+            Self::CancelledBySelf {
+                change_request_id, ..
+            }
+            | Self::CancelledByAdmin {
+                change_request_id, ..
+            } => *change_request_id,
+        };
+        AuditAttributes::builder()
+            .attribute("request_id", change_request_id.to_string())
+            .build()
+    }
+}
+
+/// `cancel_email_change`'s own closure needs a third outcome (benign
+/// no-op) that is not one of [`StoreError`]'s own meanings here -- the
+/// same pattern `DisableFederationProviderErrorOrNoChange` uses for
+/// C17's "already disabled".
+enum CancelEmailChangeOutcome {
+    NoChange,
+    Err(StoreError),
+}
+
+impl From<StoreError> for CancelEmailChangeOutcome {
+    fn from(e: StoreError) -> Self {
+        match e {
+            StoreError::NoChange => Self::NoChange,
+            other => Self::Err(other),
+        }
+    }
+}
+
+/// Run U45. `admin_id` is `None` for the person cancelling their own
+/// pending change; `Some` names the administrator cancelling it from
+/// the user's page. `target_user_id` is whose request is cancelled --
+/// always `actor` itself for the self case. Returns `Ok(None)` when
+/// there was nothing live to cancel: not an error (dispatch §3.5).
+pub async fn cancel_email_change(
+    db: &crate::Database,
+    actor: UserId,
+    admin_id: Option<UserId>,
+    target_user_id: UserId,
+    now: chrono::DateTime<chrono::Utc>,
+) -> StoreResult<Option<crate::registry::Audited<()>>> {
+    let context = AuthorizedCommandContext::<U45>::for_authorized_actor(actor, None);
+    let result = db
+        .class_a(context, move |tx: &mut ClassATx<'_, U45>| {
+            let change_request_id =
+                crate::repos::email_change_requests::cancel_live_request_for_user_within_tx(
+                    tx.tx(),
+                    target_user_id,
+                    now,
+                )?;
+            let event = match admin_id {
+                None => U45Event::CancelledBySelf {
+                    user_id: target_user_id,
+                    change_request_id,
+                },
+                Some(admin_id) => U45Event::CancelledByAdmin {
+                    user_id: target_user_id,
+                    admin_id,
+                    change_request_id,
+                },
+            };
+            Ok(((), event))
+        })
+        .await;
+    match result {
+        Ok(audited) => Ok(Some(audited)),
+        Err(CancelEmailChangeOutcome::NoChange) => Ok(None),
+        Err(CancelEmailChangeOutcome::Err(e)) => Err(e),
+    }
+}
+
 // ── T04 — refresh-token rotation / reuse revocation (closed branches) ───
 
 static T04_ROTATED: EventDescriptor = EventDescriptor {

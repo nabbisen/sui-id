@@ -106,6 +106,12 @@ pub struct Limiters {
     /// email-sending operation reachable by an authenticated session, with
     /// its own outstanding-link ceiling per user on top of this per-IP one.
     pub email_verification: Limiter<IpAddr>,
+    /// Per-IP throttle on `POST /me/security/email/change` and
+    /// `POST /admin/users/{id}/email-change` (RFC 101 series 2, R4/R5).
+    /// Configured like `email_verification` for the same reason: each
+    /// request sends up to two mails, with its own 24-hour relay-bound
+    /// ceiling per user on top of this per-IP one.
+    pub email_change: Limiter<IpAddr>,
     /// Per-IP throttle on step-up re-authentication (RFC 102 B2): the
     /// step-up TOTP form, both WebAuthn step-up endpoints, and every
     /// password re-entry for adding a first second factor (B7). Separate
@@ -145,6 +151,8 @@ impl Default for Limiters {
             forgot_password: Limiter::new(5, 60),
             // Same budget as forgot_password, for the same reason.
             email_verification: Limiter::new(5, 60),
+            // Same budget and reasoning as email_verification.
+            email_change: Limiter::new(5, 60),
             // The same budget as sign-in. L06 revokes the session after
             // five consecutive failures anyway; this bounds a thief who
             // holds several sessions.

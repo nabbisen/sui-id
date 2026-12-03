@@ -57,47 +57,23 @@ fn is_visible_ascii_byte(b: u8) -> bool {
     (0x21..=0x7E).contains(&b)
 }
 
-/// RFC 096 `:664`'s "valid mailbox-shaped" names no grammar, and no shape
-/// check exists anywhere else in this codebase to reuse
-/// (`sui_id_shared::normalize_email` is trim-plus-lowercase only, no shape
-/// check at all). This was flagged as an unanchored interpretation call in
-/// stage 6c's own package; the architect ruled on the one point that was
-/// genuinely open (stage 6c-fix, 2026-10-09):
-///
-/// **A domain with no `.` is accepted, deliberately.** The first version of
-/// this function required at least one `.` in the domain; ruled out
-/// because `email` is metadata only (`:664`), never a lookup key, and an
-/// existing link authenticates without it at all (`:693-695`) -- yet
-/// `:679-681` makes a present-but-invalid optional claim reject the whole
-/// token. Requiring a dot would fail the login of a real, plausible upstream
-/// (`user@intranet`, `user@localhost` from an enterprise or internal IdP)
-/// over a claim that grants no authority in either direction. **Do not
-/// re-add a `domain.contains('.')` check** -- this was a deliberate ruling
-/// against lockout risk, not an oversight.
-///
-/// Everything else stands as the original reading: exactly one `@`; a
-/// non-empty local part with no ASCII whitespace or control character; a
-/// non-empty domain part with no leading/trailing `.`, no `..`, and no
-/// ASCII whitespace or control character -- malformed on any reading, and
-/// unlike the dot requirement, costing nothing to keep. Deliberately
-/// narrower than RFC 5322's full grammar -- the bound exists to reject
-/// garbage, not to accept every byte RFC 5322 technically allows.
-fn is_mailbox_shaped(s: &str) -> bool {
-    let Some((local, domain)) = s.split_once('@') else {
-        return false;
-    };
-    if domain.contains('@') {
-        return false;
-    }
-    let plain = |c: char| !c.is_whitespace() && !c.is_control();
-    let local_ok = !local.is_empty() && local.chars().all(plain);
-    let domain_ok = !domain.is_empty()
-        && !domain.starts_with('.')
-        && !domain.ends_with('.')
-        && !domain.contains("..")
-        && domain.chars().all(plain);
-    local_ok && domain_ok
-}
+// RFC 096 `:664`'s "valid mailbox-shaped" names no grammar. The shape
+// check itself moved to `sui_id_shared::check_address` (RFC 101 series 2,
+// dispatch §3.2) so the email-change request can share it rather than
+// invent a second copy; this module was its only caller before that move,
+// and stays unchanged in behaviour.
+//
+// **A domain with no `.` is accepted, deliberately** — recorded here
+// because it is this call site's own history, not `check_address`'s: the
+// first version of this check required at least one `.` in the domain;
+// ruled out because `email` is metadata only (`:664`), never a lookup
+// key, and an existing link authenticates without it at all
+// (`:693-695`) — yet `:679-681` makes a present-but-invalid optional
+// claim reject the whole token. Requiring a dot would fail the login of
+// a real, plausible upstream (`user@intranet`, `user@localhost` from an
+// enterprise or internal IdP) over a claim that grants no authority in
+// either direction. **Do not re-add a `domain.contains('.')` check** —
+// this was a deliberate ruling against lockout risk, not an oversight.
 
 /// RFC 096 `:663-672`'s eight bounded-optional-claim rules, each its own
 /// variant so a test can assert the specific one rather than `is_err()`.
@@ -209,11 +185,14 @@ fn validate_email(claims: &VerifiedIdTokenClaims) -> Result<Option<String>, Opti
         return Ok(None);
     };
     let email = value.as_str().ok_or(OptionalClaimsError::EmailWrongType)?;
-    if email.len() > 254 {
-        return Err(OptionalClaimsError::EmailTooLong);
-    }
-    if !is_mailbox_shaped(email) {
-        return Err(OptionalClaimsError::EmailNotMailboxShaped);
+    match sui_id_shared::check_address(email) {
+        Ok(()) => {}
+        Err(sui_id_shared::AddressError::TooLong) => {
+            return Err(OptionalClaimsError::EmailTooLong);
+        }
+        Err(sui_id_shared::AddressError::NotMailboxShaped) => {
+            return Err(OptionalClaimsError::EmailNotMailboxShaped);
+        }
     }
     Ok(Some(email.to_owned()))
 }

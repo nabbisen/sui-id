@@ -773,3 +773,98 @@ pub fn render_verify_email_result(
         }
     })
 }
+
+/// `GET /confirm-email-change`, signed in (RFC 101 series 2, R4,
+/// dispatch §3.4). `live` names the live request's current and new
+/// address (read fresh, at most one), `None` when there is nothing
+/// waiting on this account — not an error, just nothing to confirm.
+/// `confirm-email-change.js` (mirroring `verify-email.js`) moves the
+/// link's fragment token into the hidden field before submit.
+pub fn render_confirm_email_change_signed_in(
+    live: Option<(String, String)>,
+    token: String,
+    csrf_token: String,
+    lang: sui_id_i18n::Locale,
+) -> String {
+    render(move || {
+        let t = lang.strings();
+        let body = match &live {
+            None => view! {
+                <p class="muted">{t.confirm_email_change_no_live_request}</p>
+                <p class="mt-4">
+                    <a href="/me/security" class="button">{t.verify_email_back_to_account}</a>
+                </p>
+            }
+            .into_any(),
+            Some((current, new_address)) => view! {
+                <p class="muted">{(t.confirm_email_change_signed_in_lede)(current, new_address)}</p>
+                <form method="post" action="/confirm-email-change" class="stack" autocomplete="off">
+                    <input type="hidden" name="_csrf" value=csrf_token />
+                    <div class="field" id="confirm-email-change-token-field">
+                        <label for="confirm-email-change-token" class="field__label">{t.verify_email_code_label}</label>
+                        <input id="confirm-email-change-token" name="token" type="text" required=true
+                               value=token.clone() autocomplete="off" spellcheck="false" />
+                    </div>
+                    <button type="submit">{t.verify_email_confirm_button}</button>
+                </form>
+                <script src="/static/confirm-email-change.js"></script>
+            }
+            .into_any(),
+        };
+        view! {
+            <crate::layout::AuthShell title=t.confirm_email_change_signed_in_title.to_string() lang=lang>
+                <h1>{t.confirm_email_change_signed_in_title}</h1>
+                {body}
+            </crate::layout::AuthShell>
+        }
+    })
+}
+
+/// What `POST /confirm-email-change` renders (dispatch §3.4 step 1-3).
+/// `InvalidOrExpired` and `WrongAccount` reuse `/verify-email`'s own
+/// pages verbatim (dispatch: "R3's... refusal page"); only the
+/// address-taken and success outcomes are new.
+#[derive(Debug, Clone, Copy)]
+pub enum ConfirmEmailChangeOutcome {
+    Changed,
+    InvalidOrExpired,
+    WrongAccount,
+    AddressTaken,
+}
+
+pub fn render_confirm_email_change_result(
+    outcome: ConfirmEmailChangeOutcome,
+    new_address: Option<String>,
+    lang: sui_id_i18n::Locale,
+) -> String {
+    render(move || {
+        let t = lang.strings();
+        let (title, lede) = match outcome {
+            ConfirmEmailChangeOutcome::Changed => (
+                t.confirm_email_change_success_title,
+                (t.confirm_email_change_success_lede)(new_address.as_deref().unwrap_or_default()),
+            ),
+            ConfirmEmailChangeOutcome::InvalidOrExpired => (
+                t.verify_email_invalid_title,
+                t.verify_email_invalid_lede.to_string(),
+            ),
+            ConfirmEmailChangeOutcome::WrongAccount => (
+                t.verify_email_wrong_account_title,
+                t.verify_email_wrong_account_lede.to_string(),
+            ),
+            ConfirmEmailChangeOutcome::AddressTaken => (
+                t.confirm_email_change_address_taken_title,
+                t.confirm_email_change_address_taken_lede.to_string(),
+            ),
+        };
+        view! {
+            <crate::layout::AuthShell title=title.to_string() lang=lang>
+                <h1>{title}</h1>
+                <p class="muted">{lede}</p>
+                <p class="mt-4">
+                    <a href="/me/security" class="button">{t.verify_email_back_to_account}</a>
+                </p>
+            </crate::layout::AuthShell>
+        }
+    })
+}

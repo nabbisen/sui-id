@@ -11,7 +11,8 @@ use crate::handlers::admin::with_csrf_cookie;
 use crate::handlers::{AppStateExt, CurrentUser};
 use sui_id_store::models::UserSource;
 use sui_id_web::pages::{
-    EmailVerificationDisplay, MeOverviewData, MeRecoveryEvent, MeShellData, MeTab,
+    EmailVerificationDisplay, MeEmailChangeConfirmData, MeEmailChangeFormData, MeOverviewData,
+    MeRecoveryEvent, MeShellData, MeTab, PendingEmailChangeDisplay,
 };
 
 /// RFC 101 R3 (F5): how the account's address and its verification state
@@ -38,6 +39,24 @@ pub(crate) async fn email_verification_display(
         .map(|c| c.enabled)
         .unwrap_or(false);
     EmailVerificationDisplay::NotVerified { smtp_enabled }
+}
+
+/// RFC 101 series 2 (R4/R5): the account's pending email change, as the
+/// overview page and the admin user page both show it. Shared by both,
+/// so the two pages cannot drift on what counts as "live".
+pub(crate) async fn pending_email_change_display(
+    db: &sui_id_store::Database,
+    user_id: sui_id_shared::ids::UserId,
+    app: &crate::AppState,
+) -> Option<PendingEmailChangeDisplay> {
+    sui_id_store::repos::email_change_requests::find_live_for_user(db, user_id, app.clock.now())
+        .await
+        .ok()
+        .flatten()
+        .map(|row| PendingEmailChangeDisplay {
+            new_address: row.new_address,
+            expires_at: row.expires_at,
+        })
 }
 
 /// `GET /me/security` — the account overview page.
@@ -157,6 +176,234 @@ pub async fn email_verification_request(
     render_overview_with_flash(&app, user_id, jar, lang, Some(flash)).await
 }
 
+/// `GET /me/security/email/change` (RFC 101 series 2, R4, dispatch
+/// §3.3): behind a fresh step-up, same gate as the rename form.
+pub async fn email_change_form_get(
+    state_ext: AppStateExt,
+    ctx: crate::handlers::SessionContext,
+    crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
+    jar: CookieJar,
+) -> Result<Response, HttpError> {
+    let State(app) = state_ext;
+    if let Err(redirect) =
+        crate::handlers::require_fresh_step_up(&app, &ctx, "/me/security/email/change").await
+    {
+        return Ok(redirect);
+    }
+    let user = sui_id_store::repos::users::get(&app.db, ctx.user_id)
+        .await
+        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+    let shell = MeShellData {
+        username: user.username.clone(),
+        role: user.role,
+        active_tab: MeTab::Overview,
+    };
+    let token = csrf::ensure_token(&jar);
+    let resp = axum::response::Html(sui_id_web::render_me_email_change_form(
+        MeEmailChangeFormData {
+            shell,
+            csrf_token: token.clone(),
+            flash: None,
+        },
+        lang,
+    ))
+    .into_response();
+    Ok(with_csrf_cookie(resp, &app, &token))
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct EmailChangeConfirmScreenForm {
+    #[serde(rename = "_csrf", default)]
+    pub csrf: String,
+    pub new_address: String,
+}
+
+/// `POST /me/security/email/change/confirm` (dispatch §3.3): writes
+/// nothing. The real submit is this screen's own form action,
+/// `POST /me/security/email/change` below.
+pub async fn email_change_confirm_screen_post(
+    state_ext: AppStateExt,
+    ctx: crate::handlers::SessionContext,
+    crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
+    jar: CookieJar,
+    axum::Form(form): axum::Form<EmailChangeConfirmScreenForm>,
+) -> Result<Response, HttpError> {
+    let State(app) = state_ext;
+    crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
+    if let Err(redirect) =
+        crate::handlers::require_fresh_step_up(&app, &ctx, "/me/security/email/change").await
+    {
+        return Ok(redirect);
+    }
+    let user = sui_id_store::repos::users::get(&app.db, ctx.user_id)
+        .await
+        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+    let shell = MeShellData {
+        username: user.username.clone(),
+        role: user.role,
+        active_tab: MeTab::Overview,
+    };
+    let token = csrf::ensure_token(&jar);
+    let resp = axum::response::Html(sui_id_web::render_me_email_change_confirm(
+        MeEmailChangeConfirmData {
+            shell,
+            new_address: form.new_address,
+            current_address: user.email,
+            csrf_token: token.clone(),
+        },
+        lang,
+    ))
+    .into_response();
+    Ok(with_csrf_cookie(resp, &app, &token))
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct EmailChangeSubmitForm {
+    #[serde(rename = "_csrf", default)]
+    pub csrf: String,
+    pub new_address: String,
+}
+
+/// `POST /me/security/email/change` (dispatch §3.3): the real submit.
+/// Behind a fresh step-up, CSRF, and `RateLimitKey::EmailChange`. A
+/// refusal that writes nothing (directory, invalid address, same as
+/// current, too many requests) re-renders the *form* with the reason
+/// (dispatch: "a translated sentence on the form"); a request that
+/// commits -- `Sent` or `MailFailed` -- re-renders the overview page,
+/// the same shape `email_verification_request` above uses.
+pub async fn email_change_post(
+    state_ext: AppStateExt,
+    ctx: crate::handlers::SessionContext,
+    crate::handlers::ClientIp(ip): crate::handlers::ClientIp,
+    crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
+    jar: CookieJar,
+    axum::Form(form): axum::Form<EmailChangeSubmitForm>,
+) -> Result<Response, HttpError> {
+    let State(app) = state_ext;
+    crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
+    if let Err(redirect) =
+        crate::handlers::require_fresh_step_up(&app, &ctx, "/me/security/email/change").await
+    {
+        return Ok(redirect);
+    }
+    crate::handlers::enforce_rate_limit(
+        &app.limiters,
+        &app.clock,
+        crate::handlers::RateLimitKey::EmailChange,
+        ip,
+        crate::handlers::ErrorAs::Html,
+    )?;
+
+    let ip_str = ip.to_string();
+    let outcome = sui_id_core::email_change::request_change(
+        &app.db,
+        &app.clock,
+        app.mailer.as_ref(),
+        app.issuer(),
+        ctx.user_id,
+        ctx.user_id,
+        None,
+        &form.new_address,
+        Some(&ip_str),
+    )
+    .await
+    .map_err(|e| HttpError::html(e).with_lang(lang))?;
+
+    let t = lang.strings();
+    let refusal_text = match outcome {
+        sui_id_core::email_change::RequestChangeOutcome::RefusedDirectory => {
+            Some(t.me_overview_email_refused_directory_flash)
+        }
+        sui_id_core::email_change::RequestChangeOutcome::RefusedInvalidAddress => {
+            Some(t.me_email_change_refused_invalid_address)
+        }
+        sui_id_core::email_change::RequestChangeOutcome::RefusedSameAddress => {
+            Some(t.me_email_change_refused_same_address)
+        }
+        sui_id_core::email_change::RequestChangeOutcome::RefusedTooManyRequests => {
+            Some(t.me_email_change_refused_too_many)
+        }
+        sui_id_core::email_change::RequestChangeOutcome::Sent
+        | sui_id_core::email_change::RequestChangeOutcome::MailFailed => None,
+    };
+    if let Some(text) = refusal_text {
+        let user = sui_id_store::repos::users::get(&app.db, ctx.user_id)
+            .await
+            .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+        let shell = MeShellData {
+            username: user.username,
+            role: user.role,
+            active_tab: MeTab::Overview,
+        };
+        let token = csrf::ensure_token(&jar);
+        let resp = axum::response::Html(sui_id_web::render_me_email_change_form(
+            MeEmailChangeFormData {
+                shell,
+                csrf_token: token.clone(),
+                flash: Some(sui_id_web::Flash {
+                    kind: sui_id_web::FlashKind::Warn,
+                    text: text.to_string(),
+                }),
+            },
+            lang,
+        ))
+        .into_response();
+        return Ok(with_csrf_cookie(resp, &app, &token));
+    }
+
+    let flash = match outcome {
+        sui_id_core::email_change::RequestChangeOutcome::Sent => sui_id_web::Flash {
+            kind: sui_id_web::FlashKind::Info,
+            text: (t.me_overview_email_change_sent_flash)(&form.new_address),
+        },
+        sui_id_core::email_change::RequestChangeOutcome::MailFailed => sui_id_web::Flash {
+            kind: sui_id_web::FlashKind::Error,
+            text: t.me_overview_email_send_failed_flash.to_string(),
+        },
+        _ => unreachable!("refusals handled above"),
+    };
+    render_overview_with_flash(&app, ctx.user_id, jar, lang, Some(flash)).await
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct EmailChangeCancelForm {
+    #[serde(rename = "_csrf", default)]
+    pub csrf: String,
+}
+
+/// `POST /me/security/email/change/cancel` (dispatch §3.5): CSRF only,
+/// no step-up -- cancelling only removes a pending change. Cancelling
+/// nothing is not an error (`cancel_email_change` returns `Ok(None)`);
+/// the page shows no flash in that case.
+pub async fn email_change_cancel_post(
+    state_ext: AppStateExt,
+    CurrentUser(user_id): CurrentUser,
+    crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
+    jar: CookieJar,
+    axum::Form(form): axum::Form<EmailChangeCancelForm>,
+) -> Result<Response, HttpError> {
+    let State(app) = state_ext;
+    crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
+
+    let cancelled = sui_id_store::commands::cancel_email_change(
+        &app.db,
+        user_id,
+        None,
+        user_id,
+        app.clock.now(),
+    )
+    .await
+    .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+
+    let t = lang.strings();
+    let flash = cancelled.map(|_| sui_id_web::Flash {
+        kind: sui_id_web::FlashKind::Info,
+        text: t.me_overview_email_change_cancelled_flash.to_string(),
+    });
+
+    render_overview_with_flash(&app, user_id, jar, lang, flash).await
+}
+
 /// Shared render used by [`overview_get`] (with `flash: None`) and
 /// [`email_verification_request`] (with the request's own outcome).
 async fn render_overview_with_flash(
@@ -170,6 +417,7 @@ async fn render_overview_with_flash(
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
     let email_verification = email_verification_display(&app.db, &user).await;
+    let pending_email_change = pending_email_change_display(&app.db, user_id, app).await;
     let shell = MeShellData {
         username: user.username.clone(),
         role: user.role,
@@ -239,6 +487,7 @@ async fn render_overview_with_flash(
             recovery_event,
             email: user.email,
             email_verification,
+            pending_email_change,
             flash,
         },
         app.is_dev_mode,

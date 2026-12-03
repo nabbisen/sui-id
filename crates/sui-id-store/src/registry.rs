@@ -604,6 +604,20 @@ pub enum AuditEventKind {
     /// failed`) are not sealed commands and own no variant here —
     /// `sui_id_core::events::SecurityEvent` writes them directly.
     AuthEmailVerified,
+    /// `auth.email.change_requested` — `U11`, the person's own request
+    /// (RFC 101 series 2, R4).
+    AuthEmailChangeRequested,
+    /// `user.email_change_requested` — `U11`, an administrator's request
+    /// on the person's behalf (R5, RFC 150 §3).
+    UserEmailChangeRequested,
+    /// `auth.email.changed` — `U44`. Always the person's own act (D1's
+    /// 2026-12-01 amendment), even when an administrator started the
+    /// request being confirmed.
+    AuthEmailChanged,
+    /// `auth.email.change_cancelled` — `U45`, the person's own cancel.
+    AuthEmailChangeCancelled,
+    /// `user.email_change_cancelled` — `U45`, an administrator's cancel.
+    UserEmailChangeCancelled,
 }
 
 /// The registry entry for one [`AuditEventKind`]. `descriptor()` on a

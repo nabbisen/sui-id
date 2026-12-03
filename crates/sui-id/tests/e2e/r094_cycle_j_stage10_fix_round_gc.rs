@@ -7,9 +7,13 @@
 
 use chrono::Duration;
 use sha2::{Digest, Sha256};
-use sui_id_shared::ids::{EmailVerificationTokenId, PasswordResetTokenId};
-use sui_id_store::models::{EmailVerificationTokenRow, PasswordResetTokenRow, ResetTokenOrigin};
-use sui_id_store::repos::{email_verification_tokens, password_reset_tokens};
+use sui_id_shared::ids::{EmailChangeRequestId, EmailVerificationTokenId, PasswordResetTokenId};
+use sui_id_store::models::{
+    EmailChangeRequestRow, EmailVerificationTokenRow, PasswordResetTokenRow, ResetTokenOrigin,
+};
+use sui_id_store::repos::{
+    email_change_requests, email_verification_tokens, password_reset_tokens,
+};
 
 use super::common::*;
 
@@ -52,6 +56,28 @@ fn verification_row(
     }
 }
 
+fn change_request_row(
+    user_id: sui_id_shared::ids::UserId,
+    plaintext: &str,
+    expires_at: chrono::DateTime<chrono::Utc>,
+) -> EmailChangeRequestRow {
+    let now = chrono::Utc::now();
+    EmailChangeRequestRow {
+        id: EmailChangeRequestId::new(),
+        user_id,
+        new_address: "new@test.invalid".into(),
+        new_address_normalized: "new@test.invalid".into(),
+        previous_address: None,
+        token_hash: Sha256::digest(plaintext.as_bytes()).to_vec(),
+        initiated_by: None,
+        issued_at: now,
+        expires_at,
+        consumed_at: None,
+        cancelled_at: None,
+        requester_ip: None,
+    }
+}
+
 #[tokio::test]
 async fn gc_removes_an_expired_reset_token_and_keeps_an_unexpired_one() {
     let state = test_app();
@@ -88,7 +114,7 @@ async fn gc_removes_an_expired_reset_token_and_keeps_an_unexpired_one() {
     assert_eq!(
         remaining,
         vec![live.id.to_string()],
-        "the expired row must be gone and the live one must survive the same GC cycle"
+        "the expired row must be gone and the live one must survive the same GC cycle (reset)"
     );
 }
 
@@ -130,6 +156,49 @@ async fn gc_removes_an_expired_verification_token_and_keeps_an_unexpired_one() {
     assert_eq!(
         remaining,
         vec![live.id.to_string()],
-        "the expired row must be gone and the live one must survive the same GC cycle"
+        "the expired row must be gone and the live one must survive the same GC cycle (verify)"
+    );
+}
+
+/// RFC 101 series 2 (R4/R5) dispatch §4: `gc::run_once` also purges
+/// expired `email_change_requests` rows. Mutation: drop the
+/// `email_change_requests::delete_expired` call from `run_once`.
+#[tokio::test]
+async fn gc_removes_an_expired_email_change_request_and_keeps_an_unexpired_one() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let user = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("find user");
+    let _ = session;
+
+    let now = chrono::Utc::now();
+    let expired = change_request_row(user.id, "expired-change-token", now - Duration::minutes(1));
+    let live = change_request_row(user.id, "live-change-token", now + Duration::hours(24));
+    email_change_requests::insert(&state.db, &expired)
+        .await
+        .expect("insert expired");
+    email_change_requests::insert(&state.db, &live)
+        .await
+        .expect("insert live");
+
+    sui_id::gc::run_once(&state).await;
+
+    let remaining: Vec<String> = state
+        .db
+        .with_conn(|c| {
+            let mut stmt = c.prepare("SELECT id FROM email_change_requests ORDER BY id")?;
+            let ids = stmt
+                .query_map([], |r| r.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(ids)
+        })
+        .await
+        .expect("query");
+
+    assert_eq!(
+        remaining,
+        vec![live.id.to_string()],
+        "the expired row must be gone and the live one must survive the same GC cycle (change)"
     );
 }

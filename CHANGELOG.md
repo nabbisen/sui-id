@@ -35,6 +35,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sent, for a directory (LDAP) account, an account with no address, an
   already-verified address, or when the server cannot send mail. See
   the upgrade guide's `v0.97.x` notes (RFC 101 R3).
+- **A person can change their own email address, and an administrator
+  can start the change on a user's behalf**, from the account page
+  (`/me/security/email/change`) and from `/admin/users/{id}/email-change`
+  respectively: a confirmation link goes to the new address
+  (`auth.email.change_requested` / `user.email_change_requested`), and a
+  notice goes to the old one too, when the account had one. Confirming
+  the link is always the account holder's own act, signed in, even when
+  an administrator started the request (`auth.email.changed`), and
+  revokes every outstanding password-reset and verification link for
+  the account. A pending change can be cancelled before it is confirmed
+  (`auth.email.change_cancelled` / `user.email_change_cancelled`). An
+  address already in use by another account cannot be distinguished,
+  from the requester's side, from an ordinary successful request. See
+  the upgrade guide's `v0.97.x` notes (RFC 101 series 2, RFC 150 §3).
 
 ### Changed
 

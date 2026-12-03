@@ -372,6 +372,46 @@ pub static STRINGS_EN: Strings = Strings {
     verify_email_success_lede: "Your email address is now verified. Password reset links can be sent here.",
     verify_email_back_to_account: "Back to your account",
 
+    // /me/security/email/change, /confirm-email-change (RFC 101 series 2, R4)
+    me_email_change_form_title: "Change your email address",
+    me_email_change_form_label: "New email address",
+    me_email_change_form_button: "Continue",
+    me_email_change_refused_invalid_address: "That doesn't look like an email address.",
+    me_email_change_refused_same_address: "That is already your address.",
+    me_email_change_refused_too_many: "Too many requests in the last 24 hours. Try again later.",
+    me_email_change_confirm_title: "Confirm this change",
+    me_email_change_confirm_lede: |new_address| {
+        format!("A confirmation link will be sent to {new_address}.")
+    },
+    me_email_change_confirm_current_stays: |current| {
+        format!(
+            "Your current address, {current}, stays in effect until you open that link while \
+             signed in. Password reset links go to it until then."
+        )
+    },
+    me_email_change_confirm_no_current: "Nothing changes until you open that link while signed in.",
+    me_email_change_confirm_button: "Send confirmation link",
+    me_email_change_confirm_cancel: "Cancel",
+    me_overview_email_change_button: "Change email",
+    me_overview_email_pending_change: |new_address, expires| {
+        format!("Change to {new_address} waiting for confirmation, until {expires}")
+    },
+    me_overview_email_pending_cancel_button: "Cancel",
+    confirm_email_change_signed_in_title: "Confirm your new email address",
+    confirm_email_change_signed_in_lede: |current, new_address| {
+        format!(
+            "This changes the email address on your account from {current} to {new_address}. \
+             Password reset links will be sent to {new_address}."
+        )
+    },
+    confirm_email_change_no_live_request: "There is no change waiting on this account.",
+    confirm_email_change_address_taken_title: "This address can no longer be used",
+    confirm_email_change_address_taken_lede: "Ask for a change to a different one from your account page.",
+    confirm_email_change_success_title: "Email address changed",
+    confirm_email_change_success_lede: |new_address| {
+        format!("Your email address is now {new_address}, and it is verified.")
+    },
+
     // Settings hub
     settings_title: "Settings",
     settings_lede: "Review the current effective configuration.",
@@ -483,6 +523,41 @@ pub static STRINGS_EN: Strings = Strings {
         format!("If the link does not work, open {page} and enter this verification code:")
     },
     email_verify_email_disregard: "If you didn't request this, you can ignore this email.",
+
+    // Email change mail (RFC 101 series 2, R4/R5)
+    email_change_subject_confirm: "Confirm your new email address — sui-id",
+    email_change_confirm_intro: |username| {
+        format!(
+            "This confirms a new email address for your sui-id account \"{username}\". The link \
+             below works for 24 hours, and takes effect only when you open it while signed in to \
+             that account."
+        )
+    },
+    email_change_confirm_link_label: "Confirm this email address",
+    email_change_in_use_subject: "This address is already in use — sui-id",
+    email_change_in_use_body: |username| {
+        format!(
+            "A change to this address was requested for the sui-id account \"{username}\", but \
+             it is already in use by another account. Nothing was changed."
+        )
+    },
+    email_change_notice_subject: "Your email address change — sui-id",
+    email_change_notice_requested_body_self: |username| {
+        format!(
+            "You asked to change the email address on your sui-id account \"{username}\". This \
+             address stays in effect until the change is confirmed."
+        )
+    },
+    email_change_notice_requested_body_admin: |username| {
+        format!(
+            "An administrator asked to change the email address on your sui-id account \
+             \"{username}\". This address stays in effect until the change is confirmed."
+        )
+    },
+    email_change_notice_changed_body: |username| {
+        format!("The email address on your sui-id account \"{username}\" was changed.")
+    },
+    email_change_notice_recovery_sentence: "If it was not you: sign in, cancel it from your account page, and change your password. If you cannot sign in, ask an administrator for a recovery link.",
 
     // Errors
     error_generic_title: "Error",
@@ -858,6 +933,40 @@ pub static STRINGS_EN: Strings = Strings {
     rename_reserved_error: "This name was used before and is reserved. An administrator can release it from People → Retired names.",
     username_in_use_error: "This name is already in use.",
     rename_empty_error: "Enter a name.",
+
+    // Admin email change (RFC 101 series 2, R5; RFC 150 §3)
+    user_detail_email_change_link: "Change email",
+    user_detail_email_pending_change: |new_address, expires| {
+        format!("Change to {new_address} waiting for confirmation, until {expires}")
+    },
+    user_detail_email_pending_cancel_button: "Cancel",
+    admin_email_change_form_title: "Change this user's email address",
+    admin_email_change_form_label: "New email address",
+    admin_email_change_form_button: "Continue",
+    admin_email_change_confirm_title: "Confirm this change",
+    admin_email_change_confirm_lede: |new_address, username, current| {
+        format!(
+            "A confirmation link will be sent to {new_address}. The address changes only when \
+             {username} opens it while signed in. Until then, {current} stays in effect."
+        )
+    },
+    admin_email_change_confirm_no_current: |new_address, username| {
+        format!(
+            "A confirmation link will be sent to {new_address}. The address changes only when \
+             {username} opens it while signed in."
+        )
+    },
+    admin_email_change_confirm_button: "Send confirmation link",
+    admin_email_change_confirm_cancel: "Cancel",
+    admin_email_change_cannot_sign_in_notice: |username| {
+        format!("If {username} cannot sign in, issue a recovery link first.")
+    },
+    user_detail_email_change_recovery_link: "Issue recovery link",
+    user_detail_email_change_sent_flash: |new_address| {
+        format!("A confirmation link was sent to {new_address}.")
+    },
+    user_detail_email_change_cancelled_flash: "The pending email change was cancelled.",
+
     nav_retired_names_link: "Retired names",
     retired_names_page_title: "Retired names",
     retired_names_empty: "No names are currently retired.",
@@ -1053,6 +1162,10 @@ pub static STRINGS_EN: Strings = Strings {
     },
     me_overview_email_already_verified_flash: "Your email address is already verified.",
     me_overview_email_refused_directory_flash: "This address is managed by your directory, and is not verified here.",
+    me_overview_email_change_sent_flash: |new_address| {
+        format!("A confirmation link was sent to {new_address}.")
+    },
+    me_overview_email_change_cancelled_flash: "The pending email change was cancelled.",
     setup_welcome_lang_picker_label: "Language picker",
     me_passkey_lede: "The passkeys registered to your own account — add or remove them here.",
     me_passkey_origin_warning: "Passkeys require HTTPS or localhost.",

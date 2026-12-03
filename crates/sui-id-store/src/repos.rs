@@ -9,6 +9,7 @@ pub mod auth_codes;
 pub mod client_registration_token;
 pub mod clients;
 pub mod credentials;
+pub mod email_change_requests;
 pub mod email_outbox;
 pub mod email_verification_tokens;
 pub mod federation_link;

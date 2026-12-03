@@ -364,6 +364,24 @@ pub async fn find_by_email(db: &Database, email: &str) -> StoreResult<Option<Use
     find_by_email_normalized(db, &sui_id_shared::normalize_email(email)).await
 }
 
+/// Whether any row -- live or deleted -- already holds `normalized` as
+/// its email (RFC 101 series 2, `U11`'s enumeration-safe in-use check,
+/// dispatch §3.3: "by any row, deleted ones included"). `SELECT_USER`
+/// has no `is_deleted` filter, the same fact `find_by_email_normalized`
+/// already rests on; this is its boolean, inside-a-transaction sibling,
+/// cheaper than fetching the row this command never needs.
+pub fn email_normalized_in_use_within_tx(
+    conn: &rusqlite::Connection,
+    normalized: &str,
+) -> StoreResult<bool> {
+    let n: i64 = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM users WHERE email_normalized = ?1)",
+        [normalized],
+        |row| row.get(0),
+    )?;
+    Ok(n != 0)
+}
+
 /// Like `get` but returns `Ok(None)` instead of `Err(NotFound)`.
 /// Convenience for callers (notably the post-password-reset
 /// notification path) that legitimately want to no-op on a missing
@@ -1241,6 +1259,54 @@ pub fn set_username_within_tx(
          WHERE id = ?1 AND is_deleted = 0",
         params![user_id.to_string(), new_username],
     )?;
+    if rows == 0 {
+        return Err(StoreError::NotFound);
+    }
+    Ok(())
+}
+
+/// `U44` (RFC 101 series 2): write the confirmed new address, and verify
+/// it in the same statement — confirming *is* D1's proof, the same
+/// reasoning R3's `set_email_verified_within_tx` applies to the address
+/// already on the account. Unlike that function, `email_verified_address`
+/// is set from the caller's own `new_address_normalized`, not read back
+/// from the row: this statement is what makes it the row's
+/// `email_normalized` in the first place, so there is nothing to read
+/// back yet.
+///
+/// A `UNIQUE` violation on `idx_users_email_normalized` (the new address
+/// was taken by another account since the request was issued) surfaces
+/// as [`StoreError::Conflict`], not swallowed — `U44`'s own transaction
+/// is what lets the index decide (dispatch §3.4 step 3), and its caller
+/// maps `Conflict` to the request's own cancellation, a plain write
+/// outside this transaction (mirroring `email_verification_tokens::
+/// revoke`'s relationship to `U42`/`U43`).
+pub fn set_email_change_confirmed_within_tx(
+    conn: &rusqlite::Connection,
+    user_id: UserId,
+    new_address: &str,
+    new_address_normalized: &str,
+    now: DateTime<Utc>,
+) -> StoreResult<()> {
+    let rows = conn
+        .execute(
+            "UPDATE users SET email = ?2, email_normalized = ?3, email_verified_at = ?4, \
+             email_verified_address = ?3, updated_at = ?4 WHERE id = ?1",
+            params![
+                user_id.to_string(),
+                new_address,
+                new_address_normalized,
+                now
+            ],
+        )
+        .map_err(|e| match e {
+            rusqlite::Error::SqliteFailure(err, _)
+                if err.code == rusqlite::ErrorCode::ConstraintViolation =>
+            {
+                StoreError::Conflict
+            }
+            other => StoreError::from(other),
+        })?;
     if rows == 0 {
         return Err(StoreError::NotFound);
     }

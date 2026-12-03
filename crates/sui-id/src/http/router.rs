@@ -147,6 +147,18 @@ pub fn build_router(app: AppState) -> Router {
                     axum::http::HeaderValue::from_static("no-store"),
                 )),
         )
+        // RFC 101 series 2 (R4/R5, dispatch §3.4): same no-store
+        // treatment as /verify-email — the signed-in GET holds the
+        // account's current and new address.
+        .route(
+            "/confirm-email-change",
+            get(crate::handlers::confirm_email_change::confirm_email_change_get)
+                .post(crate::handlers::confirm_email_change::confirm_email_change_post)
+                .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
+                    axum::http::header::CACHE_CONTROL,
+                    axum::http::HeaderValue::from_static("no-store"),
+                )),
+        )
         .route("/admin/logout", post(admin::logout))
         // RFC 055 (v0.44.0): /admin/profile consolidated onto /me/security/*.
         // GET stays as a 301 redirect to honour bookmarks; the POST
@@ -205,6 +217,19 @@ pub fn build_router(app: AppState) -> Router {
         .route(
             "/admin/users/{id}/rename",
             get(admin::users_rename_get).post(admin::users_rename),
+        )
+        // RFC 101 series 2 (R5), RFC 150 §3.
+        .route(
+            "/admin/users/{id}/email-change",
+            get(admin::users_email_change_get).post(admin::users_email_change),
+        )
+        .route(
+            "/admin/users/{id}/email-change/confirm",
+            post(admin::users_email_change_confirm_screen),
+        )
+        .route(
+            "/admin/users/{id}/email-change/cancel",
+            post(admin::users_email_change_cancel),
         )
         .route(
             "/admin/users/retired-names",
@@ -393,6 +418,20 @@ pub fn build_router(app: AppState) -> Router {
         .route(
             "/me/security/email/verification",
             post(crate::handlers::me_security::email_verification_request),
+        )
+        // RFC 101 series 2 (R4, dispatch §3.3/§3.7).
+        .route(
+            "/me/security/email/change",
+            get(crate::handlers::me_security::email_change_form_get)
+                .post(crate::handlers::me_security::email_change_post),
+        )
+        .route(
+            "/me/security/email/change/confirm",
+            post(crate::handlers::me_security::email_change_confirm_screen_post),
+        )
+        .route(
+            "/me/security/email/change/cancel",
+            post(crate::handlers::me_security::email_change_cancel_post),
         )
         .route(
             "/me/security/mfa",

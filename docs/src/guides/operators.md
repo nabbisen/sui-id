@@ -698,7 +698,15 @@ emails:
   `/me/security/password` page, or via a `/reset-password` flow
   **completed from that same forgot-password link** — an
   administrator- or operator-issued link sends none (RFC 103 D7,
-  next paragraph).
+  next paragraph);
+- an **email-verification link** when a user asks to verify their own
+  address from `/me/security`, and an **email-change confirmation
+  link** when a user, or an administrator on a user's behalf, requests
+  a new address from the same page or from `/admin/users/{id}`. An
+  account that already had an address also gets a notice there when a
+  change is requested, and again once it is confirmed, so a change
+  made by an administrator is still visible to the account holder (RFC
+  101).
 
 Email is **opt-in**. Until it's configured, the endpoints that
 depend on it (`/forgot-password`, `/admin/settings/email/test`, and the

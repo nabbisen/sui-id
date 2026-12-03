@@ -292,6 +292,63 @@ itself inside the same transaction that proved them equal, not threaded
 through as a second argument, so the two columns can never disagree by a
 caller's mistake.
 
+## RFC 101 series 2 — self-service and admin-initiated email change (R4/R5)
+
+`U11` (reserved since cycle I stage 5 against RFC 101) is the other two of
+D5's three Class-A operations: setting a pending change. `U44` is
+consuming it and changing the live address, bundled into one transaction
+(unlike verification, where consuming the token and setting
+`email_verified_at` happen in the same statement but there is no separate
+"pending" row to also resolve). `U45` is a fourth command, named by the
+dispatch rather than by D5's list directly: cancelling a pending change
+without confirming it.
+
+`U11` and `U45` each cover two actors from one command: a `None`
+`admin_id` writes the self-service event (`auth.email.change_requested`,
+`auth.email.change_cancelled`); `Some(admin_id)` writes the admin one
+(`user.email_change_requested`, `user.email_change_cancelled`) — the same
+shape `auth.login.password_ok_mfa_required`'s directory/local-password
+split already uses for "two writers, one command", except here both
+writers are the same sealed command rather than two different call
+sites. `system_principal: forbidden` on both — always a specific
+authenticated actor, admin or self, never the operator CLI.
+
+`U11`'s enumeration-safety requirement (the dispatch's own D2 reading:
+the caller must not be able to tell "address already in use" apart from
+an ordinary successful request) is met inside the command itself: the
+guarded insert and the in-use check run in the same transaction, and the
+event always commits either way, with `outcome=address_in_use` on the
+note when no row was actually written. This is the same shape `U41`'s
+"a name retired or not" ambiguity would have needed had retired names
+been secret, but is load-bearing here because an email address is PII a
+refusal must not confirm or deny.
+
+`U44` reuses `U42`'s re-validation pattern for the request row (one
+guarded `UPDATE ... WHERE id = ? AND user_id = ? AND <liveness>`,
+RFC 103 D13: the handler's own prior lookup only chooses which refusal
+page to show). The live address move itself is a second guarded
+statement in the same transaction, `users::set_email_change_confirmed_
+within_tx`, which can itself fail on a `UNIQUE` violation if the address
+was taken by someone else between the request and the confirm — that
+failure rolls the *entire* transaction back (including the request-row
+consume), and is surfaced to the caller as a distinct error so the
+command's own async wrapper can perform a second, unsealed write
+(`email_change_requests::cancel`, `U46`) that actually marks the row
+cancelled. This mirrors `U43`'s relationship to `U42` exactly: a plain
+write beside the sealed command, not inside it, because invalidating a
+now-unusable row is closer to GC than to a security mutation. `U44` also
+revokes the account's outstanding password-reset tokens (D7) and
+outstanding email-verification tokens (an address that just left the
+account can no longer be the subject of a live verification link) in the
+same transaction.
+
+`U45`'s "cancelling nothing is not an error" (dispatch §3.5) is the same
+shape `C17`'s "already disabled" uses: a `StoreError::NoChange` from the
+repo layer, carried through `class_a`'s `E: From<StoreError>` boundary by
+a `CancelEmailChangeOutcome` wrapper, converted to `Ok(None)` by the
+public function rather than written as an event or propagated as an
+error.
+
 ## Settings, setup, keys, and operational state
 
 **Removed 2026-07-28 — master-key rotation.** `K04` (master-key database

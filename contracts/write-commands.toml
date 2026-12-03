@@ -173,13 +173,15 @@ descriptor = ["U10_RESET_COMPLETED"]
 [[command]]
 id = "U11"
 class = "A"
-status = "target-absent"  # implemented | target-absent | target-legacy
-sealed = false
-owner = "User email change"
-rationale = "Dispositioned 2026-10-31 (cycle I stage 5): reserve, against RFC 101 (Proposed). RFC 101 says so of its own accord -- `:12-13`, \"every mutation defined here is Class-A and must land on the sealed runner, not beside it. RFC 094's U11 inventory row is the placeholder for the change command\"; D5 (`:127-133`) repeats it. `users::update_email` exists but is called only by e2e fixtures -- ten call sites, confirmed by a full-workspace grep, no production caller -- so it is not an implementation of the command this row describes; no event is emitted and none is invented ahead of RFC 101's own naming."
-mutation_surface = "none -- reserved against RFC 101. `users::update_email` has ten e2e-fixture callers, kept, named here per cycle J stage 10 §2 (it is not an implementation of this reserved command, see rationale, but a write call still needs a name)"
-files = []
-test_id = "none -- reserved; `users::update_email` has ten e2e-fixture callers, kept"
+status = "implemented"  # implemented | target-absent | target-legacy
+sealed = true
+owner = "User email change request, self or administrator (RFC 101 series 2 R4/R5, RFC 150 §3, `POST /me/security/email/change`, `POST /admin/users/{id}/email-change`)"
+rationale = "D2: a change is a new address in a pending state (`email_change_requests`), never a mutation of `users.email` directly -- `users::update_email` (ten e2e-fixture-only callers, unchanged) is still not an implementation of this command. D6: cancels the user's earlier live request, if any, in the same transaction as inserting the new one. Two event descriptors from one command, distinguished by whether `admin_id` is `None` (`auth.email.change_requested`, self) or `Some` (`user.email_change_requested`, admin on the person's behalf) -- `system_principal: forbidden`, since this is always a specific authenticated actor. The target address already being in use by any account, live or deleted, is checked inside the same transaction against `users.email_normalized` (`email_normalized_in_use_within_tx`): when it is, no row is written, no earlier live request is disturbed, and the event still commits with an `outcome=address_in_use` note -- enumeration-safe, the caller cannot tell this apart from an ordinary successful request."
+mutation_surface = "`users::email_normalized_in_use_within_tx`, `email_change_requests::cancel_live_for_user_within_tx`, `email_change_requests::insert_within_tx` (via `commands::request_email_change`). `users::update_email` has ten e2e-fixture-only callers, kept, named here per cycle J stage 10 §2 (it is not an implementation of this command, see rationale, but a write call still needs a name)"
+files = ["crates/sui-id-store/src/repos/email_change_requests.rs", "crates/sui-id-store/src/repos/users.rs"]
+test_id = "`u11_records_a_new_request_and_cancels_none_when_there_is_no_earlier_one`, `u11_a_second_request_cancels_the_first`, `u11_an_address_already_in_use_writes_no_row_but_still_records_the_event`, `u11_injected_failure_before_append_rolls_back_the_request`"
+event = ["auth.email.change_requested", "user.email_change_requested"]
+descriptor = ["U11_SELF", "U11_ADMIN"]
 
 [[command]]
 id = "U12"
@@ -456,6 +458,43 @@ rationale = "one-time protocol state, the same footing as U34; request/mail even
 mutation_surface = "`email_verification_tokens::insert`, which calls the real primitive `email_verification_tokens::insert_within_tx`; `email_verification_tokens::revoke_within_tx`"
 files = ["crates/sui-id-store/src/repos/email_verification_tokens.rs"]
 test_id = "`request_verification_issues_a_token_for_a_verifiable_local_user`, `u42_guard_refuses_when_the_address_has_changed`"
+
+[[command]]
+id = "U44"
+class = "A"
+status = "implemented"  # implemented | target-absent | target-legacy
+sealed = true
+owner = "Email change confirmation (RFC 101 series 2 R4/R5 D1/D2/D7, `POST /confirm-email-change`)"
+rationale = "Always the person's own act (D1's 2026-12-01 amendment), even when an administrator started the request -- no step-up, the request already had it. One guarded transaction: `email_change_requests::mark_consumed_within_tx` re-validates `id`, `user_id` and liveness atomically (RFC 103 D13's pattern, same conflation of \"wrong account\" and \"expired\" U42 already accepts); `users::set_email_change_confirmed_within_tx` sets the address and verifies it in the same statement -- a `UNIQUE` violation (the address was taken by another account since the request was issued) surfaces as `AddressTaken`, which rolls the whole transaction back, so the caller's own plain `email_change_requests::cancel` write (mirroring `U43`'s relationship to `U42`) is what actually cancels the now-unusable request. On success: revokes every outstanding password-reset token (D7) and every outstanding email-verification token (R3's own outstanding-link cap no longer counts an address that just left the account), and cancels any other live request for the user (defence in depth)."
+mutation_surface = "`email_change_requests::mark_consumed_within_tx`, `users::set_email_change_confirmed_within_tx`, `password_reset_tokens::revoke_outstanding_for_user_within_tx`, `email_verification_tokens::revoke_outstanding_for_user_within_tx`, `email_change_requests::cancel_live_for_user_within_tx` (via `commands::confirm_email_change`)"
+files = ["crates/sui-id-store/src/repos/email_change_requests.rs", "crates/sui-id-store/src/repos/users.rs", "crates/sui-id-store/src/repos/password_reset_tokens.rs", "crates/sui-id-store/src/repos/email_verification_tokens.rs"]
+test_id = "`u44_confirms_and_revokes_outstanding_reset_and_verification_tokens`, `u44_refuses_another_accounts_request_without_consuming_it`, `u44_refuses_and_cancels_when_the_address_was_taken_since_the_request`, `u44_injected_failure_before_append_rolls_back_the_change`"
+event = ["auth.email.changed"]
+descriptor = ["U44_CHANGED"]
+
+[[command]]
+id = "U45"
+class = "A"
+status = "implemented"  # implemented | target-absent | target-legacy
+sealed = true
+owner = "Cancel a pending email change, self or administrator (RFC 101 series 2, `POST /me/security/email/change/cancel`, `POST /admin/users/{id}/email-change/cancel`)"
+rationale = "No step-up: cancelling only removes a pending change, it does not move anything. Two event descriptors from one command, the same self/admin split as `U11`. \"Cancelling nothing is not an error: nothing is written\" -- `email_change_requests::cancel_live_request_for_user_within_tx` surfaces `StoreError::NoChange` when there was nothing live, carried through `class_a`'s `E: From<StoreError>` boundary by `CancelEmailChangeOutcome` (the same pattern `DisableFederationProviderErrorOrNoChange` uses for C17's \"already disabled\"), and the public wrapper converts it to `Ok(None)` rather than propagating it or writing anything."
+mutation_surface = "`email_change_requests::cancel_live_request_for_user_within_tx` (via `commands::cancel_email_change`)"
+files = ["crates/sui-id-store/src/repos/email_change_requests.rs"]
+test_id = "`u45_cancels_the_live_request_and_records_one_event`, `u45_cancelling_nothing_is_not_an_error`, `u45_admin_cancellation_records_the_admin_event_variant`, `u45_injected_failure_before_append_rolls_back_the_cancel`"
+event = ["auth.email.change_cancelled", "user.email_change_cancelled"]
+descriptor = ["U45_SELF", "U45_ADMIN"]
+
+[[command]]
+id = "U46"
+class = "P"
+status = "implemented"  # implemented | target-absent | target-legacy
+sealed = false
+owner = "Email change request cleanup on a since-taken address (RFC 101 series 2, `U44`'s own confirm path)"
+rationale = "one-time protocol state, the same footing as `U43` -- a plain write adjacent to the sealed command, not inside it, because invalidating a now-impossible-to-honour row (the target address was taken by another account since the request was issued) is closer to tidying up than to a second security mutation. Not bundled into `U44` because D5 names only setting a pending change, consuming a verification token, and changing the live address as Class-A, and cancelling a now-unusable request is none of those; mirrors `email_verification_tokens::revoke`'s own relationship to `U42`/`U43`"
+mutation_surface = "`email_change_requests::cancel`, which calls the real primitive `email_change_requests::cancel_one_within_tx` (via `commands::confirm_email_change`'s `AddressTaken` branch)"
+files = ["crates/sui-id-store/src/repos/email_change_requests.rs"]
+test_id = "`u44_refuses_and_cancels_when_the_address_was_taken_since_the_request`"
 
 [[command]]
 id = "U35"
@@ -1426,9 +1465,9 @@ status = "implemented"  # implemented | target-absent | target-legacy
 sealed = false
 owner = "Purge expired protocol rows"
 rationale = "retention housekeeping; count/error telemetry"
-mutation_surface = "`auth_codes::purge_expired`, `sessions::purge_expired`, `refresh_tokens::purge_expired`, `login_pending_mfa::purge_expired`, `webauthn_pending::purge_expired`, `revoked_access_tokens::purge_expired`, `federation_login_attempt::purge_expired`, `federation_mfa_pending::purge_expired`, `pending_settings_change::purge_expired`, `password_reset_tokens::delete_expired`, `email_verification_tokens::delete_expired` -- all eleven called from `runtime::gc::run_once`'s sweep except `pending_settings_change::purge_expired`, called from `sui-id-core`'s `settings::pending_change`. Cycle J stage 10: `password_reset_tokens::delete_expired` had zero callers anywhere, including this sweep, despite its own doc describing it as exactly this kind of periodic cleanup -- wired into `run_once` by this stage (a real retention gap this row's prose had already been claiming was closed). RFC 101 R3 adds `email_verification_tokens::delete_expired` to the same sweep from the start, beside it."
-files = ["crates/sui-id-store/src/repos/auth_codes.rs", "crates/sui-id-store/src/repos/sessions.rs", "crates/sui-id-store/src/repos/login_pending_mfa.rs", "crates/sui-id-store/src/repos/webauthn_pending.rs", "crates/sui-id-store/src/repos/password_reset_tokens.rs", "crates/sui-id-store/src/repos/email_verification_tokens.rs", "crates/sui-id-store/src/repos/pending_settings_change.rs", "crates/sui-id-store/src/repos/refresh_tokens.rs", "crates/sui-id-store/src/repos/revoked_access_tokens.rs", "crates/sui-id-store/src/repos/federation_login_attempt.rs", "crates/sui-id-store/src/repos/federation_mfa_pending.rs"]  # each file's own purge_expired
-test_id = "`auth_code_lifecycle_invariants`, `session_lifecycle_invariants`, `refresh_family_lifecycle_invariants`, `purge_deletes_exactly_the_old_rows_of_every_status_and_counts_them`, `purge_expired_removes_a_row_older_than_24_hours_past_expiry`, `purge_expired_removes_only_expired_rows`, `gc_removes_an_expired_reset_token_and_keeps_an_unexpired_one`, `gc_removes_an_expired_verification_token_and_keeps_an_unexpired_one`, `purge_expired_removes_only_rows_whose_expiry_has_passed` (login_pending_mfa and webauthn_pending each have their own test of this name, in their own module), `purge_expired_removes_only_rows_whose_exp_has_passed` (revoked_access_tokens)"
+mutation_surface = "`auth_codes::purge_expired`, `sessions::purge_expired`, `refresh_tokens::purge_expired`, `login_pending_mfa::purge_expired`, `webauthn_pending::purge_expired`, `revoked_access_tokens::purge_expired`, `federation_login_attempt::purge_expired`, `federation_mfa_pending::purge_expired`, `pending_settings_change::purge_expired`, `password_reset_tokens::delete_expired`, `email_verification_tokens::delete_expired`, `email_change_requests::delete_expired` -- all twelve called from `runtime::gc::run_once`'s sweep except `pending_settings_change::purge_expired`, called from `sui-id-core`'s `settings::pending_change`. Cycle J stage 10: `password_reset_tokens::delete_expired` had zero callers anywhere, including this sweep, despite its own doc describing it as exactly this kind of periodic cleanup -- wired into `run_once` by this stage (a real retention gap this row's prose had already been claiming was closed). RFC 101 R3 adds `email_verification_tokens::delete_expired` to the same sweep from the start, beside it. RFC 101 series 2 adds `email_change_requests::delete_expired` the same way."
+files = ["crates/sui-id-store/src/repos/auth_codes.rs", "crates/sui-id-store/src/repos/sessions.rs", "crates/sui-id-store/src/repos/login_pending_mfa.rs", "crates/sui-id-store/src/repos/webauthn_pending.rs", "crates/sui-id-store/src/repos/password_reset_tokens.rs", "crates/sui-id-store/src/repos/email_verification_tokens.rs", "crates/sui-id-store/src/repos/email_change_requests.rs", "crates/sui-id-store/src/repos/pending_settings_change.rs", "crates/sui-id-store/src/repos/refresh_tokens.rs", "crates/sui-id-store/src/repos/revoked_access_tokens.rs", "crates/sui-id-store/src/repos/federation_login_attempt.rs", "crates/sui-id-store/src/repos/federation_mfa_pending.rs"]  # each file's own purge_expired
+test_id = "`auth_code_lifecycle_invariants`, `session_lifecycle_invariants`, `refresh_family_lifecycle_invariants`, `purge_deletes_exactly_the_old_rows_of_every_status_and_counts_them`, `purge_expired_removes_a_row_older_than_24_hours_past_expiry`, `purge_expired_removes_only_expired_rows`, `gc_removes_an_expired_reset_token_and_keeps_an_unexpired_one`, `gc_removes_an_expired_verification_token_and_keeps_an_unexpired_one`, `gc_removes_an_expired_email_change_request_and_keeps_an_unexpired_one`, `purge_expired_removes_only_rows_whose_expiry_has_passed` (login_pending_mfa and webauthn_pending each have their own test of this name, in their own module), `purge_expired_removes_only_rows_whose_exp_has_passed` (revoked_access_tokens)"
 
 [[command]]
 id = "O04"

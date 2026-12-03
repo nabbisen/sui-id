@@ -28,6 +28,13 @@ Use **Admin panel → Audit log** to filter by event prefix or export to CSV.
 | `auth.email.verification_email_sent` | Verification email sent | A verification-link email was queued successfully. Note field `token_id=`. |
 | `auth.email.verification_email_failed` | Verification email failed | The verification-link email could not be delivered. Note field `token_id=`. |
 | `auth.email.verified` | Email verified | User confirmed a verification link while signed in as the account it was issued for. Note field `token_id=` naming the link that was consumed. From this release, a password-reset link is sent only to a verified address. |
+| `auth.email.change_requested` | Email change requested | User asked to change the email address on their account, from the account page. This always succeeds from the user's own point of view: when the new address already belongs to another account, the request is recorded but no confirmation link is issued to the user who asked — this is deliberate, so neither outcome reveals whether an address is registered. Note field `change_request_id=` naming the issued request, or `outcome=address_in_use` when no request was actually created. |
+| `auth.email.change_email_sent` | Email change confirmation sent | The confirmation-link email for an address change was queued successfully, or the "this address is already in use" notice was, when the requested address belongs to another account. Note field `request_id=`, absent for the latter. |
+| `auth.email.change_email_failed` | Email change confirmation failed | The confirmation-link email for an address change could not be delivered. Note field `request_id=`. |
+| `auth.email.change_notice_sent` | Email change notice sent | A notice about the pending or completed address change was queued to the account's *previous* address, when it had one. Note field `request_id=`. |
+| `auth.email.change_notice_failed` | Email change notice failed | The notice to the account's previous address could not be delivered. Note field `request_id=`. |
+| `auth.email.changed` | Email changed | User confirmed a pending email change while signed in as the account it was issued for. Every outstanding password-reset and email-verification link for the account is revoked. Note field `change_request_id=` naming the request that was consumed. |
+| `auth.email.change_cancelled` | Email change cancelled | User cancelled their own pending email change. |
 | `auth.refresh.rotated` | Refresh token rotated | A refresh token was exchanged for a fresh access/refresh token pair (the normal, routine case). |
 | `auth.refresh.theft_detected` | Token theft detected | A refresh token was presented that had already been rotated, indicating a possible token theft. The entire token family is revoked. |
 | `auth.session.revoked` | Session revoked | One session was revoked: by idle-timeout, the operator's own sign-out, the user's own self-service revoke, or a new sign-in replacing the one the browser already held. Note field `trigger` (`idle_timeout`, `self_signout`, `self_service`, `replaced_by_sign_in`). |
@@ -66,6 +73,8 @@ the administrator is asked to step up again.
 | `user.language_change` | — | Administrator changed a user's preferred language. The note records the old and new language, each omitted when absent. |
 | `user.username_change` | — | Administrator renamed a user. Requires a fresh step-up. Refused, inside the same transaction, for a directory (LDAP) user, or a name already held or reserved by someone else. The old name is retired, not freed — see **Admin panel → People → Retired names**. The note records the old and new username, each omitted when absent. |
 | `user.username_release` | — | Administrator released a name retired by a rename, or still held by a deleted user's row, making it available again. Requires a fresh step-up. Refused for a name still held by a live user. The note records the released username and its last holder's id, each omitted when absent. |
+| `user.email_change_requested` | — | Administrator requested an email change on a user's behalf. Like the self-service request, this always succeeds from the administrator's own point of view, so an address already belonging to another account cannot be distinguished from a fresh request; see `auth.email.change_requested` above. The note records the same fields. |
+| `user.email_change_cancelled` | — | Administrator cancelled a user's pending email change. |
 
 ## Client management events
 

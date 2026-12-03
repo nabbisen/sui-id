@@ -373,6 +373,44 @@ pub static STRINGS_JA: Strings = Strings {
     verify_email_success_lede: "メールアドレスが確認されました。以後、パスワードリセットのリンクはこちらに送信できます。",
     verify_email_back_to_account: "アカウントページに戻る",
 
+    // /me/security/email/change, /confirm-email-change (RFC 101 series 2, R4)
+    me_email_change_form_title: "メールアドレスを変更",
+    me_email_change_form_label: "新しいメールアドレス",
+    me_email_change_form_button: "続ける",
+    me_email_change_refused_invalid_address: "メールアドレスの形式ではありません。",
+    me_email_change_refused_same_address: "それは現在のアドレスと同じです。",
+    me_email_change_refused_too_many: "過去24時間のリクエストが多すぎます。しばらくしてから再度お試しください。",
+    me_email_change_confirm_title: "この変更を確認",
+    me_email_change_confirm_lede: |new_address| {
+        format!("確認用のリンクを {new_address} に送信します。")
+    },
+    me_email_change_confirm_current_stays: |current| {
+        format!(
+            "現在のアドレス {current} は、署名入りの状態でそのリンクを開くまで有効です。それまでパスワード再設定リンクもこのアドレスに送られます。"
+        )
+    },
+    me_email_change_confirm_no_current: "署名入りの状態でそのリンクを開くまで、何も変更されません。",
+    me_email_change_confirm_button: "確認リンクを送信",
+    me_email_change_confirm_cancel: "キャンセル",
+    me_overview_email_change_button: "メールアドレスを変更",
+    me_overview_email_pending_change: |new_address, expires| {
+        format!("{new_address} への変更が確認待ちです（期限: {expires}）")
+    },
+    me_overview_email_pending_cancel_button: "キャンセル",
+    confirm_email_change_signed_in_title: "新しいメールアドレスを確認",
+    confirm_email_change_signed_in_lede: |current, new_address| {
+        format!(
+            "この操作でアカウントのメールアドレスを {current} から {new_address} に変更します。パスワード再設定リンクは今後 {new_address} に送られます。"
+        )
+    },
+    confirm_email_change_no_live_request: "このアカウントには確認待ちの変更はありません。",
+    confirm_email_change_address_taken_title: "このアドレスは使用できません",
+    confirm_email_change_address_taken_lede: "アカウントページから別のアドレスへの変更を申請してください。",
+    confirm_email_change_success_title: "メールアドレスを変更しました",
+    confirm_email_change_success_lede: |new_address| {
+        format!("メールアドレスは {new_address} になり、確認済みです。")
+    },
+
     // Settings hub
     settings_title: "設定",
     settings_lede: "現在の有効な設定の確認。",
@@ -480,6 +518,36 @@ pub static STRINGS_JA: Strings = Strings {
         format!("リンクが機能しない場合は、{page} を開いて次の確認コードを入力してください：")
     },
     email_verify_email_disregard: "このメールに心当たりがない場合は無視してください。",
+
+    // Email change mail (RFC 101 series 2, R4/R5)
+    email_change_subject_confirm: "新しいメールアドレスの確認 — sui-id",
+    email_change_confirm_intro: |username| {
+        format!(
+            "sui-id アカウント「{username}」の新しいメールアドレスを確認します。以下のリンクは24時間有効で、そのアカウントに署名入りの状態で開いた場合のみ有効になります。"
+        )
+    },
+    email_change_confirm_link_label: "このメールアドレスを確認",
+    email_change_in_use_subject: "このアドレスは既に使用されています — sui-id",
+    email_change_in_use_body: |username| {
+        format!(
+            "sui-id アカウント「{username}」からこのアドレスへの変更が要求されましたが、既に別のアカウントで使用されています。変更は行われませんでした。"
+        )
+    },
+    email_change_notice_subject: "メールアドレス変更のお知らせ — sui-id",
+    email_change_notice_requested_body_self: |username| {
+        format!(
+            "sui-id アカウント「{username}」のメールアドレス変更を申請しました。変更が確認されるまで、このアドレスは有効なままです。"
+        )
+    },
+    email_change_notice_requested_body_admin: |username| {
+        format!(
+            "管理者が sui-id アカウント「{username}」のメールアドレス変更を申請しました。変更が確認されるまで、このアドレスは有効なままです。"
+        )
+    },
+    email_change_notice_changed_body: |username| {
+        format!("sui-id アカウント「{username}」のメールアドレスが変更されました。")
+    },
+    email_change_notice_recovery_sentence: "ご本人でない場合: サインインしてアカウントページから変更を取り消し、パスワードを変更してください。サインインできない場合は、管理者にリカバリーリンクの発行を依頼してください。",
 
     // Errors
     error_generic_title: "エラー",
@@ -848,6 +916,38 @@ pub static STRINGS_JA: Strings = Strings {
     rename_reserved_error: "この名前は以前使用されており、予約済みです。管理者は「ユーザー管理 → 予約済みの名前」からこの名前を解放できます。",
     username_in_use_error: "この名前は既に使用されています。",
     rename_empty_error: "名前を入力してください。",
+
+    // Admin email change (RFC 101 series 2, R5; RFC 150 §3)
+    user_detail_email_change_link: "メールアドレスを変更",
+    user_detail_email_pending_change: |new_address, expires| {
+        format!("{new_address} への変更が確認待ちです（期限: {expires}）")
+    },
+    user_detail_email_pending_cancel_button: "キャンセル",
+    admin_email_change_form_title: "このユーザーのメールアドレスを変更",
+    admin_email_change_form_label: "新しいメールアドレス",
+    admin_email_change_form_button: "続ける",
+    admin_email_change_confirm_title: "この変更を確認",
+    admin_email_change_confirm_lede: |new_address, username, current| {
+        format!(
+            "確認用のリンクを {new_address} に送信します。{username} が署名入りの状態でそのリンクを開いた場合のみアドレスが変更されます。それまで {current} が有効です。"
+        )
+    },
+    admin_email_change_confirm_no_current: |new_address, username| {
+        format!(
+            "確認用のリンクを {new_address} に送信します。{username} が署名入りの状態でそのリンクを開いた場合のみアドレスが変更されます。"
+        )
+    },
+    admin_email_change_confirm_button: "確認リンクを送信",
+    admin_email_change_confirm_cancel: "キャンセル",
+    admin_email_change_cannot_sign_in_notice: |username| {
+        format!("{username} がサインインできない場合は、先にリカバリーリンクを発行してください。")
+    },
+    user_detail_email_change_recovery_link: "リカバリーリンクを発行",
+    user_detail_email_change_sent_flash: |new_address| {
+        format!("確認リンクを {new_address} に送信しました。")
+    },
+    user_detail_email_change_cancelled_flash: "保留中のメールアドレス変更をキャンセルしました。",
+
     nav_retired_names_link: "予約済みの名前",
     retired_names_page_title: "予約済みの名前",
     retired_names_empty: "現在予約されている名前はありません。",
@@ -1043,6 +1143,10 @@ pub static STRINGS_JA: Strings = Strings {
     },
     me_overview_email_already_verified_flash: "このメールアドレスはすでに確認済みです。",
     me_overview_email_refused_directory_flash: "このアドレスはディレクトリによって管理されており、ここでは確認できません。",
+    me_overview_email_change_sent_flash: |new_address| {
+        format!("確認リンクを {new_address} に送信しました。")
+    },
+    me_overview_email_change_cancelled_flash: "保留中のメールアドレス変更をキャンセルしました。",
     setup_welcome_lang_picker_label: "言語選択",
     me_passkey_lede: "ご自身のアカウントに登録されたパスキーです。ここから追加・削除できます。",
     me_passkey_origin_warning: "パスキーは HTTPS または localhost 上でのみ使用できます。",

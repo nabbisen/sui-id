@@ -155,6 +155,11 @@ const EXPECTED_WITHOUT_ACTOR: &[(&str, &str, &str)] = &[
     ),
     (
         "GET",
+        "/confirm-email-change",
+        "renders different content signed in vs signed out; the page itself reads no actor",
+    ),
+    (
+        "GET",
         "/auth/federated/{slug}/start",
         "upstream sign-in start",
     ),

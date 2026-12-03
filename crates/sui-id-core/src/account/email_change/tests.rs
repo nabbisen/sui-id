@@ -1,0 +1,296 @@
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use super::*;
+use crate::mail::InMemoryMailSender;
+use crate::time::system_clock;
+use chrono::Utc;
+use sui_id_store::crypto::MasterKey;
+use sui_id_store::models::{Role, UserRow};
+use sui_id_store::repos::users;
+
+fn fresh_db() -> Database {
+    Database::open_in_memory(MasterKey::generate()).expect("db")
+}
+
+async fn seed_local_user(db: &Database, username: &str, email: Option<&str>) -> UserId {
+    let id = UserId::new();
+    let now = Utc::now();
+    users::create(
+        db,
+        &UserRow {
+            email_verified_address: None,
+            id,
+            username: username.to_string(),
+            display_name: None,
+            is_admin: false,
+            role: Role::User,
+            last_login_at: None,
+            is_disabled: false,
+            is_deleted: false,
+            user_uuid: uuid::Uuid::new_v4(),
+            created_at: now,
+            updated_at: now,
+            failed_login_count: 0,
+            locked_until: None,
+            source: UserSource::Local,
+            external_stable_id: None,
+            email: email.map(String::from),
+            preferred_lang: None,
+            email_normalized: email.map(sui_id_shared::normalize_email),
+            email_verified_at: None,
+        },
+    )
+    .await
+    .expect("create user");
+    id
+}
+
+async fn seed_directory_user(db: &Database, email: &str) -> UserId {
+    users::upsert_ldap_shadow(
+        db,
+        users::LdapShadowData {
+            username: format!("ldap-{}", uuid::Uuid::new_v4()),
+            display_name: None,
+            email: Some(email.into()),
+            external_stable_id: uuid::Uuid::new_v4().to_string(),
+        },
+        Utc::now(),
+    )
+    .await
+    .expect("upsert ldap shadow")
+}
+
+/// Table item: a verifiable local user with a previous address gets a
+/// confirmation mail at the new address and a notice at the old one.
+#[tokio::test]
+async fn request_change_sends_confirmation_and_notice() {
+    let db = fresh_db();
+    let user_id = seed_local_user(&db, "alice", Some("alice@test.invalid")).await;
+    let clock = system_clock();
+    let mailer = InMemoryMailSender::new();
+
+    let outcome = request_change(
+        &db,
+        &clock,
+        &mailer,
+        "https://idp.test.invalid",
+        user_id,
+        user_id,
+        None,
+        "new@test.invalid",
+        None,
+    )
+    .await
+    .expect("request");
+    assert_eq!(outcome, RequestChangeOutcome::Sent);
+
+    let sent = mailer.drain().await;
+    assert_eq!(sent.len(), 2, "confirmation to new address + notice to old");
+    assert!(sent.iter().any(|m| m.to == "new@test.invalid"));
+    assert!(sent.iter().any(|m| m.to == "alice@test.invalid"));
+    for m in &sent {
+        assert!(
+            !m.text_body.contains("new@test.invalid") || m.to == "new@test.invalid",
+            "the notice to the old address must never name the new one"
+        );
+    }
+
+    let user = users::get(&db, user_id).await.expect("get");
+    assert_eq!(
+        user.email.as_deref(),
+        Some("alice@test.invalid"),
+        "D2: the live address does not move until confirmed"
+    );
+}
+
+/// Mutation: drop the `UserSource::Ldap` check.
+#[tokio::test]
+async fn request_change_refuses_a_directory_user() {
+    let db = fresh_db();
+    let user_id = seed_directory_user(&db, "ldap-alice@test.invalid").await;
+    let clock = system_clock();
+    let mailer = InMemoryMailSender::new();
+
+    let outcome = request_change(
+        &db,
+        &clock,
+        &mailer,
+        "https://idp.test.invalid",
+        user_id,
+        user_id,
+        None,
+        "new@test.invalid",
+        None,
+    )
+    .await
+    .expect("request");
+    assert_eq!(outcome, RequestChangeOutcome::RefusedDirectory);
+    assert_eq!(mailer.drain().await.len(), 0);
+}
+
+/// Mutation: drop the same-address comparison.
+#[tokio::test]
+async fn request_change_refuses_the_accounts_own_current_address() {
+    let db = fresh_db();
+    let user_id = seed_local_user(&db, "alice", Some("alice@test.invalid")).await;
+    let clock = system_clock();
+    let mailer = InMemoryMailSender::new();
+
+    let outcome = request_change(
+        &db,
+        &clock,
+        &mailer,
+        "https://idp.test.invalid",
+        user_id,
+        user_id,
+        None,
+        "Alice@Test.Invalid",
+        None,
+    )
+    .await
+    .expect("request");
+    assert_eq!(outcome, RequestChangeOutcome::RefusedSameAddress);
+    assert_eq!(mailer.drain().await.len(), 0);
+}
+
+/// Mutation: drop `sui_id_shared::check_address`'s call.
+#[tokio::test]
+async fn request_change_refuses_an_address_that_fails_the_shape_check() {
+    let db = fresh_db();
+    let user_id = seed_local_user(&db, "alice", Some("alice@test.invalid")).await;
+    let clock = system_clock();
+    let mailer = InMemoryMailSender::new();
+
+    let outcome = request_change(
+        &db,
+        &clock,
+        &mailer,
+        "https://idp.test.invalid",
+        user_id,
+        user_id,
+        None,
+        "not-an-address",
+        None,
+    )
+    .await
+    .expect("request");
+    assert_eq!(outcome, RequestChangeOutcome::RefusedInvalidAddress);
+    assert_eq!(mailer.drain().await.len(), 0);
+}
+
+/// Mutation: drop the 24h relay-bound count check.
+#[tokio::test]
+async fn request_change_refuses_a_fourth_request_in_24_hours() {
+    let db = fresh_db();
+    let user_id = seed_local_user(&db, "alice", Some("alice@test.invalid")).await;
+    let clock = system_clock();
+    let mailer = InMemoryMailSender::new();
+
+    for n in 0..3 {
+        let outcome = request_change(
+            &db,
+            &clock,
+            &mailer,
+            "https://idp.test.invalid",
+            user_id,
+            user_id,
+            None,
+            &format!("new{n}@test.invalid"),
+            None,
+        )
+        .await
+        .expect("request");
+        assert_eq!(outcome, RequestChangeOutcome::Sent);
+    }
+    mailer.drain().await;
+
+    let outcome = request_change(
+        &db,
+        &clock,
+        &mailer,
+        "https://idp.test.invalid",
+        user_id,
+        user_id,
+        None,
+        "new3@test.invalid",
+        None,
+    )
+    .await
+    .expect("4th request");
+    assert_eq!(outcome, RequestChangeOutcome::RefusedTooManyRequests);
+    assert_eq!(mailer.drain().await.len(), 0, "no mail for the 4th request");
+}
+
+/// Table item: the address is already in use by another account. The
+/// mail to the new address differs, but no notice goes to the old one,
+/// and the outcome is indistinguishable from an ordinary `Sent`.
+#[tokio::test]
+async fn request_change_an_address_already_in_use_is_enumeration_safe() {
+    let db = fresh_db();
+    let user_id = seed_local_user(&db, "alice", Some("alice@test.invalid")).await;
+    let _taken_by = seed_local_user(&db, "bob", Some("taken@test.invalid")).await;
+    let clock = system_clock();
+    let mailer = InMemoryMailSender::new();
+
+    let outcome = request_change(
+        &db,
+        &clock,
+        &mailer,
+        "https://idp.test.invalid",
+        user_id,
+        user_id,
+        None,
+        "taken@test.invalid",
+        None,
+    )
+    .await
+    .expect("request");
+    assert_eq!(
+        outcome,
+        RequestChangeOutcome::Sent,
+        "the caller cannot tell this apart from a real request"
+    );
+
+    let sent = mailer.drain().await;
+    assert_eq!(sent.len(), 1, "no notice to the old address");
+    assert_eq!(sent[0].to, "taken@test.invalid");
+}
+
+/// Dispatch §3.6: an administrator's request names the admin in the
+/// request-time notice body, distinct from the person's own wording.
+#[tokio::test]
+async fn request_change_by_an_admin_sends_the_admin_worded_notice() {
+    let db = fresh_db();
+    let admin_id = UserId::new();
+    let user_id = seed_local_user(&db, "alice", Some("alice@test.invalid")).await;
+    let clock = system_clock();
+    let mailer = InMemoryMailSender::new();
+
+    let outcome = request_change(
+        &db,
+        &clock,
+        &mailer,
+        "https://idp.test.invalid",
+        admin_id,
+        user_id,
+        Some(admin_id),
+        "new@test.invalid",
+        None,
+    )
+    .await
+    .expect("request");
+    assert_eq!(outcome, RequestChangeOutcome::Sent);
+
+    let sent = mailer.drain().await;
+    let notice = sent
+        .iter()
+        .find(|m| m.to == "alice@test.invalid")
+        .expect("notice to the old address");
+    assert!(
+        notice.text_body.contains("administrator")
+            || notice.text_body.contains("管理者")
+            || notice.text_body.contains("管理员"),
+        "the admin-initiated wording must differ from the self-service one: {}",
+        notice.text_body
+    );
+}

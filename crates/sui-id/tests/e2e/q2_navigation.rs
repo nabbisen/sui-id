@@ -417,6 +417,7 @@ fn expected_current_for(path_template: &str) -> Option<&'static str> {
         "/admin/users/{id}/mfa-reset-confirm" => Some("/admin/users"),
         "/admin/users/{id}/recovery-link-confirm" => Some("/admin/users"),
         "/admin/users/{id}/rename" => Some("/admin/users"),
+        "/admin/users/{id}/email-change" => Some("/admin/users"),
         "/admin/users/retired-names" => Some("/admin/users"),
         "/admin/users/retired-names/{username}/release-confirm" => Some("/admin/users"),
         "/admin/users/{user_id}/federation/{provider_id}/unlink-confirm" => Some("/admin/users"),
@@ -538,6 +539,10 @@ fn concrete_console_routes(seed: &Seed) -> Vec<(String, &'static str)> {
     ));
     out.push((
         format!("/admin/users/{}/rename", seed.target_user),
+        "/admin/users",
+    ));
+    out.push((
+        format!("/admin/users/{}/email-change", seed.target_user),
         "/admin/users",
     ));
     out.push(("/admin/users/retired-names".to_string(), "/admin/users"));

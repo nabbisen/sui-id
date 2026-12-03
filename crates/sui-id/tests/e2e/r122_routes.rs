@@ -47,6 +47,10 @@ const EXPECTED_NO_STORE_ROUTES: &[(&str, &str)] = &[
         "RFC 101 R3: a one-time verification token held in a resubmitted form field",
     ),
     (
+        "/confirm-email-change",
+        "RFC 101 series 2: a one-time change token held in a resubmitted form field",
+    ),
+    (
         "/admin/clients",
         "RFC 122: POST shows a freshly generated client secret once",
     ),

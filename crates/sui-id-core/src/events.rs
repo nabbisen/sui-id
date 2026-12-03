@@ -11,7 +11,7 @@
 //! which commit the audit row together with the mutation.
 
 use crate::time::SharedClock;
-use sui_id_shared::ids::{EmailVerificationTokenId, UserId};
+use sui_id_shared::ids::{EmailChangeRequestId, EmailVerificationTokenId, UserId};
 use sui_id_store::Database;
 use sui_id_store::repos::audit;
 
@@ -103,6 +103,41 @@ pub enum SecurityEvent {
         user_id: UserId,
         token_id: EmailVerificationTokenId,
     },
+    /// The confirmation mail, to an email change's *new* address,
+    /// dispatched successfully (RFC 101 series 2, dispatch §3.3/§3.6).
+    /// `request_id` is `None` in the enumeration-safe "address already
+    /// in use" branch — no row was ever written, the same shape `U11`'s
+    /// own event uses for the same case.
+    EmailChangeEmailSent {
+        user_id: UserId,
+        request_id: Option<EmailChangeRequestId>,
+    },
+    /// The confirmation mail to the new address could not be
+    /// dispatched. The caller cancels the request as a result (R3's E2
+    /// precedent: no one holds a link whose confirmation mail never
+    /// arrived, so it must not count against the outstanding-request
+    /// ceiling). Always `Some` — the in-use branch never reaches this
+    /// variant (dispatch: a failed send there is still `Sent`, since
+    /// the page must not vary).
+    EmailChangeEmailFailed {
+        user_id: UserId,
+        request_id: EmailChangeRequestId,
+    },
+    /// A notice to the *previous* address dispatched successfully.
+    /// Reused for both notices the dispatch describes (§3.3, when the
+    /// change is requested; §3.4, when it is confirmed) — same event
+    /// name either time, distinguished only by when it fires. Never
+    /// carries the old or new address, only the request's id (RFC 101
+    /// `:223`: "Never an address").
+    EmailChangeNoticeSent {
+        user_id: UserId,
+        request_id: EmailChangeRequestId,
+    },
+    /// A notice to the previous address could not be dispatched.
+    EmailChangeNoticeFailed {
+        user_id: UserId,
+        request_id: EmailChangeRequestId,
+    },
 }
 
 /// Why `POST /me/security/email/verification` was refused (RFC 101 R3,
@@ -149,6 +184,10 @@ impl SecurityEvent {
             Self::EmailVerificationRefused { .. } => "auth.email.verification_requested",
             Self::EmailVerificationEmailSent { .. } => "auth.email.verification_email_sent",
             Self::EmailVerificationEmailFailed { .. } => "auth.email.verification_email_failed",
+            Self::EmailChangeEmailSent { .. } => "auth.email.change_email_sent",
+            Self::EmailChangeEmailFailed { .. } => "auth.email.change_email_failed",
+            Self::EmailChangeNoticeSent { .. } => "auth.email.change_notice_sent",
+            Self::EmailChangeNoticeFailed { .. } => "auth.email.change_notice_failed",
         }
     }
 
@@ -164,7 +203,11 @@ impl SecurityEvent {
             Self::EmailVerificationIssued { user_id, .. }
             | Self::EmailVerificationRefused { user_id, .. }
             | Self::EmailVerificationEmailSent { user_id, .. }
-            | Self::EmailVerificationEmailFailed { user_id, .. } => Some(user_id.to_string()),
+            | Self::EmailVerificationEmailFailed { user_id, .. }
+            | Self::EmailChangeEmailSent { user_id, .. }
+            | Self::EmailChangeEmailFailed { user_id, .. }
+            | Self::EmailChangeNoticeSent { user_id, .. }
+            | Self::EmailChangeNoticeFailed { user_id, .. } => Some(user_id.to_string()),
         }
     }
 
@@ -180,6 +223,10 @@ impl SecurityEvent {
             Self::EmailVerificationRefused { .. } => Outcome::Failure,
             Self::EmailVerificationEmailSent { .. } => Outcome::Ok,
             Self::EmailVerificationEmailFailed { .. } => Outcome::Failure,
+            Self::EmailChangeEmailSent { .. } | Self::EmailChangeNoticeSent { .. } => Outcome::Ok,
+            Self::EmailChangeEmailFailed { .. } | Self::EmailChangeNoticeFailed { .. } => {
+                Outcome::Failure
+            }
         }
     }
 
@@ -200,6 +247,17 @@ impl SecurityEvent {
             Self::EmailVerificationEmailSent { token_id, .. }
             | Self::EmailVerificationEmailFailed { token_id, .. } => {
                 Some(format!("token_id={token_id}"))
+            }
+            Self::EmailChangeEmailSent { request_id, .. } => match request_id {
+                Some(id) => Some(format!("request_id={id}")),
+                None => Some("outcome=address_in_use".to_string()),
+            },
+            Self::EmailChangeEmailFailed { request_id, .. } => {
+                Some(format!("request_id={request_id}"))
+            }
+            Self::EmailChangeNoticeSent { request_id, .. }
+            | Self::EmailChangeNoticeFailed { request_id, .. } => {
+                Some(format!("request_id={request_id}"))
             }
             _ => None,
         }

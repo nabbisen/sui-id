@@ -3,6 +3,7 @@
 use super::audit::{AUDIT_COLUMNS, audit_row_view, audit_table_head};
 use super::common::*;
 use super::confirm::{ConfirmScreenData, ImpactLink, ReversibilityKind, confirm_screen};
+use super::me_security::{EmailVerificationDisplay, PendingEmailChangeDisplay};
 use crate::components::empty_state;
 use crate::layout::{Chrome, NavItem, Shell};
 use leptos::prelude::*;
@@ -197,6 +198,11 @@ pub struct UserDetailData {
     pub username: String,
     pub display_name: Option<String>,
     pub email: Option<String>,
+    /// RFC 150 §3 / RFC 101 series 2 (R5): the address's verification
+    /// state, the same display the person's own overview page uses.
+    pub email_verification: EmailVerificationDisplay,
+    /// The account's pending email change, if any (dispatch §3.6).
+    pub pending_email_change: Option<PendingEmailChangeDisplay>,
     pub is_admin: bool,
     /// RFC 150 §1a: a directory (LDAP) user's display name is read-only
     /// here — it is refreshed from the directory on every sign-in.
@@ -352,8 +358,54 @@ pub fn render_user_detail(
                         {(!display.is_empty()).then(|| view! {
                             <p class="page-header__lede">{display.clone()}</p>
                         })}
-                        {(!email.is_empty()).then(|| view! {
-                            <p class="muted text-caption">{email}</p>
+                        {(!email.is_empty()).then(|| {
+                            let (badge_text, badge_cls) = match data.email_verification {
+                                EmailVerificationDisplay::Verified => {
+                                    (Some(t.me_overview_email_state_verified), "badge badge--ok")
+                                }
+                                EmailVerificationDisplay::NotVerified { .. } => {
+                                    (Some(t.me_overview_email_state_not_verified), "badge")
+                                }
+                                EmailVerificationDisplay::Directory => {
+                                    (Some(t.me_overview_email_state_directory), "badge")
+                                }
+                                EmailVerificationDisplay::NoAddress => (None, "badge"),
+                            };
+                            view! {
+                                <p class="muted text-caption">
+                                    {email.clone()}{" "}
+                                    {badge_text.map(|txt| view! { <span class=badge_cls>{txt}</span> }.into_any())}
+                                </p>
+                            }
+                        })}
+                        // RFC 101 series 2 (R5, dispatch §3.6): not offered for a
+                        // directory user, and only to a writer.
+                        {(can_write && !matches!(data.email_verification, EmailVerificationDisplay::Directory)).then(|| {
+                            let uid_for_change = uid.clone();
+                            view! {
+                                <div class="row mt-2">
+                                    <a href=format!("/admin/users/{uid_for_change}/email-change") class="button secondary">
+                                        {t.user_detail_email_change_link}
+                                    </a>
+                                </div>
+                            }
+                        })}
+                        {data.pending_email_change.clone().map(|pending| {
+                            let uid_for_cancel = uid.clone();
+                            let csrf_for_cancel = data.csrf_token.clone();
+                            view! {
+                                <div class="row mt-2">
+                                    <p class="muted text-caption">
+                                        {(t.user_detail_email_pending_change)(&pending.new_address, &fmt_time(pending.expires_at))}
+                                    </p>
+                                    {can_write.then(|| view! {
+                                        <form method="post" action=format!("/admin/users/{uid_for_cancel}/email-change/cancel") class="inline-el">
+                                            <input type="hidden" name="_csrf" value=csrf_for_cancel />
+                                            <button type="submit" class="secondary">{t.user_detail_email_pending_cancel_button}</button>
+                                        </form>
+                                    })}
+                                </div>
+                            }
                         })}
                     </div>
                 </header>
@@ -786,6 +838,122 @@ pub fn render_rename_user(
                         </div>
                     </form>
                 </div>
+            </Shell>
+        }
+    })
+}
+
+// ── RFC 101 series 2 (R5): admin email change, RFC 150 §3 ───────────────
+
+/// `GET /admin/users/{id}/email-change` (dispatch §3.6): behind a
+/// fresh step-up, same as the rename form.
+pub struct AdminEmailChangeFormData {
+    pub user_id: String,
+    pub username: String,
+    pub csrf_token: String,
+    pub admin_username: String,
+    pub flash: Option<Flash>,
+}
+
+pub fn render_admin_email_change_form(
+    data: AdminEmailChangeFormData,
+    dev_mode: bool,
+    lang: sui_id_i18n::Locale,
+) -> String {
+    render(move || {
+        let t = lang.strings();
+        let admin_username = data.admin_username.clone();
+        let action_url = format!("/admin/users/{}/email-change/confirm", data.user_id);
+        view! {
+            <Shell title=t.admin_email_change_form_title.to_string()
+                   nav=Chrome::Console{username: admin_username, item: NavItem::Users}
+                   dev_mode=dev_mode lang=lang csrf_token=data.csrf_token.clone()>
+                <div class="auth-card max-w-card">
+                    <h1>{t.admin_email_change_form_title}</h1>
+                    <p><strong>{data.username.clone()}</strong></p>
+                    {flash_banner(data.flash.clone())}
+                    <form method="post" action=action_url class="stack mt-4">
+                        <input type="hidden" name="_csrf" value=data.csrf_token.clone() />
+                        <label>
+                            {t.admin_email_change_form_label}
+                            <input type="email" name="new_address" required=true />
+                        </label>
+                        <div class="row gap-2">
+                            <button type="submit" class="btn">{t.admin_email_change_form_button}</button>
+                            <a href=format!("/admin/users/{}", data.user_id) class="button secondary">
+                                {t.admin_email_change_confirm_cancel}
+                            </a>
+                        </div>
+                    </form>
+                </div>
+            </Shell>
+        }
+    })
+}
+
+/// `POST /admin/users/{id}/email-change/confirm` (dispatch §3.6):
+/// writes nothing — the real submit is this screen's own form action.
+pub struct AdminEmailChangeConfirmData {
+    pub user_id: String,
+    pub username: String,
+    pub new_address: String,
+    pub current_address: Option<String>,
+    pub csrf_token: String,
+    pub admin_username: String,
+}
+
+pub fn render_admin_email_change_confirm(
+    data: AdminEmailChangeConfirmData,
+    dev_mode: bool,
+    lang: sui_id_i18n::Locale,
+) -> String {
+    render(move || {
+        let t = lang.strings();
+        let admin_username = data.admin_username.clone();
+        let impact = match &data.current_address {
+            Some(current) => {
+                (t.admin_email_change_confirm_lede)(&data.new_address, &data.username, current)
+            }
+            None => (t.admin_email_change_confirm_no_current)(&data.new_address, &data.username),
+        };
+        // Dispatch §3.6: "If `{username}` cannot sign in, issue a
+        // recovery link first", with a link to the user's own page.
+        let recovery_notice = {
+            let user_url = format!("/admin/users/{}", data.user_id);
+            view! {
+                <p class="muted text-caption">
+                    {(t.admin_email_change_cannot_sign_in_notice)(&data.username)}{" "}
+                    <a href=user_url>{t.user_detail_email_change_recovery_link}</a>
+                </p>
+            }
+        };
+        let screen = crate::pages::confirm::confirm_screen(
+            crate::pages::confirm::ConfirmScreenData {
+                title: t.admin_email_change_confirm_title.to_string(),
+                identity: data.new_address.clone(),
+                impact: Some(impact),
+                impact_count: None,
+                impact_link: None,
+                badge: None,
+                reversibility_text: None,
+                action_url: format!("/admin/users/{}/email-change", data.user_id),
+                csrf_token: data.csrf_token.clone(),
+                extra_hidden: vec![("new_address".to_string(), data.new_address.clone())],
+                include_reason_field: false,
+                reason_required: false,
+                notice: None,
+                button_label: t.admin_email_change_confirm_button.to_string(),
+                button_danger: false,
+                cancel_url: format!("/admin/users/{}", data.user_id),
+            },
+            lang,
+        );
+        view! {
+            <Shell title=t.admin_email_change_confirm_title.to_string()
+                   nav=Chrome::Console{username: admin_username, item: NavItem::Users}
+                   dev_mode=dev_mode lang=lang csrf_token=data.csrf_token.clone()>
+                {screen}
+                {recovery_notice}
             </Shell>
         }
     })
