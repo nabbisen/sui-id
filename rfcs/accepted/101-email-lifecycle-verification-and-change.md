@@ -211,8 +211,16 @@ the reset events are `auth.password.reset_requested`, `auth.password.reset_email
 `auth.password.reset_completed`. Verifying one's own address is the person's own action, so:
 `auth.email.verification_requested`, `auth.email.verification_email_sent`, `auth.email.verification_email_failed` and
 `auth.email.verified`. Each carries a populated note (RFC 058): the token's id, or on a refused request the
-count of links still outstanding. Never the address. **The change events (R4,
-R5) are settled in R4's dispatch.**
+count of links still outstanding. Never the address.
+
+**Settled for change, 2026-12-03** (`@nabbisen`: *"Split by who acts (Recommended)"*), by the same split:
+- **the person's own request:** `auth.email.change_requested`, `auth.email.change_cancelled`;
+- **an administrator's request:** `user.email_change_requested`, `user.email_change_cancelled`;
+- **confirmation, which is always the person's own act** (D1's amendment): `auth.email.changed`;
+- **mail, Class B:** `auth.email.change_email_sent` and `auth.email.change_email_failed` (the new address);
+  `auth.email.change_notice_sent` and `auth.email.change_notice_failed` (the old one).
+
+Each carries a populated note naming the pending change's id. Never an address.
 
 **§6.3 — Admin-initiated change. Settled 2026-09-10 (owner).** Permitted, and it
 grants an admin no capability they lack.
