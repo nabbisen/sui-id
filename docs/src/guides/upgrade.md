@@ -58,13 +58,17 @@ before upgrading across more than one or two of them.
 
 ### v0.97.x (unreleased)
 
-**Every email address on this server becomes unverified.** No existing
-address is backfilled as verified — a person verifies their own address
-from their account page, after which `email_verified` is `true` for it.
-Until they do, a password-reset link is not sent to that address; your
+**From this release, a password-reset link is sent only to a verified
+address.** No existing address is verified yet — nothing before this
+release ever set that — so until a person verifies theirs, from their
+account page, reset by email does not reach them; your
 administrator-issued recovery link (RFC 103) is the way back in during
-that window. Directory (LDAP) accounts are unaffected — their address is
-the directory's, never something sui-id verifies.
+that window. Verifying needs mail too: a server without SMTP configured
+has no reset by email either way, verified or not. Once an address is
+verified, `email_verified` is `true` for it, so an application that
+requires that claim starts admitting that person. Directory (LDAP)
+accounts are unaffected — they never received reset links, and their
+address is the directory's, never something sui-id verifies.
 
 **If you back up or restore with the master key in `SUI_ID_MASTER_KEY`
 rather than a key file:** `backup create` now requires `--encrypt` in
