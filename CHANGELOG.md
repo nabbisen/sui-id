@@ -60,6 +60,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **The release binaries now build OpenSSL 3.5.10** (was 3.5.9). OpenSSL 3.5.10, published 2026-12-01, fixes 13
+  vulnerabilities, all rated Low by OpenSSL. sui-id uses OpenSSL only to verify passkey signatures (through
+  `webauthn-rs`); every TLS connection uses rustls. Twelve of the 13 are in features sui-id does not use: QUIC, DANE,
+  TLS 1.3's Suite B option, AES-SIV, AES-GCM-SIV, and CMS/PKCS#7. The thirteenth (CVE-2026-107493) needs a caller that
+  passes an existing certificate stack to `PEM_X509_INFO_read*`, which nothing in sui-id is known to do. The binaries
+  attached to `0.95.0` and `0.96.0` carry 3.5.9.
 - **`/metrics` honoured a session after it had ended.** Off by default
   (`server.metrics_enabled`); with it on, anyone still holding the
   cookie for a session that had been revoked or had expired, or that

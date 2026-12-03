@@ -34,13 +34,22 @@ series = "3.5"
 # Named `openssl_version`, not `version`: this file's own schema version
 # is the top-level `version` key above, the same convention every other
 # file in `contracts/` uses.
-openssl_version = "3.5.9"
+openssl_version = "3.5.10"
 
 # SHA-256 of the tarball at the URL below, confirmed against both the
 # published `.sha256` file and a PGP signature check against OpenSSL's
 # own signing key (see the pinning procedure above) before this value
 # was set.
-sha256 = "603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a"
+#
+# 3.5.10, pinned 2026-12-03: the signature verified ("Good signature") with
+# the signing subkey C46E D3F2 CBEF DA1F DAAD A442 64ED 7B1D CCE7 1CB2 of
+# OpenSSL's primary certificate B146 647E 45A7 B339 47AB 226B 2A2C 87D1
+# 6169 2D40 (from https://openssl-library.org/source/pubkeys.asc, which
+# names B146... as "the canonical trust anchor"). A signature names the
+# subkey's fingerprint. OpenSSL's doc/fingerprints.txt lists primary keys
+# only (B146... among them), not this subkey: expected, not a mismatch.
+# The hash equals the published `.sha256`.
+sha256 = "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03"
 
 # `{version}` is substituted with `openssl_version` above. OpenSSL's own
 # release asset naming: the tag and the filename both repeat the version.
