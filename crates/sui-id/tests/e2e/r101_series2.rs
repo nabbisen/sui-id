@@ -1,0 +1,662 @@
+//! RFC 101 series 2 (R4/R5): self-service and admin-initiated email
+//! change (dispatch `0.97.0-series-2-change-an-address-2026-12-03.md`
+//! §4). Store-level happy path, refusals, and rollback coverage for
+//! `U11`/`U44`/`U45`/`U46` lives in `sui-id-store`'s own
+//! `commands::tests::runner::email_change`; core-module refusals and
+//! mail content live in `sui-id-core`'s `account::email_change::tests`.
+//! These tests cover what only the HTTP layer can prove: the real
+//! handlers, step-up gating, cross-account refusal, enumeration safety
+//! at the response level, and the claim sites.
+
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode, header};
+use sui_id::{AppState, build_router};
+use sui_id_shared::ids::UserId;
+use tower::ServiceExt;
+
+use super::common::*;
+
+const EN_LANG_COOKIE: &str = "sui_id_lang=en";
+
+fn location(resp: &axum::response::Response) -> String {
+    resp.headers()
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_owned()
+}
+
+async fn body_text(resp: axum::response::Response) -> String {
+    String::from_utf8_lossy(&read_body(resp.into_body()).await).into_owned()
+}
+
+async fn get(state: &AppState, uri: &str, session: Option<&str>) -> axum::response::Response {
+    let mut req = Request::builder().method(Method::GET).uri(uri);
+    let cookie = match session {
+        Some(s) => format!("sui_id_session={s}; {EN_LANG_COOKIE}"),
+        None => EN_LANG_COOKIE.to_owned(),
+    };
+    req = req.header(header::COOKIE, cookie);
+    build_router(state.clone())
+        .oneshot(req.body(Body::empty()).expect("req"))
+        .await
+        .expect("GET")
+}
+
+async fn post(
+    state: &AppState,
+    uri: &str,
+    session: Option<&str>,
+    csrf: &str,
+    body: &str,
+) -> axum::response::Response {
+    let mut req = Request::builder()
+        .method(Method::POST)
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+    let cookie = match session {
+        Some(s) => format!("sui_id_session={s}; sui_id_csrf={csrf}; {EN_LANG_COOKIE}"),
+        None => format!("sui_id_csrf={csrf}; {EN_LANG_COOKIE}"),
+    };
+    req = req.header(header::COOKIE, cookie);
+    build_router(state.clone())
+        .oneshot(req.body(Body::from(body.to_owned())).expect("req"))
+        .await
+        .expect("POST")
+}
+
+async fn request_self(
+    state: &AppState,
+    session: &str,
+    csrf: &str,
+    new_address: &str,
+) -> axum::response::Response {
+    let body = format!("_csrf={csrf}&new_address={}", urlencode(new_address));
+    post(
+        state,
+        "/me/security/email/change",
+        Some(session),
+        csrf,
+        &body,
+    )
+    .await
+}
+
+async fn request_admin(
+    state: &AppState,
+    admin_session: &str,
+    csrf: &str,
+    target: UserId,
+    new_address: &str,
+) -> axum::response::Response {
+    let body = format!("_csrf={csrf}&new_address={}", urlencode(new_address));
+    post(
+        state,
+        &format!("/admin/users/{target}/email-change"),
+        Some(admin_session),
+        csrf,
+        &body,
+    )
+    .await
+}
+
+async fn confirm(
+    state: &AppState,
+    session: Option<&str>,
+    csrf: &str,
+    token: &str,
+) -> axum::response::Response {
+    let body = format!("_csrf={csrf}&token={}", urlencode(token));
+    post(state, "/confirm-email-change", session, csrf, &body).await
+}
+
+async fn enable_smtp_row(state: &AppState) {
+    use chrono::Utc;
+    use sui_id_store::models::{SmtpConfigRow, SmtpTlsMode};
+    let now = Utc::now();
+    sui_id_store::repos::smtp_config::upsert(
+        &state.db,
+        &SmtpConfigRow {
+            enabled: true,
+            host: "smtp.test.invalid".into(),
+            port: 587,
+            tls_mode: SmtpTlsMode::StartTls,
+            username: None,
+            password_enc: None,
+            from_address: "noreply@test.invalid".into(),
+            from_name: None,
+            base_url: "https://idp.test.invalid".into(),
+            created_at: now,
+            updated_at: now,
+        },
+    )
+    .await
+    .expect("upsert smtp");
+}
+
+/// A request that already has a previous address sends two mails (the
+/// confirmation and the notice) -- find the one actually addressed to
+/// `to` rather than assuming it is the last one sent.
+fn find_mail_to(
+    mails: &[sui_id_core::mail::OutgoingMail],
+    to: &str,
+) -> sui_id_core::mail::OutgoingMail {
+    mails
+        .iter()
+        .find(|m| m.to == to)
+        .unwrap_or_else(|| panic!("no mail to {to} among {mails:#?}"))
+        .clone()
+}
+
+fn extract_change_token(mail: &sui_id_core::mail::OutgoingMail) -> String {
+    let prefix = "/confirm-email-change#t=";
+    let start = mail.text_body.find(prefix).expect("link in mail") + prefix.len();
+    let end = mail.text_body[start..]
+        .find(|c: char| c == '\n' || c.is_whitespace())
+        .map(|i| start + i)
+        .unwrap_or(mail.text_body.len());
+    mail.text_body[start..end].to_owned()
+}
+
+async fn forgot_password_csrf(state: &AppState) -> String {
+    let resp = get(state, "/forgot-password", None).await;
+    extract_set_cookie(resp.headers(), "sui_id_csrf").expect("csrf")
+}
+
+async fn forgot_password(state: &AppState, email: &str) {
+    let csrf = forgot_password_csrf(state).await;
+    let body = format!("_csrf={csrf}&email={}", urlencode(email));
+    let resp = post(state, "/forgot-password", None, &csrf, &body).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    wait_until(
+        std::time::Duration::from_secs(2),
+        "forgot-password worker drains the request",
+        || async {
+            sui_id_store::repos::forgot_password_requests::count_outstanding(&state.db)
+                .await
+                .expect("count")
+                == 0
+        },
+    )
+    .await;
+}
+
+async fn csrf_via_overview(state: &AppState, session: &str) -> String {
+    let resp = get(state, "/me/security/overview", Some(session)).await;
+    extract_set_cookie(resp.headers(), "sui_id_csrf").expect("csrf cookie")
+}
+
+async fn userinfo_email(state: &AppState, access_token: &str) -> serde_json::Value {
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/oauth2/userinfo")
+                .header(header::AUTHORIZATION, format!("Bearer {access_token}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("userinfo");
+    assert_eq!(resp.status(), StatusCode::OK);
+    serde_json::from_slice(&read_body(resp.into_body()).await).expect("json")
+}
+
+/// Through the real flow, signed in as the account holder throughout:
+/// request (step-up is a no-op with no MFA enrolled), mail captured,
+/// confirm -- the address changes, `email_verified` reaches userinfo
+/// for the *new* address, and a forgot-password request against the
+/// *old* address no longer finds the account (it matches by
+/// `email_normalized`, which has already moved).
+/// Mutation: `U11` or `U44` writing `users.email` outside the sealed
+/// command (D2) would still pass the store-level tests but desync
+/// `email_verified_address` from `email_normalized` -- this test reads
+/// both through the real claim site, not the row.
+#[tokio::test]
+async fn full_flow_self_service_request_confirm_changes_address_and_claims() {
+    let (state, mailer) = test_app_with_mailer();
+    let session = complete_setup_and_login(&state).await;
+    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin");
+    enable_smtp_row(&state).await;
+    set_email_and_verify(&state, admin.id, "old@idp.test").await;
+    let (client_id, client_secret) =
+        create_client_with_scopes(&state, &session, "openid email").await;
+
+    // Before confirmation: the old address is verified and still live,
+    // so forgot-password still reaches it.
+    forgot_password(&state, "old@idp.test").await;
+    let mail = mailer.last().await.expect("reset mail to the old address");
+    assert_eq!(mail.to, "old@idp.test");
+    mailer.drain().await;
+
+    let csrf = csrf_via_overview(&state, &session).await;
+    let resp = request_self(&state, &session, &csrf, "new@idp.test").await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let mails = mailer.drain().await;
+    let mail = find_mail_to(&mails, "new@idp.test");
+    let token = extract_change_token(&mail);
+
+    let csrf = csrf_via_overview(&state, &session).await;
+    let resp = confirm(&state, Some(&session), &csrf, &token).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_text(resp).await;
+    assert!(
+        body.contains("new@idp.test"),
+        "the success page must name the new address: {body}"
+    );
+
+    let tail = sui_id_store::repos::audit::recent_for_user(&state.db, admin.id, 5)
+        .await
+        .expect("audit")
+        .into_iter()
+        .find(|r| r.action == "auth.email.changed")
+        .expect("auth.email.changed row");
+    assert_eq!(tail.actor, Some(admin.id));
+    assert_eq!(tail.result, "ok");
+
+    // The new address is verified immediately (confirming the link
+    // already proved mailbox ownership) -- reaches userinfo.
+    let tokens =
+        authorize_and_exchange_code_series2(&state, &session, &client_id, &client_secret).await;
+    let access = tokens["access_token"].as_str().expect("access_token");
+    let info = userinfo_email(&state, access).await;
+    assert_eq!(info["email"].as_str(), Some("new@idp.test"), "{info}");
+    assert_eq!(info["email_verified"].as_bool(), Some(true), "{info}");
+
+    // The old address no longer identifies the account.
+    let before = mailer.count().await;
+    forgot_password(&state, "old@idp.test").await;
+    assert_eq!(
+        mailer.count().await,
+        before,
+        "the old address must no longer reach the account"
+    );
+    forgot_password(&state, "new@idp.test").await;
+    let mail = mailer.last().await.expect("reset mail to the new address");
+    assert_eq!(mail.to, "new@idp.test");
+}
+
+/// Minimal authorize -> token round trip for this file's own scope
+/// checks (RFC 101 series 2's own claim, not R3's broader coverage
+/// already in `r101_r3.rs`).
+async fn authorize_and_exchange_code_series2(
+    state: &AppState,
+    session: &str,
+    client_id: &str,
+    client_secret: &str,
+) -> serde_json::Value {
+    let (verifier, challenge) = pkce_pair();
+    let auth_url = format!(
+        "/oauth2/authorize?client_id={client_id}\
+         &redirect_uri=https%3A%2F%2Frp.test%2Fcb\
+         &response_type=code&scope=openid+email&state=xyz&nonce=n0\
+         &code_challenge={challenge}&code_challenge_method=S256"
+    );
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(&auth_url)
+                .header(header::COOKIE, format!("sui_id_session={session}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("authorize");
+    assert!(resp.status().is_redirection());
+    let loc = location(&resp);
+    let code = url::Url::parse(&loc)
+        .expect("url")
+        .query_pairs()
+        .find(|(k, _)| k == "code")
+        .map(|(_, v)| v.into_owned())
+        .expect("code");
+    let token_body = format!(
+        "grant_type=authorization_code&code={code}\
+         &redirect_uri=https%3A%2F%2Frp.test%2Fcb\
+         &client_id={client_id}&client_secret={client_secret}\
+         &code_verifier={verifier}"
+    );
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/oauth2/token")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(token_body))
+                .expect("req"),
+        )
+        .await
+        .expect("token");
+    assert_eq!(resp.status(), StatusCode::OK);
+    serde_json::from_slice(&read_body(resp.into_body()).await).expect("json")
+}
+
+/// Dispatch §4 row 3: without a fresh step-up, both the self-service
+/// and the admin-initiated request redirect to step-up and record
+/// nothing. Mutation: drop `require_fresh_step_up` from either POST.
+#[tokio::test]
+async fn request_without_fresh_step_up_redirects_and_records_nothing_self_and_admin() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin");
+
+    // Enrol MFA so the gate actually fires (no MFA => step-up is a
+    // no-op, same precedent as `r150_r2_rename.rs`).
+    let secret = b"r101-series2-step-up-secret\x00\x00";
+    sui_id_store::repos::user_totp::upsert_pending(&state.db, admin.id, secret)
+        .await
+        .expect("pending");
+    sui_id_store::repos::user_totp::confirm_with_recovery(&state.db, admin.id, b"[]")
+        .await
+        .expect("confirm");
+
+    let target = make_target(&state, admin.id, "r101-series2-target").await;
+
+    let before = sui_id_store::repos::audit::recent_for_user(&state.db, admin.id, 50)
+        .await
+        .expect("audit")
+        .len();
+
+    let csrf = fetch_csrf(&state, &session).await;
+    let resp = request_self(&state, &session, &csrf, "new@idp.test").await;
+    assert!(resp.status().is_redirection(), "self: {}", resp.status());
+    assert!(location(&resp).starts_with("/me/security/step-up"));
+
+    let csrf = fetch_csrf(&state, &session).await;
+    let resp = request_admin(&state, &session, &csrf, target, "new2@idp.test").await;
+    assert!(resp.status().is_redirection(), "admin: {}", resp.status());
+    assert!(location(&resp).starts_with("/me/security/step-up"));
+
+    let after = sui_id_store::repos::audit::recent_for_user(&state.db, admin.id, 50)
+        .await
+        .expect("audit")
+        .len();
+    assert_eq!(before, after, "neither attempt must record anything");
+}
+
+async fn make_target(state: &AppState, admin_id: UserId, username: &str) -> UserId {
+    create_user_with_password(
+        &state.db,
+        &sui_id_core::time::system_clock(),
+        &admin_actor_for(admin_id),
+        sui_id_core::admin::CreateUserSpec {
+            username,
+            display_name: None,
+            email: None,
+            is_admin: false,
+        },
+        "r101-series2-target-password",
+    )
+    .await
+    .expect("create target")
+    .id
+}
+
+async fn sign_in_as(state: &AppState, user_id: UserId) -> String {
+    let id = sui_id_shared::ids::SessionId::new();
+    let now = chrono::Utc::now();
+    sui_id_store::commands::sign_in_with_password(
+        &state.db,
+        sui_id_store::models::SessionRow {
+            id,
+            user_id,
+            expires_at: now + chrono::Duration::hours(12),
+            created_at: now,
+            revoked_at: None,
+            auth_methods: vec![sui_id_shared::AuthMethod::Pwd],
+            last_step_up_at: None,
+            last_used_at: None,
+            authenticated_at: now,
+            authenticated_by: sui_id_store::models::SignInTimeSource::Credential,
+        },
+        None,
+    )
+    .await
+    .expect("sign in");
+    id.to_string()
+}
+
+/// Dispatch §4 row 4: a link opened as another account is refused
+/// (without consuming it), and still works for the real owner.
+/// Mutation: remove the handler's own `row.user_id != user_id` check.
+#[tokio::test]
+async fn confirm_wrong_account_refused_then_owner_still_succeeds() {
+    let (state, mailer) = test_app_with_mailer();
+    let admin_session = complete_setup_and_login(&state).await;
+    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin");
+    set_email_and_verify(&state, admin.id, "alice@idp.test").await;
+
+    let bob = make_target(&state, admin.id, "r101-series2-bob").await;
+    let bob_session = sign_in_as(&state, bob).await;
+
+    let csrf = csrf_via_overview(&state, &admin_session).await;
+    let resp = request_self(&state, &admin_session, &csrf, "alice-new@idp.test").await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let mails = mailer.drain().await;
+    let mail = find_mail_to(&mails, "alice-new@idp.test");
+    let token = extract_change_token(&mail);
+
+    let csrf = csrf_via_overview(&state, &bob_session).await;
+    let resp = confirm(&state, Some(&bob_session), &csrf, &token).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_text(resp).await;
+    assert!(body.contains("Wrong account"), "{body}");
+
+    let csrf = csrf_via_overview(&state, &admin_session).await;
+    let resp = confirm(&state, Some(&admin_session), &csrf, &token).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_text(resp).await;
+    assert!(body.contains("alice-new@idp.test"), "{body}");
+}
+
+/// Dispatch §4 row 5: signed out, `GET /me/security/email/change`
+/// redirects to sign-in (it is behind `SessionContext`, not optional),
+/// and the POST is refused before the handler's own body runs.
+/// Mutation: make either route public.
+#[tokio::test]
+async fn signed_out_request_route_is_refused() {
+    let state = test_app();
+    complete_setup_and_login(&state).await;
+
+    let resp = get(&state, "/me/security/email/change", None).await;
+    assert_ne!(
+        resp.status(),
+        StatusCode::OK,
+        "a signed-out GET must not reach the form"
+    );
+
+    let resp = post(
+        &state,
+        "/me/security/email/change",
+        None,
+        "irrelevant-csrf",
+        "_csrf=irrelevant-csrf&new_address=x@test.invalid",
+    )
+    .await;
+    assert_ne!(
+        resp.status(),
+        StatusCode::OK,
+        "a signed-out POST must be refused, not reach the handler's own refusal page"
+    );
+}
+
+/// Dispatch §4 row 7: an address already in use by another account is
+/// enumeration-safe -- the response and the requester's own audit row
+/// (actor, target, action, result) are identical in shape to a free
+/// address, for the identical typed input; only the mail differs (a
+/// notice to the in-use case, a real confirmation link to the free
+/// one). Mutation: make the in-use branch return the form with an
+/// error instead of `Sent`.
+#[tokio::test]
+async fn in_use_address_is_indistinguishable_from_a_free_one() {
+    let (state, mailer) = test_app_with_mailer();
+    let admin_session = complete_setup_and_login(&state).await;
+    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin");
+
+    // Created before either request, so it does not show up as a more
+    // recent `user.create` row than the request itself in the lookup
+    // below (`recent_for_user` matches on actor *or* target, and `carol`
+    // is created by this same admin actor).
+    let carol = make_target(&state, admin.id, "r101-series2-carol").await;
+
+    let csrf = csrf_via_overview(&state, &admin_session).await;
+    let resp_free = request_self(&state, &admin_session, &csrf, "shared@idp.test").await;
+    assert_eq!(resp_free.status(), StatusCode::OK);
+    let body_free = body_text(resp_free).await;
+    let tail_free = sui_id_store::repos::audit::recent_for_user(&state.db, admin.id, 5)
+        .await
+        .expect("audit")
+        .into_iter()
+        .find(|r| r.action == "auth.email.change_requested")
+        .expect("auth.email.change_requested row");
+    assert_eq!(tail_free.result, "ok");
+    let mail_free = mailer.last().await.expect("confirmation mail");
+    assert_eq!(mail_free.to, "shared@idp.test");
+
+    // Now the same address belongs to another account.
+    set_email_and_verify(&state, carol, "shared@idp.test").await;
+
+    let csrf = csrf_via_overview(&state, &admin_session).await;
+    let resp_taken = request_self(&state, &admin_session, &csrf, "shared@idp.test").await;
+    assert_eq!(resp_taken.status(), StatusCode::OK);
+    let body_taken = body_text(resp_taken).await;
+    // Not a full-body comparison: the page's own "pending change ...
+    // until {expires}" block ticks forward between the two requests
+    // regardless of correctness, so it is expected to differ. What
+    // must not differ is the one sentence that tells the requester
+    // what happened -- the same sentence either way is the
+    // enumeration-safety property this test is checking.
+    let sent_flash = "A confirmation link was sent to shared@idp.test.";
+    assert!(
+        body_free.contains(sent_flash),
+        "free-address response must show the ordinary sent flash: {body_free}"
+    );
+    assert!(
+        body_taken.contains(sent_flash),
+        "in-use-address response must show the identical sent flash: {body_taken}"
+    );
+    let tail_taken = sui_id_store::repos::audit::recent_for_user(&state.db, admin.id, 5)
+        .await
+        .expect("audit")
+        .into_iter()
+        .find(|r| r.action == "auth.email.change_requested")
+        .expect("auth.email.change_requested row");
+    assert_eq!(tail_taken.action, tail_free.action);
+    assert_eq!(tail_taken.actor, tail_free.actor);
+    assert_eq!(tail_taken.target, tail_free.target);
+    assert_eq!(tail_taken.result, tail_free.result);
+
+    // Only the mail differs: the "already in use" notice, not a real
+    // confirmation link, and never to the account's own previous
+    // address (it had none).
+    let mail_taken = mailer.last().await.expect("in-use notice mail");
+    assert_eq!(mail_taken.to, "shared@idp.test");
+    assert!(
+        !mail_taken.text_body.contains("/confirm-email-change#t="),
+        "the in-use notice must carry no usable confirmation link: {}",
+        mail_taken.text_body
+    );
+}
+
+/// Dispatch §4 row 8: a second request cancels the first -- the
+/// first link is refused (without consuming it, D6), the second
+/// still confirms. Mutation: skip the cancel in `U11`.
+#[tokio::test]
+async fn second_request_cancels_the_first_and_its_link_is_refused() {
+    let (state, mailer) = test_app_with_mailer();
+    let session = complete_setup_and_login(&state).await;
+    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin");
+    set_email_and_verify(&state, admin.id, "old@idp.test").await;
+
+    let csrf = csrf_via_overview(&state, &session).await;
+    let resp = request_self(&state, &session, &csrf, "first@idp.test").await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let mails = mailer.drain().await;
+    let mail1 = find_mail_to(&mails, "first@idp.test");
+    let token1 = extract_change_token(&mail1);
+
+    let csrf = csrf_via_overview(&state, &session).await;
+    let resp = request_self(&state, &session, &csrf, "second@idp.test").await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let mails = mailer.drain().await;
+    let mail2 = find_mail_to(&mails, "second@idp.test");
+    let token2 = extract_change_token(&mail2);
+
+    let csrf = csrf_via_overview(&state, &session).await;
+    let resp = confirm(&state, Some(&session), &csrf, &token1).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_text(resp).await;
+    assert!(
+        body.contains("no longer valid") || body.contains("expired"),
+        "the superseded link must be refused: {body}"
+    );
+
+    let csrf = csrf_via_overview(&state, &session).await;
+    let resp = confirm(&state, Some(&session), &csrf, &token2).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_text(resp).await;
+    assert!(body.contains("second@idp.test"), "{body}");
+}
+
+/// R5: an administrator starts the request, but confirming is always
+/// the account holder's own act -- the `auth.email.changed` row's
+/// actor is the person, never the administrator, even though `U11`'s
+/// own request row is `user.email_change_requested` (the admin).
+/// Mutation: record the admin as the actor on confirm, or let an
+/// admin's own session confirm it.
+#[tokio::test]
+async fn admin_initiated_request_confirms_as_the_account_holder() {
+    let (state, mailer) = test_app_with_mailer();
+    let admin_session = complete_setup_and_login(&state).await;
+    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin");
+    let dana = make_target(&state, admin.id, "r101-series2-dana").await;
+    let dana_session = sign_in_as(&state, dana).await;
+
+    let csrf = fetch_csrf(&state, &admin_session).await;
+    let resp = request_admin(&state, &admin_session, &csrf, dana, "dana-new@idp.test").await;
+    assert!(
+        resp.status().is_redirection(),
+        "admin request success redirects to the user's own page: {}",
+        resp.status()
+    );
+    let requested = sui_id_store::repos::audit::recent_for_user(&state.db, dana, 5)
+        .await
+        .expect("audit")
+        .into_iter()
+        .find(|r| r.action == "user.email_change_requested")
+        .expect("user.email_change_requested row");
+    assert_eq!(requested.actor, Some(admin.id));
+    assert_eq!(requested.target, Some(dana.to_string()));
+
+    let mail = mailer.last().await.expect("confirmation mail");
+    let token = extract_change_token(&mail);
+
+    let csrf = csrf_via_overview(&state, &dana_session).await;
+    let resp = confirm(&state, Some(&dana_session), &csrf, &token).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let changed = sui_id_store::repos::audit::recent_for_user(&state.db, dana, 5)
+        .await
+        .expect("audit")
+        .into_iter()
+        .find(|r| r.action == "auth.email.changed")
+        .expect("auth.email.changed row");
+    assert_eq!(
+        changed.actor,
+        Some(dana),
+        "confirming is always the account holder's own act (D1), never the admin's"
+    );
+}

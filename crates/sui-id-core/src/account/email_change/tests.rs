@@ -294,3 +294,53 @@ async fn request_change_by_an_admin_sends_the_admin_worded_notice() {
         notice.text_body
     );
 }
+
+/// Always refuses to send, for the dispatch §4 row: "a failed send of
+/// the confirmation cancels the request" (mirrors `email_verification`'s
+/// own `FailingMailSender`, RFC 101 R3's E2 precedent).
+struct FailingMailSender;
+
+impl MailSender for FailingMailSender {
+    fn send<'a>(
+        &'a self,
+        _mail: OutgoingMail,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = CoreResult<crate::mail::MailSendOutcome>> + Send + 'a>,
+    > {
+        Box::pin(async { Err(crate::errors::CoreError::BadRequest("send failed".into())) })
+    }
+}
+
+/// Dispatch §4: a failed send of the confirmation mail cancels the
+/// request row -- no one holds a link that never arrived. Mutation:
+/// skip the cancel in `request_change`'s `Err` arm.
+#[tokio::test]
+async fn request_change_cancels_the_row_on_a_failed_confirmation_send() {
+    let db = fresh_db();
+    let user_id = seed_local_user(&db, "alice", Some("alice@test.invalid")).await;
+    let clock = system_clock();
+    let failing = FailingMailSender;
+
+    let outcome = request_change(
+        &db,
+        &clock,
+        &failing,
+        "https://idp.test.invalid",
+        user_id,
+        user_id,
+        None,
+        "new@test.invalid",
+        None,
+    )
+    .await
+    .expect("request");
+    assert_eq!(outcome, RequestChangeOutcome::MailFailed);
+
+    let live = email_change_requests::find_live_for_user(&db, user_id, chrono::Utc::now())
+        .await
+        .expect("find live");
+    assert!(
+        live.is_none(),
+        "a request whose confirmation mail failed must not stay live"
+    );
+}
