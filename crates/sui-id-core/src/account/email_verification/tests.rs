@@ -1,0 +1,109 @@
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use super::*;
+use crate::mail::InMemoryMailSender;
+use crate::time::system_clock;
+use chrono::Utc;
+use sui_id_store::crypto::MasterKey;
+use sui_id_store::models::{Role, SmtpConfigRow, SmtpTlsMode, UserRow};
+use sui_id_store::repos::users;
+
+fn fresh_db() -> Database {
+    Database::open_in_memory(MasterKey::generate()).expect("db")
+}
+
+async fn seed_local_user_with_email(db: &Database, email: &str) -> UserId {
+    let id = UserId::new();
+    let now = Utc::now();
+    users::create(
+        db,
+        &UserRow {
+            email_verified_address: None,
+            id,
+            username: format!("user-{}", uuid::Uuid::new_v4()),
+            display_name: None,
+            is_admin: false,
+            role: Role::User,
+            last_login_at: None,
+            is_disabled: false,
+            is_deleted: false,
+            user_uuid: uuid::Uuid::new_v4(),
+            created_at: now,
+            updated_at: now,
+            failed_login_count: 0,
+            locked_until: None,
+            source: UserSource::Local,
+            external_stable_id: None,
+            email: Some(email.into()),
+            preferred_lang: None,
+            email_normalized: Some(sui_id_shared::normalize_email(email)),
+            email_verified_at: None,
+        },
+    )
+    .await
+    .expect("create user");
+    id
+}
+
+async fn enable_smtp(db: &Database) {
+    let now = Utc::now();
+    smtp_config::upsert(
+        db,
+        &SmtpConfigRow {
+            enabled: true,
+            host: "smtp.test.invalid".into(),
+            port: 587,
+            tls_mode: SmtpTlsMode::StartTls,
+            username: None,
+            password_enc: None,
+            from_address: "noreply@test.invalid".into(),
+            from_name: None,
+            base_url: "https://idp.test.invalid".into(),
+            created_at: now,
+            updated_at: now,
+        },
+    )
+    .await
+    .expect("upsert smtp");
+}
+
+/// Test table item 7 (RFC 101 R3's dispatch §4): a verifiable local user
+/// — a real address, not yet verified, SMTP on, under the outstanding
+/// cap — gets a token and a mail naming the fragment-form link.
+#[tokio::test]
+async fn request_verification_issues_a_token_for_a_verifiable_local_user() {
+    let db = fresh_db();
+    enable_smtp(&db).await;
+    let user_id = seed_local_user_with_email(&db, "alice@test.invalid").await;
+    let clock = system_clock();
+    let mailer = InMemoryMailSender::new();
+
+    let outcome = request_verification(
+        &db,
+        &clock,
+        &mailer,
+        "https://idp.test.invalid",
+        user_id,
+        None,
+    )
+    .await
+    .expect("request");
+    assert_eq!(outcome, VerificationRequestOutcome::Sent);
+
+    let active = email_verification_tokens::count_active_for_user(&db, user_id, Utc::now())
+        .await
+        .expect("count");
+    assert_eq!(active, 1, "exactly one token issued");
+
+    let sent = mailer.drain().await;
+    assert_eq!(sent.len(), 1, "mail dispatched");
+    assert!(
+        sent[0].text_body.contains("/verify-email#t="),
+        "the link carries the token in the fragment: {}",
+        sent[0].text_body
+    );
+    assert!(
+        !sent[0].text_body.contains("?t="),
+        "the token must never appear in a query string"
+    );
+}

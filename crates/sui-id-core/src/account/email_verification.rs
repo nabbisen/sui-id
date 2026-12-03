@@ -32,6 +32,10 @@ use sui_id_store::Database;
 use sui_id_store::models::{EmailVerificationTokenRow, UserSource};
 use sui_id_store::repos::{email_verification_tokens, smtp_config, users};
 
+#[cfg(test)]
+#[path = "email_verification/tests.rs"]
+mod tests;
+
 /// 24 hours (RFC 101 R3's dispatch §3.3): longer than reset's 30 minutes
 /// because the link needs the account holder's own session to take effect.
 pub const DEFAULT_TOKEN_TTL: Duration = Duration::hours(24);
