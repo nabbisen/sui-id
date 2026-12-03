@@ -542,6 +542,10 @@ pub struct Strings {
     /// will be sent here." The argument is the account's current
     /// address — read fresh from the session, never from the token.
     pub verify_email_signed_in_lede: fn(&str) -> String,
+    /// Review fix round 1 (E4): this page's own label for the pasted
+    /// code field. The mail carries no "reset code" — reusing
+    /// `reset_password_token_label` names the wrong flow.
+    pub verify_email_code_label: &'static str,
     pub verify_email_confirm_button: &'static str,
     pub verify_email_signed_out_title: &'static str,
     /// "Sign in first, then open the link in the email again. It
@@ -679,6 +683,11 @@ pub struct Strings {
     /// §3.3).
     pub email_verify_email_intro: fn(&str) -> String,
     pub email_verify_email_link_label: &'static str,
+    /// Review fix round 1 (E4): without JavaScript, the link's
+    /// fragment never reaches the form, and the mail carried no code
+    /// to paste in instead. Mirrors `email_password_reset_token_hint`;
+    /// the argument is the `/verify-email` page's own URL.
+    pub email_verify_email_token_hint: fn(&str) -> String,
     pub email_verify_email_disregard: &'static str,
 
     // ---- Errors / generic (RFC 042 extended) ----

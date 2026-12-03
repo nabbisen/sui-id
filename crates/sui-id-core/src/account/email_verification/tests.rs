@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::mail::InMemoryMailSender;
+use crate::mail::{MailSender, OutgoingMail};
 use crate::time::system_clock;
 use chrono::Utc;
 use sui_id_store::crypto::MasterKey;
@@ -13,6 +14,18 @@ fn fresh_db() -> Database {
 }
 
 async fn seed_local_user_with_email(db: &Database, email: &str) -> UserId {
+    seed_local_user_with_username_and_email(db, &format!("user-{}", uuid::Uuid::new_v4()), email)
+        .await
+}
+
+/// Review fix round 1, E3's test needs a username under its own
+/// control (a username has no character rule beyond "not empty"),
+/// unlike [`seed_local_user_with_email`]'s invented one.
+async fn seed_local_user_with_username_and_email(
+    db: &Database,
+    username: &str,
+    email: &str,
+) -> UserId {
     let id = UserId::new();
     let now = Utc::now();
     users::create(
@@ -20,7 +33,7 @@ async fn seed_local_user_with_email(db: &Database, email: &str) -> UserId {
         &UserRow {
             email_verified_address: None,
             id,
-            username: format!("user-{}", uuid::Uuid::new_v4()),
+            username: username.to_string(),
             display_name: None,
             is_admin: false,
             role: Role::User,
@@ -229,4 +242,162 @@ async fn request_verification_refuses_a_fourth_request_with_three_outstanding() 
     assert_eq!(tail.action, "auth.email.verification_requested");
     assert_eq!(tail.note.as_deref(), Some("outstanding=3"));
     assert_eq!(tail.result, "failure", "a refusal row, not a success");
+}
+
+/// Always refuses to send, for review fix round 1 E2's test: a failed
+/// send must not leave a token that counts against the outstanding
+/// cap.
+struct FailingMailSender;
+
+impl MailSender for FailingMailSender {
+    fn send<'a>(
+        &'a self,
+        _mail: OutgoingMail,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = CoreResult<crate::mail::MailSendOutcome>> + Send + 'a>,
+    > {
+        Box::pin(async { Err(crate::errors::CoreError::BadRequest("send failed".into())) })
+    }
+}
+
+/// Review fix round 1, E2: a failed send must revoke its own token, so
+/// it stops counting against the outstanding-link cap. Three failed
+/// sends, while SMTP is reachable but the mailer itself fails, must
+/// not leave the user stuck once sending works again. Mutation: skip
+/// the revoke in `request_verification`'s `Err` arm.
+#[tokio::test]
+async fn request_verification_revokes_the_token_on_a_failed_send() {
+    let db = fresh_db();
+    enable_smtp(&db).await;
+    let user_id = seed_local_user_with_email(&db, "alice@test.invalid").await;
+    let clock = system_clock();
+    let failing = FailingMailSender;
+
+    for _ in 0..3 {
+        let outcome = request_verification(
+            &db,
+            &clock,
+            &failing,
+            "https://idp.test.invalid",
+            user_id,
+            None,
+        )
+        .await
+        .expect("request");
+        assert_eq!(outcome, VerificationRequestOutcome::MailFailed);
+    }
+
+    let active = email_verification_tokens::count_active_for_user(&db, user_id, Utc::now())
+        .await
+        .expect("count");
+    assert_eq!(
+        active, 0,
+        "each failed send's token must be revoked, not left outstanding"
+    );
+
+    let working = InMemoryMailSender::new();
+    let outcome = request_verification(
+        &db,
+        &clock,
+        &working,
+        "https://idp.test.invalid",
+        user_id,
+        None,
+    )
+    .await
+    .expect("4th request, once sending works again");
+    assert_eq!(
+        outcome,
+        VerificationRequestOutcome::Sent,
+        "not refused by a cap three revoked tokens must not count against"
+    );
+}
+
+/// Review fix round 1, E3: a username has no character rule beyond
+/// "not empty", and the mail's intro embeds it unescaped on the HTML
+/// side. Mutation: remove the escape around `email_verify_email_intro`
+/// in the HTML body.
+#[tokio::test]
+async fn request_verification_escapes_the_username_in_the_html_body() {
+    let db = fresh_db();
+    enable_smtp(&db).await;
+    let user_id =
+        seed_local_user_with_username_and_email(&db, "<b>\"x\"</b>", "alice@test.invalid").await;
+    let clock = system_clock();
+    let mailer = InMemoryMailSender::new();
+
+    let outcome = request_verification(
+        &db,
+        &clock,
+        &mailer,
+        "https://idp.test.invalid",
+        user_id,
+        None,
+    )
+    .await
+    .expect("request");
+    assert_eq!(outcome, VerificationRequestOutcome::Sent);
+
+    let sent = mailer.last().await.expect("mail");
+    assert!(
+        sent.text_body.contains("<b>\"x\"</b>"),
+        "the text body carries the username verbatim: {}",
+        sent.text_body
+    );
+    let html = sent.html_body.expect("html body");
+    assert!(
+        !html.contains("<b>\"x\"</b>"),
+        "the username must not appear as live markup in the HTML body: {html}"
+    );
+    assert!(
+        html.contains("&lt;b&gt;&quot;x&quot;&lt;/b&gt;"),
+        "the username must appear escaped in the HTML body: {html}"
+    );
+}
+
+/// Review fix round 1, E4: without JavaScript, the link's fragment
+/// never reaches the confirm form, and the mail must carry the code
+/// to paste in instead -- the field's label on `/verify-email` must
+/// also name what it asks for. Mutation: drop the code from the text
+/// body.
+#[tokio::test]
+async fn request_verification_mail_carries_the_code_outside_the_link() {
+    let db = fresh_db();
+    enable_smtp(&db).await;
+    let user_id = seed_local_user_with_email(&db, "alice@test.invalid").await;
+    let clock = system_clock();
+    let mailer = InMemoryMailSender::new();
+
+    request_verification(
+        &db,
+        &clock,
+        &mailer,
+        "https://idp.test.invalid",
+        user_id,
+        None,
+    )
+    .await
+    .expect("request");
+
+    let sent = mailer.last().await.expect("mail");
+    let link_start = sent
+        .text_body
+        .find("/verify-email#t=")
+        .expect("link present");
+    let token_in_link = sent.text_body[link_start + "/verify-email#t=".len()..]
+        .split_whitespace()
+        .next()
+        .expect("token in link")
+        .to_string();
+    let after_link = &sent.text_body[link_start + token_in_link.len()..];
+    assert!(
+        after_link.contains(&token_in_link),
+        "the text body carries the code a second time, outside the link: {}",
+        sent.text_body
+    );
+    let html = sent.html_body.expect("html body");
+    assert!(
+        html.contains(&format!("<code>{token_in_link}</code>")),
+        "the HTML body carries the code too: {html}"
+    );
 }

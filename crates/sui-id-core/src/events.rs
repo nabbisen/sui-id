@@ -75,18 +75,23 @@ pub enum SecurityEvent {
     PasswordResetEmailFailed { user_id: UserId, reason: String },
     /// User redeemed a reset token and a new password is in place.
     PasswordResetCompleted { user_id: UserId },
-    /// `POST /me/security/email/verification` was received (RFC 101 R3).
-    /// Emitted on both the success path and every refusal; `result`
-    /// distinguishes them (RFC 058: the note is never empty, and never the
-    /// address). Exactly one of `token_id` / `refusal_reason` is set.
-    EmailVerificationRequested {
+    /// `POST /me/security/email/verification` succeeded (RFC 101 R3): a
+    /// token was issued. Shares its event name with
+    /// [`Self::EmailVerificationRefused`] — `result` (Ok vs. Failure)
+    /// distinguishes them, as it always has.
+    EmailVerificationIssued {
         user_id: UserId,
-        /// Set on success: the newly issued token's id, for the note.
-        token_id: Option<EmailVerificationTokenId>,
-        /// Set on refusal: `"directory"`, `"no_address"`,
-        /// `"already_verified"`, `"smtp_unconfigured"`, or (the cap)
-        /// `"outstanding=<n>"`.
-        refusal_reason: Option<String>,
+        token_id: EmailVerificationTokenId,
+    },
+    /// `POST /me/security/email/verification` was refused (RFC 101 R3).
+    /// Review fix round 1 (E6): a typed `reason`, not a free-text
+    /// `Option<String>` paired with an `Option<token_id>` — the old
+    /// shape admitted `(None, None)` (RFC 058 requires a note) and
+    /// `(Some, Some)` (meaningless), and the reason was matched by
+    /// `starts_with("outstanding=")` rather than its own type.
+    EmailVerificationRefused {
+        user_id: UserId,
+        reason: EmailVerificationRefusalReason,
     },
     /// The verification-link mail dispatched successfully.
     EmailVerificationEmailSent {
@@ -100,6 +105,35 @@ pub enum SecurityEvent {
     },
 }
 
+/// Why `POST /me/security/email/verification` was refused (RFC 101 R3,
+/// review fix round 1 E6). Each variant has exactly one note — there is
+/// no state for which [`SecurityEvent::note`] has nothing to say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmailVerificationRefusalReason {
+    /// The account is a directory (LDAP) user.
+    Directory,
+    /// The account has no email address on record.
+    NoAddress,
+    /// The address is already verified.
+    AlreadyVerified,
+    /// SMTP is unconfigured or disabled.
+    SmtpOff,
+    /// The user already has the maximum number of outstanding links.
+    Outstanding(i64),
+}
+
+impl EmailVerificationRefusalReason {
+    fn note(self) -> String {
+        match self {
+            Self::Directory => "reason=directory".to_string(),
+            Self::NoAddress => "reason=no_address".to_string(),
+            Self::AlreadyVerified => "reason=already_verified".to_string(),
+            Self::SmtpOff => "reason=smtp_unconfigured".to_string(),
+            Self::Outstanding(n) => format!("outstanding={n}"),
+        }
+    }
+}
+
 impl SecurityEvent {
     /// Stable event name. Operators set up SIEM queries and audit-log
     /// alerts against these strings — do not rename one without
@@ -111,7 +145,9 @@ impl SecurityEvent {
             Self::PasswordResetEmailSent { .. } => "auth.password.reset_email_sent",
             Self::PasswordResetEmailFailed { .. } => "auth.password.reset_email_failed",
             Self::PasswordResetCompleted { .. } => "auth.password.reset_completed",
-            Self::EmailVerificationRequested { .. } => "auth.email.verification_requested",
+            Self::EmailVerificationIssued { .. } | Self::EmailVerificationRefused { .. } => {
+                "auth.email.verification_requested"
+            }
             Self::EmailVerificationEmailSent { .. } => "auth.email.verification_email_sent",
             Self::EmailVerificationEmailFailed { .. } => "auth.email.verification_email_failed",
         }
@@ -126,7 +162,8 @@ impl SecurityEvent {
             | Self::PasswordResetEmailSent { user_id }
             | Self::PasswordResetEmailFailed { user_id, .. }
             | Self::PasswordResetCompleted { user_id } => Some(user_id.to_string()),
-            Self::EmailVerificationRequested { user_id, .. }
+            Self::EmailVerificationIssued { user_id, .. }
+            | Self::EmailVerificationRefused { user_id, .. }
             | Self::EmailVerificationEmailSent { user_id, .. }
             | Self::EmailVerificationEmailFailed { user_id, .. } => Some(user_id.to_string()),
         }
@@ -140,13 +177,8 @@ impl SecurityEvent {
             Self::PasswordResetThrottled { .. } | Self::PasswordResetEmailFailed { .. } => {
                 Outcome::Failure
             }
-            Self::EmailVerificationRequested { refusal_reason, .. } => {
-                if refusal_reason.is_some() {
-                    Outcome::Failure
-                } else {
-                    Outcome::Ok
-                }
-            }
+            Self::EmailVerificationIssued { .. } => Outcome::Ok,
+            Self::EmailVerificationRefused { .. } => Outcome::Failure,
             Self::EmailVerificationEmailSent { .. } => Outcome::Ok,
             Self::EmailVerificationEmailFailed { .. } => Outcome::Failure,
         }
@@ -164,16 +196,8 @@ impl SecurityEvent {
                 Some(format!("outstanding={outstanding}"))
             }
             Self::PasswordResetEmailFailed { reason, .. } => Some(format!("reason={reason}")),
-            Self::EmailVerificationRequested {
-                token_id,
-                refusal_reason,
-                ..
-            } => match (token_id, refusal_reason) {
-                (Some(id), _) => Some(format!("token_id={id}")),
-                (None, Some(reason)) if reason.starts_with("outstanding=") => Some(reason.clone()),
-                (None, Some(reason)) => Some(format!("reason={reason}")),
-                (None, None) => None,
-            },
+            Self::EmailVerificationIssued { token_id, .. } => Some(format!("token_id={token_id}")),
+            Self::EmailVerificationRefused { reason, .. } => Some(reason.note()),
             Self::EmailVerificationEmailSent { token_id, .. }
             | Self::EmailVerificationEmailFailed { token_id, .. } => {
                 Some(format!("token_id={token_id}"))
@@ -287,5 +311,57 @@ pub async fn emit(db: &Database, clock: &SharedClock, ctx: &Context, event: Secu
             event = name,
             "failed to append audit-log row for security event"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Review fix round 1, E6: every `EmailVerificationRefusalReason`
+    /// has exactly one note -- there is no state, as the old
+    /// `Option<token_id>` / `Option<String>` pair admitted, for which
+    /// `SecurityEvent::note` has nothing (or two things) to say. No
+    /// mutation is attached: the type itself removes the impossible
+    /// states, so there is nothing a one-line edit could still reach.
+    #[test]
+    fn email_verification_refused_note_is_exact_per_reason() {
+        let user_id = UserId::new();
+        let cases = [
+            (
+                EmailVerificationRefusalReason::Directory,
+                "reason=directory",
+            ),
+            (
+                EmailVerificationRefusalReason::NoAddress,
+                "reason=no_address",
+            ),
+            (
+                EmailVerificationRefusalReason::AlreadyVerified,
+                "reason=already_verified",
+            ),
+            (
+                EmailVerificationRefusalReason::SmtpOff,
+                "reason=smtp_unconfigured",
+            ),
+            (
+                EmailVerificationRefusalReason::Outstanding(3),
+                "outstanding=3",
+            ),
+        ];
+        for (reason, expected) in cases {
+            let ev = SecurityEvent::EmailVerificationRefused { user_id, reason };
+            assert_eq!(ev.note().as_deref(), Some(expected));
+            assert!(matches!(ev.outcome(), Outcome::Failure));
+        }
+    }
+
+    #[test]
+    fn email_verification_issued_note_names_the_token() {
+        let user_id = UserId::new();
+        let token_id = EmailVerificationTokenId::new();
+        let ev = SecurityEvent::EmailVerificationIssued { user_id, token_id };
+        assert_eq!(ev.note(), Some(format!("token_id={token_id}")));
+        assert!(matches!(ev.outcome(), Outcome::Ok));
     }
 }

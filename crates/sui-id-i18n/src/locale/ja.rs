@@ -358,6 +358,7 @@ pub static STRINGS_JA: Strings = Strings {
             "{address} がご本人のものであることを確認します。以後、パスワードリセットのリンクはこちらに送信されます。"
         )
     },
+    verify_email_code_label: "確認コード",
     verify_email_confirm_button: "確認する",
     verify_email_signed_out_title: "メールアドレスを確認するにはサインインしてください",
     verify_email_signed_out_lede: "まずサインインしてから、メール内のリンクをもう一度開いてください。リンクは期限が切れるまで有効です。",
@@ -475,6 +476,9 @@ pub static STRINGS_JA: Strings = Strings {
         )
     },
     email_verify_email_link_label: "メールアドレスを確認する",
+    email_verify_email_token_hint: |page| {
+        format!("リンクが機能しない場合は、{page} を開いて次の確認コードを入力してください：")
+    },
     email_verify_email_disregard: "このメールに心当たりがない場合は無視してください。",
 
     // Errors

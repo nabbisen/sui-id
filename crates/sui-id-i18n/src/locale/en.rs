@@ -357,6 +357,7 @@ pub static STRINGS_EN: Strings = Strings {
     verify_email_signed_in_lede: |address| {
         format!("This confirms that {address} is yours. Password reset links will be sent here.")
     },
+    verify_email_code_label: "Verification code",
     verify_email_confirm_button: "Confirm",
     verify_email_signed_out_title: "Sign in to confirm your email address",
     verify_email_signed_out_lede: "Sign in first, then open the link in the email again. It works until it expires.",
@@ -478,6 +479,9 @@ pub static STRINGS_EN: Strings = Strings {
         )
     },
     email_verify_email_link_label: "Verify your email address",
+    email_verify_email_token_hint: |page| {
+        format!("If the link does not work, open {page} and enter this verification code:")
+    },
     email_verify_email_disregard: "If you didn't request this, you can ignore this email.",
 
     // Errors

@@ -359,6 +359,7 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     verify_email_signed_in_lede: |address| {
         format!("这将确认 {address} 属于您。此后密码重置链接将发送到此地址。")
     },
+    verify_email_code_label: "验证码",
     verify_email_confirm_button: "确认",
     verify_email_signed_out_title: "请先登录以确认邮箱地址",
     verify_email_signed_out_lede: "请先登录，然后再次打开邮件中的链接。该链接在过期前始终有效。",
@@ -474,6 +475,9 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
         )
     },
     email_verify_email_link_label: "验证邮箱地址",
+    email_verify_email_token_hint: |page| {
+        format!("如果链接无法使用，请打开 {page} 并输入此验证码：")
+    },
     email_verify_email_disregard: "如果不是您本人操作，请忽略此邮件。",
 
     // Errors

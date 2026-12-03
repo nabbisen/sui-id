@@ -21,8 +21,8 @@
 //! window the way a reset link is.
 
 use crate::errors::CoreResult;
-use crate::events::{self, Context, SecurityEvent};
-use crate::forgot_password::mint_random_token;
+use crate::events::{self, Context, EmailVerificationRefusalReason, SecurityEvent};
+use crate::forgot_password::{html_escape, mint_random_token};
 use crate::mail::{MailSender, OutgoingMail};
 use crate::time::SharedClock;
 use chrono::Duration;
@@ -93,16 +93,12 @@ pub async fn request_verification(
 
     let user_row = users::get(db, user_id).await?;
 
-    let refuse = |reason: &'static str| async {
+    let refuse = async |reason: EmailVerificationRefusalReason| {
         events::emit(
             db,
             clock,
             &ctx,
-            SecurityEvent::EmailVerificationRequested {
-                user_id,
-                token_id: None,
-                refusal_reason: Some(reason.to_string()),
-            },
+            SecurityEvent::EmailVerificationRefused { user_id, reason },
         )
         .await;
     };
@@ -110,37 +106,27 @@ pub async fn request_verification(
     // RFC 101's 2026-11-16 refresh: a directory user's address is the
     // directory's, not something sui-id can verify.
     if user_row.source == UserSource::Ldap {
-        refuse("directory").await;
+        refuse(EmailVerificationRefusalReason::Directory).await;
         return Ok(VerificationRequestOutcome::RefusedDirectory);
     }
     let Some(email_normalized) = user_row.email_normalized.clone() else {
-        refuse("no_address").await;
+        refuse(EmailVerificationRefusalReason::NoAddress).await;
         return Ok(VerificationRequestOutcome::RefusedNoAddress);
     };
     if user_row.email_is_verified() {
-        refuse("already_verified").await;
+        refuse(EmailVerificationRefusalReason::AlreadyVerified).await;
         return Ok(VerificationRequestOutcome::RefusedAlreadyVerified);
     }
     match smtp_config::get(db).await? {
         Some(c) if c.enabled => {}
         _ => {
-            refuse("smtp_unconfigured").await;
+            refuse(EmailVerificationRefusalReason::SmtpOff).await;
             return Ok(VerificationRequestOutcome::RefusedSmtpOff);
         }
     }
     let outstanding = email_verification_tokens::count_active_for_user(db, user_id, now).await?;
     if outstanding >= MAX_OUTSTANDING_TOKENS_PER_USER {
-        events::emit(
-            db,
-            clock,
-            &ctx,
-            SecurityEvent::EmailVerificationRequested {
-                user_id,
-                token_id: None,
-                refusal_reason: Some(format!("outstanding={outstanding}")),
-            },
-        )
-        .await;
+        refuse(EmailVerificationRefusalReason::Outstanding(outstanding)).await;
         return Ok(VerificationRequestOutcome::RefusedOutstanding);
     }
 
@@ -163,11 +149,7 @@ pub async fn request_verification(
         db,
         clock,
         &ctx,
-        SecurityEvent::EmailVerificationRequested {
-            user_id,
-            token_id: Some(token_id),
-            refusal_reason: None,
-        },
+        SecurityEvent::EmailVerificationIssued { user_id, token_id },
     )
     .await;
 
@@ -177,6 +159,7 @@ pub async fn request_verification(
     // form.
     let base = issuer.trim_end_matches('/');
     let link = format!("{base}/verify-email#t={plaintext}");
+    let paste_page = format!("{base}/verify-email");
 
     let default_locale = sui_id_store::repos::server_settings::get(db)
         .await
@@ -211,22 +194,31 @@ pub async fn request_verification(
              \n\
              {link}\n\
              \n\
+             {token_hint}\n\
+             {token}\n\
+             \n\
              {disregard}\n\
              ",
             greeting = greeting,
             intro = (t.email_verify_email_intro)(&user_row.username),
             link = link,
+            token_hint = (t.email_verify_email_token_hint)(&paste_page),
+            token = plaintext,
             disregard = t.email_verify_email_disregard,
         ),
         html_body: Some(format!(
             "<p>{greeting_esc}</p>\
              <p>{intro}</p>\
              <p><a href=\"{link_esc}\">{link_label}</a></p>\
+             <p>{token_hint}</p>\
+             <p><code>{token_esc}</code></p>\
              <p>{disregard}</p>",
-            greeting_esc = crate::forgot_password::html_escape(&greeting),
-            intro = (t.email_verify_email_intro)(&user_row.username),
-            link_esc = crate::forgot_password::html_escape(&link),
+            greeting_esc = html_escape(&greeting),
+            intro = html_escape(&(t.email_verify_email_intro)(&user_row.username)),
+            link_esc = html_escape(&link),
             link_label = t.email_verify_email_link_label,
+            token_hint = html_escape(&(t.email_verify_email_token_hint)(&paste_page)),
+            token_esc = html_escape(&plaintext),
             disregard = t.email_verify_email_disregard,
         )),
         locale: None,
@@ -244,6 +236,12 @@ pub async fn request_verification(
             Ok(VerificationRequestOutcome::Sent)
         }
         Err(_e) => {
+            // Review fix round 1 (E2): no one holds this link, so it
+            // cannot be used, yet an unrevoked token still counts
+            // against the outstanding-link cap for the rest of its
+            // 24-hour life. Revoke it; keep the `failed` event and its
+            // `token_id` note (RFC 101 R3's dispatch, unchanged).
+            email_verification_tokens::revoke(db, token_id, now).await?;
             events::emit(
                 db,
                 clock,
