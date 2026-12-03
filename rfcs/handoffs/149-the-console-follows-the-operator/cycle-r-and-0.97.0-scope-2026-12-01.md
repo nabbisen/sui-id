@@ -1,6 +1,6 @@
 # `0.97.0`, cycle R: the scope, measured
 
-> ## Whose turn it is: **the architect's, on R3's dispatch** (RFC 101: verifying an address). **Series 1 landed 2026-12-02** (`b55c9ff`): R0, R1 and R2, after one fix round.
+> ## Whose turn it is: **the implementation role's, on R3** ([its dispatch](../101-email-lifecycle-verification-and-change/0.97.0-r3-verify-the-current-address-2026-12-03.md), 2026-12-03). **Series 1 landed 2026-12-02** (`b55c9ff`): R0, R1 and R2, after one fix round.
 
 **Written.** 2026-12-01, by the architect, at `@nabbisen`'s request: *"Scope 0.97 carefully with my fundamental philosophy
 kept in mind."*

@@ -205,6 +205,15 @@ content is part of this question rather than an implementation detail. Proposed:
 events on a user; the third is an authentication-flow proof. Wants a second reader
 against the namespace split recorded in `audit-coverage-matrix.md`.
 
+**Settled for verification, 2026-12-03** (`@nabbisen`: *"auth.email.* (Recommended)"*), on the architect's reading of the
+namespace split: an administrator acting on a user is `user.*`; the person's own sign-in and reset flow is `auth.*`, where
+the reset events are `auth.password.reset_requested`, `auth.password.reset_email_sent` and
+`auth.password.reset_completed`. Verifying one's own address is the person's own action, so:
+`auth.email.verification_requested`, `auth.email.verification_email_sent`, `auth.email.verification_email_failed` and
+`auth.email.verified`. Each carries a populated note (RFC 058): the token's id, or on a refused request the
+count of links still outstanding. Never the address. **The change events (R4,
+R5) are settled in R4's dispatch.**
+
 **§6.3 — Admin-initiated change. Settled 2026-09-10 (owner).** Permitted, and it
 grants an admin no capability they lack.
 
