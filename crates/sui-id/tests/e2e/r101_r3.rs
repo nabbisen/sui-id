@@ -347,3 +347,88 @@ async fn tokens_are_not_accepted_across_the_two_tables() {
         "a password-reset token must not verify the address"
     );
 }
+
+async fn post_verification_request(
+    state: &AppState,
+    session_cookie: &str,
+    csrf: &str,
+) -> axum::response::Response {
+    let body = format!("_csrf={csrf}");
+    build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/me/security/email/verification")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header(
+                    header::COOKIE,
+                    format!(
+                        "sui_id_session={session_cookie}; sui_id_csrf={csrf}; {EN_LANG_COOKIE}"
+                    ),
+                )
+                .body(Body::from(body))
+                .expect("req"),
+        )
+        .await
+        .expect("POST verification request")
+}
+
+/// §4 (F5): the account overview's email row, and whether the
+/// "send a verification link" button and its follow-up POST behave
+/// for each state. Mutation: drop a branch of
+/// `email_verification_display` (e.g. always `NotVerified { smtp_enabled:
+/// true }`).
+#[tokio::test]
+async fn overview_email_row_reflects_verification_state_and_smtp() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let user = users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin");
+
+    // No address yet: no button, no "not verified" text.
+    let resp = get(&state, "/me/security/overview", Some(&session)).await;
+    let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).into_owned();
+    assert!(body.contains("No email address on this account"));
+    assert!(!body.contains("Send verification link"));
+
+    // An address, SMTP off: the muted sentence, no button.
+    users::update_email(
+        &state.db,
+        user.id,
+        Some("alice@test.invalid"),
+        chrono::Utc::now(),
+    )
+    .await
+    .expect("set address");
+    let resp = get(&state, "/me/security/overview", Some(&session)).await;
+    let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).into_owned();
+    assert!(body.contains("Not verified"));
+    assert!(body.contains("this server does not send"));
+    assert!(!body.contains("Send verification link"));
+
+    let csrf = fetch_csrf(&state, &session).await;
+    let resp = post_verification_request(&state, &session, &csrf).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let active =
+        email_verification_tokens::count_active_for_user(&state.db, user.id, chrono::Utc::now())
+            .await
+            .expect("count");
+    assert_eq!(
+        active, 0,
+        "SMTP off: no token minted even if the form is POSTed directly"
+    );
+
+    // SMTP on: the button appears.
+    enable_smtp_row(&state).await;
+    let resp = get(&state, "/me/security/overview", Some(&session)).await;
+    let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).into_owned();
+    assert!(body.contains("Send verification link"));
+
+    // Verified: neither the button nor "Not verified".
+    set_email_and_verify(&state, user.id, "alice@test.invalid").await;
+    let resp = get(&state, "/me/security/overview", Some(&session)).await;
+    let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).into_owned();
+    assert!(body.contains("Verified"));
+    assert!(!body.contains("Send verification link"));
+}
