@@ -244,6 +244,7 @@ entry_points = [
   "GET /me/security/sessions",
   "POST /me/security/sessions/revoke-all-others",
   "POST /me/security/sessions/{id}/revoke",
+  "POST /me/security/email/verification",
   "GET /me/security/step-up",
   "POST /me/security/step-up",
   "POST /me/security/step-up/webauthn/finish",
@@ -263,6 +264,8 @@ entry_points = [
   "GET /setup/lang",
   "POST /setup/lang",
   "GET /static/{*path}",
+  "GET /verify-email",
+  "POST /verify-email",
 ]
 outbound = []
 stores = [
@@ -275,6 +278,7 @@ stores = [
   "webauthn_pending",
   "user_webauthn_credentials",
   "password_reset_tokens",
+  "email_verification_tokens",
   "server_settings",
   "pending_settings_change",
   "user_consent",

@@ -87,7 +87,7 @@ pub async fn email_verification_request(
         &app.db,
         &app.clock,
         app.mailer.as_ref(),
-        &app.issuer(),
+        app.issuer(),
         user_id,
         Some(&ip_str),
     )

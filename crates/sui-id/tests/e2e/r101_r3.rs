@@ -174,13 +174,11 @@ async fn verify_email_post_address_changed_is_refused_and_the_token_revoked() {
     let resp = post_verify_email(&state, Some(&session), &csrf, "addr-changed-token").await;
     assert_eq!(resp.status(), StatusCode::OK);
 
-    let row = email_verification_tokens::find_by_hash(
-        &state.db,
-        &Sha256::digest(b"addr-changed-token").to_vec(),
-    )
-    .await
-    .expect("lookup")
-    .expect("row still exists");
+    let row =
+        email_verification_tokens::find_by_hash(&state.db, &Sha256::digest(b"addr-changed-token"))
+            .await
+            .expect("lookup")
+            .expect("row still exists");
     assert!(
         row.revoked_at.is_some(),
         "an address-changed link must be revoked, not merely refused"
