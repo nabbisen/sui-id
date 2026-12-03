@@ -373,3 +373,75 @@ async fn request_change_cancels_the_row_on_a_failed_confirmation_send() {
         "a request whose confirmation mail failed must not stay live"
     );
 }
+
+/// Dispatch §4: "HTML escaping of every formatted value in the three
+/// new mails" -- the confirmation mail, the in-use notice, and the
+/// request-time notice (`RequestedBySelf`; `RequestedByAdmin` and
+/// `Changed` share the same template, see
+/// `send_notice`/`send_changed_notice`). Mutation: remove one of the
+/// three `html_escape` calls this test depends on.
+#[tokio::test]
+async fn request_change_escapes_the_username_in_every_html_body() {
+    let db = fresh_db();
+    let evil = "<b>\"x\"</b>";
+    let user_id = seed_local_user(&db, evil, Some("alice@test.invalid")).await;
+    let _taken_by = seed_local_user(&db, "bob", Some("taken@test.invalid")).await;
+    let clock = system_clock();
+    let mailer = InMemoryMailSender::new();
+
+    // In-use mail: the new address is already someone else's.
+    let outcome = request_change(
+        &db,
+        &clock,
+        &mailer,
+        "https://idp.test.invalid",
+        user_id,
+        user_id,
+        None,
+        "taken@test.invalid",
+        None,
+    )
+    .await
+    .expect("request");
+    assert_eq!(outcome, RequestChangeOutcome::Sent);
+    let in_use_mail = mailer
+        .drain()
+        .await
+        .into_iter()
+        .next()
+        .expect("in-use mail");
+    assert_html_escapes_username(&in_use_mail, evil);
+
+    // Confirmation + request-time notice: a free address.
+    let outcome = request_change(
+        &db,
+        &clock,
+        &mailer,
+        "https://idp.test.invalid",
+        user_id,
+        user_id,
+        None,
+        "new@test.invalid",
+        None,
+    )
+    .await
+    .expect("request");
+    assert_eq!(outcome, RequestChangeOutcome::Sent);
+    let sent = mailer.drain().await;
+    assert_eq!(sent.len(), 2, "confirmation to new address + notice to old");
+    for mail in &sent {
+        assert_html_escapes_username(mail, evil);
+    }
+}
+
+fn assert_html_escapes_username(mail: &OutgoingMail, username: &str) {
+    let html = mail.html_body.as_deref().expect("html body");
+    assert!(
+        !html.contains(username),
+        "the username must not appear as live markup in the HTML body: {html}"
+    );
+    assert!(
+        html.contains("&lt;b&gt;&quot;x&quot;&lt;/b&gt;"),
+        "the username must appear escaped in the HTML body: {html}"
+    );
+}
