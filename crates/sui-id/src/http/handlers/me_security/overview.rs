@@ -112,26 +112,44 @@ pub async fn email_verification_request(
                 text: t.me_overview_email_send_failed_flash.to_string(),
             }
         }
-        // RFC 101 R3's dispatch §3.3: the other refusals have no page
-        // text of their own -- the button and its sentence are simply
-        // not shown to a directory user, a user with no address, an
-        // already-verified user, or when SMTP is off, so reaching one of
-        // these from the overview page's own form is not an ordinary
-        // path. Render the page's own current state rather than invent
-        // page text the dispatch does not specify.
-        sui_id_core::email_verification::VerificationRequestOutcome::RefusedDirectory
-        | sui_id_core::email_verification::VerificationRequestOutcome::RefusedNoAddress
-        | sui_id_core::email_verification::VerificationRequestOutcome::RefusedAlreadyVerified
-        | sui_id_core::email_verification::VerificationRequestOutcome::RefusedSmtpOff => {
+        // Review fix round 1 (E1): each refusal says what is true. A
+        // send failure and a refusal are different things -- the
+        // outstanding-link cap in particular is an ordinary path (three
+        // clicks in a day), not an edge, and "the send failed, try
+        // again later" is false for it: three links are on their way
+        // and each still works.
+        sui_id_core::email_verification::VerificationRequestOutcome::RefusedDirectory => {
             sui_id_web::Flash {
                 kind: sui_id_web::FlashKind::Warn,
-                text: t.me_overview_email_send_failed_flash.to_string(),
+                text: t.me_overview_email_refused_directory_flash.to_string(),
+            }
+        }
+        sui_id_core::email_verification::VerificationRequestOutcome::RefusedNoAddress => {
+            sui_id_web::Flash {
+                kind: sui_id_web::FlashKind::Warn,
+                text: t.me_overview_email_state_no_address.to_string(),
+            }
+        }
+        sui_id_core::email_verification::VerificationRequestOutcome::RefusedAlreadyVerified => {
+            sui_id_web::Flash {
+                kind: sui_id_web::FlashKind::Info,
+                text: t.me_overview_email_already_verified_flash.to_string(),
+            }
+        }
+        sui_id_core::email_verification::VerificationRequestOutcome::RefusedSmtpOff => {
+            sui_id_web::Flash {
+                kind: sui_id_web::FlashKind::Warn,
+                text: t.me_overview_email_not_verified_smtp_off.to_string(),
             }
         }
         sui_id_core::email_verification::VerificationRequestOutcome::RefusedOutstanding => {
+            let user = sui_id_store::repos::users::get(&app.db, user_id)
+                .await
+                .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+            let addr = user.email.as_deref().unwrap_or("");
             sui_id_web::Flash {
-                kind: sui_id_web::FlashKind::Warn,
-                text: t.me_overview_email_send_failed_flash.to_string(),
+                kind: sui_id_web::FlashKind::Info,
+                text: (t.me_overview_email_refused_outstanding_flash)(addr),
             }
         }
     };

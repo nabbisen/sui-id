@@ -1031,6 +1031,14 @@ pub static STRINGS_JA: Strings = Strings {
         format!("{address} にリンクを送信しました。24 時間有効です。")
     },
     me_overview_email_send_failed_flash: "リンクを送信できませんでした。しばらくしてから再度お試しいただくか、管理者にお問い合わせください。",
+    me_overview_email_refused_outstanding_flash: |address| {
+        format!(
+            "{address} にすでに送信済みのリンクがあり、まだ有効です。最新のものをお使いください。\
+             各リンクは送信から 24 時間で期限切れとなり、その後に新しいリンクを依頼できます。"
+        )
+    },
+    me_overview_email_already_verified_flash: "このメールアドレスはすでに確認済みです。",
+    me_overview_email_refused_directory_flash: "このアドレスはディレクトリによって管理されており、ここでは確認できません。",
     setup_welcome_lang_picker_label: "言語選択",
     me_passkey_lede: "ご自身のアカウントに登録されたパスキーです。ここから追加・削除できます。",
     me_passkey_origin_warning: "パスキーは HTTPS または localhost 上でのみ使用できます。",

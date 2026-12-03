@@ -1021,6 +1021,14 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     me_overview_email_not_verified_smtp_off: "验证需要发送邮件，但此服务器未配置邮件发送。如需恢复账户，请联系管理员。",
     me_overview_email_sent_flash: |address| format!("链接已发送至 {address}，24 小时内有效。"),
     me_overview_email_send_failed_flash: "链接发送失败，请稍后重试，或联系管理员。",
+    me_overview_email_refused_outstanding_flash: |address| {
+        format!(
+            "已发送至 {address} 的链接仍然有效，请使用最新的一个。每个链接在发送后 24 小时过期，\
+             过期后可以再次请求。"
+        )
+    },
+    me_overview_email_already_verified_flash: "您的邮箱地址已经验证过了。",
+    me_overview_email_refused_directory_flash: "此地址由目录管理，无法在此处验证。",
     setup_welcome_lang_picker_label: "语言选择",
     me_passkey_lede: "已在你账户中注册的通行密钥——可在此添加或移除。",
     me_passkey_origin_warning: "通行密钥需要 HTTPS 或 localhost。",

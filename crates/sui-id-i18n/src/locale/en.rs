@@ -1041,6 +1041,14 @@ pub static STRINGS_EN: Strings = Strings {
         format!("A link was sent to {address}. It works for 24 hours.")
     },
     me_overview_email_send_failed_flash: "The link could not be sent. Try again later, or ask your administrator.",
+    me_overview_email_refused_outstanding_flash: |address| {
+        format!(
+            "Links already sent to {address} still work. Use the newest one. You can ask for \
+             another when they expire, 24 hours after each was sent."
+        )
+    },
+    me_overview_email_already_verified_flash: "Your email address is already verified.",
+    me_overview_email_refused_directory_flash: "This address is managed by your directory, and is not verified here.",
     setup_welcome_lang_picker_label: "Language picker",
     me_passkey_lede: "The passkeys registered to your own account — add or remove them here.",
     me_passkey_origin_warning: "Passkeys require HTTPS or localhost.",

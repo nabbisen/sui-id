@@ -430,3 +430,164 @@ async fn overview_email_row_reflects_verification_state_and_smtp() {
     assert!(body.contains("Verified"));
     assert!(!body.contains("Send verification link"));
 }
+
+/// Mint a session for `user_id` directly (RFC 102 A4's L01), without a
+/// real password — the e2e tests need a signed-in-capable session for
+/// users (an outstanding-cap target, an LDAP shadow) the HTTP sign-in
+/// flow cannot stand up quickly.
+async fn sign_in_as(state: &AppState, user_id: UserId) -> String {
+    let id = sui_id_shared::ids::SessionId::new();
+    let now = chrono::Utc::now();
+    sui_id_store::commands::sign_in_with_password(
+        &state.db,
+        sui_id_store::models::SessionRow {
+            id,
+            user_id,
+            expires_at: now + chrono::Duration::hours(12),
+            created_at: now,
+            revoked_at: None,
+            auth_methods: vec![sui_id_shared::AuthMethod::Pwd],
+            last_step_up_at: None,
+            last_used_at: None,
+            authenticated_at: now,
+            authenticated_by: sui_id_store::models::SignInTimeSource::Credential,
+        },
+        None,
+    )
+    .await
+    .expect("sign in");
+    id.to_string()
+}
+
+async fn csrf_via_overview(state: &AppState, session: &str) -> String {
+    let resp = get(state, "/me/security/overview", Some(session)).await;
+    extract_set_cookie(resp.headers(), "sui_id_csrf").expect("csrf cookie")
+}
+
+async fn body_text(resp: axum::response::Response) -> String {
+    String::from_utf8_lossy(&read_body(resp.into_body()).await).into_owned()
+}
+
+// Review fix round 1, E1: each refusal says what is true, not the
+// generic "the link could not be sent" -- in particular, the
+// outstanding-link cap, an ordinary path, must not claim a send
+// failure when three links are in fact on their way and each still
+// works. Mutation: map `RefusedOutstanding` back to
+// `me_overview_email_send_failed_flash`.
+//
+// One `AppState` per outcome: `RateLimitKey::EmailVerification` is
+// shared per IP across every request to one `AppState`'s router (the
+// e2e harness has no real peer address, so every request in a test is
+// "127.0.0.1"), and a fresh app keeps each scenario under its 5-per-
+// 60s budget instead of tripping it on an unrelated scenario's posts.
+
+#[tokio::test]
+async fn email_verification_request_refused_no_address_says_so() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let csrf = csrf_via_overview(&state, &session).await;
+    let resp = post_verification_request(&state, &session, &csrf).await;
+    let body = body_text(resp).await;
+    assert!(body.contains("No email address on this account"));
+    assert!(!body.contains("could not be sent"));
+}
+
+#[tokio::test]
+async fn email_verification_request_refused_smtp_off_says_so() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let admin = users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin");
+    users::update_email(
+        &state.db,
+        admin.id,
+        Some("admin@test.invalid"),
+        chrono::Utc::now(),
+    )
+    .await
+    .expect("set address");
+    let csrf = csrf_via_overview(&state, &session).await;
+    let resp = post_verification_request(&state, &session, &csrf).await;
+    let body = body_text(resp).await;
+    assert!(body.contains("this server does not send"));
+    assert!(!body.contains("could not be sent"));
+}
+
+#[tokio::test]
+async fn email_verification_request_refused_already_verified_says_so() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let admin = users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin");
+    enable_smtp_row(&state).await;
+    set_email_and_verify(&state, admin.id, "admin@test.invalid").await;
+    let csrf = csrf_via_overview(&state, &session).await;
+    let resp = post_verification_request(&state, &session, &csrf).await;
+    let body = body_text(resp).await;
+    assert!(body.contains("already verified"));
+    assert!(!body.contains("could not be sent"));
+}
+
+#[tokio::test]
+async fn email_verification_request_refused_outstanding_says_so() {
+    let state = test_app();
+    let admin_session = complete_setup_and_login(&state).await;
+    let admin = users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin");
+    enable_smtp_row(&state).await;
+    let actor = admin_actor_for(admin.id);
+    let carol = create_user_with_password(
+        &state.db,
+        &state.clock,
+        &actor,
+        sui_id_core::admin::CreateUserSpec {
+            username: "carol",
+            display_name: None,
+            email: Some("carol@test.invalid"),
+            is_admin: false,
+        },
+        "carol-password-long-enough",
+    )
+    .await
+    .expect("create carol");
+    let carol_session = sign_in_as(&state, carol.id).await;
+    for _ in 0..3 {
+        let csrf = csrf_via_overview(&state, &carol_session).await;
+        post_verification_request(&state, &carol_session, &csrf).await;
+    }
+    let csrf = csrf_via_overview(&state, &carol_session).await;
+    let resp = post_verification_request(&state, &carol_session, &csrf).await;
+    let body = body_text(resp).await;
+    assert!(body.contains("Links already sent to carol@test.invalid still work"));
+    assert!(!body.contains("could not be sent"));
+    // admin_session is unused otherwise; kept so `carol` is created by a
+    // real admin actor rather than an invented one with no session.
+    let _ = admin_session;
+}
+
+#[tokio::test]
+async fn email_verification_request_refused_directory_says_so() {
+    let state = test_app();
+    let _admin_session = complete_setup_and_login(&state).await;
+    let ldap_id = users::upsert_ldap_shadow(
+        &state.db,
+        users::LdapShadowData {
+            username: "ldap-dana".into(),
+            display_name: None,
+            email: Some("dana@test.invalid".into()),
+            external_stable_id: "stable-dana".into(),
+        },
+        chrono::Utc::now(),
+    )
+    .await
+    .expect("ldap shadow");
+    let ldap_session = sign_in_as(&state, ldap_id).await;
+    let csrf = csrf_via_overview(&state, &ldap_session).await;
+    let resp = post_verification_request(&state, &ldap_session, &csrf).await;
+    let body = body_text(resp).await;
+    assert!(body.contains("managed by your directory"));
+    assert!(!body.contains("could not be sent"));
+}

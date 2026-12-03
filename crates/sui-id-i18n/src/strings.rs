@@ -1069,6 +1069,12 @@ pub struct Strings {
     /// the address the link was sent to.
     pub me_overview_email_sent_flash: fn(&str) -> String,
     pub me_overview_email_send_failed_flash: &'static str,
+    /// RFC 101 R3 fix round E1: the outstanding-link cap refused a new
+    /// request. Not a failure -- the existing links still work. The
+    /// argument is the address they were sent to.
+    pub me_overview_email_refused_outstanding_flash: fn(&str) -> String,
+    pub me_overview_email_already_verified_flash: &'static str,
+    pub me_overview_email_refused_directory_flash: &'static str,
     /// v0.48.2: aria-label for the setup-wizard welcome screen's
     /// language picker (`<nav>` containing 3 language links).
     pub setup_welcome_lang_picker_label: &'static str,
