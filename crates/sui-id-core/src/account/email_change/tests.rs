@@ -595,6 +595,80 @@ async fn request_change_normalizes_the_new_address_with_normalize_email() {
     );
 }
 
+/// Fix round G3's last point ("the page after a failed send"), done
+/// at the core level rather than through HTTP: the e2e harness has no
+/// way to inject a failing mailer, so this compares the `events` rows
+/// of two runs directly -- a free address and an in-use address, both
+/// from accounts with a previous address, both through the same
+/// always-failing mailer. Since the in-use branch shares the free
+/// path's send/notice code from here on (fix round F1), a failure
+/// produces the identical action/result shape either way: `requested`
+/// (ok), `email_failed` (failure), `notice_failed` (failure) -- the
+/// notice send uses the same `FailingMailSender`, so it fails too.
+#[tokio::test]
+async fn request_change_failed_send_events_match_between_free_and_in_use() {
+    let db = fresh_db();
+    let free_user = seed_local_user(&db, "alice", Some("alice-old@test.invalid")).await;
+    let in_use_user = seed_local_user(&db, "bob", Some("bob-old@test.invalid")).await;
+    let _holder = seed_local_user(&db, "carol", Some("shared@test.invalid")).await;
+    let clock = system_clock();
+    let failing = FailingMailSender;
+
+    let outcome_free = request_change(
+        &db,
+        &clock,
+        &failing,
+        "https://idp.test.invalid",
+        free_user,
+        free_user,
+        None,
+        "new@test.invalid",
+        None,
+    )
+    .await
+    .expect("free request");
+    assert_eq!(outcome_free, RequestChangeOutcome::MailFailed);
+
+    let outcome_in_use = request_change(
+        &db,
+        &clock,
+        &failing,
+        "https://idp.test.invalid",
+        in_use_user,
+        in_use_user,
+        None,
+        "shared@test.invalid",
+        None,
+    )
+    .await
+    .expect("in-use request");
+    assert_eq!(outcome_in_use, RequestChangeOutcome::MailFailed);
+
+    let event_shape = |user_id: UserId| {
+        let db = &db;
+        async move {
+            sui_id_store::repos::audit::recent_for_user(db, user_id, 10)
+                .await
+                .expect("audit")
+                .into_iter()
+                .filter(|r| r.action.starts_with("auth.email.change_"))
+                .map(|r| (r.action, r.result))
+                .collect::<Vec<_>>()
+        }
+    };
+    let free_events = event_shape(free_user).await;
+    let in_use_events = event_shape(in_use_user).await;
+    assert_eq!(
+        free_events.len(),
+        3,
+        "change_requested, change_email_failed, change_notice_failed: {free_events:?}"
+    );
+    assert_eq!(
+        free_events, in_use_events,
+        "a failed send's event rows must have the same shape either way"
+    );
+}
+
 fn assert_html_escapes_username(mail: &OutgoingMail, username: &str) {
     let html = mail.html_body.as_deref().expect("html body");
     assert!(

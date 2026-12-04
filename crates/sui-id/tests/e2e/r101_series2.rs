@@ -614,6 +614,122 @@ async fn in_use_address_is_indistinguishable_from_a_free_one() {
     );
 }
 
+/// Fix round G3: the test above reuses the setup admin, who has no
+/// previous address, so it could not show F1's first difference (the
+/// notice row) and compared no cap. This one uses two otherwise
+/// identical accounts, each with its own previous address, and
+/// compares (per the review's own four points): the response and its
+/// page; the person's own full event list, actions and results; and
+/// the fourth request's refusal, counting an in-use attempt the same
+/// as a free one. Mutations: (1) make the born-cancelled insert for
+/// an in-use request a no-op (does not count toward the cap) -- the
+/// cap half must fail; (2) skip the notice for an in-use request --
+/// the event-list half must fail.
+#[tokio::test]
+async fn in_use_vs_free_full_comparison_with_a_previous_address() {
+    let state = test_app();
+    let _admin_session = complete_setup_and_login(&state).await;
+    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin");
+
+    // A third account already holds the address the in-use scenario
+    // will ask for.
+    let holder = make_target(&state, admin.id, "r101-series2-g3-holder").await;
+    set_email_and_verify(&state, holder, "g3-shared@idp.test").await;
+
+    let free_user = make_target(&state, admin.id, "r101-series2-g3-free").await;
+    set_email_and_verify(&state, free_user, "g3-free-old@idp.test").await;
+    let free_session = sign_in_as(&state, free_user).await;
+
+    let in_use_user = make_target(&state, admin.id, "r101-series2-g3-in-use").await;
+    set_email_and_verify(&state, in_use_user, "g3-in-use-old@idp.test").await;
+    let in_use_session = sign_in_as(&state, in_use_user).await;
+
+    let csrf = csrf_via_overview(&state, &free_session).await;
+    let resp_free = request_self(&state, &free_session, &csrf, "g3-free-new@idp.test").await;
+    assert_eq!(resp_free.status(), StatusCode::OK);
+    let body_free = body_text(resp_free).await;
+
+    let csrf = csrf_via_overview(&state, &in_use_session).await;
+    let resp_in_use = request_self(&state, &in_use_session, &csrf, "g3-shared@idp.test").await;
+    assert_eq!(resp_in_use.status(), StatusCode::OK);
+    let body_in_use = body_text(resp_in_use).await;
+
+    // The response and its page: the same sentence shape either way,
+    // each naming the address the person themselves just typed (this
+    // is the self-service flow's own, already-trusted, render -- not
+    // the admin redirect G1 fixed).
+    assert!(
+        body_free.contains("A confirmation link was sent to g3-free-new@idp.test."),
+        "{body_free}"
+    );
+    assert!(
+        body_in_use.contains("A confirmation link was sent to g3-shared@idp.test."),
+        "{body_in_use}"
+    );
+
+    // The person's own full event list, actions and results -- not
+    // just the newest row. An account with a previous address shows a
+    // notice event for both; `address_in_use` still records `ok`
+    // (fix round G2), so the shape matches exactly.
+    let event_shape = |rows: Vec<sui_id_store::models::AuditLogRow>| {
+        rows.into_iter()
+            .filter(|r| r.action.starts_with("auth.email.change_"))
+            .map(|r| (r.action, r.result))
+            .collect::<Vec<_>>()
+    };
+    let free_events = event_shape(
+        sui_id_store::repos::audit::recent_for_user(&state.db, free_user, 10)
+            .await
+            .expect("audit"),
+    );
+    let in_use_events = event_shape(
+        sui_id_store::repos::audit::recent_for_user(&state.db, in_use_user, 10)
+            .await
+            .expect("audit"),
+    );
+    assert_eq!(
+        free_events.len(),
+        3,
+        "change_requested, change_email_sent, change_notice_sent: {free_events:?}"
+    );
+    assert_eq!(
+        free_events, in_use_events,
+        "the person's own event list must have the same shape either way"
+    );
+
+    // The fourth request's refusal: three in-use requests in total
+    // count toward the daily cap exactly like three free ones, so a
+    // fourth request -- even to a free address -- is refused the same
+    // way as the existing free-only cap test.
+    for _ in 0..2 {
+        let csrf = csrf_via_overview(&state, &in_use_session).await;
+        let resp = request_self(&state, &in_use_session, &csrf, "g3-shared@idp.test").await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = body_text(resp).await;
+        assert!(
+            body.contains("A confirmation link was sent to g3-shared@idp.test."),
+            "{body}"
+        );
+    }
+    let csrf = csrf_via_overview(&state, &in_use_session).await;
+    let resp_fourth = request_self(
+        &state,
+        &in_use_session,
+        &csrf,
+        "g3-in-use-new-free@idp.test",
+    )
+    .await;
+    assert_eq!(resp_fourth.status(), StatusCode::OK);
+    let body_fourth = body_text(resp_fourth).await;
+    assert!(
+        body_fourth.contains("Too many requests in the last 24 hours. Try again later."),
+        "a fourth request in 24 hours must be refused, even though three of them were \
+         to an address already in use: {body_fourth}"
+    );
+}
+
 /// Fix round F4: before this fix, the redirect after a successful
 /// `POST /admin/users/{id}/email-change` carried no flash at all, so
 /// the administrator had no way to tell the confirmation link
