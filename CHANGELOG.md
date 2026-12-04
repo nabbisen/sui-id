@@ -87,18 +87,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **A Chromium or WebKit browser could silently stop at sui-id's own
-  page after signing in, consenting, or choosing an account, instead
-  of returning to the application** — since `0.17.0`, when
-  `form-action 'self'` (kept to protect every page that holds a
-  password or a code) was first set. Both browsers apply that
-  directive to every redirect that follows a form submission, not
-  just its first hop, so a 303 that eventually left sui-id's origin
-  to reach the client's own address was blocked partway, with no
-  error shown. sui-id now answers these exits with a page that moves
-  on by itself (and offers a link, for a browser or script that does
-  not), which starts a new navigation the directive no longer
-  restricts; `form-action 'self'` itself is unchanged (RFC 153).
+- **A Chromium-based browser (Chrome, Edge, and others), and others
+  that apply `form-action` to the redirects following a form, could
+  silently stop at sui-id's own page after signing in, consenting, or
+  choosing an account, instead of returning to the application** —
+  since `0.17.0`, when `form-action 'self'` (kept to protect every
+  page that holds a password or a code) was first set. These browsers
+  apply that directive to every redirect that follows a form
+  submission, not just its first hop, so a 303 that eventually left
+  sui-id's origin to reach the client's own address was blocked
+  partway, with no error shown. A second attempt worked, because by
+  then the person was already signed in and no form was involved in
+  the retry — the symptom an administrator would recognise in their
+  own support history. sui-id now answers these exits with a page
+  that moves on by itself (and offers a link, for a browser or script
+  that does not), which starts a new navigation the directive no
+  longer restricts; `form-action 'self'` itself is unchanged
+  (RFC 153).
 
 ### Security
 

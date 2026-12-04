@@ -1028,10 +1028,10 @@ program's defended posture, not policy you should tune.
 | `Permissions-Policy` | camera/geolocation/microphone/payment/USB all denied | Disables browser feature APIs sui-id has no use for. |
 | `Strict-Transport-Security` | `max-age=63072000; includeSubDomains` | **Only when `cookie_secure = true`**. Two years, no `preload` (operators opt in to preload separately if they want it). |
 
-`form-action 'self'` stays on purpose: a sign-in, consent, or
-account-selection exit that needs to reach another origin takes a
-200 page instead of a redirect, rather than widening the directive
-(RFC 153).
+`form-action 'self'` stays on purpose. Forms whose next step is an
+application end on a page that continues by itself, because browsers
+apply `form-action` to the redirects after a form, rather than
+widening the directive (RFC 153).
 
 If your reverse proxy adds these headers too, sui-id's middleware
 will *not* overwrite anything the inner handler already set, but a

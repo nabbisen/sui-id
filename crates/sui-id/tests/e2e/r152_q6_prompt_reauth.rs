@@ -358,10 +358,7 @@ async fn max_age_compares_with_or_equal_never_strictly_greater() {
     );
 }
 
-// RFC 153 R6, E1: `sign_in_password` below reaches the continue
-// page's client-name lookup (`block_in_place`), which needs the
-// multi-threaded runtime.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn max_age_zero_always_demands_a_fresh_sign_in_and_is_satisfied_on_return() {
     use std::sync::Arc;
     use sui_id_core::time::MockClock;
@@ -761,10 +758,7 @@ async fn admin_login_with_a_session_forwards_unless_reauth_is_set() {
 
 // ── Test 18: `next` keeps every new parameter and the marker ───────────
 
-// RFC 153 R6, E1: the login POST below reaches the continue page's
-// client-name lookup (`block_in_place`), which needs the
-// multi-threaded runtime.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn next_keeps_prompt_max_age_id_token_hint_and_the_marker_across_sign_in() {
     let state = test_app();
     let session = complete_setup_and_login(&state).await;

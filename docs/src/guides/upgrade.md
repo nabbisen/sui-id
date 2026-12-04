@@ -116,11 +116,13 @@ and it re-seals itself from its configured environment variable. See
 the [operator's guide](operators.md#rotating-the-master-key).
 
 **If a sign-in, consent, or account-selection form ever appeared to
-go nowhere in Chrome, Edge, or Safari:** that is fixed. Those browsers
-apply sui-id's `form-action 'self'` header to the entire redirect
-chain following a form submission, not just its first hop, and so
-silently stopped a chain that was on its way to the client
-application's own address. The exits affected now answer with a page
+go nowhere, in a browser that applies `form-action` to the redirects
+after a form (Chromium-based browsers among them):** that is fixed.
+Those browsers apply sui-id's `form-action 'self'` header to the
+entire redirect chain following a form submission, not just its first
+hop, and so silently stopped a chain that was on its way to the
+client application's own address. Nothing to configure: the exits
+affected now answer with a brief "Continuing to {application}" page
 that moves on by itself, with a visible link for a browser that does
 not; `form-action 'self'` itself is unchanged. See the [operator's
 guide](operators.md#security-headers).

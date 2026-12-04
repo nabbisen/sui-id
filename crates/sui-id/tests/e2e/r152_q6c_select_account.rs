@@ -297,10 +297,7 @@ async fn c2_continuing_does_not_re_stamp_auth_time() {
 
 // ── c3: a chosen marker is bound to its session and its exact request ──
 
-// RFC 153 R6, E7: the continue page now names the client, via a
-// `block_in_place` lookup -- needs the multi-threaded runtime, like
-// its siblings below.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn c3_a_chosen_marker_is_bound_to_its_session_and_its_exact_request() {
     let state = test_app();
     let session_a = complete_setup_and_login(&state).await;

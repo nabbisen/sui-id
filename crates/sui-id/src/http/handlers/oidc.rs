@@ -1593,18 +1593,13 @@ pub async fn select_account_post(
     // RFC 153 R6, E7: named from `sa.client_id` directly, the same
     // record `select_account_get` already validated to show this
     // page -- no need for E1-E4's `next`-parsing lookup.
-    let client_name = sa
-        .client_id
-        .parse::<ClientId>()
-        .ok()
-        .and_then(|cid| {
-            tokio::task::block_in_place(|| {
-                tokio::runtime::Handle::current()
-                    .block_on(sui_id_store::repos::clients::get(&app.db, cid))
-                    .ok()
-            })
-        })
-        .map(|c| c.name);
+    let client_name = match sa.client_id.parse::<ClientId>() {
+        Ok(cid) => sui_id_store::repos::clients::get(&app.db, cid)
+            .await
+            .ok()
+            .map(|c| c.name),
+        Err(_) => None,
+    };
     Ok((
         jar,
         crate::continue_or_redirect::continue_or_redirect(&next, client_name.as_deref(), lang),

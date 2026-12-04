@@ -110,24 +110,17 @@ pub(crate) async fn client_name_for_oauth_next(
     if !next.starts_with("/oauth2/") {
         return None;
     }
-    url::Url::parse(&format!("https://localhost{next}"))
+    let cid = url::Url::parse(&format!("https://localhost{next}"))
         .ok()
         .and_then(|u| {
             u.query_pairs()
                 .find(|(k, _)| k == "client_id")
                 .map(|(_, v)| v.into_owned())
         })
-        .and_then(|cid| cid.parse::<sui_id_shared::ids::ClientId>().ok())
-        .and_then(|cid| {
-            // Block-in-place is acceptable here because every caller is
-            // already on an async Tokio thread and this is a single
-            // short SQLite lookup.
-            tokio::task::block_in_place(|| {
-                tokio::runtime::Handle::current()
-                    .block_on(sui_id_store::repos::clients::get(db, cid))
-                    .ok()
-            })
-        })
+        .and_then(|cid| cid.parse::<sui_id_shared::ids::ClientId>().ok())?;
+    sui_id_store::repos::clients::get(db, cid)
+        .await
+        .ok()
         .map(|r| r.name)
 }
 

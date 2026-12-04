@@ -55,6 +55,45 @@ fn continue_dest(resp: &axum::response::Response) -> String {
         .to_owned()
 }
 
+/// Decodes the HTML entities Leptos's own attribute escaping emits
+/// (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&#39;`). `&amp;` last, so an
+/// already-decoded `&lt;` is never re-decoded into `<`.
+fn decode_html_entities(s: &str) -> String {
+    s.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&")
+}
+
+/// The continue page's own `<a href=... class="button">` destination,
+/// with Leptos's HTML-entity escaping decoded back out -- what a
+/// person actually lands on if they use the link rather than wait for
+/// `Refresh`. Located by the `class="button"` tag itself, not the
+/// first `href` in the document (the skip-link and any stylesheet
+/// `<link>` both have one that comes earlier).
+fn extract_href(html: &str) -> String {
+    let (_, _, href) = extract_href_span(html);
+    href
+}
+
+/// Same as [`extract_href`], but also returns the byte span of the
+/// raw (undecoded) attribute value within `html`, so a caller can cut
+/// it out and search the rest of the page.
+fn extract_href_span(html: &str) -> (usize, usize, String) {
+    let anchor = html.find("class=\"button\"").expect("the continue link");
+    let tag_start = html[..anchor].rfind('<').expect("tag start");
+    let tag = &html[tag_start..anchor];
+    let href_rel = tag.find("href=\"").expect("a link to the destination") + "href=\"".len();
+    let href_start = tag_start + href_rel;
+    let href_end = href_start + html[href_start..].find('"').expect("closing quote");
+    (
+        href_start,
+        href_end,
+        decode_html_entities(&html[href_start..href_end]),
+    )
+}
+
 fn qp(url_or_qs: &str, key: &str) -> Option<String> {
     let q = url_or_qs.split_once('?').map_or(url_or_qs, |(_, q)| q);
     url::form_urlencoded::parse(q.as_bytes())
@@ -112,7 +151,7 @@ async fn chain_walk(
 /// Mutation: revert E1's `continue_or_redirect(...)` call in
 /// `admin/auth.rs` back to `Redirect::to(&target)` -- this test's own
 /// first assertion (`StatusCode::OK`) fails, seeing `303` instead.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn e1_login_post_to_an_oauth2_next_walks_to_the_client() {
     let state = test_app();
     let session = complete_setup_and_login(&state).await;
@@ -157,6 +196,13 @@ async fn e1_login_post_to_an_oauth2_next_walks_to_the_client() {
     let new_session =
         extract_set_cookie(resp.headers(), "sui_id_session").expect("new session cookie");
 
+    // H3: the link itself -- what a person lands on who does not
+    // wait for `Refresh` -- must equal `next` (which, via
+    // `authorize_url`, contains `&`), once Leptos's own HTML-entity
+    // escaping is decoded back out.
+    let html = String::from_utf8_lossy(&read_body(resp.into_body()).await).to_string();
+    assert_eq!(extract_href(&html), next, "the continue page's own link");
+
     // Walk on from the continue page's own destination: a browser that
     // follows the `Refresh`/link GETs `next` next.
     let follow = get(&state, &next, Some(&new_session)).await;
@@ -173,13 +219,68 @@ async fn e1_login_post_to_an_oauth2_next_walks_to_the_client() {
     );
 }
 
+/// H2 (fix-round review): an unknown `client_id` in `next` must fall
+/// back to the unnamed heading, and that id must never appear in the
+/// page's own visible text -- only in the link's own `href`, which
+/// necessarily carries the destination, `client_id` included.
+///
+/// Mutation: make `client_name_for_oauth_next` return the parsed id's
+/// own text when the lookup fails (instead of `None`) -- the unnamed
+/// heading no longer appears, and this test's own first body
+/// assertion fails.
+#[tokio::test]
+async fn an_unknown_client_id_gives_the_unnamed_heading_and_never_leaks_outside_the_link() {
+    let state = test_app();
+    complete_setup_and_login(&state).await;
+    let unknown_client_id = sui_id_shared::ids::ClientId::new().to_string();
+    let (_verifier, challenge) = pkce_pair();
+    let next = authorize_url(&unknown_client_id, &challenge, "");
+
+    let body = format!(
+        "username={USERNAME}&password={}&next={}",
+        urlencode(PASSWORD),
+        urlencode(&next)
+    );
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/admin/login")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header(header::ACCEPT_LANGUAGE, "en-US,en;q=0.9")
+                .body(Body::from(body))
+                .expect("req"),
+        )
+        .await
+        .expect("login post");
+
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "still takes the continue page"
+    );
+    let html = String::from_utf8_lossy(&read_body(resp.into_body()).await).to_string();
+    assert!(
+        html.contains("Continuing to the application"),
+        "an unknown client_id must fall back to the unnamed heading: {html}"
+    );
+
+    let (href_start, href_end, _) = extract_href_span(&html);
+    let mut without_href = html.clone();
+    without_href.replace_range(href_start..href_end, "");
+    assert!(
+        !without_href.contains(&unknown_client_id),
+        "the unknown client_id must appear nowhere outside the href: {without_href}"
+    );
+}
+
 /// A console sign-in (`next` same-site, never `/oauth2/`) is
 /// untouched by this RFC: still a plain 303, no continue page.
 ///
 /// Mutation: make the chooser treat every destination as leading to
 /// another origin -- this test's `StatusCode::SEE_OTHER` assertions
 /// fail, seeing `200` instead.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn a_console_sign_in_keeps_its_303() {
     let state = test_app();
     complete_setup_and_login(&state).await;
@@ -217,7 +318,7 @@ async fn a_console_sign_in_keeps_its_303() {
 /// Mutation: revert E3's `continue_or_redirect(...)` call back to
 /// `Redirect::to(&next_target)` -- this test's own first assertion
 /// fails, seeing `303` instead of `200`.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn e3_federated_mfa_completion_to_an_oauth2_next_walks_to_the_client() {
     let mut state = test_app();
     let admin_session = complete_setup_and_login(&state).await;
@@ -261,7 +362,7 @@ async fn e3_federated_mfa_completion_to_an_oauth2_next_walks_to_the_client() {
 ///
 /// Mutation: revert E7's `continue_or_redirect(...)` call back to
 /// `Redirect::to(&next)` -- this test's own first assertion fails.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn e7_select_account_continue_walks_to_the_client() {
     let state = test_app();
     let session = complete_setup_and_login(&state).await;
@@ -330,7 +431,7 @@ async fn e7_select_account_continue_walks_to_the_client() {
 /// Mutation: revert E6's `continue_or_redirect(...)` call back to
 /// `Redirect::to(&url)` -- this test's `StatusCode::OK` assertion and
 /// the client-name assertion both fail.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn e6_consent_approval_names_the_client_on_the_continue_page() {
     let state = test_app();
     let session = complete_setup_and_login(&state).await;
@@ -389,6 +490,97 @@ async fn e6_consent_approval_names_the_client_on_the_continue_page() {
         body.contains(&client_row.name),
         "the continue page must name the client: {body}"
     );
+    // H3: the link itself must equal the destination (carries the
+    // code and `&state=`), once Leptos's own HTML-entity escaping is
+    // decoded back out.
+    assert_eq!(extract_href(&body), dest, "the continue page's own link");
+}
+
+/// H5 (fix-round review): E6b (`consent_post`'s `begin_authorization`
+/// error branch). It is reached by narrowing the client's
+/// `allowed_scopes` *after* the consent screen is shown but *before*
+/// the approve POST: the screen's own GET already passed
+/// `begin_authorization` once, with the client's then-current policy;
+/// `consent_post` calls it a second time with the scope the consent
+/// screen itself recorded, against whatever policy holds by then.
+/// Disabling or deleting the client does not reach this branch --
+/// `validate_client_and_redirect_uri` (called before the consent
+/// screen is ever shown) refuses a disabled or deleted client first,
+/// with the HTML error page and no redirect at all
+/// (`sui-id-core/src/oidc/authorize.rs:96`).
+///
+/// Mutation: revert E6b's `continue_or_redirect(...)` call in
+/// `oidc.rs` back to `protocol_error_redirect(...)` -- this test's
+/// own `StatusCode::OK` assertion fails, seeing `303` instead.
+#[tokio::test]
+async fn e6b_a_scope_narrowed_after_consent_is_shown_takes_the_continue_page() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let (client_id, _secret) = create_client(&state, &session).await;
+    let cid = client_id
+        .parse::<sui_id_shared::ids::ClientId>()
+        .expect("client id");
+    sui_id_store::repos::clients::update_consent_policy(
+        &state.db,
+        cid,
+        sui_id_store::models::ConsentPolicy::Always,
+        chrono::Utc::now(),
+    )
+    .await
+    .expect("consent policy");
+    let client_row = sui_id_store::repos::clients::get(&state.db, cid)
+        .await
+        .expect("client row");
+    let (_verifier, challenge) = pkce_pair();
+    let url = authorize_url(&client_id, &challenge, "");
+
+    let resp = get(&state, &url, Some(&session)).await;
+    assert_eq!(resp.status(), StatusCode::OK, "expected the consent screen");
+    let consent_cookie =
+        extract_set_cookie(resp.headers(), "sui_id_consent").expect("consent state cookie");
+    let csrf = extract_csrf_cookie(resp.headers()).expect("csrf cookie");
+
+    // Narrow the policy *after* the screen recorded `scope=openid`,
+    // *before* the approve POST re-validates it.
+    sui_id_store::repos::clients::set_allowed_scopes(&state.db, cid, "profile")
+        .await
+        .expect("narrow scopes");
+
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/oauth2/consent")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header(
+                    header::COOKIE,
+                    format!(
+                        "sui_id_session={session}; sui_id_consent={consent_cookie}; sui_id_csrf={csrf}"
+                    ),
+                )
+                .body(Body::from(format!("decision=approve&_csrf={csrf}")))
+                .expect("req"),
+        )
+        .await
+        .expect("consent post");
+
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "E6b must take the continue page, got {}",
+        resp.status()
+    );
+    let dest = continue_dest(&resp);
+    assert!(
+        dest.starts_with("https://rp.test/cb") && dest.contains("error=invalid_scope"),
+        "{dest}"
+    );
+    assert!(dest.contains("&state="), "{dest}");
+    let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).to_string();
+    assert!(
+        body.contains(&client_row.name),
+        "E6b's page names the client too (E5/E6's own client): {body}"
+    );
 }
 
 /// E1's own `auth.login.success` audit row (committed by
@@ -401,7 +593,7 @@ async fn e6_consent_approval_names_the_client_on_the_continue_page() {
 /// row's `note` records the destination -- the two rows' `note`
 /// fields then differ, and the `(action, result, note)` comparison
 /// fails.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn e1_login_success_audit_row_is_identical_whichever_response_it_took() {
     let state = test_app();
     let session_a = complete_setup_and_login(&state).await;
@@ -482,7 +674,7 @@ async fn e1_login_success_audit_row_is_identical_whichever_response_it_took() {
 /// Mutation: revert E2's `continue_or_redirect(...)` call in
 /// `admin/auth.rs` back to `Redirect::to(&next_target)` -- this
 /// test's own first assertion fails, seeing `303` instead of `200`.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn e2_local_mfa_challenge_to_an_oauth2_next_walks_to_the_client() {
     let state = test_app();
     let session = complete_setup_and_login(&state).await;
