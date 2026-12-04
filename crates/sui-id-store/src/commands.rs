@@ -2406,7 +2406,8 @@ static U11_SELF: EventDescriptor = EventDescriptor {
         AttributeSpec {
             name: "outcome",
             description: "`address_in_use` when the target address already belongs to another \
-                account and no request was created",
+                account and no request was created; `directory` when the target is a directory \
+                (LDAP) user; `own_account` when an administrator named their own account",
             required: false,
         },
     ],
@@ -2427,11 +2428,35 @@ static U11_ADMIN: EventDescriptor = EventDescriptor {
         AttributeSpec {
             name: "outcome",
             description: "`address_in_use` when the target address already belongs to another \
-                account and no request was created",
+                account and no request was created; `directory` when the target is a directory \
+                (LDAP) user; `own_account` when an administrator named their own account",
             required: false,
         },
     ],
 };
+
+/// What `U11`'s own transaction decided, read back by
+/// [`request_email_change`]'s caller (`Audited<T>`, same pattern the
+/// command used before fix round F2 with a plain `bool`) to choose
+/// which mail to send, and carried by the event itself for the
+/// `outcome`/`request_id` attribute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestEmailChangeOutcome {
+    /// A row was inserted; names its id.
+    Created(sui_id_shared::ids::EmailChangeRequestId),
+    /// The target address already belongs to another account (live or
+    /// deleted). No row was written; the caller cannot tell this apart
+    /// from [`Self::Created`] from the outside (dispatch §3.3).
+    AddressInUse,
+    /// The target is a directory (LDAP) user. Fix round F2: this is
+    /// `U11`'s own authority now, not only the caller's early check.
+    RefusedDirectory,
+    /// `admin_id` named the target's own account. Fix round F2: the
+    /// administrator's `GET` already redirects to the person's own
+    /// page before reaching here; this is the `POST`'s defence,
+    /// inside the same transaction as the directory check.
+    RefusedOwnAccount,
+}
 
 crate::declare_write_command! {
     /// U11 — email change request, self or administrator (RFC 101
@@ -2441,12 +2466,12 @@ crate::declare_write_command! {
         enum U11Event {
             RequestedBySelf {
                 user_id: UserId,
-                change_request_id: Option<sui_id_shared::ids::EmailChangeRequestId>,
+                outcome: RequestEmailChangeOutcome,
             } => &U11_SELF,
             RequestedByAdmin {
                 user_id: UserId,
                 admin_id: UserId,
-                change_request_id: Option<sui_id_shared::ids::EmailChangeRequestId>,
+                outcome: RequestEmailChangeOutcome,
             } => &U11_ADMIN,
         }
     }
@@ -2467,36 +2492,46 @@ impl SealedCommandEvent<U11> for U11Event {
     }
 
     fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
-        let change_request_id = match self {
-            Self::RequestedBySelf {
-                change_request_id, ..
+        let outcome = match self {
+            Self::RequestedBySelf { outcome, .. } | Self::RequestedByAdmin { outcome, .. } => {
+                *outcome
             }
-            | Self::RequestedByAdmin {
-                change_request_id, ..
-            } => *change_request_id,
         };
-        match change_request_id {
-            Some(id) => AuditAttributes::builder()
+        match outcome {
+            RequestEmailChangeOutcome::Created(id) => AuditAttributes::builder()
                 .attribute("request_id", id.to_string())
                 .build(),
-            None => AuditAttributes::builder()
+            RequestEmailChangeOutcome::AddressInUse => AuditAttributes::builder()
                 .attribute("outcome", "address_in_use")
+                .build(),
+            RequestEmailChangeOutcome::RefusedDirectory => AuditAttributes::builder()
+                .attribute("outcome", "directory")
+                .build(),
+            RequestEmailChangeOutcome::RefusedOwnAccount => AuditAttributes::builder()
+                .attribute("outcome", "own_account")
                 .build(),
         }
     }
 }
 
-/// Run U11: cancel the target user's earlier live request (if any),
-/// then either insert `row` and record its id, or -- when `row`'s
-/// target address is already in use by any account, live or deleted --
-/// write nothing and record the enumeration-safe outcome instead.
-/// `admin_id` is `None` for the person's own request (R4); `Some` names
-/// the administrator who started it on the person's behalf (R5), in
-/// which case `actor` is the administrator's id, not the target's.
+/// Run U11. `admin_id` is `None` for the person's own request (R4);
+/// `Some` names the administrator who started it on the person's
+/// behalf (R5), in which case `actor` is the administrator's id, not
+/// the target's.
 ///
-/// Returns whether the address was already in use, as the sealed
-/// command's own `T` (not reconstructed from the audit event — the
-/// caller needs this to decide which mail to send, and `Audited<T>`
+/// Fix round F2: the directory refusal, and the administrator's own
+/// account refusal, are this transaction's own authority now, not
+/// only the caller's early check (the same "ask the database, inside
+/// the transaction" instinct the in-use check already followed). Both
+/// are re-checked here, from a fresh read, never from a value the
+/// caller computed earlier. When either refuses, or the address is
+/// already in use, no row is written and no earlier live request is
+/// disturbed; the event still commits, carrying which of the four
+/// outcomes happened.
+///
+/// Returns that outcome, as the sealed command's own `T` (not
+/// reconstructed from the audit event — the caller needs this to
+/// decide which mail to send and which page to show, and `Audited<T>`
 /// already exists for exactly this: letting the caller read back one
 /// value the transaction itself computed).
 pub async fn request_email_change(
@@ -2505,16 +2540,34 @@ pub async fn request_email_change(
     admin_id: Option<UserId>,
     row: crate::models::EmailChangeRequestRow,
     now: chrono::DateTime<chrono::Utc>,
-) -> StoreResult<crate::registry::Audited<bool>> {
+) -> StoreResult<crate::registry::Audited<RequestEmailChangeOutcome>> {
     let target_user_id = row.user_id;
     let context = AuthorizedCommandContext::<U11>::for_authorized_actor(actor, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, U11>| {
-        let in_use = crate::repos::users::email_normalized_in_use_within_tx(
+        let outcome = if admin_id == Some(target_user_id) {
+            RequestEmailChangeOutcome::RefusedOwnAccount
+        } else if crate::repos::users::source_within_tx(tx.tx(), target_user_id)?
+            == crate::models::UserSource::Ldap
+        {
+            RequestEmailChangeOutcome::RefusedDirectory
+        } else if crate::repos::users::email_normalized_in_use_within_tx(
             tx.tx(),
             &row.new_address_normalized,
-        )?;
-        let change_request_id = if in_use {
-            None
+        )? {
+            // Fix round F1: insert a row here too, exactly like the
+            // free path below, except born already cancelled -- it
+            // can never be confirmed (`mark_consumed_within_tx`'s own
+            // guard excludes a cancelled row), but it still counts
+            // against the daily cap (`count_started_since` counts
+            // every row by `issued_at`, any state) and still gives
+            // the caller a `request_id` to attach to its own events.
+            // The earlier live request, if any, is left undisturbed --
+            // an in-use attempt must not cost the account its real
+            // pending change.
+            let mut in_use_row = row.clone();
+            in_use_row.cancelled_at = Some(in_use_row.issued_at);
+            crate::repos::email_change_requests::insert_within_tx(tx.tx(), &in_use_row)?;
+            RequestEmailChangeOutcome::AddressInUse
         } else {
             crate::repos::email_change_requests::cancel_live_for_user_within_tx(
                 tx.tx(),
@@ -2522,20 +2575,20 @@ pub async fn request_email_change(
                 now,
             )?;
             crate::repos::email_change_requests::insert_within_tx(tx.tx(), &row)?;
-            Some(row.id)
+            RequestEmailChangeOutcome::Created(row.id)
         };
         let event = match admin_id {
             None => U11Event::RequestedBySelf {
                 user_id: target_user_id,
-                change_request_id,
+                outcome,
             },
             Some(admin_id) => U11Event::RequestedByAdmin {
                 user_id: target_user_id,
                 admin_id,
-                change_request_id,
+                outcome,
             },
         };
-        Ok((in_use, event))
+        Ok((outcome, event))
     })
     .await
 }

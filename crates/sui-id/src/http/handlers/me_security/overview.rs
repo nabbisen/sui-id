@@ -325,6 +325,9 @@ pub async fn email_change_post(
         }
         sui_id_core::email_change::RequestChangeOutcome::Sent
         | sui_id_core::email_change::RequestChangeOutcome::MailFailed => None,
+        sui_id_core::email_change::RequestChangeOutcome::RefusedOwnAccount => {
+            unreachable!("this handler always passes admin_id: None to request_change")
+        }
     };
     if let Some(text) = refusal_text {
         let user = sui_id_store::repos::users::get(&app.db, ctx.user_id)

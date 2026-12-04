@@ -1143,6 +1143,7 @@ pub static STRINGS_JA: Strings = Strings {
     },
     me_overview_email_already_verified_flash: "このメールアドレスはすでに確認済みです。",
     me_overview_email_refused_directory_flash: "このアドレスはディレクトリによって管理されており、ここでは確認できません。",
+    me_overview_email_refused_own_account_flash: "自分自身のアカウントに対して管理者としての変更を開始することはできません。自分のアカウントのセキュリティ設定を使用してください。",
     me_overview_email_change_sent_flash: |new_address| {
         format!("確認リンクを {new_address} に送信しました。")
     },

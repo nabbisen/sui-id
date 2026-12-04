@@ -1127,6 +1127,7 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     },
     me_overview_email_already_verified_flash: "您的邮箱地址已经验证过了。",
     me_overview_email_refused_directory_flash: "此地址由目录管理，无法在此处验证。",
+    me_overview_email_refused_own_account_flash: "不能对自己的账户发起管理员发起的更改。请改用您自己账户的安全设置。",
     me_overview_email_change_sent_flash: |new_address| format!("确认链接已发送到 {new_address}。"),
     me_overview_email_change_cancelled_flash: "已取消待确认的邮箱更改。",
     setup_welcome_lang_picker_label: "语言选择",

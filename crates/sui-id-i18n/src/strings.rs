@@ -1197,6 +1197,11 @@ pub struct Strings {
     pub me_overview_email_refused_outstanding_flash: fn(&str) -> String,
     pub me_overview_email_already_verified_flash: &'static str,
     pub me_overview_email_refused_directory_flash: &'static str,
+    /// Fix round F2: an administrator's `POST /admin/users/{id}/
+    /// email-change` named their own account. The `GET` already
+    /// redirects them to their own security page before this; this is
+    /// the form's own refusal text for the `POST`.
+    pub me_overview_email_refused_own_account_flash: &'static str,
     /// `POST /me/security/email/change` committed (RFC 101 series 2,
     /// R4): shown identically whether the address was free or already
     /// in use by another account (dispatch §3.3's enumeration-safety

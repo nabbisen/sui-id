@@ -1162,6 +1162,7 @@ pub static STRINGS_EN: Strings = Strings {
     },
     me_overview_email_already_verified_flash: "Your email address is already verified.",
     me_overview_email_refused_directory_flash: "This address is managed by your directory, and is not verified here.",
+    me_overview_email_refused_own_account_flash: "You can't start an administrator-initiated change on your own account. Use your own account's security settings instead.",
     me_overview_email_change_sent_flash: |new_address| {
         format!("A confirmation link was sent to {new_address}.")
     },

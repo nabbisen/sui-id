@@ -157,6 +157,38 @@ async fn request_change_refuses_a_directory_user_requested_by_an_admin() {
     assert_eq!(mailer.drain().await.len(), 0);
 }
 
+/// Fix round F2: an administrator naming their own account is refused
+/// -- that belongs to R4 (self-service), signed in as themselves, not
+/// R5. Mutation: drop the `admin_id == Some(target_user_id)` check.
+#[tokio::test]
+async fn request_change_refuses_an_administrator_naming_their_own_account() {
+    let db = fresh_db();
+    let admin_id = seed_local_user(&db, "admin", Some("admin@test.invalid")).await;
+    let clock = system_clock();
+    let mailer = InMemoryMailSender::new();
+
+    let outcome = request_change(
+        &db,
+        &clock,
+        &mailer,
+        "https://idp.test.invalid",
+        admin_id,
+        admin_id,
+        Some(admin_id),
+        "new@test.invalid",
+        None,
+    )
+    .await
+    .expect("request");
+    assert_eq!(outcome, RequestChangeOutcome::RefusedOwnAccount);
+    assert_eq!(mailer.drain().await.len(), 0);
+
+    let live = email_change_requests::find_live_for_user(&db, admin_id, chrono::Utc::now())
+        .await
+        .expect("find live");
+    assert!(live.is_none(), "no row was written");
+}
+
 /// Mutation: drop the same-address comparison.
 #[tokio::test]
 async fn request_change_refuses_the_accounts_own_current_address() {
@@ -313,9 +345,63 @@ async fn request_change_an_address_already_in_use_is_enumeration_safe() {
         "the caller cannot tell this apart from a real request"
     );
 
+    // Fix round F1: an in-use request takes exactly the free path's
+    // shape -- a mail to the new address (here saying it's already in
+    // use, not carrying a token) and a request-time notice to the
+    // previous one, same as `request_change_sends_confirmation_and_
+    // notice`'s own assertions below. Mutation: skip the notice in
+    // the in-use branch -- without it, this count is 1, not 2.
     let sent = mailer.drain().await;
-    assert_eq!(sent.len(), 1, "no notice to the old address");
-    assert_eq!(sent[0].to, "taken@test.invalid");
+    assert_eq!(
+        sent.len(),
+        2,
+        "the mail to the new address + the notice to the old, same as a free request"
+    );
+    assert!(sent.iter().any(|m| m.to == "taken@test.invalid"));
+    assert!(sent.iter().any(|m| m.to == "alice@test.invalid"));
+    for m in &sent {
+        assert!(
+            !m.text_body.contains("https://idp.test.invalid/confirm-email-change"),
+            "an in-use attempt never mails a usable confirmation link"
+        );
+    }
+
+    let user = users::get(&db, user_id).await.expect("get");
+    assert_eq!(
+        user.email.as_deref(),
+        Some("alice@test.invalid"),
+        "nothing changed"
+    );
+}
+
+/// Fix round F1: "the in-use mail records `change_email_sent` or
+/// `change_email_failed` by its real result, and a failure returns
+/// `MailFailed`, as the free path does" -- before this fix, the
+/// in-use branch swallowed the send result (`let _ = mailer.send(..)
+/// .await`) and always reported `Sent`. Mutation: restore that
+/// swallow -- without it, this returns `MailFailed`, not `Sent`.
+#[tokio::test]
+async fn request_change_an_in_use_address_reports_mail_failed_on_a_real_failure() {
+    let db = fresh_db();
+    let user_id = seed_local_user(&db, "alice", Some("alice@test.invalid")).await;
+    let _taken_by = seed_local_user(&db, "bob", Some("taken@test.invalid")).await;
+    let clock = system_clock();
+    let failing = FailingMailSender;
+
+    let outcome = request_change(
+        &db,
+        &clock,
+        &failing,
+        "https://idp.test.invalid",
+        user_id,
+        user_id,
+        None,
+        "taken@test.invalid",
+        None,
+    )
+    .await
+    .expect("request");
+    assert_eq!(outcome, RequestChangeOutcome::MailFailed);
 }
 
 /// Dispatch §3.6: an administrator's request names the admin in the

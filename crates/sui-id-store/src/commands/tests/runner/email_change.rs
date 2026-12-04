@@ -53,8 +53,11 @@ async fn u11_records_a_new_request_and_cancels_none_when_there_is_no_earlier_one
     let audited = crate::commands::request_email_change(&db, user_id, None, row.clone(), now)
         .await
         .expect("request");
-    let in_use = audited.into_inner();
-    assert!(!in_use, "the address was free");
+    assert_eq!(
+        audited.into_inner(),
+        crate::commands::RequestEmailChangeOutcome::Created(row.id),
+        "the address was free"
+    );
 
     let live = email_change_requests::find_live_for_user(&db, user_id, now)
         .await
@@ -103,8 +106,17 @@ async fn u11_a_second_request_cancels_the_first() {
     );
 }
 
+/// Fix round F1: an in-use request now takes exactly the free path's
+/// shape at the store layer -- a row is still inserted, born already
+/// cancelled, so it counts against the daily cap and gives the caller
+/// a `request_id`, but can never be confirmed and leaves no live row.
+/// `U11`'s own `outcome=address_in_use` note is unchanged, for
+/// administrators reading the audit log directly; it is the HTTP-level
+/// response and event list (the requester's own view) that must not
+/// differ, covered by `r101_series2::in_use_address_is_indistinguishable_
+/// from_a_free_one`. Mutation: skip the insert in the in-use branch.
 #[tokio::test]
-async fn u11_an_address_already_in_use_writes_no_row_but_still_records_the_event() {
+async fn u11_an_address_already_in_use_inserts_a_row_born_cancelled() {
     let db = fresh_db();
     let user_id = seed_user(&db, Some("alice@test.invalid")).await;
     let _other = seed_user(&db, Some("taken@test.invalid")).await;
@@ -115,13 +127,32 @@ async fn u11_an_address_already_in_use_writes_no_row_but_still_records_the_event
     let audited = crate::commands::request_email_change(&db, user_id, None, row.clone(), now)
         .await
         .expect("request");
-    let in_use = audited.into_inner();
-    assert!(in_use, "the address is already in use");
+    assert_eq!(
+        audited.into_inner(),
+        crate::commands::RequestEmailChangeOutcome::AddressInUse
+    );
 
     let live = email_change_requests::find_live_for_user(&db, user_id, now)
         .await
         .expect("find live");
-    assert!(live.is_none(), "no row was written");
+    assert!(live.is_none(), "the row is born cancelled, never live");
+
+    let reloaded = email_change_requests::find_by_hash(&db, &row.token_hash)
+        .await
+        .expect("find by hash")
+        .expect("a row was written");
+    assert_eq!(
+        reloaded.cancelled_at,
+        Some(reloaded.issued_at),
+        "born cancelled, not cancelled later"
+    );
+    assert!(reloaded.consumed_at.is_none());
+
+    let since = now - chrono::Duration::hours(24);
+    let recent = email_change_requests::count_started_since(&db, user_id, since)
+        .await
+        .expect("count");
+    assert_eq!(recent, 1, "an in-use attempt counts against the daily cap");
 
     let tail = repos::audit::recent(&db, 1)
         .await
@@ -134,8 +165,76 @@ async fn u11_an_address_already_in_use_writes_no_row_but_still_records_the_event
     assert_eq!(
         audit_rows(&db).await,
         before + 1,
-        "the event still commits even though nothing else did"
+        "exactly one event, same shape as a free request"
     );
+}
+
+/// Fix round F2: the directory refusal is `U11`'s own authority now,
+/// not only the caller's early check. Mutation: drop the
+/// `source_within_tx` check from `request_email_change`.
+#[tokio::test]
+async fn u11_refuses_a_directory_target_inside_its_own_transaction() {
+    let db = fresh_db();
+    let mut ldap_user = a_user();
+    ldap_user.source = UserSource::Ldap;
+    ldap_user.email = Some("ldap@test.invalid".into());
+    ldap_user.email_normalized = Some(sui_id_shared::normalize_email("ldap@test.invalid"));
+    let user_id = ldap_user.id;
+    repos::users::create(&db, &ldap_user)
+        .await
+        .expect("create ldap user");
+    // `create` leaves `source` to the column default; write the
+    // requested one, same as `recovery.rs`'s own `seed_user` helper.
+    db.with_conn(move |c| {
+        c.execute(
+            "UPDATE users SET source = 'ldap' WHERE id = ?1",
+            rusqlite::params![user_id.to_string()],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("set source");
+    let now = Utc::now();
+    let row = a_change_row(user_id, "new@test.invalid", now);
+
+    let audited = crate::commands::request_email_change(&db, user_id, None, row, now)
+        .await
+        .expect("request");
+    assert_eq!(
+        audited.into_inner(),
+        crate::commands::RequestEmailChangeOutcome::RefusedDirectory
+    );
+    let live = email_change_requests::find_live_for_user(&db, user_id, now)
+        .await
+        .expect("find live");
+    assert!(live.is_none(), "no row was written");
+}
+
+/// Fix round F2: an administrator naming their own account is refused
+/// inside `U11`'s own transaction -- the real gap the review found
+/// ("an administrator can start an administrator-initiated change on
+/// their own account by posting the form directly"). Mutation: drop
+/// the `admin_id == Some(target_user_id)` check from
+/// `request_email_change`.
+#[tokio::test]
+async fn u11_refuses_an_administrator_naming_their_own_account() {
+    let db = fresh_db();
+    let admin_id = seed_user(&db, Some("admin@test.invalid")).await;
+    let now = Utc::now();
+    let row = a_change_row(admin_id, "new@test.invalid", now);
+
+    let audited =
+        crate::commands::request_email_change(&db, admin_id, Some(admin_id), row, now)
+            .await
+            .expect("request");
+    assert_eq!(
+        audited.into_inner(),
+        crate::commands::RequestEmailChangeOutcome::RefusedOwnAccount
+    );
+    let live = email_change_requests::find_live_for_user(&db, admin_id, now)
+        .await
+        .expect("find live");
+    assert!(live.is_none(), "no row was written");
 }
 
 #[tokio::test]

@@ -382,6 +382,28 @@ pub fn email_normalized_in_use_within_tx(
     Ok(n != 0)
 }
 
+/// The target's own source, read fresh inside the caller's transaction
+/// (fix round F2: `U11`'s own directory refusal must not trust a value
+/// a caller read earlier -- the same "ask the database" authority its
+/// in-use check already follows).
+pub fn source_within_tx(
+    conn: &rusqlite::Connection,
+    user_id: UserId,
+) -> StoreResult<crate::models::UserSource> {
+    conn.query_row(
+        "SELECT source FROM users WHERE id = ?1",
+        [user_id.to_string()],
+        |row| {
+            let source: String = row.get(0)?;
+            Ok(crate::models::UserSource::parse(&source).unwrap_or_default())
+        },
+    )
+    .map_err(|e| match e {
+        rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+        other => StoreError::from(other),
+    })
+}
+
 /// Like `get` but returns `Ok(None)` instead of `Err(NotFound)`.
 /// Convenience for callers (notably the post-password-reset
 /// notification path) that legitimately want to no-op on a missing

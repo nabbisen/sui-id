@@ -730,3 +730,54 @@ async fn admin_targeting_their_own_account_redirects_to_self_service() {
     assert!(resp.status().is_redirection(), "{}", resp.status());
     assert_eq!(location(&resp), "/me/security/email/change");
 }
+
+/// Fix round F2: the `GET` redirect above only ever covered the admin
+/// *form*. Before this fix, `POST /admin/users/{admin_id}/email-change`
+/// had no check of its own at all -- an administrator could bypass the
+/// redirect by posting the form directly and get an administrator-
+/// initiated change started on their own account. `U11`'s own
+/// transaction now refuses it (RequestEmailChangeOutcome::
+/// RefusedOwnAccount), so nothing is written and no mail is sent.
+/// Mutation: drop the `admin_id == Some(target_user_id)` check from
+/// `request_email_change`.
+#[tokio::test]
+async fn admin_posting_their_own_account_to_the_admin_route_is_refused() {
+    let (state, mailer) = test_app_with_mailer();
+    let admin_session = complete_setup_and_login(&state).await;
+    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin");
+
+    let csrf = fetch_csrf(&state, &admin_session).await;
+    let resp = request_admin(&state, &admin_session, &csrf, admin.id, "new@idp.test").await;
+    assert_eq!(resp.status(), StatusCode::OK, "re-renders the form, not a redirect");
+    let body = body_text(resp).await;
+    assert!(
+        body.contains("Use your own account's security settings instead"),
+        "shows the own-account refusal text: {body}"
+    );
+
+    let live = sui_id_store::repos::email_change_requests::find_live_for_user(
+        &state.db,
+        admin.id,
+        state.clock.now(),
+    )
+    .await
+    .expect("find live");
+    assert!(live.is_none(), "nothing was written");
+    assert!(mailer.drain().await.is_empty(), "no mail was sent");
+
+    // The core's early check (picking page text, same as the existing
+    // directory check) refuses this before ever calling `U11` -- so,
+    // same as a directory refusal reached this way, no `U11` event is
+    // recorded through this path. `U11`'s own transaction refusing it
+    // too, independently, is covered at the store layer by
+    // `commands::tests::runner::email_change::
+    // u11_refuses_an_administrator_naming_their_own_account`.
+    let requested = sui_id_store::repos::audit::recent_for_user(&state.db, admin.id, 5)
+        .await
+        .expect("audit")
+        .into_iter()
+        .find(|r| r.action == "user.email_change_requested");
+    assert!(requested.is_none(), "the early check never reaches U11");
+}

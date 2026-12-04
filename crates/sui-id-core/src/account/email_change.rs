@@ -74,6 +74,9 @@ pub enum RequestChangeOutcome {
     /// The account is a directory (LDAP) user; its address is the
     /// directory's, not something sui-id can change.
     RefusedDirectory,
+    /// An administrator named their own account (fix round F2): that
+    /// goes through R4, signed in as themselves, not R5.
+    RefusedOwnAccount,
     /// The new address fails `sui_id_shared::check_address`.
     RefusedInvalidAddress,
     /// The new address is already the account's current one.
@@ -104,6 +107,15 @@ pub async fn request_change(
     let mut ctx = Context::default().with_actor(actor);
     if let Some(ip) = requester_ip {
         ctx = ctx.with_client_ip(ip);
+    }
+
+    // Fix round F2: an administrator naming their own account goes
+    // through R4, not R5 -- checked here (no row to fetch for it) only
+    // to choose page text; `U11`'s own transaction refuses it too,
+    // the real authority, the same split the directory check below
+    // already used.
+    if admin_id == Some(target_user_id) {
+        return Ok(RequestChangeOutcome::RefusedOwnAccount);
     }
 
     let user_row = users::get(db, target_user_id).await?;
@@ -144,7 +156,20 @@ pub async fn request_change(
 
     let audited =
         sui_id_store::commands::request_email_change(db, actor, admin_id, row.clone(), now).await?;
-    let in_use = *audited.value();
+    // Fix round F2: `U11`'s own transaction refuses these too, from a
+    // fresh read, never trusting the early checks above alone. Honor
+    // its refusal if it ever disagrees with them (it shouldn't, in
+    // the one caller that exists today, but it is the authority).
+    let in_use = match *audited.value() {
+        sui_id_store::commands::RequestEmailChangeOutcome::RefusedDirectory => {
+            return Ok(RequestChangeOutcome::RefusedDirectory);
+        }
+        sui_id_store::commands::RequestEmailChangeOutcome::RefusedOwnAccount => {
+            return Ok(RequestChangeOutcome::RefusedOwnAccount);
+        }
+        sui_id_store::commands::RequestEmailChangeOutcome::AddressInUse => true,
+        sui_id_store::commands::RequestEmailChangeOutcome::Created(_) => false,
+    };
 
     let default_locale = sui_id_store::repos::server_settings::get(db)
         .await
@@ -167,13 +192,22 @@ pub async fn request_change(
         format!("{} {}", display, t.email_greeting_suffix)
     };
 
-    if in_use {
-        // Dispatch §3.3: "the mail sent to the new address says it is
-        // already in use and nothing changed... still `auth.email.
-        // change_email_sent`." No notice to the old address -- there is
-        // nothing to tell it. Best-effort: a failure here still reports
-        // `Sent` (the page must not vary either way).
-        let mail = OutgoingMail {
+    // Fix round F1: an in-use request takes exactly the free path's
+    // shape from here on. `U11` already inserted a row either way --
+    // born cancelled when the address was in use, so it can never be
+    // confirmed, but still counting against the daily cap and still
+    // carrying a `request_id` for the events below. Only the mail
+    // sent to the new address differs; the request-time notice, the
+    // failed-send handling, and the returned outcome are the same
+    // code for both (dispatch §3.3's "the person's own event list" is
+    // identical this way, by construction, not by a separate branch
+    // that has to be kept in sync with the free path by hand).
+    let new_address_mail = if in_use {
+        // The requester cannot tell this apart from the free path's
+        // own mail below: same subject-line shape, same events. Only
+        // an administrator reading `U11`'s own `outcome=address_in_use`
+        // note can tell.
+        OutgoingMail {
             to: row.new_address.clone(),
             subject: t.email_change_in_use_subject.to_string(),
             text_body: format!(
@@ -187,69 +221,57 @@ pub async fn request_change(
                 body = html_escape(&(t.email_change_in_use_body)(&user_row.username)),
             )),
             locale: None,
-        };
-        let _ = mailer.send(mail).await;
-        events::emit(
-            db,
-            clock,
-            &ctx,
-            SecurityEvent::EmailChangeEmailSent {
-                user_id: target_user_id,
-                request_id: None,
-            },
-        )
-        .await;
-        return Ok(RequestChangeOutcome::Sent);
-    }
-
-    // RFC 103 D10's pattern, same as `email_verification`: the token
-    // travels in the URL fragment, never sent to the server, so the
-    // confirmation page's own script must move it into the POSTed form.
-    let base = issuer.trim_end_matches('/');
-    let link = format!("{base}/confirm-email-change#t={plaintext}");
-    let paste_page = format!("{base}/confirm-email-change");
-
-    let mail = OutgoingMail {
-        to: row.new_address.clone(),
-        subject: t.email_change_subject_confirm.to_string(),
-        text_body: format!(
-            "{greeting}\n\
-             \n\
-             {intro}\n\
-             \n\
-             {link}\n\
-             \n\
-             {token_hint}\n\
-             {token}\n\
-             \n\
-             {disregard}\n\
-             ",
-            greeting = greeting,
-            intro = (t.email_change_confirm_intro)(&user_row.username),
-            link = link,
-            token_hint = (t.email_verify_email_token_hint)(&paste_page),
-            token = plaintext,
-            disregard = t.email_verify_email_disregard,
-        ),
-        html_body: Some(format!(
-            "<p>{greeting_esc}</p>\
-             <p>{intro}</p>\
-             <p><a href=\"{link_esc}\">{link_label}</a></p>\
-             <p>{token_hint}</p>\
-             <p><code>{token_esc}</code></p>\
-             <p>{disregard}</p>",
-            greeting_esc = html_escape(&greeting),
-            intro = html_escape(&(t.email_change_confirm_intro)(&user_row.username)),
-            link_esc = html_escape(&link),
-            link_label = t.email_change_confirm_link_label,
-            token_hint = html_escape(&(t.email_verify_email_token_hint)(&paste_page)),
-            token_esc = html_escape(&plaintext),
-            disregard = t.email_verify_email_disregard,
-        )),
-        locale: None,
+        }
+    } else {
+        // RFC 103 D10's pattern, same as `email_verification`: the
+        // token travels in the URL fragment, never sent to the
+        // server, so the confirmation page's own script must move it
+        // into the POSTed form.
+        let base = issuer.trim_end_matches('/');
+        let link = format!("{base}/confirm-email-change#t={plaintext}");
+        let paste_page = format!("{base}/confirm-email-change");
+        OutgoingMail {
+            to: row.new_address.clone(),
+            subject: t.email_change_subject_confirm.to_string(),
+            text_body: format!(
+                "{greeting}\n\
+                 \n\
+                 {intro}\n\
+                 \n\
+                 {link}\n\
+                 \n\
+                 {token_hint}\n\
+                 {token}\n\
+                 \n\
+                 {disregard}\n\
+                 ",
+                greeting = greeting,
+                intro = (t.email_change_confirm_intro)(&user_row.username),
+                link = link,
+                token_hint = (t.email_verify_email_token_hint)(&paste_page),
+                token = plaintext,
+                disregard = t.email_verify_email_disregard,
+            ),
+            html_body: Some(format!(
+                "<p>{greeting_esc}</p>\
+                 <p>{intro}</p>\
+                 <p><a href=\"{link_esc}\">{link_label}</a></p>\
+                 <p>{token_hint}</p>\
+                 <p><code>{token_esc}</code></p>\
+                 <p>{disregard}</p>",
+                greeting_esc = html_escape(&greeting),
+                intro = html_escape(&(t.email_change_confirm_intro)(&user_row.username)),
+                link_esc = html_escape(&link),
+                link_label = t.email_change_confirm_link_label,
+                token_hint = html_escape(&(t.email_verify_email_token_hint)(&paste_page)),
+                token_esc = html_escape(&plaintext),
+                disregard = t.email_verify_email_disregard,
+            )),
+            locale: None,
+        }
     };
 
-    let send_result = mailer.send(mail).await;
+    let send_result = mailer.send(new_address_mail).await;
     match &send_result {
         Ok(_outcome) => {
             events::emit(
