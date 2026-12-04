@@ -614,6 +614,77 @@ async fn in_use_address_is_indistinguishable_from_a_free_one() {
     );
 }
 
+/// Fix round F4: before this fix, the redirect after a successful
+/// `POST /admin/users/{id}/email-change` carried no flash at all, so
+/// the administrator had no way to tell the confirmation link
+/// actually went out. Mutation: drop the `?flash=sent&address=...`
+/// query from the success redirect -- the page then shows no sent
+/// flash, and this test's `body.contains(...)` assertion fails.
+#[tokio::test]
+async fn admin_email_change_sent_flash_shows_the_new_address() {
+    let state = test_app();
+    let admin_session = complete_setup_and_login(&state).await;
+    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin");
+    let dana = make_target(&state, admin.id, "r101-series2-dana-f4").await;
+
+    let csrf = fetch_csrf(&state, &admin_session).await;
+    let resp = request_admin(&state, &admin_session, &csrf, dana, "dana-f4@idp.test").await;
+    assert!(resp.status().is_redirection(), "{}", resp.status());
+    let loc = location(&resp);
+    assert!(
+        loc.starts_with(&format!("/admin/users/{dana}?flash=sent&address=")),
+        "{loc}"
+    );
+
+    let resp = get(&state, &loc, Some(&admin_session)).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_text(resp).await;
+    assert!(
+        body.contains("A confirmation link was sent to dana-f4@idp.test."),
+        "{body}"
+    );
+}
+
+/// Fix round F4: same gap, the cancel route's own redirect. Mutation:
+/// drop the `?flash=cancelled` query from the redirect when something
+/// was actually cancelled.
+#[tokio::test]
+async fn admin_email_change_cancel_flash_shows_the_cancelled_notice() {
+    let state = test_app();
+    let admin_session = complete_setup_and_login(&state).await;
+    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin");
+    let dana = make_target(&state, admin.id, "r101-series2-dana-f4-cancel").await;
+
+    let csrf = fetch_csrf(&state, &admin_session).await;
+    request_admin(&state, &admin_session, &csrf, dana, "dana-f4-cancel@idp.test").await;
+
+    let csrf = fetch_csrf(&state, &admin_session).await;
+    let body = format!("_csrf={csrf}");
+    let resp = post(
+        &state,
+        &format!("/admin/users/{dana}/email-change/cancel"),
+        Some(&admin_session),
+        &csrf,
+        &body,
+    )
+    .await;
+    assert!(resp.status().is_redirection(), "{}", resp.status());
+    let loc = location(&resp);
+    assert_eq!(loc, format!("/admin/users/{dana}?flash=cancelled"));
+
+    let resp = get(&state, &loc, Some(&admin_session)).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_text(resp).await;
+    assert!(
+        body.contains("The pending email change was cancelled."),
+        "{body}"
+    );
+}
+
 /// Dispatch §4 row 8: a second request cancels the first -- the
 /// first link is refused (without consuming it, D6), the second
 /// still confirms. Mutation: skip the cancel in `U11`.

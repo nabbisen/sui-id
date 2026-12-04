@@ -933,6 +933,7 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     user_detail_email_change_recovery_link: "发行恢复链接",
     user_detail_email_change_sent_flash: |new_address| format!("确认链接已发送到 {new_address}。"),
     user_detail_email_change_cancelled_flash: "已取消待确认的邮箱更改。",
+    user_detail_email_change_mail_failed_flash: "确认链接发送失败，因此没有待处理的更改。请检查邮件设置后重试。",
 
     nav_retired_names_link: "已保留的用户名",
     retired_names_page_title: "已保留的用户名",

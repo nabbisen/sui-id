@@ -82,7 +82,7 @@ pub(super) fn chain_status_label(
 }
 
 /// Severity of a flash banner displayed at the top of a page.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FlashKind {
     Info,
     Warn,

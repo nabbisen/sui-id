@@ -947,6 +947,7 @@ pub static STRINGS_JA: Strings = Strings {
         format!("確認リンクを {new_address} に送信しました。")
     },
     user_detail_email_change_cancelled_flash: "保留中のメールアドレス変更をキャンセルしました。",
+    user_detail_email_change_mail_failed_flash: "確認リンクを送信できなかったため、保留中の変更はありません。メール設定を確認してから再度お試しください。",
 
     nav_retired_names_link: "予約済みの名前",
     retired_names_page_title: "予約済みの名前",

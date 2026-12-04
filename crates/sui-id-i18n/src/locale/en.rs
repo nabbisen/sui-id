@@ -966,6 +966,7 @@ pub static STRINGS_EN: Strings = Strings {
         format!("A confirmation link was sent to {new_address}.")
     },
     user_detail_email_change_cancelled_flash: "The pending email change was cancelled.",
+    user_detail_email_change_mail_failed_flash: "The confirmation link could not be sent, so nothing is pending. Check the mail settings, then try again.",
 
     nav_retired_names_link: "Retired names",
     retired_names_page_title: "Retired names",

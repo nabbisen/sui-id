@@ -308,19 +308,55 @@ pub async fn users_mfa_reset(
     Ok(Redirect::to("/admin/users").into_response())
 }
 
+/// Fix round F4: the admin's `email-change`/`email-change/cancel`
+/// `POST` handlers carry their outcome across the redirect as a plain
+/// query value, the same `?flash=` pattern `federation_providers.rs`'s
+/// own `FederationProvidersListQuery`/`list_flash` already use --
+/// `address` only matters for `flash=sent`, and is just the address
+/// the admin's own form submitted, no secret or trust-field content.
+#[derive(Debug, Deserialize, Default)]
+pub struct UserDetailQuery {
+    #[serde(default)]
+    flash: String,
+    #[serde(default)]
+    address: String,
+}
+
+fn user_detail_flash(q: &UserDetailQuery, t: &'static sui_id_i18n::Strings) -> Option<Flash> {
+    let (kind, text) = match q.flash.as_str() {
+        "sent" => (
+            FlashKind::Info,
+            (t.user_detail_email_change_sent_flash)(&q.address),
+        ),
+        "mail_failed" => (
+            FlashKind::Error,
+            t.user_detail_email_change_mail_failed_flash.to_string(),
+        ),
+        "cancelled" => (
+            FlashKind::Info,
+            t.user_detail_email_change_cancelled_flash.to_string(),
+        ),
+        _ => return None,
+    };
+    Some(Flash { kind, text })
+}
+
 pub async fn users_detail_get(
     state_ext: AppStateExt,
     CurrentAdminOrAuditor(_admin_id, role, _, admin_username): CurrentAdminOrAuditor,
     crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
     jar: CookieJar,
     Path(id): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<UserDetailQuery>,
 ) -> Result<Response, HttpError> {
     let State(app) = state_ext;
     let target = UserId::from_str(&id)
         .map_err(|_| HttpError::html(CoreError::BadRequest("invalid user id".into())))?;
     let token = crate::csrf::ensure_token(&jar);
-    let data = build_user_detail_data(&app, &id, target, role, admin_username, token.clone(), None)
-        .await?;
+    let flash = user_detail_flash(&q, lang.strings());
+    let data =
+        build_user_detail_data(&app, &id, target, role, admin_username, token.clone(), flash)
+            .await?;
     let resp = Html(render_user_detail(role.is_admin(), data, lang)).into_response();
     Ok(with_csrf_cookie(resp, &app, &token))
 }
@@ -1318,11 +1354,21 @@ pub async fn users_email_change(
         return Ok(with_csrf_cookie(resp, &app, &token));
     }
 
-    // Dispatch gives no further page state for `Sent`/`MailFailed` here
-    // -- the user's own page now shows the pending change (or doesn't,
-    // if the mail failed and the request was cancelled), the same way
-    // `users_rename`'s own successful redirect carries no flash either.
-    Ok(Redirect::to(&format!("/admin/users/{id}")).into_response())
+    // Fix round F4: before this fix, the redirect carried no flash at
+    // all for `Sent`/`MailFailed`, so the administrator had no way to
+    // tell whether the confirmation link actually went out.
+    let redirect = match outcome {
+        sui_id_core::email_change::RequestChangeOutcome::Sent => {
+            let address =
+                percent_encoding::utf8_percent_encode(&form.new_address, percent_encoding::NON_ALPHANUMERIC);
+            format!("/admin/users/{id}?flash=sent&address={address}")
+        }
+        sui_id_core::email_change::RequestChangeOutcome::MailFailed => {
+            format!("/admin/users/{id}?flash=mail_failed")
+        }
+        _ => unreachable!("refusals handled above"),
+    };
+    Ok(Redirect::to(&redirect).into_response())
 }
 
 #[derive(Deserialize)]
@@ -1344,7 +1390,7 @@ pub async fn users_email_change_cancel(
     let target = UserId::from_str(&id)
         .map_err(|_| HttpError::html(CoreError::BadRequest("invalid user id".into())))?;
 
-    sui_id_store::commands::cancel_email_change(
+    let cancelled = sui_id_store::commands::cancel_email_change(
         &app.db,
         admin_id,
         Some(admin_id),
@@ -1354,7 +1400,15 @@ pub async fn users_email_change_cancel(
     .await
     .map_err(|e| HttpError::html(CoreError::from(e)))?;
 
-    Ok(Redirect::to(&format!("/admin/users/{id}")).into_response())
+    // Fix round F4: same as `email_change_cancel_post`'s own choice --
+    // cancelling nothing is not an error, and the page shows no flash
+    // for it either.
+    let redirect = if cancelled.is_some() {
+        format!("/admin/users/{id}?flash=cancelled")
+    } else {
+        format!("/admin/users/{id}")
+    };
+    Ok(Redirect::to(&redirect).into_response())
 }
 
 // ── RFC 150 §2: retired names ────────────────────────────────────────────
@@ -1647,5 +1701,72 @@ pub async fn users_unlink_federation_post(
             .into_response();
             Ok(with_csrf_cookie(resp, &app, &token))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sui_id_i18n::Locale;
+
+    /// Fix round F4: `user_detail_flash` picks the right text (and the
+    /// right `address` substitution) for each of the three outcomes
+    /// `users_email_change`/`users_email_change_cancel` can redirect
+    /// with, and shows nothing for an unrecognized or absent `flash`
+    /// value. Mutation: drop the `"mail_failed"` arm -- it then falls
+    /// through to `_ => return None`, and this test's `assert!(flash
+    /// .is_some())` for that case fails.
+    #[test]
+    fn user_detail_flash_covers_each_redirect_outcome() {
+        let en = Locale::En.strings();
+
+        let sent = user_detail_flash(
+            &UserDetailQuery {
+                flash: "sent".into(),
+                address: "new@test.invalid".into(),
+            },
+            en,
+        )
+        .expect("sent has a flash");
+        assert_eq!(sent.kind, FlashKind::Info);
+        assert!(sent.text.contains("new@test.invalid"));
+
+        let mail_failed = user_detail_flash(
+            &UserDetailQuery {
+                flash: "mail_failed".into(),
+                address: String::new(),
+            },
+            en,
+        )
+        .expect("mail_failed has a flash");
+        assert_eq!(mail_failed.kind, FlashKind::Error);
+        assert_eq!(mail_failed.text, en.user_detail_email_change_mail_failed_flash);
+
+        let cancelled = user_detail_flash(
+            &UserDetailQuery {
+                flash: "cancelled".into(),
+                address: String::new(),
+            },
+            en,
+        )
+        .expect("cancelled has a flash");
+        assert_eq!(cancelled.kind, FlashKind::Info);
+        assert_eq!(cancelled.text, en.user_detail_email_change_cancelled_flash);
+
+        assert!(
+            user_detail_flash(&UserDetailQuery::default(), en).is_none(),
+            "no flash query param shows nothing"
+        );
+        assert!(
+            user_detail_flash(
+                &UserDetailQuery {
+                    flash: "not-a-real-outcome".into(),
+                    address: String::new(),
+                },
+                en
+            )
+            .is_none(),
+            "an unrecognized value shows nothing"
+        );
     }
 }

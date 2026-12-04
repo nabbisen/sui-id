@@ -1013,6 +1013,11 @@ pub struct Strings {
     /// address.
     pub user_detail_email_change_sent_flash: fn(&str) -> String,
     pub user_detail_email_change_cancelled_flash: &'static str,
+    /// Fix round F4: shown on the user's page when the mail that
+    /// `user_detail_email_change_sent_flash` would otherwise announce
+    /// could not actually be sent -- before this fix, the admin form
+    /// gave no indication either way.
+    pub user_detail_email_change_mail_failed_flash: &'static str,
 
     /// Link from the user list page to the Retired Names page.
     pub nav_retired_names_link: &'static str,
