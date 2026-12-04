@@ -85,6 +85,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unknown or simply not yet verified. See the upgrade guide's `v0.97.x`
   notes (RFC 101 §6.5).
 
+### Fixed
+
+- **A Chromium or WebKit browser could silently stop at sui-id's own
+  page after signing in, consenting, or choosing an account, instead
+  of returning to the application** — since `0.17.0`, when
+  `form-action 'self'` (kept to protect every page that holds a
+  password or a code) was first set. Both browsers apply that
+  directive to every redirect that follows a form submission, not
+  just its first hop, so a 303 that eventually left sui-id's origin
+  to reach the client's own address was blocked partway, with no
+  error shown. sui-id now answers these exits with a page that moves
+  on by itself (and offers a link, for a browser or script that does
+  not), which starts a new navigation the directive no longer
+  restricts; `form-action 'self'` itself is unchanged (RFC 153).
+
 ### Security
 
 - **The release binaries now build OpenSSL 3.5.10** (was 3.5.9). OpenSSL 3.5.10, published 2026-12-01, fixes 13
