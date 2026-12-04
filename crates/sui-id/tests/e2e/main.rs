@@ -25,6 +25,7 @@
 
 mod common;
 mod tls_mock;
+mod webauthn_softauth;
 
 mod acr_amr;
 mod audit_csv_export;

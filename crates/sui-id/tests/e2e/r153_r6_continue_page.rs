@@ -21,6 +21,7 @@ use tower::ServiceExt;
 
 use super::common::*;
 use super::r096_b1_stage12b::{drive_to_federated_mfa_with_next, get_admin_csrf, post_mfa_code};
+use super::webauthn_softauth::SoftPasskey;
 
 async fn get(state: &AppState, uri: &str, session: Option<&str>) -> axum::response::Response {
     let mut req = Request::builder().method(Method::GET).uri(uri);
@@ -751,6 +752,220 @@ async fn e2_local_mfa_challenge_to_an_oauth2_next_walks_to_the_client() {
         resp.status(),
         StatusCode::OK,
         "E2 must take the continue page for an /oauth2/ destination, got {}",
+        resp.status()
+    );
+    assert_eq!(continue_dest(&resp), next);
+    let new_session =
+        extract_set_cookie(resp.headers(), "sui_id_session").expect("new session cookie");
+
+    let follow = get(&state, &next, Some(&new_session)).await;
+    let (hops, final_resp) = chain_walk(&state, follow, Some(&new_session)).await;
+    assert!(
+        final_resp.status().is_redirection(),
+        "must still end in a redirect to the client, got {} after hops {hops:?}",
+        final_resp.status()
+    );
+    let final_loc = location(&final_resp).expect("final Location");
+    assert!(
+        final_loc.starts_with("https://rp.test/cb") && final_loc.contains("code="),
+        "must reach the client's own redirect_uri with a code: {final_loc}"
+    );
+}
+
+/// H4 (fix-round review): E4 (`webauthn_auth_complete`), driven with a
+/// real software authenticator (`webauthn_softauth::SoftPasskey`)
+/// rather than an inserted credential row -- a genuine registration
+/// ceremony first, through `/me/security/passkeys/register/{start,
+/// complete}` (no step-up needed: `require_step_up_if_factor` and
+/// `require_factor_addition_proof` both skip it for a user with no
+/// factor yet -- `user_has_mfa` false -- requiring only the current
+/// password, already supplied; see the review's own note on this
+/// below), then a real sign-in ceremony through `/admin/login/webauthn/
+/// {start,complete}`.
+///
+/// Mutation: revert E4's `continue_or_redirect(...)` call in
+/// `admin/webauthn.rs` back to `Redirect::to(&next)` -- this test's
+/// own first assertion fails, seeing `303` instead of `200`.
+#[tokio::test]
+async fn e4_passkey_sign_in_to_an_oauth2_next_walks_to_the_client() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let rp_id = "idp.test";
+    let origin = "https://idp.test";
+    let passkey = SoftPasskey::generate(vec![1, 2, 3, 4, 5, 6, 7, 8]);
+
+    // Register the passkey for real, through the real routes. The
+    // dispatch's own §4's H4 named `require_fresh_step_up` at
+    // `me_security/passkey.rs:212` as `register/complete`'s gate;
+    // that line is `passkey_delete`'s own gate. `register/complete`'s
+    // actual gate is `require_step_up_if_factor`, which skips entirely
+    // when `user_has_mfa` is false -- true here, so only
+    // `register/start`'s own `current_password` check (RFC 102 B7,
+    // `require_factor_addition_proof`) applies; no step-up ceremony
+    // is driven.
+    let csrf = fetch_csrf(&state, &session).await;
+    let start_body = format!(
+        "nickname=Test+Key&_csrf={csrf}&current_password={}",
+        urlencode(PASSWORD)
+    );
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/me/security/passkeys/register/start")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header(
+                    header::COOKIE,
+                    format!("sui_id_session={session}; sui_id_csrf={csrf}"),
+                )
+                .body(Body::from(start_body))
+                .expect("req"),
+        )
+        .await
+        .expect("register start");
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "register/start must accept the current password for a user with no factor yet, got {}",
+        resp.status()
+    );
+    let webauthn_pending =
+        extract_set_cookie(resp.headers(), "sui_id_webauthn_pending").expect("pending cookie");
+    let nickname_cookie =
+        extract_set_cookie(resp.headers(), "sui_id_webauthn_nickname").expect("nickname cookie");
+    let ccr: serde_json::Value =
+        serde_json::from_slice(&read_body(resp.into_body()).await).expect("CCR JSON");
+    let challenge = ccr["publicKey"]["challenge"]
+        .as_str()
+        .expect("challenge")
+        .to_owned();
+    let credential = passkey.register(rp_id, origin, &challenge);
+
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/me/security/passkeys/register/complete")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header(
+                    header::COOKIE,
+                    format!(
+                        "sui_id_session={session}; sui_id_csrf={csrf}; \
+                         sui_id_webauthn_pending={webauthn_pending}; \
+                         sui_id_webauthn_nickname={nickname_cookie}"
+                    ),
+                )
+                .body(Body::from(format!(
+                    "credential={}&_csrf={csrf}",
+                    urlencode(&credential)
+                )))
+                .expect("req"),
+        )
+        .await
+        .expect("register complete");
+    assert!(
+        resp.status().is_redirection(),
+        "passkey registration must succeed, got {}: {}",
+        resp.status(),
+        String::from_utf8_lossy(&read_body(resp.into_body()).await)
+    );
+
+    // Now drive E4: a fresh sign-in, with the account now requiring a
+    // second factor, completed with the passkey.
+    let (client_id, _secret) = create_client(&state, &session).await;
+    let (_verifier, challenge_pkce) = pkce_pair();
+    let next = authorize_url(&client_id, &challenge_pkce, "");
+    let body = format!(
+        "username={USERNAME}&password={}&next={}",
+        urlencode(PASSWORD),
+        urlencode(&next)
+    );
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/admin/login")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(body))
+                .expect("req"),
+        )
+        .await
+        .expect("login post");
+    assert_eq!(resp.status(), StatusCode::SEE_OTHER, "MFA must be required");
+    let pending = extract_set_cookie(resp.headers(), "sui_id_pending_mfa").expect("pending cookie");
+    let pending_next =
+        extract_set_cookie(resp.headers(), "sui_id_pending_mfa_next").expect("pending next cookie");
+
+    let page = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/admin/login/mfa")
+                .header(
+                    header::COOKIE,
+                    format!("sui_id_pending_mfa={pending}; sui_id_pending_mfa_next={pending_next}"),
+                )
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("mfa page");
+    let csrf2 = extract_set_cookie(page.headers(), "sui_id_csrf").expect("csrf");
+
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/admin/login/webauthn/start")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header(
+                    header::COOKIE,
+                    format!(
+                        "sui_id_pending_mfa={pending}; sui_id_pending_mfa_next={pending_next}; \
+                         sui_id_csrf={csrf2}"
+                    ),
+                )
+                .body(Body::from(format!("_csrf={csrf2}")))
+                .expect("req"),
+        )
+        .await
+        .expect("webauthn start");
+    assert_eq!(resp.status(), StatusCode::OK, "webauthn/start must succeed");
+    let webauthn_pending2 =
+        extract_set_cookie(resp.headers(), "sui_id_webauthn_pending").expect("pending cookie");
+    let rcr: serde_json::Value =
+        serde_json::from_slice(&read_body(resp.into_body()).await).expect("RCR JSON");
+    let challenge2 = rcr["publicKey"]["challenge"]
+        .as_str()
+        .expect("challenge")
+        .to_owned();
+    let assertion = passkey.authenticate(rp_id, origin, &challenge2, 1);
+
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/admin/login/webauthn/complete")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header(
+                    header::COOKIE,
+                    format!(
+                        "sui_id_pending_mfa={pending}; sui_id_pending_mfa_next={pending_next}; \
+                         sui_id_webauthn_pending={webauthn_pending2}; sui_id_csrf={csrf2}"
+                    ),
+                )
+                .body(Body::from(format!(
+                    "credential={}&_csrf={csrf2}",
+                    urlencode(&assertion)
+                )))
+                .expect("req"),
+        )
+        .await
+        .expect("webauthn complete");
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "E4 must take the continue page for an /oauth2/ destination, got {}",
         resp.status()
     );
     assert_eq!(continue_dest(&resp), next);

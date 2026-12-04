@@ -3464,6 +3464,7 @@ dependencies = [
  "rustversion",
  "secrecy",
  "serde",
+ "serde_cbor_2",
  "serde_json",
  "sha2 0.11.1",
  "strsim",

@@ -123,6 +123,14 @@ sha2                        = { workspace = true }
 # artifacts.yml`'s build job) -- this dependency is dev-only and never
 # links into the shipped binary itself.
 openssl                      = { version = "0.10" }
+# RFC 153 R6 fix round (H4): `tests/e2e/webauthn_softauth.rs` builds a
+# real attestationObject/authenticatorData CBOR payload for a software
+# WebAuthn authenticator, the only way to drive E4 (passkey sign-in)
+# end to end rather than inserting a credential row directly.
+# `serde_cbor_2` is already in the tree -- `webauthn-rs-core` parses
+# every authenticator's own CBOR through it (`cargo tree -i
+# serde_cbor_2`) -- this dev-only use adds nothing to the supply chain.
+serde_cbor_2                 = { version = "0.13" }
 # RFC 142 stage 5: `test-support` exposes `migrations::run_up_to` as `pub`
 # (otherwise `pub(crate)`/`#[cfg(test)]`, unreachable from here) so this
 # crate's own `tests/e2e/*.rs` can build a database at a known intermediate
