@@ -218,17 +218,9 @@ async fn u44_confirms_and_revokes_outstanding_reset_and_verification_tokens() {
     .expect("insert verification token");
 
     let before = audit_rows(&db).await;
-    crate::commands::confirm_email_change(
-        &db,
-        user_id,
-        row.id,
-        row.new_address.clone(),
-        row.new_address_normalized.clone(),
-        None,
-        now,
-    )
-    .await
-    .expect("confirm");
+    crate::commands::confirm_email_change(&db, user_id, row.id, now)
+        .await
+        .expect("confirm");
 
     let user = repos::users::get(&db, user_id).await.expect("get");
     assert_eq!(
@@ -266,16 +258,7 @@ async fn u44_refuses_another_accounts_request_without_consuming_it() {
     let row = insert_live_request(&db, owner, "new@test.invalid").await;
     let now = Utc::now();
 
-    let result = crate::commands::confirm_email_change(
-        &db,
-        other,
-        row.id,
-        row.new_address.clone(),
-        row.new_address_normalized.clone(),
-        None,
-        now,
-    )
-    .await;
+    let result = crate::commands::confirm_email_change(&db, other, row.id, now).await;
     assert!(matches!(
         result,
         Err(crate::commands::ConfirmEmailChangeError::InvalidOrExpired)
@@ -296,16 +279,7 @@ async fn u44_refuses_and_cancels_when_the_address_was_taken_since_the_request() 
     let _taker = seed_user(&db, Some("taken@test.invalid")).await;
     let now = Utc::now();
 
-    let result = crate::commands::confirm_email_change(
-        &db,
-        user_id,
-        row.id,
-        row.new_address.clone(),
-        row.new_address_normalized.clone(),
-        None,
-        now,
-    )
-    .await;
+    let result = crate::commands::confirm_email_change(&db, user_id, row.id, now).await;
     assert!(matches!(
         result,
         Err(crate::commands::ConfirmEmailChangeError::AddressTaken)
@@ -336,16 +310,7 @@ async fn u44_injected_failure_before_append_rolls_back_the_change() {
     let before_audit = latest_audit_action(&db).await;
 
     db.fault_injector().fail_before_next_append();
-    let result = crate::commands::confirm_email_change(
-        &db,
-        user_id,
-        row.id,
-        row.new_address.clone(),
-        row.new_address_normalized.clone(),
-        None,
-        now,
-    )
-    .await;
+    let result = crate::commands::confirm_email_change(&db, user_id, row.id, now).await;
     assert!(result.is_err());
 
     let user = repos::users::get(&db, user_id).await.expect("get");
@@ -359,17 +324,9 @@ async fn u44_injected_failure_before_append_rolls_back_the_change() {
         .expect("find live");
     assert!(still_live.is_some(), "the consume rolled back too");
 
-    crate::commands::confirm_email_change(
-        &db,
-        user_id,
-        row.id,
-        row.new_address,
-        row.new_address_normalized,
-        None,
-        now,
-    )
-    .await
-    .expect("the control succeeds");
+    crate::commands::confirm_email_change(&db, user_id, row.id, now)
+        .await
+        .expect("the control succeeds");
     record_rollback_coverage("U44");
 }
 
@@ -456,4 +413,47 @@ async fn u45_injected_failure_before_append_rolls_back_the_cancel() {
         .await
         .expect("the control succeeds");
     record_rollback_coverage("U45");
+}
+
+/// Fix round F3: the written address, and the event's `initiated_by`,
+/// come from the row `U44`'s own guarded statement reads back -- never
+/// from a value the caller could read earlier and pass mismatched.
+/// `confirm_email_change`'s signature no longer takes those three
+/// values at all, so no mutation at a call site can reintroduce this
+/// defect; this test instead pins the row's own field values and the
+/// admin-initiated case's `initiated_by` note end to end.
+#[tokio::test]
+async fn u44_writes_the_address_and_initiated_by_from_the_consumed_row() {
+    let db = fresh_db();
+    let admin_id = seed_user(&db, Some("admin@test.invalid")).await;
+    let user_id = seed_user(&db, Some("alice@test.invalid")).await;
+    let now = Utc::now();
+    let mut row = a_change_row(user_id, "new@test.invalid", now);
+    row.initiated_by = Some(admin_id);
+    email_change_requests::insert(&db, &row)
+        .await
+        .expect("insert");
+
+    crate::commands::confirm_email_change(&db, user_id, row.id, now)
+        .await
+        .expect("confirm");
+
+    let user = repos::users::get(&db, user_id).await.expect("get");
+    assert_eq!(user.email.as_deref(), Some(row.new_address.as_str()));
+    assert_eq!(
+        user.email_normalized.as_deref(),
+        Some(row.new_address_normalized.as_str())
+    );
+
+    let note = repos::audit::recent(&db, 1)
+        .await
+        .expect("audit tail")
+        .into_iter()
+        .next()
+        .and_then(|r| r.note)
+        .expect("a note");
+    assert_eq!(
+        crate::registry::note_field(&note, "initiated_by").as_deref(),
+        Some(admin_id.to_string().as_str()),
+    );
 }

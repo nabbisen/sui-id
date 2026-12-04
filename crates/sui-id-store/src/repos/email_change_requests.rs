@@ -168,23 +168,64 @@ pub fn cancel_live_for_user_within_tx(
 /// (`U44`) does that separately via the `users` table's own unique
 /// index, inside the same transaction, and undoes this write by rolling
 /// the whole transaction back if that fails.
+///
+/// Returns the row's own `new_address`, `new_address_normalized` and
+/// `initiated_by`, read back in the same `UPDATE ... RETURNING`
+/// statement that proves the row is live and the caller's (fix round
+/// F3): the guard ties *consuming* the row to `id` and `user_id`, but
+/// says nothing about which address gets written -- that must come
+/// from the row this statement just locked, not from a value the
+/// caller read earlier and could pass mismatched.
 pub fn mark_consumed_within_tx(
     tx: &rusqlite::Transaction<'_>,
     id: EmailChangeRequestId,
     user_id: UserId,
     consumed_at: DateTime<Utc>,
-) -> StoreResult<()> {
-    let n = tx.execute(
+) -> StoreResult<ConsumedRequest> {
+    let res = tx.query_row(
         "UPDATE email_change_requests SET consumed_at = ?1 \
          WHERE id = ?2 AND user_id = ?3 AND consumed_at IS NULL AND cancelled_at IS NULL \
-           AND expires_at > ?1",
+           AND expires_at > ?1 \
+         RETURNING new_address, new_address_normalized, initiated_by",
         params![consumed_at, id.to_string(), user_id.to_string()],
-    )?;
-    if n == 0 {
-        Err(StoreError::NotFound)
-    } else {
-        Ok(())
+        |row| {
+            let new_address: String = row.get(0)?;
+            let new_address_normalized: String = row.get(1)?;
+            let initiated_by: Option<String> = row.get(2)?;
+            Ok((new_address, new_address_normalized, initiated_by))
+        },
+    );
+    match res {
+        Ok((new_address, new_address_normalized, initiated_by_str)) => {
+            let initiated_by = initiated_by_str
+                .map(|s| {
+                    s.parse().map_err(|e| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            2,
+                            rusqlite::types::Type::Text,
+                            Box::new(e),
+                        )
+                    })
+                })
+                .transpose()?;
+            Ok(ConsumedRequest {
+                new_address,
+                new_address_normalized,
+                initiated_by,
+            })
+        }
+        Err(rusqlite::Error::QueryReturnedNoRows) => Err(StoreError::NotFound),
+        Err(e) => Err(e.into()),
     }
+}
+
+/// The three fields [`mark_consumed_within_tx`] reads back from the row
+/// it just consumed, inside the same guarded statement -- never values
+/// a caller read earlier and could pass mismatched (fix round F3).
+pub struct ConsumedRequest {
+    pub new_address: String,
+    pub new_address_normalized: String,
+    pub initiated_by: Option<UserId>,
 }
 
 /// Cancel the user's live request, whichever one it is, and return its

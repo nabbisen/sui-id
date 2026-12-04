@@ -2689,22 +2689,20 @@ impl From<StoreError> for ConfirmEmailChangeErrorOrAddressTaken {
     }
 }
 
-/// Run U44. `initiated_by` names the administrator who started the
-/// request being confirmed (read by the caller from the request row
-/// itself, not re-derived), for the event's own note.
+/// Run U44. The written address, and the event's `initiated_by`, are
+/// read back from the row this command's own guarded statement
+/// consumes (fix round F3) -- never values a caller read earlier and
+/// could pass mismatched with the row it names.
 pub async fn confirm_email_change(
     db: &crate::Database,
     user_id: UserId,
     change_request_id: sui_id_shared::ids::EmailChangeRequestId,
-    new_address: String,
-    new_address_normalized: String,
-    initiated_by: Option<UserId>,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<crate::registry::Audited<()>, ConfirmEmailChangeError> {
     let context = AuthorizedCommandContext::<U44>::for_authorized_actor(user_id, None);
     let result = db
         .class_a(context, move |tx: &mut ClassATx<'_, U44>| {
-            crate::repos::email_change_requests::mark_consumed_within_tx(
+            let consumed = crate::repos::email_change_requests::mark_consumed_within_tx(
                 tx.tx(),
                 change_request_id,
                 user_id,
@@ -2713,8 +2711,8 @@ pub async fn confirm_email_change(
             crate::repos::users::set_email_change_confirmed_within_tx(
                 tx.tx(),
                 user_id,
-                &new_address,
-                &new_address_normalized,
+                &consumed.new_address,
+                &consumed.new_address_normalized,
                 now,
             )?;
             crate::repos::password_reset_tokens::revoke_outstanding_for_user_within_tx(
@@ -2739,7 +2737,7 @@ pub async fn confirm_email_change(
                 U44Event::Changed {
                     user_id,
                     change_request_id,
-                    initiated_by,
+                    initiated_by: consumed.initiated_by,
                 },
             ))
         })

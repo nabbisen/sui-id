@@ -115,17 +115,7 @@ pub async fn confirm_email_change_post(
         return result(ConfirmEmailChangeOutcome::WrongAccount, None);
     }
 
-    match sui_id_store::commands::confirm_email_change(
-        &app.db,
-        user_id,
-        row.id,
-        row.new_address.clone(),
-        row.new_address_normalized.clone(),
-        row.initiated_by,
-        now,
-    )
-    .await
-    {
+    match sui_id_store::commands::confirm_email_change(&app.db, user_id, row.id, now).await {
         Ok(_audited) => {
             // The second notice to the previous address (dispatch
             // §3.4): Class B, sent after `U44` commits, never part of
