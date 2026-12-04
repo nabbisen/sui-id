@@ -20,7 +20,9 @@ reviewed by `@nabbisen`, who did not author it.
 **Accountable owner and approver.** `@nabbisen`.
 **RFC author / architect.** High-capability model, requirements-architect role.
 **Handoff.** [`../handoffs/153-the-browser-returns-to-the-application/README.md`](../handoffs/153-the-browser-returns-to-the-application/README.md)
-**Closure prerequisites.** Each of §3's seven exits ends in the continue page. Each is tested by a walk of its redirect
+**Corrected.** 2026-12-04, by the architect, on the implementation role's re-derivation in R6: §3 missed a third exit
+of `consent_post` (E6b, below). D2 covers it unchanged, so no decision changes.
+**Closure prerequisites.** Each of §3's exits (eight, with E6b) ends in the continue page. Each is tested by a walk of its redirect
 chain that fails under that exit's own mutation (§6). `form-action 'self'` is unchanged and guarded by a test. Released.
 
 ## §1: the problem
@@ -70,6 +72,7 @@ today.
 | E4 | passkey sign-in (`static/webauthn.js` submits a form) | `admin/webauthn.rs`, `webauthn_auth_complete` | `:202` | `next` |
 | E5 | consent, decline | `oidc.rs`, `consent_post` | `:1341` | the client's redirect URI with `error=access_denied` |
 | E6 | consent, approve | `oidc.rs`, `consent_post` | `:1408` | the client's redirect URI with the code |
+| E6b | consent, approve, refused by `begin_authorization` (for example, a scope narrowed after the screen was shown) | `oidc.rs`, `consent_post` | the `begin_authorization` error branch | the client's redirect URI with the protocol error |
 | E7 | account selection, continue | `oidc.rs`, `select_account_post` | `:1564` | `/oauth2/authorize?…` with the chosen marker |
 
 **Not affected:**
