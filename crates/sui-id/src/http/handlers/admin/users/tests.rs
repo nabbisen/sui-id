@@ -1,8 +1,9 @@
 use super::*;
 use sui_id_i18n::Locale;
 
-/// Fix round F4: `user_detail_flash` picks the right text (and the
-/// right `address` substitution) for each of the three outcomes
+/// Fix round F4 (text pinned again by fix round G1, after the `sent`
+/// message stopped naming an address): `user_detail_flash` picks the
+/// right text for each of the three outcomes
 /// `users_email_change`/`users_email_change_cancel` can redirect
 /// with, and shows nothing for an unrecognized or absent `flash`
 /// value. Mutation: drop the `"mail_failed"` arm -- it then falls
@@ -15,18 +16,16 @@ fn user_detail_flash_covers_each_redirect_outcome() {
     let sent = user_detail_flash(
         &UserDetailQuery {
             flash: "sent".into(),
-            address: "new@test.invalid".into(),
         },
         en,
     )
     .expect("sent has a flash");
     assert_eq!(sent.kind, FlashKind::Info);
-    assert!(sent.text.contains("new@test.invalid"));
+    assert_eq!(sent.text, en.user_detail_email_change_sent_flash);
 
     let mail_failed = user_detail_flash(
         &UserDetailQuery {
             flash: "mail_failed".into(),
-            address: String::new(),
         },
         en,
     )
@@ -40,7 +39,6 @@ fn user_detail_flash_covers_each_redirect_outcome() {
     let cancelled = user_detail_flash(
         &UserDetailQuery {
             flash: "cancelled".into(),
-            address: String::new(),
         },
         en,
     )
@@ -56,7 +54,6 @@ fn user_detail_flash_covers_each_redirect_outcome() {
         user_detail_flash(
             &UserDetailQuery {
                 flash: "not-a-real-outcome".into(),
-                address: String::new(),
             },
             en
         )

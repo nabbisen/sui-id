@@ -633,16 +633,63 @@ async fn admin_email_change_sent_flash_shows_the_new_address() {
     let resp = request_admin(&state, &admin_session, &csrf, dana, "dana-f4@idp.test").await;
     assert!(resp.status().is_redirection(), "{}", resp.status());
     let loc = location(&resp);
-    assert!(
-        loc.starts_with(&format!("/admin/users/{dana}?flash=sent&address=")),
-        "{loc}"
-    );
+    // Fix round G1: the redirect carries no address at all -- it used
+    // to append `&address=<the new address>`, putting a person's
+    // address in access logs, proxy logs and browser history.
+    assert_eq!(loc, format!("/admin/users/{dana}?flash=sent"));
+    assert!(!loc.contains("dana-f4"), "{loc}");
 
     let resp = get(&state, &loc, Some(&admin_session)).await;
     assert_eq!(resp.status(), StatusCode::OK);
     let body = body_text(resp).await;
     assert!(
-        body.contains("A confirmation link was sent to dana-f4@idp.test."),
+        body.contains(
+            "A confirmation link was sent. The change waits for the person to confirm it."
+        ),
+        "{body}"
+    );
+    // The pending-change row on the same page still names the real
+    // address -- read from the database, not from the redirect.
+    assert!(
+        body.contains("Change to dana-f4@idp.test waiting for confirmation"),
+        "{body}"
+    );
+}
+
+/// Fix round G1: before this fix, `user_detail_flash` read an
+/// `address` query parameter straight into the `sent` message with no
+/// cross-check against the database -- so a crafted
+/// `?flash=sent&address=<anything>` link, sent to an administrator,
+/// put arbitrary (Leptos-escaped, so not markup, but still
+/// misleading) text on a real `/admin/users/{id}` page. The query
+/// param no longer exists; the handler ignores it if present.
+/// Mutation: put `address` back on `UserDetailQuery` and thread it
+/// into `user_detail_email_change_sent_flash`'s message again.
+#[tokio::test]
+async fn admin_user_detail_page_ignores_a_crafted_address_parameter() {
+    let state = test_app();
+    let admin_session = complete_setup_and_login(&state).await;
+    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin");
+    let dana = make_target(&state, admin.id, "r101-series2-dana-g1-craft").await;
+
+    let resp = get(
+        &state,
+        &format!("/admin/users/{dana}?flash=sent&address=attacker-controlled%40evil.test"),
+        Some(&admin_session),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_text(resp).await;
+    assert!(
+        !body.contains("attacker-controlled"),
+        "a crafted address parameter must not reach the page: {body}"
+    );
+    assert!(
+        body.contains(
+            "A confirmation link was sent. The change waits for the person to confirm it."
+        ),
         "{body}"
     );
 }

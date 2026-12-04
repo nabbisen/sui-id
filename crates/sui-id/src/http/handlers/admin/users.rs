@@ -311,34 +311,37 @@ pub async fn users_mfa_reset(
 /// Fix round F4: the admin's `email-change`/`email-change/cancel`
 /// `POST` handlers carry their outcome across the redirect as a plain
 /// query value, the same `?flash=` pattern `federation_providers.rs`'s
-/// own `FederationProvidersListQuery`/`list_flash` already use --
-/// `address` only matters for `flash=sent`, and is just the address
-/// the admin's own form submitted, no secret or trust-field content.
+/// own `FederationProvidersListQuery`/`list_flash` already use.
+///
+/// Fix round G1: carries no address. An earlier version of this fix
+/// added `&address=<the new address>` for `flash=sent`'s message to
+/// name -- putting a person's address in access logs, proxy logs and
+/// browser history, and, since this value is read back from the
+/// query string rather than the database, letting a crafted link put
+/// arbitrary (Leptos-escaped, so not markup, but still misleading)
+/// text on a real administrator page. The sent message now names no
+/// address at all; the pending-change row on the same page already
+/// shows it, read from the database.
 #[derive(Debug, Deserialize, Default)]
 pub struct UserDetailQuery {
     #[serde(default)]
     flash: String,
-    #[serde(default)]
-    address: String,
 }
 
 fn user_detail_flash(q: &UserDetailQuery, t: &'static sui_id_i18n::Strings) -> Option<Flash> {
     let (kind, text) = match q.flash.as_str() {
-        "sent" => (
-            FlashKind::Info,
-            (t.user_detail_email_change_sent_flash)(&q.address),
-        ),
+        "sent" => (FlashKind::Info, t.user_detail_email_change_sent_flash),
         "mail_failed" => (
             FlashKind::Error,
-            t.user_detail_email_change_mail_failed_flash.to_string(),
+            t.user_detail_email_change_mail_failed_flash,
         ),
-        "cancelled" => (
-            FlashKind::Info,
-            t.user_detail_email_change_cancelled_flash.to_string(),
-        ),
+        "cancelled" => (FlashKind::Info, t.user_detail_email_change_cancelled_flash),
         _ => return None,
     };
-    Some(Flash { kind, text })
+    Some(Flash {
+        kind,
+        text: text.to_string(),
+    })
 }
 
 pub async fn users_detail_get(
@@ -1363,14 +1366,12 @@ pub async fn users_email_change(
 
     // Fix round F4: before this fix, the redirect carried no flash at
     // all for `Sent`/`MailFailed`, so the administrator had no way to
-    // tell whether the confirmation link actually went out.
+    // tell whether the confirmation link actually went out. Fix round
+    // G1: the redirect carries no address -- see `UserDetailQuery`'s
+    // own doc comment for why.
     let redirect = match outcome {
         sui_id_core::email_change::RequestChangeOutcome::Sent => {
-            let address = percent_encoding::utf8_percent_encode(
-                &form.new_address,
-                percent_encoding::NON_ALPHANUMERIC,
-            );
-            format!("/admin/users/{id}?flash=sent&address={address}")
+            format!("/admin/users/{id}?flash=sent")
         }
         sui_id_core::email_change::RequestChangeOutcome::MailFailed => {
             format!("/admin/users/{id}?flash=mail_failed")

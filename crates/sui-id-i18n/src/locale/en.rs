@@ -962,9 +962,7 @@ pub static STRINGS_EN: Strings = Strings {
         format!("If {username} cannot sign in, issue a recovery link first.")
     },
     user_detail_email_change_recovery_link: "Issue recovery link",
-    user_detail_email_change_sent_flash: |new_address| {
-        format!("A confirmation link was sent to {new_address}.")
-    },
+    user_detail_email_change_sent_flash: "A confirmation link was sent. The change waits for the person to confirm it.",
     user_detail_email_change_cancelled_flash: "The pending email change was cancelled.",
     user_detail_email_change_mail_failed_flash: "The confirmation link could not be sent, so nothing is pending. Check the mail settings, then try again.",
 

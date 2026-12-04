@@ -943,9 +943,7 @@ pub static STRINGS_JA: Strings = Strings {
         format!("{username} がサインインできない場合は、先にリカバリーリンクを発行してください。")
     },
     user_detail_email_change_recovery_link: "リカバリーリンクを発行",
-    user_detail_email_change_sent_flash: |new_address| {
-        format!("確認リンクを {new_address} に送信しました。")
-    },
+    user_detail_email_change_sent_flash: "確認リンクを送信しました。本人が確認するまで変更は保留されます。",
     user_detail_email_change_cancelled_flash: "保留中のメールアドレス変更をキャンセルしました。",
     user_detail_email_change_mail_failed_flash: "確認リンクを送信できなかったため、保留中の変更はありません。メール設定を確認してから再度お試しください。",
 

@@ -1009,9 +1009,14 @@ pub struct Strings {
     /// Shown on the user's page after an administrator's
     /// `POST /admin/users/{id}/email-change` commits — identical for a
     /// free or already-in-use address, the same enumeration-safety
-    /// reason as the person's own flash. The argument is the new
-    /// address.
-    pub user_detail_email_change_sent_flash: fn(&str) -> String,
+    /// reason as the person's own flash. Fix round G1: names no
+    /// address -- that would otherwise travel through the redirect's
+    /// URL (access logs, proxy logs, browser history) and, read back
+    /// unescaped-but-untrusted from the query string, let a crafted
+    /// link put arbitrary text on a real administrator page. The
+    /// pending-change row on the same page already shows the address,
+    /// read from the database.
+    pub user_detail_email_change_sent_flash: &'static str,
     pub user_detail_email_change_cancelled_flash: &'static str,
     /// Fix round F4: shown on the user's page when the mail that
     /// `user_detail_email_change_sent_flash` would otherwise announce
