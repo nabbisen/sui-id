@@ -47,8 +47,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the account. A pending change can be cancelled before it is confirmed
   (`auth.email.change_cancelled` / `user.email_change_cancelled`). An
   address already in use by another account cannot be distinguished,
-  from the requester's side, from an ordinary successful request. See
-  the upgrade guide's `v0.97.x` notes (RFC 101 series 2, RFC 150 §3).
+  from the requester's side, from an ordinary successful request.
+  Starting the change oneself asks for a fresh step-up, or, for an
+  account with no second factor to step up with, the current password
+  (the same first-factor proof RFC 102 B7 uses to add one) — a
+  federated account, which has neither, cannot start the change here at
+  all. See the upgrade guide's `v0.97.x` notes (RFC 101 series 2, RFC
+  150 §3).
 
 ### Changed
 

@@ -90,7 +90,11 @@ address on the person's behalf — a mistyped one, say — which the
 person then confirms (directory accounts are excluded, the same as
 verification). Confirming revokes any outstanding password-reset or
 verification link for the account — each was issued for an address the
-account no longer has, or is about to not have.
+account no longer has, or is about to not have. Starting the change
+yourself asks you to step up if you have a second factor, or, if you
+don't, to re-enter your current password first — a federated account,
+which has neither, cannot start it here at all (an administrator can
+still start it on that account's behalf).
 
 **Three migrations, `0059`, `0060` and `0061`.** `0059` creates
 `retired_usernames`, which starts empty: a name released from a
