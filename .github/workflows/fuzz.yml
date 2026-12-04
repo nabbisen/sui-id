@@ -54,7 +54,8 @@ jobs:
         with:
           toolchain: nightly
       - name: Install libssl-dev (core-dependent fuzz targets)
-        run: sudo apt-get update && sudo apt-get install -y libssl-dev
+        timeout-minutes: 10
+        run: sudo apt-get -o Acquire::Retries=3 update && sudo apt-get -o Acquire::Retries=3 install -y libssl-dev
       - name: Install cargo-fuzz
         run: cargo install cargo-fuzz --locked
       - name: Seed corpus with curated starting inputs
@@ -99,7 +100,8 @@ jobs:
         with:
           toolchain: "1.95"
       - name: Install system deps
-        run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config
+        timeout-minutes: 10
+        run: sudo apt-get -o Acquire::Retries=3 update && sudo apt-get -o Acquire::Retries=3 install -y libssl-dev pkg-config
       - name: Run the workspace suite with widened proptest case counts
         env:
           PROPTEST_CASES: ${{ github.event.inputs.proptest_cases || '65536' }}

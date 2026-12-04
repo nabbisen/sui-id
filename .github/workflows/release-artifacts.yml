@@ -141,6 +141,7 @@ jobs:
           targets: ${{ matrix.target }}
 
       - name: Install musl build packages
+        timeout-minutes: 10
         # RFC 143 stage 1: the runner's `perl` is full already (unlike the
         # `rust:1.95-slim` container stage 1 built in), but `musl-tools`
         # and `make` are not installed by default. `binutils` (RFC 143
@@ -154,7 +155,7 @@ jobs:
         # GitHub's own hosted runner image (confirmed from `actions/
         # runner-images`' own Ubuntu2404-Readme.md), so this is
         # self-sufficiency, not a gap this round actually hit in CI.
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools binutils gcc make perl file
+        run: sudo apt-get -o Acquire::Retries=3 update -qq && sudo apt-get -o Acquire::Retries=3 install -y -qq musl-tools binutils gcc make perl file
 
       - name: Download and verify OpenSSL source
         # RFC 143 stage 5 part A/B1: `contracts/openssl.toml` is the one

@@ -245,9 +245,10 @@ def lane_job(lane: str, prof: dict, inp: Inputs) -> str:
         if prof.get("apt"):
             out += [
                 "      - name: Install system deps",
+                "        timeout-minutes: 10",
                 "        run: |",
-                "          sudo apt-get update",
-                f"          sudo apt-get install -y {' '.join(runner['system_packages'])}",
+                "          sudo apt-get -o Acquire::Retries=3 update",
+                f"          sudo apt-get -o Acquire::Retries=3 install -y {' '.join(runner['system_packages'])}",
             ]
         out += [
             f"      - name: Install Rust {version}",
