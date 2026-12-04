@@ -205,11 +205,14 @@ async fn the_consent_post_path_also_carries_auth_time_into_the_id_token() {
         )
         .await
         .expect("consent post");
+    // RFC 153 R6, E6: the client's redirect_uri is always absolute, so
+    // this now answers with the continue page (`Refresh`), not a 303.
     let location = resp
         .headers()
-        .get(header::LOCATION)
+        .get("refresh")
         .and_then(|v| v.to_str().ok())
-        .expect("location")
+        .and_then(|v| v.strip_prefix("0;url="))
+        .expect("continue-page refresh header")
         .to_owned();
     let code = Url::parse(&location)
         .expect("absolute redirect")

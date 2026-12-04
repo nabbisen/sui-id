@@ -41,6 +41,27 @@ fn location(resp: &axum::response::Response) -> String {
         .to_owned()
 }
 
+/// RFC 153 R6: an exit's destination, whichever shape it took -- a
+/// 303's `Location`, or the continue page's own `Refresh: 0;url=DEST`
+/// header. `/oauth2/...` and `https://rp.test/cb` always take the
+/// page now; `/admin/login` stays a 303, so `location` above still
+/// suits that call site.
+fn continue_dest(resp: &axum::response::Response) -> String {
+    if let Some(v) = resp
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+    {
+        return v.to_owned();
+    }
+    resp.headers()
+        .get("refresh")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("0;url="))
+        .expect("location or continue-page refresh")
+        .to_owned()
+}
+
 /// A query parameter's value out of a URL (absolute or relative), or out
 /// of a raw query string with no leading `?` -- `next`'s own decoded
 /// value is itself exactly that second shape.
@@ -141,9 +162,11 @@ async fn sign_in_password(state: &AppState, existing_session: Option<&str>, next
         .oneshot(req.body(Body::from(body)).expect("req"))
         .await
         .expect("login post");
+    // RFC 153 R6, E1: `next` is always under `/oauth2/...` here, so
+    // this now answers with the continue page, not a 303.
     assert!(
-        resp.status().is_redirection(),
-        "login must succeed and redirect, got {}",
+        resp.status().is_redirection() || resp.headers().get("refresh").is_some(),
+        "login must succeed and move on, got {}",
         resp.status()
     );
     extract_set_cookie(resp.headers(), "sui_id_session").expect("new session cookie")
@@ -335,7 +358,10 @@ async fn max_age_compares_with_or_equal_never_strictly_greater() {
     );
 }
 
-#[tokio::test]
+// RFC 153 R6, E1: `sign_in_password` below reaches the continue
+// page's client-name lookup (`block_in_place`), which needs the
+// multi-threaded runtime.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn max_age_zero_always_demands_a_fresh_sign_in_and_is_satisfied_on_return() {
     use std::sync::Arc;
     use sui_id_core::time::MockClock;
@@ -735,7 +761,10 @@ async fn admin_login_with_a_session_forwards_unless_reauth_is_set() {
 
 // ── Test 18: `next` keeps every new parameter and the marker ───────────
 
-#[tokio::test]
+// RFC 153 R6, E1: the login POST below reaches the continue page's
+// client-name lookup (`block_in_place`), which needs the
+// multi-threaded runtime.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn next_keeps_prompt_max_age_id_token_hint_and_the_marker_across_sign_in() {
     let state = test_app();
     let session = complete_setup_and_login(&state).await;
@@ -793,10 +822,12 @@ async fn next_keeps_prompt_max_age_id_token_hint_and_the_marker_across_sign_in()
         )
         .await
         .expect("login post");
+    // RFC 153 R6, E1: `next` is under `/oauth2/...`, so this is the
+    // continue page now, not a 303.
     assert_eq!(
-        location(&resp),
+        continue_dest(&resp),
         next,
-        "login_post must redirect to next unchanged"
+        "login_post must move on to next unchanged"
     );
 
     // The pending-MFA route carries the same `next` in its own cookie,

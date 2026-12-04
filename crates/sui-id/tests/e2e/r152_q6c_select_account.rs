@@ -20,6 +20,28 @@ fn location(resp: &axum::response::Response) -> String {
         .to_owned()
 }
 
+/// RFC 153 R6: the destination of an exit that may now take either
+/// shape -- a 303's `Location`, or the continue page's own
+/// `Refresh: 0;url=DEST` header. An `/oauth2/...` or
+/// `https://rp.test/cb` destination always takes the page; `/admin/...`
+/// and `/me/...` stay a 303 and so are unaffected (`location` above
+/// still suits those call sites).
+fn continue_dest(resp: &axum::response::Response) -> String {
+    if let Some(v) = resp
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+    {
+        return v.to_owned();
+    }
+    resp.headers()
+        .get("refresh")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("0;url="))
+        .expect("location or continue-page refresh")
+        .to_owned()
+}
+
 fn qp(url_or_qs: &str, key: &str) -> Option<String> {
     let q = url_or_qs.split_once('?').map_or(url_or_qs, |(_, q)| q);
     url::form_urlencoded::parse(q.as_bytes())
@@ -124,9 +146,12 @@ async fn sign_in_as(
         .oneshot(req.body(Body::from(body)).expect("req"))
         .await
         .expect("login post");
+    // RFC 153 R6, E1: when `next` is under `/oauth2/...` (as it is for
+    // every caller below that passes one), login now answers with the
+    // continue page (200, `Refresh`), not a 303.
     assert!(
-        resp.status().is_redirection(),
-        "login must succeed and redirect, got {}",
+        resp.status().is_redirection() || resp.headers().get("refresh").is_some(),
+        "login must succeed and move on, got {}",
         resp.status()
     );
     extract_set_cookie(resp.headers(), "sui_id_session").expect("new session cookie")
@@ -246,8 +271,10 @@ async fn c2_continuing_does_not_re_stamp_auth_time() {
     let url = authorize_url(&client_id, &challenge, "&prompt=select_account");
     let screen = select_account_screen(&state, &url, &session).await;
     let resp = post_select_account(&state, &session, &screen, "continue").await;
-    assert!(resp.status().is_redirection(), "{}", resp.status());
-    let next = location(&resp);
+    // RFC 153 R6, E7: `next` is always `/oauth2/authorize?...`, so this
+    // exit always takes the continue page now, not a 303.
+    assert_eq!(resp.status(), StatusCode::OK, "{}", resp.status());
+    let next = continue_dest(&resp);
     assert!(next.starts_with("/oauth2/authorize?"), "{next}");
     assert!(qp(&next, "sui_id_chosen").is_some(), "{next}");
 
@@ -270,7 +297,10 @@ async fn c2_continuing_does_not_re_stamp_auth_time() {
 
 // ── c3: a chosen marker is bound to its session and its exact request ──
 
-#[tokio::test]
+// RFC 153 R6, E7: the continue page now names the client, via a
+// `block_in_place` lookup -- needs the multi-threaded runtime, like
+// its siblings below.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn c3_a_chosen_marker_is_bound_to_its_session_and_its_exact_request() {
     let state = test_app();
     let session_a = complete_setup_and_login(&state).await;
@@ -283,7 +313,8 @@ async fn c3_a_chosen_marker_is_bound_to_its_session_and_its_exact_request() {
 
     let screen = select_account_screen(&state, &url, &session_a).await;
     let resp = post_select_account(&state, &session_a, &screen, "continue").await;
-    let next = location(&resp);
+    // RFC 153 R6, E7: same as c2 -- the continue page, not a 303.
+    let next = continue_dest(&resp);
     let marker = qp(&next, "sui_id_chosen").expect("chosen marker");
 
     // (a) the exact same marker, presented by a different session: must

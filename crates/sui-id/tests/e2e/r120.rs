@@ -199,6 +199,23 @@ fn location(resp: &axum::response::Response) -> String {
         .to_owned()
 }
 
+/// RFC 153 R6: a 303's `Location`, or the continue page's own
+/// `Refresh: 0;url=DEST` header -- whichever shape this exit took.
+/// `REDIRECT` (`https://rp.test/cb`) is absolute, so every consent
+/// exit in this file now takes the page, not a 303.
+fn continue_dest(resp: &axum::response::Response) -> String {
+    let loc = location(resp);
+    if !loc.is_empty() {
+        return loc;
+    }
+    resp.headers()
+        .get("refresh")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("0;url="))
+        .unwrap_or("")
+        .to_owned()
+}
+
 /// A state cookie value that this server did not issue.
 fn unissued_state(client_id: &str, user: &str) -> String {
     let (_, challenge) = pkce_pair();
@@ -237,7 +254,8 @@ async fn consent_grants(state: &AppState) -> usize {
 }
 
 fn is_code_redirect(resp: &axum::response::Response) -> bool {
-    resp.status().is_redirection() && location(resp).contains("code=")
+    let is_continue_page = resp.headers().get("refresh").is_some();
+    (resp.status().is_redirection() || is_continue_page) && continue_dest(resp).contains("code=")
 }
 
 // ---------- consent: the legitimate flow still works ----------
@@ -270,17 +288,24 @@ async fn consent_approval_issues_a_code_for_the_sessions_user_with_the_sessions_
         "approve",
     )
     .await;
+    // RFC 153 R6, E6: `REDIRECT` is absolute, so approval now answers
+    // with the continue page (200, `Refresh`), never a 303.
+    assert_eq!(resp.status(), StatusCode::OK, "{}", resp.status());
     assert!(
         is_code_redirect(&resp),
         "got {} {}",
         resp.status(),
-        location(&resp)
+        continue_dest(&resp)
     );
-    assert!(location(&resp).starts_with(REDIRECT), "{}", location(&resp));
     assert!(
-        location(&resp).contains("state=rp%2Dstate"),
+        continue_dest(&resp).starts_with(REDIRECT),
         "{}",
-        location(&resp)
+        continue_dest(&resp)
+    );
+    assert!(
+        continue_dest(&resp).contains("state=rp%2Dstate"),
+        "{}",
+        continue_dest(&resp)
     );
 
     let codes = issued_codes(&w.state).await;
@@ -302,11 +327,12 @@ async fn consent_denial_redirects_to_the_registered_target_with_access_denied() 
         "deny",
     )
     .await;
-    assert!(resp.status().is_redirection());
-    let loc = location(&resp);
+    // RFC 153 R6, E5: same as E6 above -- the continue page, not a 303.
+    assert_eq!(resp.status(), StatusCode::OK, "{}", resp.status());
+    let dest = continue_dest(&resp);
     assert!(
-        loc.starts_with(&format!("{REDIRECT}?error=access_denied")),
-        "{loc}"
+        dest.starts_with(&format!("{REDIRECT}?error=access_denied")),
+        "{dest}"
     );
     assert!(issued_codes(&w.state).await.is_empty());
     assert_eq!(consent_grants(&w.state).await, 0);
@@ -474,13 +500,14 @@ async fn consent_denial_encodes_what_it_appends() {
         "deny",
     )
     .await;
-    let loc = location(&resp);
-    assert!(resp.status().is_redirection(), "{}", resp.status());
+    // RFC 153 R6, E5: same as above -- the continue page, not a 303.
+    let dest = continue_dest(&resp);
+    assert_eq!(resp.status(), StatusCode::OK, "{}", resp.status());
     assert!(
-        loc.ends_with(&format!("&state={}", urlencode(tricky))),
-        "{loc}"
+        dest.ends_with(&format!("&state={}", urlencode(tricky))),
+        "{dest}"
     );
-    assert!(!loc.contains("a&b=c"), "{loc}");
+    assert!(!dest.contains("a&b=c"), "{dest}");
 }
 
 // ---------- setup wizard steps: D5 ----------
