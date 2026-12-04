@@ -17,6 +17,8 @@ use tower::ServiceExt;
 use super::common::*;
 
 const EN_LANG_COOKIE: &str = "sui_id_lang=en";
+/// Every account `make_target` creates shares this password.
+const TARGET_PASSWORD: &str = "r101-series2-target-password";
 
 fn location(resp: &axum::response::Response) -> String {
     resp.headers()
@@ -65,13 +67,24 @@ async fn post(
         .expect("POST")
 }
 
+/// `password` is the signed-in account's own current password (0.97.0
+/// R7): the gate now asks for it when the account has no second
+/// factor, since step-up alone is a no-op for one. The one call site
+/// where the account *does* have a factor (`step_up_wins_over_admin_...`
+/// below) never reaches the password check at all -- it still redirects
+/// to step-up, as before -- so passing a password there changes nothing.
 async fn request_self(
     state: &AppState,
     session: &str,
     csrf: &str,
     new_address: &str,
+    password: &str,
 ) -> axum::response::Response {
-    let body = format!("_csrf={csrf}&new_address={}", urlencode(new_address));
+    let body = format!(
+        "_csrf={csrf}&new_address={}&current_password={}",
+        urlencode(new_address),
+        urlencode(password)
+    );
     post(
         state,
         "/me/security/email/change",
@@ -232,7 +245,7 @@ async fn full_flow_self_service_request_confirm_changes_address_and_claims() {
     mailer.drain().await;
 
     let csrf = csrf_via_overview(&state, &session).await;
-    let resp = request_self(&state, &session, &csrf, "new@idp.test").await;
+    let resp = request_self(&state, &session, &csrf, "new@idp.test", PASSWORD).await;
     assert_eq!(resp.status(), StatusCode::OK);
     let mails = mailer.drain().await;
     let mail = find_mail_to(&mails, "new@idp.test");
@@ -363,7 +376,7 @@ async fn request_without_fresh_step_up_redirects_and_records_nothing_self_and_ad
         .len();
 
     let csrf = fetch_csrf(&state, &session).await;
-    let resp = request_self(&state, &session, &csrf, "new@idp.test").await;
+    let resp = request_self(&state, &session, &csrf, "new@idp.test", PASSWORD).await;
     assert!(resp.status().is_redirection(), "self: {}", resp.status());
     assert!(location(&resp).starts_with("/me/security/step-up"));
 
@@ -390,7 +403,7 @@ async fn make_target(state: &AppState, admin_id: UserId, username: &str) -> User
             email: None,
             is_admin: false,
         },
-        "r101-series2-target-password",
+        TARGET_PASSWORD,
     )
     .await
     .expect("create target")
@@ -421,6 +434,61 @@ async fn sign_in_as(state: &AppState, user_id: UserId) -> String {
     id.to_string()
 }
 
+/// R7 item 5: a target account with a `federation_link` row, so
+/// `first_factor_proof` returns `Unavailable` for it (same precedent
+/// as `r102_b7_directory_user_rebinds_and_federated_user_is_refused`).
+async fn provision_federated_user(state: &AppState, admin_id: UserId, username: &str) -> UserId {
+    use sui_id_store::models::{FederationProviderRow, ProvisionMode, ValidationStatus};
+    let target = make_target(state, admin_id, username).await;
+    let now = chrono::Utc::now();
+    let provider = FederationProviderRow {
+        id: sui_id_shared::ids::FederationProviderId::new(),
+        slug: format!("r7-{username}"),
+        display_name: "R7 Up".into(),
+        issuer: "https://r7-up.example.com".into(),
+        client_id: "client".into(),
+        client_secret_enc: None,
+        scopes: "openid email".into(),
+        provision_mode: ProvisionMode::LinkOnly,
+        enabled: true,
+        allowed_origins: String::new(),
+        config_version: 0,
+        activation_generation: 0,
+        validation_status: ValidationStatus::RequiresReview,
+        evidence_config_version: None,
+        evidence_activation_generation: None,
+        evidence_policy_digest: None,
+        evidence_observed_at: None,
+        evidence_metadata_fingerprint: None,
+        evidence_jwks_fingerprint: None,
+        created_at: now,
+        updated_at: now,
+        id_token_algs: Some("RS256".into()),
+    };
+    sui_id_store::repos::federation_provider::create_enabled_for_test(&state.db, &provider, None)
+        .await
+        .expect("seed federation provider");
+    let sub = format!("r7-sub-{username}");
+    state
+        .db
+        .with_conn(move |c| {
+            Ok(c.execute(
+                "INSERT INTO federation_link \
+                 (user_id, provider_id, upstream_sub, linked_at, last_seen_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?4)",
+                rusqlite::params![
+                    target.to_string(),
+                    provider.id.to_string(),
+                    sub,
+                    chrono::Utc::now().to_rfc3339(),
+                ],
+            )?)
+        })
+        .await
+        .expect("link user to provider");
+    target
+}
+
 /// Dispatch §4 row 4: a link opened as another account is refused
 /// (without consuming it), and still works for the real owner.
 /// Mutation: remove the handler's own `row.user_id != user_id` check.
@@ -437,7 +505,14 @@ async fn confirm_wrong_account_refused_then_owner_still_succeeds() {
     let bob_session = sign_in_as(&state, bob).await;
 
     let csrf = csrf_via_overview(&state, &admin_session).await;
-    let resp = request_self(&state, &admin_session, &csrf, "alice-new@idp.test").await;
+    let resp = request_self(
+        &state,
+        &admin_session,
+        &csrf,
+        "alice-new@idp.test",
+        PASSWORD,
+    )
+    .await;
     assert_eq!(resp.status(), StatusCode::OK);
     let mails = mailer.drain().await;
     let mail = find_mail_to(&mails, "alice-new@idp.test");
@@ -556,7 +631,7 @@ async fn in_use_address_is_indistinguishable_from_a_free_one() {
     let carol = make_target(&state, admin.id, "r101-series2-carol").await;
 
     let csrf = csrf_via_overview(&state, &admin_session).await;
-    let resp_free = request_self(&state, &admin_session, &csrf, "shared@idp.test").await;
+    let resp_free = request_self(&state, &admin_session, &csrf, "shared@idp.test", PASSWORD).await;
     assert_eq!(resp_free.status(), StatusCode::OK);
     let body_free = body_text(resp_free).await;
     let tail_free = sui_id_store::repos::audit::recent_for_user(&state.db, admin.id, 5)
@@ -573,7 +648,7 @@ async fn in_use_address_is_indistinguishable_from_a_free_one() {
     set_email_and_verify(&state, carol, "shared@idp.test").await;
 
     let csrf = csrf_via_overview(&state, &admin_session).await;
-    let resp_taken = request_self(&state, &admin_session, &csrf, "shared@idp.test").await;
+    let resp_taken = request_self(&state, &admin_session, &csrf, "shared@idp.test", PASSWORD).await;
     assert_eq!(resp_taken.status(), StatusCode::OK);
     let body_taken = body_text(resp_taken).await;
     // Not a full-body comparison: the page's own "pending change ...
@@ -647,12 +722,26 @@ async fn in_use_vs_free_full_comparison_with_a_previous_address() {
     let in_use_session = sign_in_as(&state, in_use_user).await;
 
     let csrf = csrf_via_overview(&state, &free_session).await;
-    let resp_free = request_self(&state, &free_session, &csrf, "g3-free-new@idp.test").await;
+    let resp_free = request_self(
+        &state,
+        &free_session,
+        &csrf,
+        "g3-free-new@idp.test",
+        TARGET_PASSWORD,
+    )
+    .await;
     assert_eq!(resp_free.status(), StatusCode::OK);
     let body_free = body_text(resp_free).await;
 
     let csrf = csrf_via_overview(&state, &in_use_session).await;
-    let resp_in_use = request_self(&state, &in_use_session, &csrf, "g3-shared@idp.test").await;
+    let resp_in_use = request_self(
+        &state,
+        &in_use_session,
+        &csrf,
+        "g3-shared@idp.test",
+        TARGET_PASSWORD,
+    )
+    .await;
     assert_eq!(resp_in_use.status(), StatusCode::OK);
     let body_in_use = body_text(resp_in_use).await;
 
@@ -705,7 +794,14 @@ async fn in_use_vs_free_full_comparison_with_a_previous_address() {
     // way as the existing free-only cap test.
     for _ in 0..2 {
         let csrf = csrf_via_overview(&state, &in_use_session).await;
-        let resp = request_self(&state, &in_use_session, &csrf, "g3-shared@idp.test").await;
+        let resp = request_self(
+            &state,
+            &in_use_session,
+            &csrf,
+            "g3-shared@idp.test",
+            TARGET_PASSWORD,
+        )
+        .await;
         assert_eq!(resp.status(), StatusCode::OK);
         let body = body_text(resp).await;
         assert!(
@@ -719,6 +815,7 @@ async fn in_use_vs_free_full_comparison_with_a_previous_address() {
         &in_use_session,
         &csrf,
         "g3-in-use-new-free@idp.test",
+        TARGET_PASSWORD,
     )
     .await;
     assert_eq!(resp_fourth.status(), StatusCode::OK);
@@ -868,14 +965,14 @@ async fn second_request_cancels_the_first_and_its_link_is_refused() {
     set_email_and_verify(&state, admin.id, "old@idp.test").await;
 
     let csrf = csrf_via_overview(&state, &session).await;
-    let resp = request_self(&state, &session, &csrf, "first@idp.test").await;
+    let resp = request_self(&state, &session, &csrf, "first@idp.test", PASSWORD).await;
     assert_eq!(resp.status(), StatusCode::OK);
     let mails = mailer.drain().await;
     let mail1 = find_mail_to(&mails, "first@idp.test");
     let token1 = extract_change_token(&mail1);
 
     let csrf = csrf_via_overview(&state, &session).await;
-    let resp = request_self(&state, &session, &csrf, "second@idp.test").await;
+    let resp = request_self(&state, &session, &csrf, "second@idp.test", PASSWORD).await;
     assert_eq!(resp.status(), StatusCode::OK);
     let mails = mailer.drain().await;
     let mail2 = find_mail_to(&mails, "second@idp.test");
@@ -1025,4 +1122,319 @@ async fn admin_posting_their_own_account_to_the_admin_route_is_refused() {
         .into_iter()
         .find(|r| r.action == "user.email_change_requested");
     assert!(requested.is_none(), "the early check never reaches U11");
+}
+
+// ---------------------------------------------------------------------
+// 0.97.0 R7: a stolen session alone must not move the recovery address
+// for an account with no second factor (step-up is a no-op for one).
+// ---------------------------------------------------------------------
+
+/// R7 item 1 (the finding, as a test): a password-only account, no
+/// second factor. The attacker holds only the session cookie -- no
+/// `current_password`. Refused: no live request row, no
+/// `auth.email.change_requested` event, no mail. A subsequent
+/// forgot-password request for the attacker's address still finds no
+/// account, proving the address never moved.
+///
+/// Mutation: revert `email_change_post`'s gate to a bare
+/// `require_fresh_step_up` call (no `current_password` check at all)
+/// -- the request commits, and this test's own first assertion fails.
+#[tokio::test]
+async fn r7_a_stolen_session_alone_cannot_move_the_address() {
+    let (state, mailer) = test_app_with_mailer();
+    let session = complete_setup_and_login(&state).await;
+    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin");
+    enable_smtp_row(&state).await;
+    set_email_and_verify(&state, admin.id, "victim@idp.test").await;
+
+    let before = sui_id_store::repos::audit::recent_for_user(&state.db, admin.id, 50)
+        .await
+        .expect("audit")
+        .into_iter()
+        .filter(|r| r.action == "auth.email.change_requested")
+        .count();
+
+    let csrf = csrf_via_overview(&state, &session).await;
+    let body = format!(
+        "_csrf={csrf}&new_address={}",
+        urlencode("attacker@evil.invalid")
+    );
+    let resp = post(
+        &state,
+        "/me/security/email/change",
+        Some(&session),
+        &csrf,
+        &body,
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK, "the confirm screen, refused");
+    let body_text = body_text(resp).await;
+    assert!(
+        body_text.contains("We could not confirm it is you"),
+        "{body_text}"
+    );
+
+    let after = sui_id_store::repos::audit::recent_for_user(&state.db, admin.id, 50)
+        .await
+        .expect("audit")
+        .into_iter()
+        .filter(|r| r.action == "auth.email.change_requested")
+        .count();
+    assert_eq!(before, after, "no email-change request was recorded");
+
+    let live = sui_id_store::repos::email_change_requests::find_live_for_user(
+        &state.db,
+        admin.id,
+        state.clock.now(),
+    )
+    .await
+    .expect("find live");
+    assert!(live.is_none(), "nothing was written");
+    assert!(mailer.drain().await.is_empty(), "no mail was sent");
+
+    // The address never moved: forgot-password for the attacker's
+    // address still finds no account.
+    forgot_password(&state, "attacker@evil.invalid").await;
+    assert!(
+        mailer.drain().await.is_empty(),
+        "the attacker's address is still unknown"
+    );
+}
+
+/// R7 item 2: a wrong password on the confirm screen is refused --
+/// the screen re-renders with the same address and one sentence.
+/// Nothing is recorded (no live request), and L06 counts the failure
+/// on the session exactly as it does for RFC 102 B7 (`r102_l06_*`).
+///
+/// Mutation: in `first_factor_proof_decision`, treat any password as
+/// matching (skip `verify_current_password`'s own result) -- the
+/// request commits instead, and this test's own assertion that it
+/// does not fails.
+#[tokio::test]
+async fn r7_a_wrong_password_is_refused_and_records_nothing() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin");
+    set_email_and_verify(&state, admin.id, "victim@idp.test").await;
+
+    let csrf = csrf_via_overview(&state, &session).await;
+    let body = format!(
+        "_csrf={csrf}&new_address={}&current_password=wrong-password",
+        urlencode("new@idp.test")
+    );
+    let resp = post(
+        &state,
+        "/me/security/email/change",
+        Some(&session),
+        &csrf,
+        &body,
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body_text = body_text(resp).await;
+    assert!(
+        body_text.contains("We could not confirm it is you"),
+        "{body_text}"
+    );
+    assert!(
+        body_text.contains("new@idp.test"),
+        "the same address, on the confirm screen again: {body_text}"
+    );
+
+    let live = sui_id_store::repos::email_change_requests::find_live_for_user(
+        &state.db,
+        admin.id,
+        state.clock.now(),
+    )
+    .await
+    .expect("find live");
+    assert!(live.is_none(), "a wrong password writes nothing");
+}
+
+/// R7 item 3: the right password lets the request through -- same
+/// `Sent` response the rest of this suite already proves, now behind
+/// the new gate rather than a no-op step-up.
+#[tokio::test]
+async fn r7_the_right_password_lets_the_request_through() {
+    let (state, mailer) = test_app_with_mailer();
+    let session = complete_setup_and_login(&state).await;
+    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin");
+    set_email_and_verify(&state, admin.id, "victim@idp.test").await;
+
+    let csrf = csrf_via_overview(&state, &session).await;
+    let resp = request_self(&state, &session, &csrf, "new@idp.test", PASSWORD).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_text(resp).await;
+    assert!(
+        body.contains("A confirmation link was sent to new@idp.test."),
+        "{body}"
+    );
+    let mails = mailer.drain().await;
+    find_mail_to(&mails, "new@idp.test");
+}
+
+/// R7 item 5: a federated account with no second factor cannot prove a
+/// first one here -- the GET shows one sentence instead of the form,
+/// and a forged POST to either route is refused with it too, so a
+/// crafted confirm-screen or submit POST gets nowhere. An
+/// administrator can still start the change for this account (dispatch
+/// §1) -- not re-tested here; `request_admin` is untouched by this
+/// gate.
+///
+/// Mutation: in `require_first_factor_for_email_change`, let
+/// `FirstFactorProofDecision::Unavailable` fall through to `Verified`
+/// -- the GET shows the form, and this test's own first assertion
+/// fails.
+#[tokio::test]
+async fn r7_a_federated_account_with_no_second_factor_is_refused_everywhere() {
+    let state = test_app();
+    let _admin_session = complete_setup_and_login(&state).await;
+    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin");
+    let federated = provision_federated_user(&state, admin.id, "r7-federated").await;
+    let session = sign_in_as(&state, federated).await;
+
+    let resp = get(&state, "/me/security/email/change", Some(&session)).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_text(resp).await;
+    assert!(
+        body.contains("signs in through an external identity provider"),
+        "the GET shows the sentence, not the form: {body}"
+    );
+    assert!(!body.contains("name=\"new_address\""), "{body}");
+
+    let csrf = csrf_via_overview(&state, &session).await;
+    let body = format!("_csrf={csrf}&new_address={}", urlencode("x@idp.test"));
+    let resp = post(
+        &state,
+        "/me/security/email/change/confirm",
+        Some(&session),
+        &csrf,
+        &body,
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let page = body_text(resp).await;
+    assert!(
+        page.contains("signs in through an external identity provider"),
+        "a forged confirm-screen POST is refused with the same sentence: {page}"
+    );
+
+    let csrf = csrf_via_overview(&state, &session).await;
+    let body = format!(
+        "_csrf={csrf}&new_address={}",
+        urlencode("attacker@evil.invalid")
+    );
+    let resp = post(
+        &state,
+        "/me/security/email/change",
+        Some(&session),
+        &csrf,
+        &body,
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let page = body_text(resp).await;
+    assert!(
+        page.contains("signs in through an external identity provider"),
+        "a forged real-submit POST is refused with the same sentence: {page}"
+    );
+    let live = sui_id_store::repos::email_change_requests::find_live_for_user(
+        &state.db,
+        federated,
+        state.clock.now(),
+    )
+    .await
+    .expect("find live");
+    assert!(live.is_none(), "nothing was written either way");
+}
+
+/// R7 item 6: the confirm screen shows the current-password field for
+/// an account with no second factor, and none for one that has
+/// already stepped up.
+#[tokio::test]
+async fn r7_confirm_screen_shows_the_password_field_only_without_a_second_factor() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin");
+    set_email_and_verify(&state, admin.id, "victim@idp.test").await;
+
+    let csrf = csrf_via_overview(&state, &session).await;
+    let body = format!("_csrf={csrf}&new_address={}", urlencode("new@idp.test"));
+    let resp = post(
+        &state,
+        "/me/security/email/change/confirm",
+        Some(&session),
+        &csrf,
+        &body,
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let page = body_text(resp).await;
+    assert!(
+        page.contains(r#"name="current_password""#),
+        "no second factor: the password field is shown: {page}"
+    );
+
+    // Enrol a second factor, then step up for real through the HTTP
+    // flow (same pattern as
+    // `step_up_totp::step_up_post_with_correct_totp_marks_session_fresh_and_redirects`)
+    // -- the field disappears.
+    let secret = b"r101-series2-r7-step-up-secret\x00";
+    sui_id_store::repos::user_totp::upsert_pending(&state.db, admin.id, secret)
+        .await
+        .expect("pending");
+    sui_id_store::repos::user_totp::confirm_with_recovery(&state.db, admin.id, b"[]")
+        .await
+        .expect("confirm");
+
+    let resp = get(
+        &state,
+        "/me/security/step-up?return_to=/me/security",
+        Some(&session),
+    )
+    .await;
+    let step_up_csrf = extract_set_cookie(resp.headers(), "sui_id_csrf").expect("csrf cookie");
+    let step = chrono::Utc::now().timestamp() / 30;
+    let code = sui_id_core::totp::code_for_step(secret, step).await;
+    let body = format!("_csrf={step_up_csrf}&code={code}&return_to=/me/security");
+    let resp = post(
+        &state,
+        "/me/security/step-up",
+        Some(&session),
+        &step_up_csrf,
+        &body,
+    )
+    .await;
+    assert!(
+        resp.status().is_redirection(),
+        "step-up itself must succeed: {}",
+        resp.status()
+    );
+
+    let csrf = csrf_via_overview(&state, &session).await;
+    let body = format!("_csrf={csrf}&new_address={}", urlencode("new2@idp.test"));
+    let resp = post(
+        &state,
+        "/me/security/email/change/confirm",
+        Some(&session),
+        &csrf,
+        &body,
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let page = body_text(resp).await;
+    assert!(
+        !page.contains(r#"name="current_password""#),
+        "fresh step-up: no password field: {page}"
+    );
 }
