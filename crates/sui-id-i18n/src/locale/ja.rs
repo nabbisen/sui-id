@@ -392,6 +392,8 @@ pub static STRINGS_JA: Strings = Strings {
     me_email_change_confirm_no_current: "署名入りの状態でそのリンクを開くまで、何も変更されません。",
     me_email_change_confirm_button: "確認リンクを送信",
     me_email_change_confirm_cancel: "キャンセル",
+    me_email_change_password_hint: "メールアドレスを変更するには、現在のパスワードを入力してください。",
+    me_email_change_unavailable: "このアカウントは外部の ID プロバイダーでサインインしているため、ここではまだメールアドレスを変更できません。管理者に変更を依頼してください。",
     me_overview_email_change_button: "メールアドレスを変更",
     me_overview_email_pending_change: |new_address, expires| {
         format!("{new_address} への変更が確認待ちです（期限: {expires}）")

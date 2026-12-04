@@ -391,6 +391,8 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     me_email_change_confirm_no_current: "在您登录状态下打开该链接之前，不会有任何更改。",
     me_email_change_confirm_button: "发送确认链接",
     me_email_change_confirm_cancel: "取消",
+    me_email_change_password_hint: "要更改您的电子邮件地址，请输入当前密码。",
+    me_email_change_unavailable: "您的账户通过外部身份提供方登录，暂时无法在此更改地址。管理员可以为您开始更改。",
     me_overview_email_change_button: "更改邮箱",
     me_overview_email_pending_change: |new_address, expires| {
         format!("正在等待确认更改为 {new_address}，截止 {expires}")

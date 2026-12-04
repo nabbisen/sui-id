@@ -392,6 +392,8 @@ pub static STRINGS_EN: Strings = Strings {
     me_email_change_confirm_no_current: "Nothing changes until you open that link while signed in.",
     me_email_change_confirm_button: "Send confirmation link",
     me_email_change_confirm_cancel: "Cancel",
+    me_email_change_password_hint: "Enter your current password to change your address.",
+    me_email_change_unavailable: "Your account signs in through an external identity provider, so you cannot change its address here yet. An administrator can start the change for you.",
     me_overview_email_change_button: "Change email",
     me_overview_email_pending_change: |new_address, expires| {
         format!("Change to {new_address} waiting for confirmation, until {expires}")

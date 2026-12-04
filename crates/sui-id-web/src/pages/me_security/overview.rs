@@ -299,6 +299,12 @@ pub struct MeEmailChangeFormData {
     /// same as the current one, too many requests) — the GET handler
     /// passes `None`.
     pub flash: Option<Flash>,
+    /// RFC 102 B7's own proof decision (0.97.0 R7): `Unavailable` shows
+    /// one sentence instead of the form — a federated account with no
+    /// second factor cannot change its own address here yet. `StepUp`
+    /// and `Password` both show the form; the password itself is asked
+    /// for on the confirm screen, not here.
+    pub proof: FactorAddProof,
 }
 
 pub fn render_me_email_change_form(
@@ -307,6 +313,24 @@ pub fn render_me_email_change_form(
 ) -> String {
     render(move || {
         let t = lang.strings();
+        let body = if data.proof == FactorAddProof::Unavailable {
+            view! { <p class="field__hint">{t.me_email_change_unavailable}</p> }.into_any()
+        } else {
+            view! {
+                <form method="post" action="/me/security/email/change/confirm" class="stack mt-4">
+                    <input type="hidden" name="_csrf" value=data.csrf_token.clone() />
+                    <label>
+                        {t.me_email_change_form_label}
+                        <input type="email" name="new_address" required=true />
+                    </label>
+                    <div class="row gap-2">
+                        <button type="submit" class="btn">{t.me_email_change_form_button}</button>
+                        <a href="/me/security" class="button secondary">{t.me_email_change_confirm_cancel}</a>
+                    </div>
+                </form>
+            }
+            .into_any()
+        };
         view! {
             <Shell title=t.me_email_change_form_title.to_string()
                    nav=Chrome::for_person(data.shell.username.clone(), data.shell.role)
@@ -314,17 +338,7 @@ pub fn render_me_email_change_form(
                 <div class="auth-card max-w-card">
                     <h1>{t.me_email_change_form_title}</h1>
                     {flash_banner(data.flash.clone())}
-                    <form method="post" action="/me/security/email/change/confirm" class="stack mt-4">
-                        <input type="hidden" name="_csrf" value=data.csrf_token.clone() />
-                        <label>
-                            {t.me_email_change_form_label}
-                            <input type="email" name="new_address" required=true />
-                        </label>
-                        <div class="row gap-2">
-                            <button type="submit" class="btn">{t.me_email_change_form_button}</button>
-                            <a href="/me/security" class="button secondary">{t.me_email_change_confirm_cancel}</a>
-                        </div>
-                    </form>
+                    {body}
                 </div>
             </Shell>
         }
@@ -339,6 +353,15 @@ pub struct MeEmailChangeConfirmData {
     pub new_address: String,
     pub current_address: Option<String>,
     pub csrf_token: String,
+    /// RFC 102 B7's own proof decision (0.97.0 R7): `Password` shows the
+    /// current-password field on this screen; `StepUp` shows nothing,
+    /// because step-up already happened before this screen, as before
+    /// this gate existed. `Unavailable` never reaches this screen — the
+    /// confirm-screen POST refuses it first.
+    pub proof: FactorAddProof,
+    /// Set when this screen re-renders after a wrong password (0.97.0
+    /// R7) — one sentence, nothing recorded. `None` otherwise.
+    pub wrong_password: bool,
 }
 
 pub fn render_me_email_change_confirm(
@@ -365,7 +388,15 @@ pub fn render_me_email_change_confirm(
                 extra_hidden: vec![("new_address".to_string(), data.new_address.clone())],
                 include_reason_field: false,
                 reason_required: false,
-                notice: None,
+                factor_proof: Some(crate::pages::confirm::ConfirmFactorProof {
+                    proof: data.proof,
+                    input_id: "email-change-current-password",
+                    password_hint: t.me_email_change_password_hint,
+                    unavailable_text: t.me_email_change_unavailable,
+                }),
+                notice: data
+                    .wrong_password
+                    .then(|| t.factor_add_reauth_failed.to_string()),
                 button_label: t.me_email_change_confirm_button.to_string(),
                 button_danger: false,
                 cancel_url: "/me/security".to_string(),

@@ -342,6 +342,7 @@ pub fn render_confirm_delete_federation_provider(
                 extra_hidden: vec![],
                 include_reason_field: false,
                 reason_required: false,
+                factor_proof: None,
                 notice: None,
                 button_label: t.federation_providers_delete_button.into(),
                 button_danger: true,

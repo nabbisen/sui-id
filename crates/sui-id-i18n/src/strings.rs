@@ -582,6 +582,15 @@ pub struct Strings {
     pub me_email_change_confirm_no_current: &'static str,
     pub me_email_change_confirm_button: &'static str,
     pub me_email_change_confirm_cancel: &'static str,
+    /// Hint under the current-password field on the email-change confirm
+    /// screen (0.97.0 R7, an account with no second factor). The field
+    /// label itself reuses [`Self::factor_add_password_label`].
+    pub me_email_change_password_hint: &'static str,
+    /// Shown instead of the form, and instead of the confirm screen, for
+    /// a federated account with no second factor (0.97.0 R7) — upstream
+    /// re-authentication is not built yet, so only an administrator can
+    /// start the change.
+    pub me_email_change_unavailable: &'static str,
     pub me_overview_email_change_button: &'static str,
     /// "Change to `<new>` waiting for confirmation, until `<expires>`"
     /// (dispatch §3.7). Two arguments: new address, then the

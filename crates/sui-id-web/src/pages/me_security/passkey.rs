@@ -128,7 +128,7 @@ pub fn render_me_passkey(
                                            aria-describedby="pk-nickname-hint" />
                                     <span id="pk-nickname-hint" class="field__hint">{t.profile_passkeys_nickname_hint}</span>
                                 </div>
-                                {factor_add_fields(t, factor_add_proof, "pk-current-password")}
+                                {factor_add_fields(t, factor_add_proof, "pk-current-password", t.factor_add_password_hint, t.factor_add_federated_unavailable)}
                                 <div>
                                     <button type="submit">{t.profile_passkeys_register_button}</button>
                                 </div>

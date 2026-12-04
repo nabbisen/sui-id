@@ -4,6 +4,7 @@ use crate::{csrf, errors::HttpError};
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use axum_extra::extract::cookie::CookieJar;
+use secrecy::{ExposeSecret, SecretString};
 use sui_id_core::errors::CoreError;
 use sui_id_store::repos::{audit, sessions, user_totp};
 
@@ -176,8 +177,50 @@ pub async fn email_verification_request(
     render_overview_with_flash(&app, user_id, jar, lang, Some(flash)).await
 }
 
+/// Renders `GET /me/security/email/change`'s own page (0.97.0 R7):
+/// shared by the GET handler itself, a forged confirm-screen POST from
+/// an account this gate finds `Unavailable` for (dispatch §3.2), and the
+/// existing refusals that write nothing (RFC 101 series 2: invalid
+/// address, same as current, too many requests; 0.97.0 R7:
+/// `Unavailable`). `factor_add_proof_for_page` decides whether the page
+/// shows the form or, for a federated account with no second factor,
+/// one sentence instead.
+async fn render_email_change_form_page(
+    app: &crate::state::AppState,
+    jar: &CookieJar,
+    user_id: sui_id_shared::ids::UserId,
+    lang: sui_id_i18n::Locale,
+    flash: Option<sui_id_web::Flash>,
+) -> Result<Response, HttpError> {
+    let user = sui_id_store::repos::users::get(&app.db, user_id)
+        .await
+        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+    let proof = crate::handlers::factor_add_proof_for_page(app, user_id).await;
+    let shell = MeShellData {
+        username: user.username,
+        role: user.role,
+        active_tab: MeTab::Overview,
+    };
+    let token = csrf::ensure_token(jar);
+    let resp = axum::response::Html(sui_id_web::render_me_email_change_form(
+        MeEmailChangeFormData {
+            shell,
+            csrf_token: token.clone(),
+            flash,
+            proof,
+        },
+        lang,
+    ))
+    .into_response();
+    Ok(with_csrf_cookie(resp, app, &token))
+}
+
 /// `GET /me/security/email/change` (RFC 101 series 2, R4, dispatch
-/// §3.3): behind a fresh step-up, same gate as the rename form.
+/// §3.3): behind a fresh step-up, same gate as the rename form. A
+/// stale session for an account with a second factor is challenged as
+/// before; an account with none is never challenged here (0.97.0 R7
+/// gates the real submit, not this read-only page) and instead sees the
+/// form, or, if federated, one sentence instead of it.
 pub async fn email_change_form_get(
     state_ext: AppStateExt,
     ctx: crate::handlers::SessionContext,
@@ -190,25 +233,7 @@ pub async fn email_change_form_get(
     {
         return Ok(redirect);
     }
-    let user = sui_id_store::repos::users::get(&app.db, ctx.user_id)
-        .await
-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
-    let shell = MeShellData {
-        username: user.username.clone(),
-        role: user.role,
-        active_tab: MeTab::Overview,
-    };
-    let token = csrf::ensure_token(&jar);
-    let resp = axum::response::Html(sui_id_web::render_me_email_change_form(
-        MeEmailChangeFormData {
-            shell,
-            csrf_token: token.clone(),
-            flash: None,
-        },
-        lang,
-    ))
-    .into_response();
-    Ok(with_csrf_cookie(resp, &app, &token))
+    render_email_change_form_page(&app, &jar, ctx.user_id, lang, None).await
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -220,7 +245,11 @@ pub struct EmailChangeConfirmScreenForm {
 
 /// `POST /me/security/email/change/confirm` (dispatch §3.3): writes
 /// nothing. The real submit is this screen's own form action,
-/// `POST /me/security/email/change` below.
+/// `POST /me/security/email/change` below. 0.97.0 R7: a federated
+/// account with no second factor is refused here too (the same
+/// sentence as the GET), so a forged POST gets nowhere; a local or
+/// directory account with none sees the current-password field on this
+/// screen, carried by `proof`.
 pub async fn email_change_confirm_screen_post(
     state_ext: AppStateExt,
     ctx: crate::handlers::SessionContext,
@@ -234,6 +263,10 @@ pub async fn email_change_confirm_screen_post(
         crate::handlers::require_fresh_step_up(&app, &ctx, "/me/security/email/change").await
     {
         return Ok(redirect);
+    }
+    let proof = crate::handlers::factor_add_proof_for_page(&app, ctx.user_id).await;
+    if proof == sui_id_web::FactorAddProof::Unavailable {
+        return render_email_change_form_page(&app, &jar, ctx.user_id, lang, None).await;
     }
     let user = sui_id_store::repos::users::get(&app.db, ctx.user_id)
         .await
@@ -250,6 +283,8 @@ pub async fn email_change_confirm_screen_post(
             new_address: form.new_address,
             current_address: user.email,
             csrf_token: token.clone(),
+            proof,
+            wrong_password: false,
         },
         lang,
     ))
@@ -262,15 +297,28 @@ pub struct EmailChangeSubmitForm {
     #[serde(rename = "_csrf", default)]
     pub csrf: String,
     pub new_address: String,
+    /// 0.97.0 R7: required when the account has no second factor yet —
+    /// a fresh step-up is a no-op for such an account, so this is what
+    /// proves the request isn't a stolen session alone (RFC 102 B7's
+    /// own proof for adding a factor, reused here for changing the
+    /// recovery address).
+    #[serde(default)]
+    pub current_password: Option<SecretString>,
 }
 
-/// `POST /me/security/email/change` (dispatch §3.3): the real submit.
-/// Behind a fresh step-up, CSRF, and `RateLimitKey::EmailChange`. A
-/// refusal that writes nothing (directory, invalid address, same as
-/// current, too many requests) re-renders the *form* with the reason
-/// (dispatch: "a translated sentence on the form"); a request that
-/// commits -- `Sent` or `MailFailed` -- re-renders the overview page,
-/// the same shape `email_verification_request` above uses.
+/// `POST /me/security/email/change` (dispatch §3.3; 0.97.0 R7). Behind
+/// CSRF, `RateLimitKey::EmailChange`, and the first-factor gate: a
+/// fresh step-up for an account with a second factor, `current_password`
+/// otherwise (the same proof RFC 102 B7 asks for when adding one — R7's
+/// own reason: step-up alone is a no-op for such an account, so a
+/// stolen session alone used to be sufficient). A wrong password
+/// re-renders the *confirm screen*, with the address and one sentence,
+/// and records nothing. A refusal that writes nothing for another
+/// reason (federated with no second factor, directory, invalid address,
+/// same as current, too many requests) re-renders the *form*, or, for a
+/// federated account with none, the sentence instead of it. A request
+/// that commits -- `Sent` or `MailFailed` -- re-renders the overview
+/// page, the same shape `email_verification_request` above uses.
 pub async fn email_change_post(
     state_ext: AppStateExt,
     ctx: crate::handlers::SessionContext,
@@ -281,10 +329,48 @@ pub async fn email_change_post(
 ) -> Result<Response, HttpError> {
     let State(app) = state_ext;
     crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
-    if let Err(redirect) =
-        crate::handlers::require_fresh_step_up(&app, &ctx, "/me/security/email/change").await
+    let factor_outcome = match crate::handlers::require_first_factor_for_email_change(
+        &app,
+        &ctx,
+        ip,
+        lang,
+        "/me/security/email/change",
+        form.current_password.as_ref().map(|s| s.expose_secret()),
+    )
+    .await
     {
-        return Ok(redirect);
+        Ok(outcome) => outcome,
+        Err(resp) => return Ok(resp),
+    };
+    match factor_outcome {
+        crate::handlers::EmailChangeFactorOutcome::Verified => {}
+        crate::handlers::EmailChangeFactorOutcome::Unavailable => {
+            return render_email_change_form_page(&app, &jar, ctx.user_id, lang, None).await;
+        }
+        crate::handlers::EmailChangeFactorOutcome::WrongPassword => {
+            let user = sui_id_store::repos::users::get(&app.db, ctx.user_id)
+                .await
+                .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+            let shell = MeShellData {
+                username: user.username.clone(),
+                role: user.role,
+                active_tab: MeTab::Overview,
+            };
+            let token = csrf::ensure_token(&jar);
+            let resp = axum::response::Html(sui_id_web::render_me_email_change_confirm(
+                MeEmailChangeConfirmData {
+                    shell,
+                    new_address: form.new_address,
+                    current_address: user.email,
+                    csrf_token: token.clone(),
+                    proof: sui_id_web::FactorAddProof::Password,
+                    wrong_password: true,
+                },
+                lang,
+            ))
+            .into_response();
+            return Ok(with_csrf_cookie(resp, &app, &token));
+        }
     }
     crate::handlers::enforce_rate_limit(
         &app.limiters,
@@ -330,28 +416,17 @@ pub async fn email_change_post(
         }
     };
     if let Some(text) = refusal_text {
-        let user = sui_id_store::repos::users::get(&app.db, ctx.user_id)
-            .await
-            .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
-        let shell = MeShellData {
-            username: user.username,
-            role: user.role,
-            active_tab: MeTab::Overview,
-        };
-        let token = csrf::ensure_token(&jar);
-        let resp = axum::response::Html(sui_id_web::render_me_email_change_form(
-            MeEmailChangeFormData {
-                shell,
-                csrf_token: token.clone(),
-                flash: Some(sui_id_web::Flash {
-                    kind: sui_id_web::FlashKind::Warn,
-                    text: text.to_string(),
-                }),
-            },
+        return render_email_change_form_page(
+            &app,
+            &jar,
+            ctx.user_id,
             lang,
-        ))
-        .into_response();
-        return Ok(with_csrf_cookie(resp, &app, &token));
+            Some(sui_id_web::Flash {
+                kind: sui_id_web::FlashKind::Warn,
+                text: text.to_string(),
+            }),
+        )
+        .await;
     }
 
     let flash = match outcome {

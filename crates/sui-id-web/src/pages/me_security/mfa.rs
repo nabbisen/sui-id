@@ -116,7 +116,7 @@ pub fn render_me_mfa(
                                 view! {
                                     <form method="post" action="/me/security/mfa/enroll/start" class="stack">
                                         <input type="hidden" name="_csrf" value=csrf_for_enroll />
-                                        {factor_add_fields(t, factor_add_proof, "totp-current-password")}
+                                        {factor_add_fields(t, factor_add_proof, "totp-current-password", t.factor_add_password_hint, t.factor_add_federated_unavailable)}
                                         <div>
                                             <button type="submit">{t.profile_mfa_enroll_button}</button>
                                         </div>
@@ -145,13 +145,19 @@ pub fn render_me_mfa(
     })
 }
 
-/// The re-authentication fields for adding a factor (RFC 102 B7): a
-/// current-password field when the user has no factor yet, an explanation
-/// when adding one is unavailable, and nothing when step-up applies.
+/// The re-authentication fields for adding a factor (RFC 102 B7), and
+/// reused for the email-change gate (0.97.0 R7, whose page needs
+/// different wording): a current-password field when the user has no
+/// factor yet, an explanation when neither is available, and nothing
+/// when step-up applies. `password_hint` and `unavailable_text` are the
+/// caller's own strings — B7's call sites pass `t.factor_add_password_hint`
+/// and `t.factor_add_federated_unavailable`, unchanged.
 pub fn factor_add_fields(
     t: &'static sui_id_i18n::Strings,
     proof: FactorAddProof,
     input_id: &'static str,
+    password_hint: &'static str,
+    unavailable_text: &'static str,
 ) -> impl IntoView {
     match proof {
         FactorAddProof::StepUp => view! { <span/> }.into_any(),
@@ -161,12 +167,12 @@ pub fn factor_add_fields(
                 <input id=input_id name="current_password" type="password"
                        autocomplete="current-password" required=true
                        aria-describedby=format!("{input_id}-hint") />
-                <span id=format!("{input_id}-hint") class="field__hint">{t.factor_add_password_hint}</span>
+                <span id=format!("{input_id}-hint") class="field__hint">{password_hint}</span>
             </div>
         }
         .into_any(),
         FactorAddProof::Unavailable => view! {
-            <p class="field__hint">{t.factor_add_federated_unavailable}</p>
+            <p class="field__hint">{unavailable_text}</p>
         }
         .into_any(),
     }
