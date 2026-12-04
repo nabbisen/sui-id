@@ -2488,7 +2488,23 @@ impl SealedCommandEvent<U11> for U11Event {
     }
 
     fn result(&self) -> AuditResult {
-        AuditResult::Ok
+        let outcome = match self {
+            Self::RequestedBySelf { outcome, .. } | Self::RequestedByAdmin { outcome, .. } => {
+                *outcome
+            }
+        };
+        match outcome {
+            // Fix round G2: `address_in_use` stays `Ok` -- that is F1's
+            // whole point, the requester sees the result and cannot
+            // tell it apart from a real request. The other two are not
+            // enumeration questions; an audit row must say what
+            // actually happened.
+            RequestEmailChangeOutcome::Created(_) | RequestEmailChangeOutcome::AddressInUse => {
+                AuditResult::Ok
+            }
+            RequestEmailChangeOutcome::RefusedDirectory
+            | RequestEmailChangeOutcome::RefusedOwnAccount => AuditResult::Failure,
+        }
     }
 
     fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {

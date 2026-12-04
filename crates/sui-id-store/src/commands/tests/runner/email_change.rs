@@ -208,6 +208,17 @@ async fn u11_refuses_a_directory_target_inside_its_own_transaction() {
         .await
         .expect("find live");
     assert!(live.is_none(), "no row was written");
+
+    // Fix round G2: a directory refusal is not an enumeration
+    // question (unlike `address_in_use`); the audit row must say it
+    // failed, not record it as an ordinary successful request.
+    let tail = repos::audit::recent(&db, 1)
+        .await
+        .expect("audit tail")
+        .into_iter()
+        .next()
+        .expect("row");
+    assert_eq!(tail.result, "failure");
 }
 
 /// Fix round F2: an administrator naming their own account is refused
@@ -234,6 +245,55 @@ async fn u11_refuses_an_administrator_naming_their_own_account() {
         .await
         .expect("find live");
     assert!(live.is_none(), "no row was written");
+
+    // Fix round G2: same as the directory refusal -- not an
+    // enumeration question, so the audit row must say it failed.
+    let tail = repos::audit::recent(&db, 1)
+        .await
+        .expect("audit tail")
+        .into_iter()
+        .next()
+        .expect("row");
+    assert_eq!(tail.result, "failure");
+}
+
+/// Fix round G2: `address_in_use` is the one outcome that must stay
+/// `ok` -- that is F1's whole point, the requester cannot tell this
+/// apart from a real request from the outside, and the audit result
+/// is part of that outside-visible surface for an administrator too
+/// (unlike the `outcome` note, which legitimately differs). Mutation:
+/// make `AddressInUse` record `AuditResult::Failure` like the other
+/// two refusals.
+#[tokio::test]
+async fn u11_address_in_use_and_a_real_request_both_record_ok() {
+    let db = fresh_db();
+    let user_id = seed_user(&db, Some("alice@test.invalid")).await;
+    let _other = seed_user(&db, Some("taken@test.invalid")).await;
+    let now = Utc::now();
+
+    let free_row = a_change_row(user_id, "new@test.invalid", now);
+    crate::commands::request_email_change(&db, user_id, None, free_row, now)
+        .await
+        .expect("free request");
+    let free_tail = repos::audit::recent(&db, 1)
+        .await
+        .expect("audit tail")
+        .into_iter()
+        .next()
+        .expect("row");
+    assert_eq!(free_tail.result, "ok");
+
+    let in_use_row = a_change_row(user_id, "taken@test.invalid", now);
+    crate::commands::request_email_change(&db, user_id, None, in_use_row, now)
+        .await
+        .expect("in-use request");
+    let in_use_tail = repos::audit::recent(&db, 1)
+        .await
+        .expect("audit tail")
+        .into_iter()
+        .next()
+        .expect("row");
+    assert_eq!(in_use_tail.result, "ok");
 }
 
 #[tokio::test]
