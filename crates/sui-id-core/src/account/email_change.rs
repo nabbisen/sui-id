@@ -115,7 +115,7 @@ pub async fn request_change(
     if sui_id_shared::check_address(new_address_trimmed).is_err() {
         return Ok(RequestChangeOutcome::RefusedInvalidAddress);
     }
-    let new_normalized = new_address_trimmed.to_lowercase();
+    let new_normalized = sui_id_shared::normalize_email(new_address_trimmed);
     if user_row.email_normalized.as_deref() == Some(new_normalized.as_str()) {
         return Ok(RequestChangeOutcome::RefusedSameAddress);
     }

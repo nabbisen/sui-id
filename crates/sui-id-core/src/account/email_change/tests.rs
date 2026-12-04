@@ -467,6 +467,47 @@ async fn request_change_escapes_the_username_in_every_html_body() {
     }
 }
 
+/// Fix round F5: the request's own normalization must agree with
+/// `sui_id_shared::normalize_email`, the same function the unique
+/// index, the in-use check and sign-in's lookup all use for "the same
+/// address" -- a second, ad hoc copy (`.to_lowercase()` on already
+/// `.trim()`-ed input) is a latent divergence risk even though it
+/// computes the same value today. No mutation distinguishes behavior
+/// here (both forms currently agree); say so rather than fabricate
+/// one, per the review's own F3 precedent ("the signature no longer
+/// admits the defect").
+#[tokio::test]
+async fn request_change_normalizes_the_new_address_with_normalize_email() {
+    let db = fresh_db();
+    let user_id = seed_local_user(&db, "alice", Some("alice@test.invalid")).await;
+    let clock = system_clock();
+    let mailer = InMemoryMailSender::new();
+
+    let outcome = request_change(
+        &db,
+        &clock,
+        &mailer,
+        "https://idp.test.invalid",
+        user_id,
+        user_id,
+        None,
+        "  New.Address@Test.Invalid  ",
+        None,
+    )
+    .await
+    .expect("request");
+    assert_eq!(outcome, RequestChangeOutcome::Sent);
+
+    let live = email_change_requests::find_live_for_user(&db, user_id, chrono::Utc::now())
+        .await
+        .expect("find live")
+        .expect("a live request");
+    assert_eq!(
+        live.new_address_normalized,
+        sui_id_shared::normalize_email("  New.Address@Test.Invalid  "),
+    );
+}
+
 fn assert_html_escapes_username(mail: &OutgoingMail, username: &str) {
     let html = mail.html_body.as_deref().expect("html body");
     assert!(
