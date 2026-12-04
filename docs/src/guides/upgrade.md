@@ -85,9 +85,10 @@ already) a notice goes to the old one too, so a change you didn't make
 is visible there. The address does not move until the link is
 confirmed, and confirming is always your own act, signed in, even when
 an administrator started the request on your behalf. An administrator
-starts the same flow from a user's own page, for an account that
-cannot receive its own mail (directory accounts are excluded, the same
-as verification). Confirming revokes any outstanding password-reset or
+starts the same flow from a user's own page, for correcting an
+address on the person's behalf — a mistyped one, say — which the
+person then confirms (directory accounts are excluded, the same as
+verification). Confirming revokes any outstanding password-reset or
 verification link for the account — each was issued for an address the
 account no longer has, or is about to not have.
 
