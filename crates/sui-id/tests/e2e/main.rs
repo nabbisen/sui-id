@@ -155,6 +155,7 @@ mod r152_q6a_sign_in_time;
 mod r152_q6b_federated_freshness;
 mod r152_q6c_select_account;
 mod r152_q8_discovery_claims;
+mod r153_r6_continue_page;
 mod refresh_theft;
 mod request_id;
 mod rfc030_033_035;
