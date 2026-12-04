@@ -361,7 +361,8 @@ async fn request_change_an_address_already_in_use_is_enumeration_safe() {
     assert!(sent.iter().any(|m| m.to == "alice@test.invalid"));
     for m in &sent {
         assert!(
-            !m.text_body.contains("https://idp.test.invalid/confirm-email-change"),
+            !m.text_body
+                .contains("https://idp.test.invalid/confirm-email-change"),
             "an in-use attempt never mails a usable confirmation link"
         );
     }

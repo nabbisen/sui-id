@@ -354,9 +354,16 @@ pub async fn users_detail_get(
         .map_err(|_| HttpError::html(CoreError::BadRequest("invalid user id".into())))?;
     let token = crate::csrf::ensure_token(&jar);
     let flash = user_detail_flash(&q, lang.strings());
-    let data =
-        build_user_detail_data(&app, &id, target, role, admin_username, token.clone(), flash)
-            .await?;
+    let data = build_user_detail_data(
+        &app,
+        &id,
+        target,
+        role,
+        admin_username,
+        token.clone(),
+        flash,
+    )
+    .await?;
     let resp = Html(render_user_detail(role.is_admin(), data, lang)).into_response();
     Ok(with_csrf_cookie(resp, &app, &token))
 }
@@ -1359,8 +1366,10 @@ pub async fn users_email_change(
     // tell whether the confirmation link actually went out.
     let redirect = match outcome {
         sui_id_core::email_change::RequestChangeOutcome::Sent => {
-            let address =
-                percent_encoding::utf8_percent_encode(&form.new_address, percent_encoding::NON_ALPHANUMERIC);
+            let address = percent_encoding::utf8_percent_encode(
+                &form.new_address,
+                percent_encoding::NON_ALPHANUMERIC,
+            );
             format!("/admin/users/{id}?flash=sent&address={address}")
         }
         sui_id_core::email_change::RequestChangeOutcome::MailFailed => {
@@ -1740,7 +1749,10 @@ mod tests {
         )
         .expect("mail_failed has a flash");
         assert_eq!(mail_failed.kind, FlashKind::Error);
-        assert_eq!(mail_failed.text, en.user_detail_email_change_mail_failed_flash);
+        assert_eq!(
+            mail_failed.text,
+            en.user_detail_email_change_mail_failed_flash
+        );
 
         let cancelled = user_detail_flash(
             &UserDetailQuery {

@@ -223,10 +223,9 @@ async fn u11_refuses_an_administrator_naming_their_own_account() {
     let now = Utc::now();
     let row = a_change_row(admin_id, "new@test.invalid", now);
 
-    let audited =
-        crate::commands::request_email_change(&db, admin_id, Some(admin_id), row, now)
-            .await
-            .expect("request");
+    let audited = crate::commands::request_email_change(&db, admin_id, Some(admin_id), row, now)
+        .await
+        .expect("request");
     assert_eq!(
         audited.into_inner(),
         crate::commands::RequestEmailChangeOutcome::RefusedOwnAccount

@@ -660,7 +660,14 @@ async fn admin_email_change_cancel_flash_shows_the_cancelled_notice() {
     let dana = make_target(&state, admin.id, "r101-series2-dana-f4-cancel").await;
 
     let csrf = fetch_csrf(&state, &admin_session).await;
-    request_admin(&state, &admin_session, &csrf, dana, "dana-f4-cancel@idp.test").await;
+    request_admin(
+        &state,
+        &admin_session,
+        &csrf,
+        dana,
+        "dana-f4-cancel@idp.test",
+    )
+    .await;
 
     let csrf = fetch_csrf(&state, &admin_session).await;
     let body = format!("_csrf={csrf}");
@@ -821,7 +828,11 @@ async fn admin_posting_their_own_account_to_the_admin_route_is_refused() {
 
     let csrf = fetch_csrf(&state, &admin_session).await;
     let resp = request_admin(&state, &admin_session, &csrf, admin.id, "new@idp.test").await;
-    assert_eq!(resp.status(), StatusCode::OK, "re-renders the form, not a redirect");
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "re-renders the form, not a redirect"
+    );
     let body = body_text(resp).await;
     assert!(
         body.contains("Use your own account's security settings instead"),
