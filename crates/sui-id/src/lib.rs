@@ -17,6 +17,8 @@ pub mod cli;
 pub mod config;
 #[path = "http/consent_state.rs"]
 pub mod consent_state;
+#[path = "http/continue_or_redirect.rs"]
+pub mod continue_or_redirect;
 #[path = "http/cors.rs"]
 pub mod cors;
 #[path = "http/csrf.rs"]

@@ -1330,6 +1330,11 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     confirm_unlink_federation_offer_delete_text: "：删除账户及其个人数据。",
     confirm_unlink_federation_offer_recovery_link_link: "签发恢复链接",
     confirm_unlink_federation_offer_recovery_link_text: "：解除关联后，让对方以自选密码重新获得访问权限。关联存在期间，无法签发恢复链接。",
+
+    continue_heading_named: |name| format!("正在跳转到 {name}"),
+    continue_heading_unnamed: "正在跳转到应用程序",
+    continue_body: "如果此页面没有自动跳转，请选择继续。",
+    continue_link: "继续",
 };
 
 // ── Formatters ───────────────────────────────────────────────────────────────

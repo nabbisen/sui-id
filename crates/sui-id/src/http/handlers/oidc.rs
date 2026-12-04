@@ -692,11 +692,11 @@ async fn resolve_session(
 /// Used when `client_id` and `redirect_uri` have been confirmed valid
 /// (Phase 1 succeeded) but a request-level parameter failed (Phase 3).
 /// The `state` parameter, if present, must be echoed back verbatim.
-fn protocol_error_redirect(
+fn protocol_error_url(
     redirect_uri: &str,
     state: Option<&str>,
     err: sui_id_core::errors::CoreError,
-) -> Response {
+) -> String {
     let (code_str, description) = match err {
         sui_id_core::errors::CoreError::Protocol { code, description } => {
             (code.as_str(), description)
@@ -710,7 +710,17 @@ fn protocol_error_redirect(
         url.push_str("&state=");
         url.push_str(&utf8_percent_encode(s, NON_ALPHANUMERIC).to_string());
     }
-    Redirect::to(&url).into_response()
+    url
+}
+
+/// `authorize`'s own call sites (a GET handler, outside any form's
+/// redirect chain): unchanged, still a plain 303.
+fn protocol_error_redirect(
+    redirect_uri: &str,
+    state: Option<&str>,
+    err: sui_id_core::errors::CoreError,
+) -> Response {
+    Redirect::to(&protocol_error_url(redirect_uri, state, err)).into_response()
 }
 
 fn build_query_string(q: &AuthorizeQuery) -> String {
@@ -1283,6 +1293,7 @@ pub async fn consent_post(
         user_id,
         session_id,
     }: crate::handlers::SessionContext,
+    crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
     jar: axum_extra::extract::cookie::CookieJar,
     axum::Form(form): axum::Form<ConsentForm>,
 ) -> Result<Response, HttpError> {
@@ -1315,7 +1326,7 @@ pub async fn consent_post(
     // The same check the authorize request passed before the screen was shown,
     // for either answer: the client may have changed since, and neither answer
     // redirects anywhere this check refuses.
-    authorize::validate_client_and_redirect_uri(&app.db, client_id, &cs.redirect_uri)
+    let client = authorize::validate_client_and_redirect_uri(&app.db, client_id, &cs.redirect_uri)
         .await
         .map_err(|e| {
             tracing::warn!(
@@ -1338,7 +1349,14 @@ pub async fn consent_post(
             url.push_str("&state=");
             url.push_str(&url_encode(s));
         }
-        return Ok((jar, axum::response::Redirect::to(&url)).into_response());
+        // RFC 153 R6, E5: this destination is always the client's own
+        // redirect_uri, so it always gets the continue page (D2) --
+        // no `/oauth2/`-prefix check is needed, unlike E1-E4/E7.
+        return Ok((
+            jar,
+            crate::continue_or_redirect::continue_or_redirect(&url, Some(&client.name), lang),
+        )
+            .into_response());
     }
 
     // The methods the code will describe are the ones this session recorded.
@@ -1376,9 +1394,14 @@ pub async fn consent_post(
             // The redirect target passed validation above, so a protocol error
             // can safely redirect to it.
             tracing::warn!(error = %e, "consent: begin_authorization rejected");
+            // RFC 153 R6, E6b: a third exit from this handler the
+            // dispatch's own grep missed -- its destination is also
+            // always the client's redirect_uri, so it takes the same
+            // chooser call as E5/E6.
+            let url = protocol_error_url(&cs.redirect_uri, cs.state.as_deref(), e);
             return Ok((
                 jar,
-                protocol_error_redirect(&cs.redirect_uri, cs.state.as_deref(), e),
+                crate::continue_or_redirect::continue_or_redirect(&url, Some(&client.name), lang),
             )
                 .into_response());
         }
@@ -1405,7 +1428,12 @@ pub async fn consent_post(
         url.push_str(&url_encode(&s));
     }
 
-    Ok((jar, axum::response::Redirect::to(&url)).into_response())
+    // RFC 153 R6, E6.
+    Ok((
+        jar,
+        crate::continue_or_redirect::continue_or_redirect(&url, Some(&client.name), lang),
+    )
+        .into_response())
 }
 
 // ---------- /oauth2/select_account (RFC 152 D3, Q6c) ----------
@@ -1453,6 +1481,7 @@ pub async fn select_account_post(
         user_id,
         session_id,
     }: crate::handlers::SessionContext,
+    crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
     jar: axum_extra::extract::cookie::CookieJar,
     axum::Form(form): axum::Form<SelectAccountForm>,
 ) -> Result<Response, HttpError> {
@@ -1561,7 +1590,26 @@ pub async fn select_account_post(
     full_qs.push('=');
     full_qs.push_str(&url_encode(&marker));
     let next = format!("/oauth2/authorize?{full_qs}");
-    Ok((jar, Redirect::to(&next)).into_response())
+    // RFC 153 R6, E7: named from `sa.client_id` directly, the same
+    // record `select_account_get` already validated to show this
+    // page -- no need for E1-E4's `next`-parsing lookup.
+    let client_name = sa
+        .client_id
+        .parse::<ClientId>()
+        .ok()
+        .and_then(|cid| {
+            tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current()
+                    .block_on(sui_id_store::repos::clients::get(&app.db, cid))
+                    .ok()
+            })
+        })
+        .map(|c| c.name);
+    Ok((
+        jar,
+        crate::continue_or_redirect::continue_or_redirect(&next, client_name.as_deref(), lang),
+    )
+        .into_response())
 }
 
 fn url_encode(s: &str) -> String {

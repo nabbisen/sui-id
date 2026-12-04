@@ -74,6 +74,7 @@ pub struct WebauthnAuthCompleteForm {
 pub async fn webauthn_auth_complete(
     state_ext: AppStateExt,
     crate::handlers::ClientIp(ip): crate::handlers::ClientIp,
+    crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
     request_id: Option<axum::Extension<crate::request_id::RequestId>>,
     jar: CookieJar,
     Form(form): Form<WebauthnAuthCompleteForm>,
@@ -199,5 +200,12 @@ pub async fn webauthn_auth_complete(
         .add(crate::handlers::clear_webauthn_pending_cookie(
             app.config.server.cookie_secure,
         ));
-    Ok((jar, Redirect::to(&next)).into_response())
+    // RFC 153 R6, E4: same chooser as E1-E3.
+    let client_name =
+        crate::handlers::admin::auth::client_name_for_oauth_next(&app.db, &next).await;
+    Ok((
+        jar,
+        crate::continue_or_redirect::continue_or_redirect(&next, client_name.as_deref(), lang),
+    )
+        .into_response())
 }

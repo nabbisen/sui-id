@@ -1412,6 +1412,11 @@ pub static STRINGS_EN: Strings = Strings {
     confirm_unlink_federation_offer_recovery_link_link: "Issue a recovery link",
     confirm_unlink_federation_offer_recovery_link_text: ": after unlinking, gives them access \
          again, with a password they choose. While the link exists, a recovery link is refused.",
+
+    continue_heading_named: |name| format!("Continuing to {name}"),
+    continue_heading_unnamed: "Continuing to the application",
+    continue_body: "If this page does not move on by itself, select Continue.",
+    continue_link: "Continue",
 };
 
 // ── Formatters ───────────────────────────────────────────────────────────────

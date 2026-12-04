@@ -69,6 +69,37 @@ async fn hsts_set_only_when_enabled() {
     assert!(v.contains("includeSubDomains"));
 }
 
+/// RFC 153 D1: `form-action 'self'` stays, unchanged, protecting every
+/// page that holds a password or a code -- R6's continue page exists
+/// so the fix for the browser not returning to the application does
+/// not cost this directive anything. Mutations: delete the directive,
+/// or append `https:`. Both fail.
+#[tokio::test]
+async fn form_action_is_exactly_self() {
+    let resp = app(false)
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let csp = resp
+        .headers()
+        .get(header::CONTENT_SECURITY_POLICY)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    let directive = csp
+        .split(';')
+        .map(str::trim)
+        .find(|d| d.starts_with("form-action"))
+        .expect("form-action directive present");
+    assert_eq!(directive, "form-action 'self'");
+}
+
 #[tokio::test]
 async fn handler_set_headers_are_not_overwritten() {
     let app = Router::new()

@@ -116,6 +116,7 @@ pub use pages::{
     render_confirm_rotate_signing_key,
     render_confirm_unlink_federation,
     render_consent,
+    render_continue_page,
     render_dashboard,
     render_error,
     render_federation_providers,

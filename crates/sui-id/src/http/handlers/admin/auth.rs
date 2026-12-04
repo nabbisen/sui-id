@@ -94,6 +94,43 @@ async fn enabled_federation_providers_for_login(
         .collect()
 }
 
+/// Look up a registered client's name from a `next` path under
+/// `/oauth2/...`'s `client_id` query parameter.
+///
+/// `None` covers every case that must fall back to the unnamed
+/// heading/title: `next` not under `/oauth2/`, unparseable as a URL,
+/// no `client_id`, an unparseable client id, or no such client
+/// registered. Shared by `derive_login_context` (the sign-in page's
+/// own copy) and, since RFC 153 R6, E1-E4's continue page -- the one
+/// place either needs this lookup.
+pub(crate) async fn client_name_for_oauth_next(
+    db: &sui_id_store::Database,
+    next: &str,
+) -> Option<String> {
+    if !next.starts_with("/oauth2/") {
+        return None;
+    }
+    url::Url::parse(&format!("https://localhost{next}"))
+        .ok()
+        .and_then(|u| {
+            u.query_pairs()
+                .find(|(k, _)| k == "client_id")
+                .map(|(_, v)| v.into_owned())
+        })
+        .and_then(|cid| cid.parse::<sui_id_shared::ids::ClientId>().ok())
+        .and_then(|cid| {
+            // Block-in-place is acceptable here because every caller is
+            // already on an async Tokio thread and this is a single
+            // short SQLite lookup.
+            tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current()
+                    .block_on(sui_id_store::repos::clients::get(db, cid))
+                    .ok()
+            })
+        })
+        .map(|r| r.name)
+}
+
 /// Derive the `LoginContext` from the `?next=` parameter (RFC 091).
 ///
 /// Trusted-name invariant: `OidcAuthorize` is only produced after a
@@ -101,28 +138,7 @@ async fn enabled_federation_providers_for_login(
 /// A malformed or unknown client_id falls back to `AdminPanel`.
 async fn derive_login_context(db: &sui_id_store::Database, next: &str) -> LoginContext {
     if next.starts_with("/oauth2/") {
-        // Extract client_id from the authorize URL and look up the
-        // registered client name.  Any parse or DB failure → AdminPanel.
-        let client_name = url::Url::parse(&format!("https://localhost{next}"))
-            .ok()
-            .and_then(|u| {
-                u.query_pairs()
-                    .find(|(k, _)| k == "client_id")
-                    .map(|(_, v)| v.into_owned())
-            })
-            .and_then(|cid| cid.parse::<sui_id_shared::ids::ClientId>().ok())
-            .and_then(|cid| {
-                // Block-in-place is acceptable here because login_get is
-                // already on an async Tokio thread and this is a single
-                // short SQLite lookup.
-                tokio::task::block_in_place(|| {
-                    tokio::runtime::Handle::current()
-                        .block_on(sui_id_store::repos::clients::get(db, cid))
-                        .ok()
-                })
-            })
-            .map(|r| r.name);
-        if let Some(name) = client_name {
+        if let Some(name) = client_name_for_oauth_next(db, next).await {
             return LoginContext::OidcAuthorize { client_name: name };
         }
     } else if next.starts_with("/me/") {
@@ -574,7 +590,19 @@ pub async fn login_post(
 
             let cookie = session_cookie(row.id.to_string(), app.config.server.cookie_secure);
             let jar = jar.add(cookie);
-            Ok((jar, Redirect::to(&target)).into_response())
+            // RFC 153 R6, E1: `target` can be an `/oauth2/...` path
+            // that will go on to the client's origin -- the chooser
+            // decides, this exit builds no redirect of its own.
+            let client_name = client_name_for_oauth_next(&app.db, &target).await;
+            Ok((
+                jar,
+                crate::continue_or_redirect::continue_or_redirect(
+                    &target,
+                    client_name.as_deref(),
+                    lang,
+                ),
+            )
+                .into_response())
         }
         Ok(session::LoginOutcome::MfaRequired { pending }) => {
             // RFC 006: password correct but MFA still required.
@@ -785,7 +813,17 @@ pub async fn mfa_challenge_post(
                 .add(clear_pending_mfa_next_cookie(
                     app.config.server.cookie_secure,
                 ));
-            Ok((jar, Redirect::to(&next_target)).into_response())
+            // RFC 153 R6, E2: same chooser as E1.
+            let client_name = client_name_for_oauth_next(&app.db, &next_target).await;
+            Ok((
+                jar,
+                crate::continue_or_redirect::continue_or_redirect(
+                    &next_target,
+                    client_name.as_deref(),
+                    lang,
+                ),
+            )
+                .into_response())
         }
         Err(err) => {
             // A wrong code was counted by L07 inside `verify_pending`; a
@@ -947,7 +985,17 @@ async fn mfa_challenge_post_federated(
                 .add(clear_pending_mfa_next_cookie(
                     app.config.server.cookie_secure,
                 ));
-            Ok((jar, Redirect::to(&next_target)).into_response())
+            // RFC 153 R6, E3: same chooser as E1/E2.
+            let client_name = client_name_for_oauth_next(&app.db, &next_target).await;
+            Ok((
+                jar,
+                crate::continue_or_redirect::continue_or_redirect(
+                    &next_target,
+                    client_name.as_deref(),
+                    lang,
+                ),
+            )
+                .into_response())
         }
         Ok(
             sui_id_store::commands::F03Outcome::RejectedStillPending { reason, .. }

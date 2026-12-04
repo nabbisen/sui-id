@@ -1374,6 +1374,11 @@ pub static STRINGS_JA: Strings = Strings {
     confirm_unlink_federation_offer_delete_text: "：アカウントとその個人データを削除します。",
     confirm_unlink_federation_offer_recovery_link_link: "回復リンクを発行",
     confirm_unlink_federation_offer_recovery_link_text: "：連携を解除した後に、本人が選ぶパスワードで再度アクセスできるようにします。連携が残っている間は回復リンクを発行できません。",
+
+    continue_heading_named: |name| format!("{name} に戻ります"),
+    continue_heading_unnamed: "アプリケーションに戻ります",
+    continue_body: "このページが自動的に進まない場合は、続行を選択してください。",
+    continue_link: "続行",
 };
 
 // ── Formatters ───────────────────────────────────────────────────────────────

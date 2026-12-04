@@ -1740,4 +1740,15 @@ pub struct Strings {
     pub confirm_unlink_federation_offer_delete_text: &'static str,
     pub confirm_unlink_federation_offer_recovery_link_link: &'static str,
     pub confirm_unlink_federation_offer_recovery_link_text: &'static str,
+
+    // ---- RFC 153, R6: the continue page ----
+    /// Shown when the destination's registered client was found.
+    /// `{name}` is the client's own registered name, never a raw
+    /// query value (RFC 153 D3).
+    pub continue_heading_named: fn(&str) -> String,
+    /// Shown when no registered client could be named for the
+    /// destination -- never the raw `client_id` itself.
+    pub continue_heading_unnamed: &'static str,
+    pub continue_body: &'static str,
+    pub continue_link: &'static str,
 }
