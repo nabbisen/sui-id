@@ -587,11 +587,13 @@ jobs:
         # RFC 143 stage 2 C2.3: the LDAP assertion is on the log line, not
         # HTTP status -- a non-admin LDAP-sourced user gets the generic
         # 200 failure page by design (RFC 102 A7), identical to stage 1's
-        # own finding. The admin's own password-reset is used for the SMTP
-        # leg (alice has no local password to reset) and its own `_csrf`
-        # token is scraped because /admin/settings/email and
-        # /forgot-password both enforce it; /setup/admin and /admin/login
-        # do not.
+        # own finding. The admin's own email-verification request is used
+        # for the SMTP leg (alice has no local password to reset, and
+        # since 0.97.0 a reset link goes only to a verified address,
+        # which this admin's is not -- /forgot-password would mail
+        # nothing here). Its own `_csrf` token is scraped because
+        # /admin/settings/email and /me/security both enforce it;
+        # /setup/admin and /admin/login do not.
         run: |
           set -euo pipefail
           cat > check.sh <<'SCRIPT'
@@ -630,12 +632,11 @@ jobs:
             --data-urlencode "username=alice" \
             --data-urlencode "password=alice-release-check-pw"
 
-          csrf2=$(curl -s -c "$JAR" -b "$JAR" "$BASE/forgot-password" \
+          csrf2=$(curl -sL -c "$JAR" -b "$JAR" "$BASE/me/security" \
             | grep -o 'name="_csrf"[^>]*value="[^"]*"' | head -1 \
             | sed -E 's/.*value="([^"]*)".*/\1/')
-          curl -s -c "$JAR" -b "$JAR" -o /dev/null "$BASE/forgot-password" \
-            --data-urlencode "_csrf=$csrf2" \
-            --data-urlencode "email=release-check-admin@example.org"
+          curl -s -c "$JAR" -b "$JAR" -o /dev/null "$BASE/me/security/email/verification" \
+            --data-urlencode "_csrf=$csrf2"
 
           sleep 8
           SCRIPT
@@ -668,7 +669,7 @@ jobs:
             exit 1
           fi
           if ! grep -q 'outbox: mail sent' app.log; then
-            echo "::error::the forgot-password send never produced the 'outbox: mail sent' log line" >&2
+            echo "::error::the email-verification send never produced the 'outbox: mail sent' log line" >&2
             exit 1
           fi
           echo "--- mailpit API (secondary confirmation) ---"

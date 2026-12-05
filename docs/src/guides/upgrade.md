@@ -58,8 +58,8 @@ before upgrading across more than one or two of them.
 
 ### v0.97.x
 
-See the [`0.97.0` CHANGELOG
-entry](https://github.com/nabbisen/sui-id/blob/0.97.0/CHANGELOG.md#0970--2026-12-05).
+See the [`0.97.1` CHANGELOG
+entry](https://github.com/nabbisen/sui-id/blob/0.97.1/CHANGELOG.md#0971--2026-12-05).
 
 **From this release, a password-reset link is sent only to a verified
 address.** No existing address is verified yet — nothing before this

@@ -7,7 +7,152 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.97.1] — 2026-12-05
+
+**Added:** an administrator can edit and rename a user (RFC 150); a person can verify and change their own email
+address (RFC 101). **Changed:** a password-reset link now goes only to a verified address, and no existing address
+is verified at the upgrade; `backup create` with the key in `SUI_ID_MASTER_KEY` now refuses without `--encrypt`, so
+a script that ran it without that flag fails. **Fixed:** a sign-in, consent or account choice in a Chromium-based
+browser now returns to the application (RFC 153). **Security:** OpenSSL 3.5.10 in the release binaries; `/metrics`
+honouring an ended session (off by default); master-key rotation leaving five sealed columns under the old key.
+**This is `0.97.0`'s content**: `0.97.0` was never published (see its entry below). The release check is also
+fixed: it sent its test mail through password reset, which from this release goes only to a verified address.
+
+### Added
+
+- **An administrator can edit a user's display name and preferred
+  language** from `/admin/users/{id}`: each changed field commits in
+  its own transaction (`user.display_name_change`,
+  `user.language_change`), and an unchanged one writes nothing. A
+  directory (LDAP) user's name stays read-only — it is refreshed from
+  the directory on every sign-in — but their language is still editable
+  there (RFC 150 §1).
+- **`sui-id backup restore --key-to-file PATH`**: writes an
+  environment-origin backup's master key to `PATH` (mode `0600`),
+  printing that the file holds it in the clear — for recovering onto a
+  host that has lost `SUI_ID_MASTER_KEY` (RFC 150 R0).
+- **An administrator can rename a user, and release a reserved name**
+  from `/admin/users/{id}/rename` and `/admin/users/retired-names`: a
+  rename retires the old name rather than freeing it, so a federated or
+  directory first sign-in can never be handed it; taking back one's own
+  retired name (undoing a mistaken rename) is the one exception to
+  "a retired name must be released first." Both require a fresh
+  step-up (`user.username_change`, `user.username_release`). A directory
+  (LDAP) user's name is never offered for rename (RFC 150 §2).
+- **A person can verify their own email address** from their account
+  page: *Send verification link* mails a 24-hour link
+  (`/verify-email#t=...`); opened while signed in as that account, it
+  confirms the address (`auth.email.verified`). Refused, with no link
+  sent, for a directory (LDAP) account, an account with no address, an
+  already-verified address, or when the server cannot send mail. See
+  the upgrade guide's `v0.97.x` notes (RFC 101 R3).
+- **A person can change their own email address, and an administrator
+  can start the change on a user's behalf**, from the account page
+  (`/me/security/email/change`) and from `/admin/users/{id}/email-change`
+  respectively: a confirmation link goes to the new address
+  (`auth.email.change_requested` / `user.email_change_requested`), and a
+  notice goes to the old one too, when the account had one. Confirming
+  the link is always the account holder's own act, signed in, even when
+  an administrator started the request (`auth.email.changed`), and
+  revokes every outstanding password-reset and verification link for
+  the account. A pending change can be cancelled before it is confirmed
+  (`auth.email.change_cancelled` / `user.email_change_cancelled`). An
+  address already in use by another account cannot be distinguished,
+  from the requester's side, from an ordinary successful request.
+  Starting the change oneself asks for a fresh step-up, or, for an
+  account with no second factor to step up with, the current password
+  (the same first-factor proof RFC 102 B7 uses to add one) — an
+  account that signs in through an external identity provider and has
+  no second factor cannot start the change itself this way; an
+  administrator can still start it for that account. See the upgrade
+  guide's `v0.97.x` notes (RFC 101 series 2, RFC 150 §3).
+
+### Changed
+
+- **`sui-id backup create` with the key in `SUI_ID_MASTER_KEY` now
+  requires `--encrypt`**, and refuses, writing nothing, without it — a
+  plain backup would put that key on disk in the clear. A backup made
+  from a `key_file` is unaffected. The manifest records which kind of
+  key a backup carries; `backup verify` shows it (RFC 150 R0).
+- **`sui-id backup restore` now checks the key before writing
+  anything.** It finds the key that will be in effect afterward —
+  `SUI_ID_MASTER_KEY`, if set, otherwise the backup's own — and, when
+  the restored database already carries RFC 100's sentinel, refuses on
+  a mismatch, naming both fingerprints, never key bytes. A backup from
+  before the sentinel existed cannot be checked this way; restore says
+  so (RFC 150 R0).
+- **Restore no longer writes a key file it would never use**: an
+  environment-origin backup leaves no key file unless `--key-to-file`
+  is given, and a key-file-origin backup restored while
+  `SUI_ID_MASTER_KEY` is set leaves its key file unwritten too, since
+  it would never be read (RFC 150 R0).
+- **`backup restore --key-to-file PATH` now refuses to overwrite an
+  existing file at `PATH`**, the same as it already refused to
+  overwrite the database or the key file, unless `--force` is also
+  given (RFC 150 R0 review).
+- **`sui-id setup --admin-username`, and every CLI command naming a
+  user by username (`admin user unlock`, `admin user reset-mfa`,
+  `admin user recovery-link`), now trim the name**, matching every
+  other entry point; `sui-id setup --admin-username " admin "` used to
+  create a user literally named `" admin "` (RFC 150 §2).
+- **A password-reset link is now sent only to a verified address**, from
+  this release, with no transition period: every address existing
+  before the upgrade starts out unverified. The forgot-password
+  confirmation page says so, in the same words whether the address is
+  unknown or simply not yet verified. See the upgrade guide's `v0.97.x`
+  notes (RFC 101 §6.5).
+
+### Fixed
+
+- **Chromium-based browsers (Chrome, Edge, and others), and any other
+  browser that applies `form-action` to the redirects following a
+  form, could silently stop at sui-id's own page after signing in,
+  consenting, or choosing an account, instead of returning to the
+  application** —
+  since `0.17.0`, when `form-action 'self'` (kept to protect every
+  page that holds a password or a code) was first set. These browsers
+  apply that directive to every redirect that follows a form
+  submission, not just its first hop, so a 303 that eventually left
+  sui-id's origin to reach the client's own address was blocked
+  partway, with no error shown. A second attempt worked, because by
+  then the person was already signed in and no form was involved in
+  the retry — the symptom an administrator would recognise in their
+  own support history. sui-id now answers these exits with a page
+  that moves on by itself (and offers a link, for a browser or script
+  that does not), which starts a new navigation the directive no
+  longer restricts; `form-action 'self'` itself is unchanged
+  (RFC 153).
+
+### Security
+
+- **The release binaries now build OpenSSL 3.5.10** (was 3.5.9). OpenSSL 3.5.10, published 2026-12-01, fixes 13
+  vulnerabilities, all rated Low by OpenSSL. sui-id uses OpenSSL only to verify passkey signatures (through
+  `webauthn-rs`); every TLS connection uses rustls. Twelve of the 13 are in features sui-id does not use: QUIC, DANE,
+  TLS 1.3's Suite B option, AES-SIV, AES-GCM-SIV, and CMS/PKCS#7. The thirteenth (CVE-2026-107493) needs a caller that
+  passes an existing certificate stack to `PEM_X509_INFO_read*`, which nothing in sui-id is known to do. The binaries
+  attached to `0.95.0` and `0.96.0` carry 3.5.9.
+- **`/metrics` honoured a session after it had ended.** Off by default
+  (`server.metrics_enabled`); with it on, anyone still holding the
+  cookie for a session that had been revoked or had expired, or that
+  belonged to a since-disabled or deleted administrator or auditor,
+  could still read the endpoint. It now resolves a session the same way
+  every other admin page does. What it exposes is aggregate counters
+  only — sign-in attempts, tokens issued and revoked, active sessions,
+  outbox, signing keys, request durations — no credential or personal
+  data. Every release from `0.76.0` through `0.96.0` is affected.
+- **Master-key rotation left five sealed columns under the old key.**
+  After a rotation, a pending SMTP password change stayed under the old
+  key until it was confirmed or expired, and a federation client secret
+  until the next start; federated sign-ins in flight across a rotation
+  failed. Rotation, and the startup key check, now reseal and probe
+  every registered sealed column from one registry, not six tables
+  named by hand.
+
 ## [0.97.0] — 2026-12-05
+
+> **Never published; superseded by 0.97.1.** Tagged 2026-12-05 at `9638b2d`. Its publish (run 47512561127) stopped
+> at the release check, before any crate or the GitHub Release was published. The same changes ship as `0.97.1`,
+> with the check fixed.
 
 **Added:** an administrator can edit and rename a user (RFC 150); a person can verify and change their own email
 address (RFC 101). **Changed:** a password-reset link now goes only to a verified address, and no existing address
