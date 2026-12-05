@@ -50,10 +50,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from the requester's side, from an ordinary successful request.
   Starting the change oneself asks for a fresh step-up, or, for an
   account with no second factor to step up with, the current password
-  (the same first-factor proof RFC 102 B7 uses to add one) — a
-  federated account, which has neither, cannot start the change here at
-  all. See the upgrade guide's `v0.97.x` notes (RFC 101 series 2, RFC
-  150 §3).
+  (the same first-factor proof RFC 102 B7 uses to add one) — an
+  account that signs in through an external identity provider and has
+  no second factor cannot start the change itself this way; an
+  administrator can still start it for that account. See the upgrade
+  guide's `v0.97.x` notes (RFC 101 series 2, RFC 150 §3).
 
 ### Changed
 
