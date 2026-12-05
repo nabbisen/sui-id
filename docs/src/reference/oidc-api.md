@@ -389,7 +389,7 @@ ID tokens carry the standard OIDC claim set:
 | `amr`   | Authentication Methods References (see below)   |
 | `auth_time` | When the user last presented a credential, at sign-in or at a step-up. Always present; a refresh's ID token repeats the original value, never a later one. See "`auth_time` and its sources" above. |
 | `email` | The user's email address. Present only when the granted scope includes `email` and the user has an address on record. |
-| `email_verified` | Whether that address is verified. Present only alongside `email`. `true` only once the person has shown control of this exact address from their own signed-in account: by opening a verification link, or by confirming a change to it. `false` otherwise: for every address that existed before the upgrade to `0.97.1`, until it is verified, and always for a directory (LDAP) user. A pending change of address changes neither the address nor this claim until it is confirmed. |
+| `email_verified` | Whether that address is verified. Present only alongside `email`. `true` only once the person has shown control of this exact address while signed in to their own account: by confirming a verification link, or a change of address, sent to it. `false` otherwise: for every address that existed before the upgrade to `0.97.1`, until it is verified, and always for a directory (LDAP) user. A pending change of address changes neither the address nor this claim until it is confirmed. |
 
 The userinfo response carries `sub` unconditionally, and
 `preferred_username` and `name` (when the user has a display name set)
