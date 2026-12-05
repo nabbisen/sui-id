@@ -67,6 +67,23 @@ async fn post(
         .expect("POST")
 }
 
+/// L06's counter, read the way `r102_stage1.rs`'s own `failure_count`
+/// does.
+async fn failure_count(state: &AppState, session: &str) -> i64 {
+    let session = session.to_owned();
+    state
+        .db
+        .with_conn(move |c| {
+            Ok(c.query_row(
+                "SELECT step_up_failure_count FROM sessions WHERE id = ?1",
+                rusqlite::params![session],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .expect("failure count")
+}
+
 /// `password` is the signed-in account's own current password (0.97.0
 /// R7): the gate now asks for it when the account has no second
 /// factor, since step-up alone is a no-op for one. The one call site
@@ -1132,9 +1149,12 @@ async fn admin_posting_their_own_account_to_the_admin_route_is_refused() {
 /// R7 item 1 (the finding, as a test): a password-only account, no
 /// second factor. The attacker holds only the session cookie -- no
 /// `current_password`. Refused: no live request row, no
-/// `auth.email.change_requested` event, no mail. A subsequent
-/// forgot-password request for the attacker's address still finds no
-/// account, proving the address never moved.
+/// `auth.email.change_requested` event, no mail, and the account's
+/// own address is unchanged. A refused request writes nothing, so a
+/// subsequent forgot-password request for the attacker's address
+/// cannot show the address moved either way -- it only shows that the
+/// reset path still does not know that address, with or without this
+/// gate.
 ///
 /// Mutation: revert `email_change_post`'s gate to a bare
 /// `require_fresh_step_up` call (no `current_password` check at all)
@@ -1194,32 +1214,56 @@ async fn r7_a_stolen_session_alone_cannot_move_the_address() {
     assert!(live.is_none(), "nothing was written");
     assert!(mailer.drain().await.is_empty(), "no mail was sent");
 
-    // The address never moved: forgot-password for the attacker's
-    // address still finds no account.
+    let admin_after = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin");
+    assert_eq!(
+        admin_after.email.as_deref(),
+        Some("victim@idp.test"),
+        "the account's own address is unchanged"
+    );
+
+    // Not proof the address never moved -- a refused request writes
+    // nothing, so there is no row to check either way. This only
+    // shows the reset path still does not know the attacker's
+    // address, with or without the gate above.
     forgot_password(&state, "attacker@evil.invalid").await;
     assert!(
         mailer.drain().await.is_empty(),
-        "the attacker's address is still unknown"
+        "the reset path does not know the attacker's address"
     );
 }
 
 /// R7 item 2: a wrong password on the confirm screen is refused --
 /// the screen re-renders with the same address and one sentence.
-/// Nothing is recorded (no live request), and L06 counts the failure
-/// on the session exactly as it does for RFC 102 B7 (`r102_l06_*`).
+/// Nothing is recorded (no live request, no
+/// `auth.email.change_requested` event, no mail), and L06 counts the
+/// failure on the session exactly as it does for RFC 102 B7
+/// (`r102_l06_*`).
 ///
-/// Mutation: in `first_factor_proof_decision`, treat any password as
-/// matching (skip `verify_current_password`'s own result) -- the
-/// request commits instead, and this test's own assertion that it
-/// does not fails.
+/// Mutation: in `require_first_factor_for_email_change`, answer a
+/// wrong password without going through `first_factor_proof_decision`
+/// at all -- for example by checking it directly with
+/// `sui_id_core::step_up::verify_current_password` and returning
+/// `WrongPassword` on its own, bypassing L06. The request is still
+/// refused the same way, but the new failure-count assertion fails
+/// (B7's own `r102_l06_*` tests stay green under this mutation -- they
+/// never call this caller, so they cannot catch it).
 #[tokio::test]
 async fn r7_a_wrong_password_is_refused_and_records_nothing() {
-    let state = test_app();
+    let (state, mailer) = test_app_with_mailer();
     let session = complete_setup_and_login(&state).await;
     let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await
         .expect("admin");
     set_email_and_verify(&state, admin.id, "victim@idp.test").await;
+
+    let before = sui_id_store::repos::audit::recent_for_user(&state.db, admin.id, 50)
+        .await
+        .expect("audit")
+        .into_iter()
+        .filter(|r| r.action == "auth.email.change_requested")
+        .count();
 
     let csrf = csrf_via_overview(&state, &session).await;
     let body = format!(
@@ -1244,6 +1288,19 @@ async fn r7_a_wrong_password_is_refused_and_records_nothing() {
         body_text.contains("new@idp.test"),
         "the same address, on the confirm screen again: {body_text}"
     );
+    assert_eq!(
+        failure_count(&state, &session).await,
+        1,
+        "L06 counts this the same as a wrong step-up code"
+    );
+
+    let after = sui_id_store::repos::audit::recent_for_user(&state.db, admin.id, 50)
+        .await
+        .expect("audit")
+        .into_iter()
+        .filter(|r| r.action == "auth.email.change_requested")
+        .count();
+    assert_eq!(before, after, "no email-change request was recorded");
 
     let live = sui_id_store::repos::email_change_requests::find_live_for_user(
         &state.db,
@@ -1253,6 +1310,7 @@ async fn r7_a_wrong_password_is_refused_and_records_nothing() {
     .await
     .expect("find live");
     assert!(live.is_none(), "a wrong password writes nothing");
+    assert!(mailer.drain().await.is_empty(), "no mail was sent");
 }
 
 /// R7 item 3: the right password lets the request through -- same
@@ -1289,8 +1347,10 @@ async fn r7_the_right_password_lets_the_request_through() {
 ///
 /// Mutation: in `require_first_factor_for_email_change`, let
 /// `FirstFactorProofDecision::Unavailable` fall through to `Verified`
-/// -- the GET shows the form, and this test's own first assertion
-/// fails.
+/// -- the GET still shows the sentence (it goes through
+/// `factor_add_proof_for_page`, which this mutation does not touch),
+/// but the forged `POST /me/security/email/change` now gets through,
+/// and this test's own assertion on that response fails.
 #[tokio::test]
 async fn r7_a_federated_account_with_no_second_factor_is_refused_everywhere() {
     let state = test_app();
