@@ -1,6 +1,11 @@
 # RFC 153 — The browser returns to the application after a form
 
-**Status.** Accepted
+**Status.** Implemented (v0.97.1; `0.97.0` was tagged and never published)
+**Closure reviewed on.** 2026-12-05, on the architect's [closure assessment](../handoffs/149-the-console-follows-the-operator/closure-assessment-0.97.0-2026-12-05.md).
+**Closure approved by.** `@nabbisen`, 2026-12-04, accepting this RFC with its closure prerequisites: *"All your recommendations are
+accepted."*
+**Closure evidence.** The [closure assessment](../handoffs/149-the-console-follows-the-operator/closure-assessment-0.97.0-2026-12-05.md), condition by condition, each with the tests that hold it
+and a mutation that makes them fail. Landed in R6 (`8fe2351`); released in `0.97.1`.
 **Accepted on.** 2026-12-04
 **Approved by.** `@nabbisen`, 2026-12-04: *"All your recommendations are accepted."*, on the architect's analysis of the
 same day. The three recommendations: approach B, the continue page (§4); a stage in `0.97.0`; a browser smoke job in CI

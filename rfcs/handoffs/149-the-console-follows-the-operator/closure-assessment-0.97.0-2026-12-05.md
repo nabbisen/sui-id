@@ -59,3 +59,7 @@ nothing beyond what the scope and the RFCs authorized.
 
 Every condition is held by a test that a named mutation makes fail, except RFC 153's *Released*, which the publish
 meets. RFC 150, RFC 101 and RFC 153 move to `done/` as **Implemented (v0.97.0)** with the release records.
+
+*Released as `0.97.1`, 2026-12-06: `0.97.0` was tagged at `9638b2d` and never published; its publish stopped at the
+release check ([`release-0.97.1-instead-of-0.97.0-2026-12-05.md`](release-0.97.1-instead-of-0.97.0-2026-12-05.md)). The
+RFCs read **Implemented (v0.97.1)**.*

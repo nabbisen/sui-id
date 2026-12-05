@@ -1,6 +1,11 @@
 # RFC 150 — An administrator can edit a user
 
-**Status.** Accepted
+**Status.** Implemented (v0.97.1; `0.97.0` was tagged and never published)
+**Closure reviewed on.** 2026-12-05, on the architect's [closure assessment](../handoffs/149-the-console-follows-the-operator/closure-assessment-0.97.0-2026-12-05.md).
+**Closure approved by.** `@nabbisen`, 2026-11-26, authorizing the cycle plan's scoping (`f0107e1`), which closes it once cycle R's stages
+have landed: *"Authorized."* Cycle R became `0.97.0` on 2026-11-28.
+**Closure evidence.** The [closure assessment](../handoffs/149-the-console-follows-the-operator/closure-assessment-0.97.0-2026-12-05.md), condition by condition, each with the tests that hold it
+and a mutation that makes them fail. Landed in series 1 (`b55c9ff`), with the email half through RFC 101's series 2 (`d7c3f05`).
 **Accepted on.** 2026-11-16
 **Approved by.** `@nabbisen`, 2026-11-16: *"All accepted."*
 **Security review.** Required

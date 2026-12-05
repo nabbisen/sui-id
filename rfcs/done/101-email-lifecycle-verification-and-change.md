@@ -1,6 +1,12 @@
 # RFC 101 — Email lifecycle: verification and change
 
-**Status.** Accepted
+**Status.** Implemented (v0.97.1; `0.97.0` was tagged and never published)
+**Closure reviewed on.** 2026-12-05, on the architect's [closure assessment](../handoffs/149-the-console-follows-the-operator/closure-assessment-0.97.0-2026-12-05.md).
+**Closure approved by.** `@nabbisen`, 2026-11-26, authorizing the cycle plan's scoping (`f0107e1`), which closes it once cycle R's stages
+have landed: *"Authorized."* Cycle R became `0.97.0` on 2026-11-28; R7 was added to it by the D4 amendment of
+2026-12-05.
+**Closure evidence.** The [closure assessment](../handoffs/149-the-console-follows-the-operator/closure-assessment-0.97.0-2026-12-05.md), condition by condition, each with the tests that hold it
+and a mutation that makes them fail. Landed in R3, series 2 (`d7c3f05`) and R7 (`deaaa61`).
 **Accepted on.** 2026-11-16
 **Approved by.** `@nabbisen`, 2026-11-16: *"All accepted."*
 **Security review.** Required
@@ -17,7 +23,7 @@ it. RFC 094's `U11` inventory row is the placeholder for the change command.
 finding F1 of `0.97.0`'s [scope](../handoffs/149-the-console-follows-the-operator/cycle-r-and-0.97.0-scope-2026-12-01.md). **D1**: a verification or change link takes effect only in a session
 signed in as the account it was issued for.
 2026-12-05, approved by `@nabbisen`: *"Same proof as adding a factor (Recommended)"* and *"R7, before 0.97.0
-(Recommended)"*, on the architect's measurement of 2026-12-04. **D4**: a self-service change request takes the
+(Recommended)"*, on the architect's [measurement of 2026-12-04](../handoffs/101-email-lifecycle-verification-and-change/email-change-without-a-second-factor-2026-12-04.md). **D4**: a self-service change request takes the
 first-factor proof RFC 102 B7 takes for adding a second factor. Built as `0.97.0`'s R7.
 **Closure prerequisites.** A user can verify an address, change it, and the OIDC
 `email_verified` claim reflects reality; recovery cannot be redirected by session

@@ -1,6 +1,6 @@
 # RFC 150 — the design review record, 2026-11-16
 
-**RFC.** [`../../accepted/150-an-administrator-can-edit-a-user.md`](../../accepted/150-an-administrator-can-edit-a-user.md)
+**RFC.** [`../../done/150-an-administrator-can-edit-a-user.md`](../../done/150-an-administrator-can-edit-a-user.md)
 **Reviewer.** `@nabbisen`, the accountable owner. He did not author it; the architect did.
 **What was put to him.** RFC 150 as of `ea19944`.
 **Outcome.** Accepted, 2026-11-16.
