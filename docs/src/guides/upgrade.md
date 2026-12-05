@@ -56,7 +56,10 @@ before upgrading across more than one or two of them.
 
 ## Version-specific notes
 
-### v0.97.x (unreleased)
+### v0.97.x
+
+See the [`0.97.0` CHANGELOG
+entry](https://github.com/nabbisen/sui-id/blob/0.97.0/CHANGELOG.md#0970--2026-12-05).
 
 **From this release, a password-reset link is sent only to a verified
 address.** No existing address is verified yet — nothing before this
@@ -99,10 +102,10 @@ start it on that account's behalf).
 
 **Three migrations, `0059`, `0060` and `0061`.** `0059` creates
 `retired_usernames`, which starts empty: a name released from a
-renamed-away or deleted user's row. `0060` adds verification columns to
-`users` and creates `email_verification_tokens`, also starting empty.
-`0061` creates `email_change_requests`, also starting empty. None
-touches existing data.
+renamed-away or deleted user's row. `0060` adds one column to `users`,
+`email_verified_address`, and creates `email_verification_tokens`, also
+starting empty. `0061` creates `email_change_requests`, also starting
+empty. None touches existing data.
 
 **If you have rotated the master key before:** rotations made before
 `0.97.0` never touched five columns — a pending settings change, a

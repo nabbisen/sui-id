@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.97.0] — 2026-12-05
+
+**Added:** an administrator can edit and rename a user (RFC 150); a person can verify and change their own email
+address (RFC 101). **Changed:** a password-reset link now goes only to a verified address, and no existing address
+is verified at the upgrade; `backup create` with the key in `SUI_ID_MASTER_KEY` now refuses without `--encrypt`, so
+a script that ran it without that flag fails. **Fixed:** a sign-in, consent or account choice in a Chromium-based
+browser now returns to the application (RFC 153). **Security:** OpenSSL 3.5.10 in the release binaries; `/metrics`
+honouring an ended session (off by default); master-key rotation leaving five sealed columns under the old key.
+
 ### Added
 
 - **An administrator can edit a user's display name and preferred
@@ -93,10 +102,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **A Chromium-based browser (Chrome, Edge, and others), and others
-  that apply `form-action` to the redirects following a form, could
-  silently stop at sui-id's own page after signing in, consenting, or
-  choosing an account, instead of returning to the application** —
+- **Chromium-based browsers (Chrome, Edge, and others), and any other
+  browser that applies `form-action` to the redirects following a
+  form, could silently stop at sui-id's own page after signing in,
+  consenting, or choosing an account, instead of returning to the
+  application** —
   since `0.17.0`, when `form-action 'self'` (kept to protect every
   page that holds a password or a code) was first set. These browsers
   apply that directive to every redirect that follows a form

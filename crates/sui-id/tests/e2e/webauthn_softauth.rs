@@ -11,6 +11,7 @@
 
 #![allow(dead_code)]
 
+use base64ct::{Base64UrlUnpadded, Encoding};
 use openssl::bn::{BigNum, BigNumContext};
 use openssl::ec::{EcGroup, EcKey};
 use openssl::hash::{MessageDigest, hash};
@@ -19,38 +20,6 @@ use openssl::pkey::{PKey, Private};
 use openssl::sign::Signer;
 use serde_cbor_2::Value as Cbor;
 use std::collections::BTreeMap;
-
-const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-
-/// RFC 4648 §5 base64url, no padding -- the only encoding
-/// `base64urlsafedata::Base64UrlSafeData` (what every WebAuthn JSON
-/// field in this wire format uses) ever emits.
-pub fn base64url_nopad(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    let (chunks, rem) = bytes.as_chunks::<3>();
-    for c in chunks {
-        let n = (u32::from(c[0]) << 16) | (u32::from(c[1]) << 8) | u32::from(c[2]);
-        out.push(ALPHABET[((n >> 18) & 0x3F) as usize] as char);
-        out.push(ALPHABET[((n >> 12) & 0x3F) as usize] as char);
-        out.push(ALPHABET[((n >> 6) & 0x3F) as usize] as char);
-        out.push(ALPHABET[(n & 0x3F) as usize] as char);
-    }
-    match rem.len() {
-        1 => {
-            let n = u32::from(rem[0]) << 16;
-            out.push(ALPHABET[((n >> 18) & 0x3F) as usize] as char);
-            out.push(ALPHABET[((n >> 12) & 0x3F) as usize] as char);
-        }
-        2 => {
-            let n = (u32::from(rem[0]) << 16) | (u32::from(rem[1]) << 8);
-            out.push(ALPHABET[((n >> 18) & 0x3F) as usize] as char);
-            out.push(ALPHABET[((n >> 12) & 0x3F) as usize] as char);
-            out.push(ALPHABET[((n >> 6) & 0x3F) as usize] as char);
-        }
-        _ => {}
-    }
-    out
-}
 
 /// One software passkey: a single P-256 key pair, playing both the
 /// registration ceremony and every later authentication ceremony for
@@ -142,11 +111,11 @@ impl SoftPasskey {
         let client_data_json = format!(
             r#"{{"type":"webauthn.create","challenge":"{challenge_b64}","origin":"{origin}","crossOrigin":false}}"#
         );
-        let cred_id_b64 = base64url_nopad(&self.credential_id);
+        let cred_id_b64 = Base64UrlUnpadded::encode_string(&self.credential_id);
         format!(
             r#"{{"id":"{cred_id_b64}","rawId":"{cred_id_b64}","type":"public-key","response":{{"attestationObject":"{att_b64}","clientDataJSON":"{cdj_b64}"}}}}"#,
-            att_b64 = base64url_nopad(&attestation_object),
-            cdj_b64 = base64url_nopad(client_data_json.as_bytes()),
+            att_b64 = Base64UrlUnpadded::encode_string(&attestation_object),
+            cdj_b64 = Base64UrlUnpadded::encode_string(client_data_json.as_bytes()),
         )
     }
 
@@ -176,16 +145,12 @@ impl SoftPasskey {
         signed.extend_from_slice(&client_data_hash);
         let signature = self.sign(&signed);
 
-        let cred_id_b64 = base64url_nopad(&self.credential_id);
+        let cred_id_b64 = Base64UrlUnpadded::encode_string(&self.credential_id);
         format!(
             r#"{{"id":"{cred_id_b64}","rawId":"{cred_id_b64}","type":"public-key","response":{{"authenticatorData":"{ad_b64}","clientDataJSON":"{cdj_b64}","signature":"{sig_b64}"}}}}"#,
-            ad_b64 = base64url_nopad(&auth_data),
-            cdj_b64 = base64url_nopad(client_data_json.as_bytes()),
-            sig_b64 = base64url_nopad(&signature),
+            ad_b64 = Base64UrlUnpadded::encode_string(&auth_data),
+            cdj_b64 = Base64UrlUnpadded::encode_string(client_data_json.as_bytes()),
+            sig_b64 = Base64UrlUnpadded::encode_string(&signature),
         )
     }
 }
-
-#[cfg(test)]
-#[path = "webauthn_softauth/tests.rs"]
-mod tests;
