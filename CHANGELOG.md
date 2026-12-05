@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.97.1] — 2026-12-05
+## [0.97.1] — 2026-12-06
 
 **Added:** an administrator can edit and rename a user (RFC 150); a person can verify and change their own email
 address (RFC 101). **Changed:** a password-reset link now goes only to a verified address, and no existing address
