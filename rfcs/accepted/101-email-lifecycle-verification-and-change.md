@@ -16,6 +16,9 @@ it. RFC 094's `U11` inventory row is the placeholder for the change command.
 **Amended.** 2026-12-01, approved by `@nabbisen`: *"Amend: account holder only (Recommended)"*, on the architect's
 finding F1 of `0.97.0`'s [scope](../handoffs/149-the-console-follows-the-operator/cycle-r-and-0.97.0-scope-2026-12-01.md). **D1**: a verification or change link takes effect only in a session
 signed in as the account it was issued for.
+2026-12-05, approved by `@nabbisen`: *"Same proof as adding a factor (Recommended)"* and *"R7, before 0.97.0
+(Recommended)"*, on the architect's measurement of 2026-12-04. **D4**: a self-service change request takes the
+first-factor proof RFC 102 B7 takes for adding a second factor. Built as `0.97.0`'s R7.
 **Closure prerequisites.** A user can verify an address, change it, and the OIDC
 `email_verified` claim reflects reality; recovery cannot be redirected by session
 compromise alone; every mutation here is atomic with its audit event.
@@ -141,6 +144,22 @@ gap. Answering a design question from the code ratifies whatever the code happen
 to implement; the specification is what says whether that is the whole
 requirement.
 
+**Amended 2026-12-05: step-up alone is no proof for an account without a second factor.**
+Obligation 2's `require_fresh_step_up` asks nothing of an account that has no second factor: `policy_for_session`
+(`crates/sui-id-core/src/authn/step_up.rs`) allows it at once, on the reasoning that a password re-prompt is the same
+factor under the same theft model. That reasoning does not hold against a session alone, which does not carry the
+password. So **a self-service change request takes the proof RFC 102 B7 takes for adding a second factor**
+(`require_first_factor_for_email_change`, sharing B7's decision in `crates/sui-id/src/http/handlers.rs`):
+- **with a second factor:** a fresh step-up, as obligation 2 says;
+- **without one, a local account:** the current password, entered on the confirm screen;
+- **without one, an account with a federation link:** refused, because upstream re-authentication does not exist yet.
+  The page says so in one sentence, instead of showing a form, and says that an administrator can start the change.
+
+A wrong password counts as a step-up failure (RFC 102's L06), and the request takes the step-up rate-limit bucket.
+The administrator's route is unchanged. So is the confirmation step: it needs a session signed in as the account (D1),
+which whoever made the request already holds, so a second gate there would add nothing. The gate at the request is the
+one that counts. Built as `0.97.0`'s R7 (`deaaa61`).
+
 ### D5 — Every mutation here is Class-A under RFC 094
 
 Setting a pending change, consuming a verification token, and changing the live
@@ -195,7 +214,7 @@ responding identically regardless.
 (owner).** Yes: an email change is a dangerous action under RFC 058, carrying all
 three of its obligations — confirm screen, step-up immediately before, and an
 audit row with `note` populated. The ruling and its reasoning are recorded under
-D4 above. *This entry still read "`@nabbisen`'s call" until 2026-09-16; the
+D4 above, and amended there on 2026-12-05 for an account without a second factor. *This entry still read "`@nabbisen`'s call" until 2026-09-16; the
 decision had been recorded in D4 but not here.*
 
 **§6.2 — Exact event names and their note content.** Now constrained by RFC 058's
