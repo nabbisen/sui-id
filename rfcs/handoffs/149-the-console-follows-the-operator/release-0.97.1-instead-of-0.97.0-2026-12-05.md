@@ -1,6 +1,6 @@
 # `0.97.1` instead of `0.97.0`: the release check sent its mail through password reset
 
-> ## Whose turn it is: **the implementation role's.** Start now, from the tip of `main` (`9638b2d`).
+> ## Whose turn it is: **the implementation role's.** Start now, from the tip of `main` (`cd6a800` or later; `0.97.0` is tagged at `9638b2d`, two commits back).
 > Return it as **one commit on `stage/release-0.97.1`, pushed, with `CI` dispatched on it and the release check
 > rehearsed on it** (§F). **No full matrix, no `cargo clean` of the workspace, and no cold build on this machine.**
 > **Finish with the main tree on `main`.**
