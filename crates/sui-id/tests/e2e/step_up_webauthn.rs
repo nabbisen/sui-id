@@ -59,6 +59,12 @@ async fn step_up_form_shows_passkey_section_for_users_with_passkey() {
     );
     assert!(body.contains("/me/security/step-up/webauthn/start"));
     assert!(body.contains("/static/step-up-webauthn.js"));
+    // RFC 154 fix round F3: a passkey-only account has no authenticator
+    // app to answer a six-digit code with, so no code field either.
+    assert!(
+        !body.contains(r#"name="code""#),
+        "a passkey-only account must not be offered a code field it can't answer"
+    );
 }
 
 #[tokio::test]

@@ -426,7 +426,7 @@ pub fn render_password_change(
 /// here directly, e.g. a stale bookmark — no form at all, since stage 1
 /// has no upstream-reauthentication proof to offer it (D4, stage 2).
 pub enum StepUpView {
-    SecondFactor { has_passkey: bool },
+    SecondFactor { has_passkey: bool, has_totp: bool },
     Password,
     FederatedUnavailable,
 }
@@ -446,9 +446,14 @@ pub fn render_step_up(
         let return_to_for_input = return_to.clone();
         let action_lede = (t.step_up_action_lede)(&action);
         let body = match &view_kind {
-            StepUpView::SecondFactor { has_passkey } => {
+            StepUpView::SecondFactor {
+                has_passkey,
+                has_totp,
+            } => {
                 let csrf_for_passkey = csrf_token.clone();
                 let return_to_for_passkey = return_to.clone();
+                // RFC 154 §3.7: never offer a form for a factor the
+                // account doesn't have.
                 let passkey_block = if *has_passkey {
                     view! {
                         <hr class="divider" />
@@ -469,25 +474,38 @@ pub fn render_step_up(
                         ().into_any()
                     }
                 };
-                view! {
-                    <form method="post" action="/me/security/step-up"
-                          autocomplete="off" class="stack">
-                        <input type="hidden" name="_csrf" value=csrf_token.clone() />
-                        <input type="hidden" name="return_to" value=return_to_for_input.clone() />
-                        <div class="field">
-                            <label for="code" class="field__label">{t.step_up_code_label}</label>
-                            <input id="code" name="code" type="text"
-                                   required=true
-                                   autocomplete="one-time-code"
-                                   inputmode="text"
-                                   autofocus=true />
-                            <span class="field__hint">{t.step_up_code_hint}</span>
-                        </div>
+                let code_block = if *has_totp {
+                    view! {
+                        <form method="post" action="/me/security/step-up"
+                              autocomplete="off" class="stack">
+                            <input type="hidden" name="_csrf" value=csrf_token.clone() />
+                            <input type="hidden" name="return_to" value=return_to_for_input.clone() />
+                            <div class="field">
+                                <label for="code" class="field__label">{t.step_up_code_label}</label>
+                                <input id="code" name="code" type="text"
+                                       required=true
+                                       autocomplete="one-time-code"
+                                       inputmode="text"
+                                       autofocus=true />
+                                <span class="field__hint">{t.step_up_code_hint}</span>
+                            </div>
+                            <div class="row">
+                                <button type="submit">{t.button_confirm}</button>
+                                <a href="/me/security" class="button secondary">{t.button_cancel}</a>
+                            </div>
+                        </form>
+                    }
+                    .into_any()
+                } else {
+                    view! {
                         <div class="row">
-                            <button type="submit">{t.button_confirm}</button>
                             <a href="/me/security" class="button secondary">{t.button_cancel}</a>
                         </div>
-                    </form>
+                    }
+                    .into_any()
+                };
+                view! {
+                    {code_block}
                     {passkey_block}
                 }
                 .into_any()
