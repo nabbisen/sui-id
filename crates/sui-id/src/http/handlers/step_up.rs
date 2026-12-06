@@ -716,5 +716,6 @@ pub async fn webauthn_finish(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
 #[path = "step_up/tests.rs"]
 mod tests;

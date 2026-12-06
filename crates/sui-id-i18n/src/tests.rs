@@ -118,3 +118,30 @@ fn serde_legacy_zh_deserialises_to_zh_hans() {
     let back: Locale = serde_json::from_str("\"zh\"").unwrap();
     assert_eq!(back, Locale::ZhHans);
 }
+
+#[test]
+fn step_up_code_hint_never_offers_a_recovery_code() {
+    // RFC 102 B3: a recovery code has never been eligible for step-up --
+    // it is for account recovery, not routine re-authentication -- but the
+    // hint used to say otherwise ("...or a recovery code"). Pinned to the
+    // exact corrected text so a reversion is caught, not just a substring
+    // check that a differently-worded false claim could dodge.
+    assert_eq!(
+        Locale::En.strings().step_up_code_hint,
+        "Six-digit code from your authenticator app. A recovery code is not accepted here."
+    );
+    assert_eq!(
+        Locale::Ja.strings().step_up_code_hint,
+        "認証アプリの 6 桁コード。リカバリーコードはここでは使用できません。"
+    );
+    assert_eq!(
+        Locale::ZhHans.strings().step_up_code_hint,
+        "认证器应用的 6 位验证码。此处不接受恢复码。"
+    );
+    // ZhHant delegates to ZhHans (RFC 150-era precedent): same value, no
+    // separate source to drift.
+    assert_eq!(
+        Locale::ZhHant.strings().step_up_code_hint,
+        Locale::ZhHans.strings().step_up_code_hint
+    );
+}

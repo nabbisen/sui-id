@@ -129,3 +129,75 @@ fn embedded_newline_collapses() {
 fn embedded_nul_collapses() {
     assert_eq!(sanitise_return_to("/admin/users/\0etc"), "/me/security");
 }
+
+// ── RFC 154 §3's own rule: no handler re-implements it ────────────────
+
+/// Walks `crates/sui-id/src/http/handlers/*.rs`, recursively, skipping this
+/// module (`step_up`, which *is* the rule's one caller besides
+/// `handlers.rs` -- not walked at all, since it is `handlers.rs`'s sibling
+/// file, not under this directory). Every other handler must decide
+/// whether a session is stepped up through [`super::super::super::
+/// require_fresh_step_up`] or [`super::super::super::
+/// require_fresh_step_up_or_refuse_federated`] (re-exported by
+/// `handlers.rs`), never its own call to `user_has_mfa`,
+/// `first_factor_proof` or `first_factor_proof_decision`.
+///
+/// `admin/users.rs` is the one allowed exception, and only for
+/// `user_has_mfa`: RFC 103 D6 requires a genuine second-factor proof for
+/// issuing a recovery link -- stricter than the general step-up rule,
+/// which RFC 154 D1 widened to also accept a password proof -- so the
+/// handler reads `user_has_mfa` itself, after `require_fresh_step_up` has
+/// already run, to show the right refusal page instead of a dead-end
+/// redirect. That is layering a documented, RFC-103-specific exception on
+/// top of the shared gate, not a second decision of the gate itself, and
+/// predates this stage (RFC 103 stage 4, RFC 115 stage 3).
+#[test]
+fn no_other_handler_reimplements_the_rule() {
+    let handlers_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/http/handlers");
+    let mut offenders = Vec::new();
+    let mut stack = vec![handlers_dir.clone()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).expect("handlers dir must exist") {
+            let path = entry.expect("readable dir entry").path();
+            if path.is_dir() {
+                if path.file_name().and_then(|n| n.to_str()) == Some("step_up") {
+                    continue; // this module -- the rule's own other caller.
+                }
+                stack.push(path);
+                continue;
+            }
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            if path.file_name().and_then(|n| n.to_str()) == Some("step_up.rs")
+                && dir == handlers_dir
+            {
+                continue; // this module's own source file, the rule's other caller.
+            }
+            let relative = path
+                .strip_prefix(&handlers_dir)
+                .expect("walked path is under handlers_dir");
+            let text = std::fs::read_to_string(&path).expect("readable source file");
+            let is_admin_users = relative == std::path::Path::new("admin/users.rs");
+            for (lineno, line) in text.lines().enumerate() {
+                let calls_user_has_mfa = line.contains("user_has_mfa");
+                let calls_first_factor = line.contains("first_factor_proof_decision")
+                    || line.contains("first_factor_proof(");
+                if calls_first_factor || (calls_user_has_mfa && !is_admin_users) {
+                    offenders.push(format!(
+                        "{}:{}: {}",
+                        relative.display(),
+                        lineno + 1,
+                        line.trim()
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "a handler outside step_up.rs re-implements the step-up rule instead of calling \
+         require_fresh_step_up / require_fresh_step_up_or_refuse_federated:\n{}",
+        offenders.join("\n")
+    );
+}
