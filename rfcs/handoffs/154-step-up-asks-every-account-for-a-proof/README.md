@@ -7,7 +7,22 @@
   reviewed one by one (D7). Stage 1 is dispatched.
 - Proposed the same day, and revised before the decision, after a second review against the project's principles.
 
-**Whose turn it is:** the implementation role's, on stage 1. It can start now.
+**Whose turn it is:** the implementation role's, on stage 1's fix round. It can start now.
+
+**Stage 1 returned 2026-12-07** (`stage/0.98.0-stage-1` at `fad06d8`, CI `47666822345`, 29 of 29). The architect's
+review asks for one fix round, eight items:
+- return targets that the type system enforces;
+- the seven return paths, not five;
+- the page offering only the proofs the account has;
+- the reason, on the page;
+- the CHANGELOG's trade-off;
+- the FAQ's false claim;
+- the guard's file exemption;
+- two missing pieces of mutation evidence.
+
+**A known limit, not this RFC's.** Some gated actions are not Class-A commands, so the HTTP gate is their only check:
+`clients_delete` (C06) and signing out other sessions (U19), for example. RFC 102 B-F8 recorded them. The rule
+RFC 154 sets applies at that gate. No in-transaction re-check backs it there until those actions become commands.
 
 **Stage 1 dispatched 2026-12-06:**
 [`0.98.0-stage-1-local-and-directory-2026-12-06.md`](0.98.0-stage-1-local-and-directory-2026-12-06.md). It covers
