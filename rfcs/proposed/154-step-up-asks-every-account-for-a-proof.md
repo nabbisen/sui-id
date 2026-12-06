@@ -19,6 +19,14 @@ in-transaction re-check), `crates/sui-id-store/src/repos/sessions.rs`, `crates/s
 **Handoff.** [`../handoffs/154-step-up-asks-every-account-for-a-proof/README.md`](../handoffs/154-step-up-asks-every-account-for-a-proof/README.md)
 **Accountable owner and approver.** `@nabbisen`.
 **RFC author / architect.** High-capability model, requirements-architect role.
+**Revised.** 2026-12-06, by the architect, before any decision. A second review against the project's two principles
+(safe and secure; impossible to misunderstand) found:
+- two defects on the step-up page (§2);
+- a session-swapping case D4 had not closed;
+- an L06 count in D4 that would punish a provider's limitation;
+- a trade-off in D2 and D6 that the first draft did not state.
+
+§3.7 is new. D1, D2, D4 and D6, §5, §6, §8 and §9 changed with it.
 
 ## §1: the problem
 
@@ -77,6 +85,18 @@ a lower bound.
 
   `first_factor_proof_decision` (`handlers.rs`) checks the proof. It takes the `StepUp` rate-limit bucket, and on a
   wrong password runs L06 (counted on the session, revoked at five).
+- **The step-up page misleads, in two ways** (read in `crates/sui-id/src/http/handlers/step_up.rs` and
+  `crates/sui-id-i18n/src/locale/*.rs`):
+  - **its hint offers a recovery code**: *"Six-digit code from your authenticator app, or a recovery code."*, in all
+    three locales. A recovery code is refused for step-up (RFC 089; RFC 102 B3), and each refusal is counted by L06.
+    A person who follows the hint five times has their session revoked;
+  - **it sends seven gates to the wrong page afterwards.** `sanitise_return_to` admits a path that starts with an
+    allowlisted prefix, and every prefix ends in `/`. Seven call sites pass a path without one: `/admin/users`,
+    `/admin/clients` and `/admin/signing-keys`. Each falls back to `/me/security`, so an administrator who steps up
+    lands on their own security page instead of the page they came from. No test asserts the redirect's target.
+
+  Its lede names neither the action nor the reason: *"Before performing this security-sensitive action, please
+  confirm your identity with a code from your authenticator app."*
 - **Upstream re-authentication exists** since RFC 152 Q6b. Federated sign-in can send `prompt=login&max_age=0` and
   check the provider's `auth_time` (`crates/sui-id/src/http/handlers/federation.rs`, `reauth_state.rs`). It is used
   for sign-in only. That sign-in replaces the session.
@@ -94,6 +114,11 @@ a lower bound.
 5. **No weaker fallback** (RFC 102 N10). If the proof cannot be checked (a directory or provider is unreachable), the
    action is refused.
 6. **What authorized each action stays in its audit event.**
+7. **A person always knows what they are confirming, and why.**
+   - The step-up page names the action it unlocks.
+   - It asks only for a proof this account holds, and never mentions one it lacks or one it refuses.
+   - It returns the person to where they were.
+   - Every refusal says what happened and what to do next.
 
 ## §4: decisions
 
@@ -109,12 +134,23 @@ shows that account a current-password field, using `first_factor_proof_decision`
 A correct password commits through L05 with a new `StepUpProof::Password`, recording method `password`. A wrong one
 runs L06 and gets the uniform failure response.
 
+The page reads, for example: *"To disable this user, enter your password. This makes sure the request comes from you,
+and not from someone using this browser."* The action's name comes from the allowlist entry the return path matched
+(§5.3). A path that matches none gets a generic name.
+
 **D2. A sign-in is a proof.** *(Recommended.)* Within the window, a sign-in has just proved the same thing a step-up
 would. A password sign-in to an account without a second factor (L01) records the session fresh, with method
 `password`, as a second-factor sign-in (L02) does today. A directory sign-in (L03) does the same. A federated sign-in
 (L04) does not: the provider may have answered from its own old session. Only D4's confirmed re-authentication
 counts. Without D2, every person without a second factor would type their password twice within a minute: once to
 sign in, and again at their first gated action.
+
+**The trade-off, stated.** Adding a first factor (B7) and changing the address (R7) ask for the password **at the
+action** today. With D2 and D6, a proof within the last five minutes suffices there too. A cookie stolen within five
+minutes of the person's own sign-in would then reach them. That is the contract RFC 102 set for every other gate. It
+is also what every account with a second factor has had since RFC 102: its TOTP sign-in counts as fresh. This RFC
+recommends one contract everywhere. The alternative is to exempt those two actions from session freshness and ask at
+the action for every account, including those with a second factor. That is coherent too, but it is a second rule.
 
 **D3. Freshness counts only at the account's strength.** *(Required by §3.2, not optional.)* Whenever the account has a
 second factor, a recorded method counts only if it is one: `totp` or `webauthn`. `password` and `federated` prove a
@@ -132,8 +168,19 @@ to the current session**. The callback must return:
 - the same link (provider and subject) as the session's account;
 - an `auth_time` at or after the start.
 
-Then L05 commits method `federated` **on the existing session**; it does not replace it. A different upstream
-identity, or an unconfirmed `auth_time`, is refused and counted by L06. An unreachable provider refuses (§3.5).
+Then L05 commits method `federated` **on the existing session**; it does not replace it.
+- **Only the browser that started it can finish it.** The callback is accepted only with the same session cookie that
+  started the re-authentication, matched with the `state` the start recorded. Otherwise a thief could start one with a
+  stolen cookie and lure the real person into finishing it at the provider. The person's own browser carries a
+  different session, so the attempt fails.
+- **Every linked provider is offered.** An account linked to two providers can use either.
+- **A failure is recorded, not counted.** A different upstream identity, or an `auth_time` the provider did not
+  confirm, is refused and written to the audit log. It is **not** counted by L06. L06 bounds guessing at a secret sui-id
+  checks; here sui-id checks no secret, and the provider throttles its own sign-in. Counting would revoke the session
+  of a person whose provider ignores `prompt=login`, and that person did nothing wrong.
+- **Each refusal says what happened and names the provider.** For example: *"{provider} did not confirm a new sign-in,
+  so this action can't be confirmed. Ask an administrator."* An unreachable or disabled provider refuses the same way
+  (§3.5).
 - *Why not reuse sign-in, which replaces the session?* Because a person who picks another account at the provider
   would find themselves signed in as someone else. A step-up that changes who you are is confusing, even though
   nothing is gained by it.
@@ -152,6 +199,9 @@ re-authentication existed; RFC 152 Q6b added that later. With D6 it needs no cod
 `ConfirmFactorProof` go. The person meets the same step-up page before adding a factor or changing their address as
 before any other gated action. The cost is one more page on those two paths, which is the same page everywhere else.
 The alternative keeps three ways to ask one question.
+Because the page names the action (§3.7), folding does not hide what the password is for. If the five minutes run out
+while the person fills in a form, the submission returns them to the step-up page and then to that form. This is what
+happens today for an account with a second factor.
 Not yet measured: passkey registration starts from script, which receives the step-up redirect as a response. How it
 already handles that for an account with a factor is the stage's first measurement.
 
@@ -178,7 +228,11 @@ They ship together: S1 alone would leave federated accounts on the old rule whil
    - **RFC 103 D6 keeps its meaning.** Today `issue_recovery_link_as_admin` refuses an administrator without a second
      factor by matching `Fresh { .. }`. Under D1 a password makes such a session `Fresh`, so that match would silently
      let them through. It becomes "fresh **with a second-factor method**", through D3's same function.
-3. **The step-up page** shows one of three forms:
+3. **The step-up page.**
+   - The allowlist becomes a table of a path, how it matches, and the action's name, in each locale. A prefix matches
+     at a `/` boundary or as the whole path, so `/admin/users` and `/admin/users/…` both match `/admin/users`.
+   - The recovery-code hint goes, in all three locales.
+   - The page shows one of three forms:
    - second factors, as today;
    - a current-password field;
    - *"Sign in again with {provider}"*.
@@ -216,6 +270,8 @@ Each is held by a test, and each test fails under the named mutation.
 | **A directory account**: rebind succeeds, then passes; unreachable directory refuses and records nothing | the `DirectoryUnavailable` arm allowing |
 | **D4**: same link and fresh `auth_time` passes, on the same session id; another subject at the same provider is refused and counted; a stale `auth_time` is refused | the link comparison removed; the `auth_time` check removed; the session replaced instead of updated |
 | **D5/D6**: a federated no-factor account can add TOTP after D4's proof, and can change its address; neither form has a password field any longer | the gate call removed from each |
+| **The page tells the truth**: no locale's step-up page mentions a recovery code; for each allowlist entry, a step-up returns to the path it came from, including the seven bare paths of §2; the page names the action | the hint restored; the `/` boundary removed |
+| **D4's binding**: a callback carrying another session's cookie, or none, is refused and commits nothing; a refused callback is audited and leaves L06's count unchanged | the session comparison removed; L06 called |
 | **No handler carries its own rule**: a scan asserts that no handler outside `handlers.rs` and the step-up page calls `user_has_mfa` or `first_factor_proof` | a handler-local `user_has_mfa` check added |
 
 ## §7: alternatives, and why not
@@ -232,9 +288,14 @@ Each is held by a test, and each test fails under the named mutation.
 
 ## §8: out of scope
 
-- **A second factor required for administrators**, or for every account, by a setting. It is worth its own RFC: RFC 103
-  already refuses an administrator without a second factor for recovery links. This RFC makes the rule safe without
-  one; it does not make one compulsory.
+- **A second factor required for administrators.** *Recommended as the next RFC.* This RFC stops a stolen cookie. It
+  does not stop someone who holds an administrator's cookie **and** password. For the console of an identity provider,
+  that is the stronger end state. RFC 103 D6 already requires a second factor of an administrator who issues a
+  recovery link. It is a separate decision because it changes who can administer at all:
+  - an upgrade must not lock out a sole administrator who has none;
+  - the first run needs an enrolment path before the first gated action.
+
+  Every account, by a setting, follows from it.
 - **The freshness window's length.** It stays one number, 300 seconds.
 - **Step-up through a recovery code.** It stays refused (RFC 089).
 
@@ -244,6 +305,7 @@ Each is held by a test, and each test fails under the named mutation.
   action. That includes an administrator's whole console.
 - **What it leaves.** A thief who holds the cookie **and** the password still passes, as RFC 102 B7 already records
   for factor enrolment. That is the case a second factor exists for (§8).
+- **Session swapping (D4).** A re-authentication started by one session can finish only in that session's browser.
 - **The oracle.** The password field is a password oracle for the session's holder. It is bounded by the `StepUp`
   bucket and by L06's revocation at five, as B7's is today (RFC 102 N1).
 - **Availability.**
