@@ -3,16 +3,30 @@ use super::{resolve_return_target, sanitise_return_to};
 // ── RFC 154 §3.6: the return-path table replaces RFC 089's flat
 // prefix allowlist with a per-action-shape match ─────────────────────
 
+// RFC 154 fix round F1: `StepUpTarget::parse` now parses an id-carrying
+// segment into the real id type it names, not an opaque echoed string --
+// a placeholder like "some-uuid" is no longer a valid `UserId` and would
+// collapse to the fallback, so these use real UUID shapes.
+
 #[test]
 fn allowlisted_admin_users_path_accepted() {
-    let result = sanitise_return_to("/admin/users/some-uuid/delete-confirm");
-    assert_eq!(result, "/admin/users/some-uuid/delete-confirm");
+    let result =
+        sanitise_return_to("/admin/users/00000000-0000-0000-0000-000000000001/delete-confirm");
+    assert_eq!(
+        result,
+        "/admin/users/00000000-0000-0000-0000-000000000001/delete-confirm"
+    );
 }
 
 #[test]
 fn allowlisted_admin_signing_keys_path_accepted() {
-    let result = sanitise_return_to("/admin/signing-keys/some-id/delete-confirm");
-    assert_eq!(result, "/admin/signing-keys/some-id/delete-confirm");
+    let result = sanitise_return_to(
+        "/admin/signing-keys/00000000-0000-0000-0000-000000000001/delete-confirm",
+    );
+    assert_eq!(
+        result,
+        "/admin/signing-keys/00000000-0000-0000-0000-000000000001/delete-confirm"
+    );
 }
 
 #[test]
@@ -78,8 +92,14 @@ fn an_invalid_return_to_collapsing_to_me_security_gets_the_generic_name() {
 #[test]
 fn an_id_carrying_return_to_names_its_action() {
     let t = sui_id_i18n::Locale::En.strings();
-    let (path, action) = resolve_return_target("/admin/users/some-uuid/delete-confirm", t);
-    assert_eq!(path, "/admin/users/some-uuid/delete-confirm");
+    let (path, action) = resolve_return_target(
+        "/admin/users/00000000-0000-0000-0000-000000000001/delete-confirm",
+        t,
+    );
+    assert_eq!(
+        path,
+        "/admin/users/00000000-0000-0000-0000-000000000001/delete-confirm"
+    );
     assert_eq!(action, t.step_up_action_delete_user);
 }
 
@@ -130,27 +150,108 @@ fn embedded_nul_collapses() {
     assert_eq!(sanitise_return_to("/admin/users/\0etc"), "/me/security");
 }
 
+// ── RFC 154 fix round F1: every target round-trips ─────────────────────
+
+#[test]
+fn every_step_up_target_round_trips_through_its_own_path() {
+    // target -> path() -> parse() -> the same variant, naming the same
+    // action -- proving `parse` really does recognise every shape `path`
+    // can produce, not just the handful exercised above. `path`/`action`
+    // are exhaustive matches over the enum (a variant missing from either
+    // is a compile error, not a silent runtime fallback); this is the
+    // complementary proof that the *parse* direction covers every
+    // variant too.
+    use crate::handlers::StepUpTarget;
+    use sui_id_shared::ids::{ClientId, FederationProviderId, SigningKeyId, UserId};
+
+    let user = UserId::new();
+    let provider = FederationProviderId::new();
+    let client = ClientId::new();
+    let signing_key = SigningKeyId::new();
+
+    let targets: Vec<StepUpTarget> = vec![
+        StepUpTarget::SignOutEverywhere,
+        StepUpTarget::ManageMfa,
+        StepUpTarget::ManagePasskeys,
+        StepUpTarget::ChangeOwnEmail,
+        StepUpTarget::DisableUser(user),
+        StepUpTarget::DeleteUser(user),
+        StepUpTarget::ResetUserMfa(user),
+        StepUpTarget::IssueRecoveryLink(user),
+        StepUpTarget::RenameUser(user),
+        StepUpTarget::ChangeUserEmail(user),
+        StepUpTarget::ReleaseUsername("jane_doe-99".to_owned()),
+        StepUpTarget::UnlinkFederation(user, provider),
+        StepUpTarget::DeleteClient(client),
+        StepUpTarget::ManageClient,
+        StepUpTarget::DeleteSigningKey(signing_key),
+        StepUpTarget::RotateSigningKey,
+        StepUpTarget::EnableFederationProvider(provider),
+        StepUpTarget::DisableFederationProvider(provider),
+        StepUpTarget::DeleteFederationProvider(provider),
+        StepUpTarget::ChangeHibpMode(sui_id_store::models::HibpMode::Block),
+        StepUpTarget::ConfirmEmailSettings,
+    ];
+
+    let t = sui_id_i18n::Locale::En.strings();
+    for target in &targets {
+        let path = target.path();
+        let parsed = StepUpTarget::parse(&path)
+            .unwrap_or_else(|| panic!("{path} did not round-trip back to a target"));
+        assert_eq!(&parsed, target, "{path} parsed back to a different target");
+        assert_eq!(
+            parsed.action(t),
+            target.action(t),
+            "{path} named a different action after the round trip"
+        );
+    }
+}
+
+#[test]
+fn unlink_federation_keeps_its_two_ids_in_order_through_the_round_trip() {
+    // `UnlinkFederation` carries two distinct ids in the same path --
+    // confirm they survive in the right order, not just that *some* two
+    // ids parsed.
+    use crate::handlers::StepUpTarget;
+    use sui_id_shared::ids::{FederationProviderId, UserId};
+
+    let user = UserId::new();
+    let other_user = UserId::new();
+    let provider = FederationProviderId::new();
+
+    let path = StepUpTarget::UnlinkFederation(user, provider).path();
+    match StepUpTarget::parse(&path) {
+        Some(StepUpTarget::UnlinkFederation(parsed_user, parsed_provider)) => {
+            assert_eq!(parsed_user, user);
+            assert_eq!(parsed_provider, provider);
+            assert_ne!(parsed_user, other_user);
+        }
+        other => panic!("expected UnlinkFederation, got {other:?}"),
+    }
+}
+
 // ── RFC 154 §3's own rule: no handler re-implements it ────────────────
 
 /// Walks `crates/sui-id/src/http/handlers/*.rs`, recursively, skipping this
 /// module (`step_up`, which *is* the rule's one caller besides
 /// `handlers.rs` -- not walked at all, since it is `handlers.rs`'s sibling
-/// file, not under this directory). Every other handler must decide
-/// whether a session is stepped up through [`super::super::super::
-/// require_fresh_step_up`] or [`super::super::super::
-/// require_fresh_step_up_or_refuse_federated`] (re-exported by
-/// `handlers.rs`), never its own call to `user_has_mfa`,
+/// file, not under this directory). Every handler under this directory
+/// must decide whether a session is stepped up through
+/// [`super::super::super::require_fresh_step_up`] or
+/// [`super::super::super::require_fresh_step_up_or_refuse_federated`]
+/// (re-exported by `handlers.rs`), never its own call to `user_has_mfa`,
 /// `first_factor_proof` or `first_factor_proof_decision`.
 ///
-/// `admin/users.rs` is the one allowed exception, and only for
-/// `user_has_mfa`: RFC 103 D6 requires a genuine second-factor proof for
-/// issuing a recovery link -- stricter than the general step-up rule,
-/// which RFC 154 D1 widened to also accept a password proof -- so the
-/// handler reads `user_has_mfa` itself, after `require_fresh_step_up` has
-/// already run, to show the right refusal page instead of a dead-end
-/// redirect. That is layering a documented, RFC-103-specific exception on
-/// top of the shared gate, not a second decision of the gate itself, and
-/// predates this stage (RFC 103 stage 4, RFC 115 stage 3).
+/// Fix round F7: `admin/users.rs` used to be exempted file-wide for
+/// `user_has_mfa` (RFC 103 D6 needs a genuine second-factor proof for
+/// issuing a recovery link, stricter than the general rule RFC 154 D1
+/// widened to also accept a password proof). That exemption is gone --
+/// `admin/users.rs` now calls `administrator_has_second_factor`
+/// (`handlers.rs`), the one function allowed to call `user_has_mfa`
+/// directly, and since `handlers.rs` itself sits outside this walk (it is
+/// this directory's sibling, not under it), no exemption is needed here
+/// at all: a `user_has_mfa` call appearing anywhere this walk reaches is
+/// always the rule being reimplemented.
 #[test]
 fn no_other_handler_reimplements_the_rule() {
     let handlers_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/http/handlers");
@@ -178,12 +279,11 @@ fn no_other_handler_reimplements_the_rule() {
                 .strip_prefix(&handlers_dir)
                 .expect("walked path is under handlers_dir");
             let text = std::fs::read_to_string(&path).expect("readable source file");
-            let is_admin_users = relative == std::path::Path::new("admin/users.rs");
             for (lineno, line) in text.lines().enumerate() {
                 let calls_user_has_mfa = line.contains("user_has_mfa");
                 let calls_first_factor = line.contains("first_factor_proof_decision")
                     || line.contains("first_factor_proof(");
-                if calls_first_factor || (calls_user_has_mfa && !is_admin_users) {
+                if calls_first_factor || calls_user_has_mfa {
                     offenders.push(format!(
                         "{}:{}: {}",
                         relative.display(),

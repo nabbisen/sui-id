@@ -82,8 +82,12 @@ pub async fn mfa_enroll_start(
     // proof for a user with no factor yet, same as any other gated action.
     // A federated account with no factor is refused outright (D4, stage 2,
     // is not built yet).
-    match crate::handlers::require_fresh_step_up_or_refuse_federated(&app, &ctx, "/me/security/mfa")
-        .await
+    match crate::handlers::require_fresh_step_up_or_refuse_federated(
+        &app,
+        &ctx,
+        &crate::handlers::StepUpTarget::ManageMfa,
+    )
+    .await
     {
         Ok(crate::handlers::StepUpOrFederatedOutcome::Proceed) => {}
         Ok(crate::handlers::StepUpOrFederatedOutcome::FederatedUnavailable) => {
@@ -149,7 +153,12 @@ pub async fn mfa_enroll_confirm(
     enforce_csrf(&jar, Some(&form.csrf))?;
     // RFC 102 B7: a user who already has a factor must be freshly stepped
     // up. A user with none reached this form through the gated start.
-    if let Err(resp) = crate::handlers::require_fresh_step_up(&app, &ctx, "/me/security/mfa").await
+    if let Err(resp) = crate::handlers::require_fresh_step_up(
+        &app,
+        &ctx,
+        &crate::handlers::StepUpTarget::ManageMfa,
+    )
+    .await
     {
         return Ok(resp);
     }
@@ -189,8 +198,12 @@ pub async fn mfa_disable(
     // RFC 058: dangerous self-service action — disabling MFA reduces
     // the user's own account security and is one of the canonical
     // post-compromise attacker moves. Step-up is required.
-    if let Err(redirect) =
-        crate::handlers::require_fresh_step_up(&app, &ctx, "/me/security/mfa").await
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(
+        &app,
+        &ctx,
+        &crate::handlers::StepUpTarget::ManageMfa,
+    )
+    .await
     {
         return Ok(redirect);
     }
@@ -217,7 +230,12 @@ pub async fn mfa_regenerate_recovery(
     enforce_csrf(&jar, Some(&form.csrf))?;
     // RFC 102 B7: fresh recovery codes are a factor; a user with TOTP
     // enabled must be freshly stepped up to mint them.
-    if let Err(resp) = crate::handlers::require_fresh_step_up(&app, &ctx, "/me/security/mfa").await
+    if let Err(resp) = crate::handlers::require_fresh_step_up(
+        &app,
+        &ctx,
+        &crate::handlers::StepUpTarget::ManageMfa,
+    )
+    .await
     {
         return Ok(resp);
     }

@@ -36,12 +36,13 @@ pub async fn clients_delete_confirm_get(
         return Err(crate::errors::HttpError::html_403_auditor());
     }
     let State(app) = state_ext;
-    let return_to = format!("/admin/clients/{id}/delete-confirm");
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
-        return Ok(redirect);
-    }
     let cid = ClientId::from_str(&id)
         .map_err(|_| HttpError::html(CoreError::BadRequest("invalid client id".into())))?;
+    let step_up_target = crate::handlers::StepUpTarget::DeleteClient(cid);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
+        return Ok(redirect);
+    }
     let client = clients::get(&app.db, cid)
         .await
         .map_err(|e| HttpError::html(sui_id_core::errors::CoreError::from(e)))?;
@@ -384,8 +385,12 @@ pub async fn clients_set_disabled(
     // RFC 060 bug fix: also gate on `_confirmed=1`.
     crate::handlers::require_confirmed(&form.confirmed)?;
     // RFC 058: step-up immediately after CSRF + confirm gate.
-    if let Err(redirect) =
-        crate::handlers::require_fresh_step_up(&app, &ctx, "/admin/clients").await
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(
+        &app,
+        &ctx,
+        &crate::handlers::StepUpTarget::ManageClient,
+    )
+    .await
     {
         return Ok(redirect);
     }
@@ -427,17 +432,18 @@ pub async fn clients_delete(
     // alongside §2's table during this stage's catalogue, not literally
     // named there (only `/admin/clients`'s two no-confirm-page actions
     // are), but the identical bug.
-    let return_to = format!("/admin/clients/{id}/delete-confirm");
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
+    let cid = ClientId::from_str(&id)
+        .map_err(|_| HttpError::html(CoreError::BadRequest("invalid client id".into())))?;
+    let step_up_target = crate::handlers::StepUpTarget::DeleteClient(cid);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
         return Ok(redirect);
     }
-    let target = ClientId::from_str(&id)
-        .map_err(|_| HttpError::html(CoreError::BadRequest("invalid client id".into())))?;
     admin_uc::delete_client(
         &app.db,
         &app.clock,
         admin_actor,
-        target,
+        cid,
         form.reason_opt(),
         &app.caches,
     )
@@ -713,8 +719,12 @@ pub async fn clients_rotate_secret_post(
     let State(app) = state_ext;
     crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
     crate::handlers::require_confirmed(&form.confirmed)?;
-    if let Err(redirect) =
-        crate::handlers::require_fresh_step_up(&app, &ctx, "/admin/clients").await
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(
+        &app,
+        &ctx,
+        &crate::handlers::StepUpTarget::ManageClient,
+    )
+    .await
     {
         return Ok(redirect);
     }

@@ -228,8 +228,12 @@ pub async fn email_change_form_get(
     jar: CookieJar,
 ) -> Result<Response, HttpError> {
     let State(app) = state_ext;
-    if let Err(redirect) =
-        crate::handlers::require_fresh_step_up(&app, &ctx, "/me/security/email/change").await
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(
+        &app,
+        &ctx,
+        &crate::handlers::StepUpTarget::ChangeOwnEmail,
+    )
+    .await
     {
         return Ok(redirect);
     }
@@ -260,8 +264,12 @@ pub async fn email_change_confirm_screen_post(
 ) -> Result<Response, HttpError> {
     let State(app) = state_ext;
     crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
-    if let Err(redirect) =
-        crate::handlers::require_fresh_step_up(&app, &ctx, "/me/security/email/change").await
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(
+        &app,
+        &ctx,
+        &crate::handlers::StepUpTarget::ChangeOwnEmail,
+    )
+    .await
     {
         return Ok(redirect);
     }
@@ -321,7 +329,7 @@ pub async fn email_change_post(
     match crate::handlers::require_fresh_step_up_or_refuse_federated(
         &app,
         &ctx,
-        "/me/security/email/change",
+        &crate::handlers::StepUpTarget::ChangeOwnEmail,
     )
     .await
     {

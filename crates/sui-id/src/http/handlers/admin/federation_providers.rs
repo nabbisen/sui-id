@@ -362,8 +362,9 @@ pub async fn federation_providers_enable_confirm_get(
     // canonical id, never the raw path segment (S5 review).
     let provider_id = parse_provider_id(&id)?;
     let id = provider_id.to_string();
-    let return_to = format!("/admin/federation-providers/{id}/enable-confirm");
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
+    let step_up_target = crate::handlers::StepUpTarget::EnableFederationProvider(provider_id);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
         return Ok(redirect);
     }
     let row = federation_provider::get(&app.db, provider_id)
@@ -402,14 +403,15 @@ pub async fn federation_providers_enable_post(
     // canonical id, never the raw path segment (S5 review).
     let provider_id = parse_provider_id(&id)?;
     let id = provider_id.to_string();
-    let return_to = format!("/admin/federation-providers/{id}/enable-confirm");
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
+    let step_up_target = crate::handlers::StepUpTarget::EnableFederationProvider(provider_id);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
         return Ok(redirect);
     }
     match federation_preflight::check_and_enable(&app, admin_actor, provider_id).await {
         Ok(()) => Ok(Redirect::to("/admin/federation-providers?flash=enabled").into_response()),
         Err(CheckAndEnableError::StepUpRequired) => {
-            Ok(crate::handlers::step_up_redirect(&return_to))
+            Ok(crate::handlers::step_up_redirect(&step_up_target))
         }
         Err(e) => {
             render_enable_confirm_with_error(&app, &jar, id, provider_id, e, lang, username).await
@@ -510,8 +512,9 @@ pub async fn federation_providers_disable_confirm_get(
     // canonical id, never the raw path segment (S5 review).
     let provider_id = parse_provider_id(&id)?;
     let id = provider_id.to_string();
-    let return_to = format!("/admin/federation-providers/{id}/disable-confirm");
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
+    let step_up_target = crate::handlers::StepUpTarget::DisableFederationProvider(provider_id);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
         return Ok(redirect);
     }
     let row = federation_provider::get(&app.db, provider_id)
@@ -550,8 +553,9 @@ pub async fn federation_providers_disable_post(
     // canonical id, never the raw path segment (S5 review).
     let provider_id = parse_provider_id(&id)?;
     let id = provider_id.to_string();
-    let return_to = format!("/admin/federation-providers/{id}/disable-confirm");
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
+    let step_up_target = crate::handlers::StepUpTarget::DisableFederationProvider(provider_id);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
         return Ok(redirect);
     }
     let now = app.clock.now();
@@ -574,7 +578,7 @@ pub async fn federation_providers_disable_post(
             Ok(Redirect::to("/admin/federation-providers?flash=already_disabled").into_response())
         }
         Err(DisableFederationProviderError::StepUpRequired) => {
-            Ok(crate::handlers::step_up_redirect(&return_to))
+            Ok(crate::handlers::step_up_redirect(&step_up_target))
         }
         Err(e) => {
             let row = federation_provider::get(&app.db, provider_id)
@@ -620,8 +624,9 @@ pub async fn federation_providers_delete_confirm_get(
     // the canonical id, never the raw path segment (S5 review).
     let provider_id = parse_provider_id(&id)?;
     let id = provider_id.to_string();
-    let return_to = format!("/admin/federation-providers/{id}/delete-confirm");
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
+    let step_up_target = crate::handlers::StepUpTarget::DeleteFederationProvider(provider_id);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
         return Ok(redirect);
     }
     let row = federation_provider::get(&app.db, provider_id)
@@ -662,14 +667,15 @@ pub async fn federation_providers_delete_post(
     crate::handlers::require_confirmed(&form.confirmed)?;
     let provider_id = parse_provider_id(&id)?;
     let id = provider_id.to_string();
-    let return_to = format!("/admin/federation-providers/{id}/delete-confirm");
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
+    let step_up_target = crate::handlers::StepUpTarget::DeleteFederationProvider(provider_id);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
         return Ok(redirect);
     }
     match federation_provider_admin::delete_provider(&app, admin_actor, provider_id).await {
         Ok(()) => Ok(Redirect::to("/admin/federation-providers?flash=deleted").into_response()),
         Err(DeleteProviderError::StepUpRequired) => {
-            Ok(crate::handlers::step_up_redirect(&return_to))
+            Ok(crate::handlers::step_up_redirect(&step_up_target))
         }
         Err(e) => {
             let row = federation_provider::get(&app.db, provider_id)

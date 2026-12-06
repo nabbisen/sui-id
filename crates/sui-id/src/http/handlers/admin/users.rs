@@ -108,9 +108,8 @@ pub async fn users_new_get(
     // recovery link, and issuing one needs the administrator's own second
     // factor (RFC 103 D6). Say so *before* the form is filled in, not on the
     // confirm screen after the account already exists (RFC 115 stage 2 review).
-    let has_second_factor = sui_id_core::step_up::user_has_mfa(&app.db, admin_id)
-        .await
-        .map_err(HttpError::html)?;
+    let has_second_factor =
+        crate::handlers::administrator_has_second_factor(&app, admin_id).await?;
     let flash = (!has_second_factor).then(|| Flash {
         kind: FlashKind::Warn,
         text: lang.strings().users_create_needs_second_factor.to_owned(),
@@ -237,12 +236,13 @@ pub async fn users_set_disabled(
     // RFC 058: step-up immediately after CSRF + confirm gate. RFC 154
     // §3.6: back to this same action's own confirm page, like every
     // other confirm-gated admin action, not the flat list.
-    let return_to = format!("/admin/users/{id}/disable-confirm");
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
-        return Ok(redirect);
-    }
     let target = UserId::from_str(&id)
         .map_err(|_| HttpError::html(CoreError::BadRequest("invalid user id".into())))?;
+    let step_up_target = crate::handlers::StepUpTarget::DisableUser(target);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
+        return Ok(redirect);
+    }
     let value = matches!(form.disabled.as_str(), "true" | "on" | "1");
     let reason_opt = if form.reason.trim().is_empty() {
         None
@@ -253,7 +253,7 @@ pub async fn users_set_disabled(
         admin_uc::set_user_disabled(&app.db, &app.clock, admin_actor, target, value, reason_opt)
             .await
     {
-        return crate::handlers::gated_command_error(e, &return_to);
+        return crate::handlers::gated_command_error(e, &step_up_target);
     }
     Ok(Redirect::to("/admin/users").into_response())
 }
@@ -270,16 +270,17 @@ pub async fn users_delete(
     crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
     crate::handlers::require_confirmed(&form.confirmed)?;
     // RFC 154 §3.6: back to this action's own confirm page.
-    let return_to = format!("/admin/users/{id}/delete-confirm");
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
-        return Ok(redirect);
-    }
     let target = UserId::from_str(&id)
         .map_err(|_| HttpError::html(CoreError::BadRequest("invalid user id".into())))?;
+    let step_up_target = crate::handlers::StepUpTarget::DeleteUser(target);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
+        return Ok(redirect);
+    }
     if let Err(e) =
         admin_uc::delete_user(&app.db, &app.clock, admin_actor, target, form.reason_opt()).await
     {
-        return crate::handlers::gated_command_error(e, &return_to);
+        return crate::handlers::gated_command_error(e, &step_up_target);
     }
     Ok(Redirect::to("/admin/users").into_response())
 }
@@ -298,16 +299,17 @@ pub async fn users_mfa_reset(
     crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
     crate::handlers::require_confirmed(&form.confirmed)?;
     // RFC 154 §3.6: back to this action's own confirm page.
-    let return_to = format!("/admin/users/{id}/mfa-reset-confirm");
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
-        return Ok(redirect);
-    }
     let target = UserId::from_str(&id)
         .map_err(|_| HttpError::html(CoreError::BadRequest("invalid user id".into())))?;
+    let step_up_target = crate::handlers::StepUpTarget::ResetUserMfa(target);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
+        return Ok(redirect);
+    }
     if let Err(e) =
         admin_uc::admin_reset_mfa(&app.db, &app.clock, admin_actor, target, form.reason_opt()).await
     {
-        return crate::handlers::gated_command_error(e, &return_to);
+        return crate::handlers::gated_command_error(e, &step_up_target);
     }
     Ok(Redirect::to("/admin/users").into_response())
 }
@@ -565,12 +567,13 @@ pub async fn users_delete_confirm_get(
         return Err(crate::errors::HttpError::html_403_auditor());
     }
     let State(app) = state_ext;
-    let return_to = format!("/admin/users/{id}/delete-confirm");
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
-        return Ok(redirect);
-    }
     let target = UserId::from_str(&id)
         .map_err(|_| HttpError::html(CoreError::BadRequest("invalid user id".into())))?;
+    let step_up_target = crate::handlers::StepUpTarget::DeleteUser(target);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
+        return Ok(redirect);
+    }
     let user = users::get(&app.db, target)
         .await
         .map_err(|e| HttpError::html(sui_id_core::errors::CoreError::from(e)))?;
@@ -597,12 +600,13 @@ pub async fn users_mfa_reset_confirm_get(
         return Err(crate::errors::HttpError::html_403_auditor());
     }
     let State(app) = state_ext;
-    let return_to = format!("/admin/users/{id}/mfa-reset-confirm");
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
-        return Ok(redirect);
-    }
     let target = UserId::from_str(&id)
         .map_err(|_| HttpError::html(CoreError::BadRequest("invalid user id".into())))?;
+    let step_up_target = crate::handlers::StepUpTarget::ResetUserMfa(target);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
+        return Ok(redirect);
+    }
     let user = users::get(&app.db, target)
         .await
         .map_err(|e| HttpError::html(sui_id_core::errors::CoreError::from(e)))?;
@@ -692,19 +696,17 @@ pub async fn users_recovery_link_confirm_get(
         return Err(crate::errors::HttpError::html_403_auditor());
     }
     let State(app) = state_ext;
-    let return_to = format!("/admin/users/{id}/recovery-link-confirm");
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
-        return Ok(redirect);
-    }
     let target = UserId::from_str(&id)
         .map_err(|_| HttpError::html(CoreError::BadRequest("invalid user id".into())))?;
+    let step_up_target = crate::handlers::StepUpTarget::IssueRecoveryLink(target);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
+        return Ok(redirect);
+    }
     let user = users::get(&app.db, target)
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)))?;
-    if !sui_id_core::step_up::user_has_mfa(&app.db, admin_id)
-        .await
-        .map_err(HttpError::html)?
-    {
+    if !crate::handlers::administrator_has_second_factor(&app, admin_id).await? {
         return Ok(recovery_refused_page(
             &app,
             lang,
@@ -748,12 +750,13 @@ pub async fn users_recovery_link(
     let State(app) = state_ext;
     crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
     crate::handlers::require_confirmed(&form.confirmed)?;
-    let confirm_url = format!("/admin/users/{id}/recovery-link-confirm");
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &confirm_url).await {
-        return Ok(redirect);
-    }
     let target = UserId::from_str(&id)
         .map_err(|_| HttpError::html(CoreError::BadRequest("invalid user id".into())))?;
+    let step_up_target = crate::handlers::StepUpTarget::IssueRecoveryLink(target);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
+        return Ok(redirect);
+    }
     // The page needs the username, so read it before issuing: a lookup that
     // fails after issuing would leave a live link nobody could be shown.
     let user = match users::get(&app.db, target).await {
@@ -788,11 +791,8 @@ pub async fn users_recovery_link(
             // administrator has no second factor to step up with (D6). A
             // redirect to the step-up page would be a dead end for the
             // second case, so say so instead.
-            if sui_id_core::step_up::user_has_mfa(&app.db, admin_id)
-                .await
-                .map_err(HttpError::html)?
-            {
-                return Ok(crate::handlers::step_up_redirect(&confirm_url));
+            if crate::handlers::administrator_has_second_factor(&app, admin_id).await? {
+                return Ok(crate::handlers::step_up_redirect(&step_up_target));
             }
             return Ok(recovery_refused_page(
                 &app,
@@ -1054,12 +1054,13 @@ pub async fn users_rename_get(
         return Err(crate::errors::HttpError::html_403_auditor());
     }
     let State(app) = state_ext;
-    let return_to = format!("/admin/users/{id}/rename");
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
-        return Ok(redirect);
-    }
     let target = UserId::from_str(&id)
         .map_err(|_| HttpError::html(CoreError::BadRequest("invalid user id".into())))?;
+    let step_up_target = crate::handlers::StepUpTarget::RenameUser(target);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
+        return Ok(redirect);
+    }
     let user = users::get(&app.db, target)
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)))?;
@@ -1099,12 +1100,13 @@ pub async fn users_rename(
 ) -> Result<Response, HttpError> {
     let State(app) = state_ext;
     crate::handlers::enforce_csrf(&jar, Some(&form._csrf))?;
-    let return_to = format!("/admin/users/{id}/rename");
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
-        return Ok(redirect);
-    }
     let target = UserId::from_str(&id)
         .map_err(|_| HttpError::html(CoreError::BadRequest("invalid user id".into())))?;
+    let step_up_target = crate::handlers::StepUpTarget::RenameUser(target);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
+        return Ok(redirect);
+    }
     let user = users::get(&app.db, target)
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)))?;
@@ -1198,12 +1200,13 @@ pub async fn users_email_change_get(
         return Err(HttpError::html_403_auditor());
     }
     let State(app) = state_ext;
-    let return_to = format!("/admin/users/{id}/email-change");
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
-        return Ok(redirect);
-    }
     let target = UserId::from_str(&id)
         .map_err(|_| HttpError::html(CoreError::BadRequest("invalid user id".into())))?;
+    let step_up_target = crate::handlers::StepUpTarget::ChangeUserEmail(target);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
+        return Ok(redirect);
+    }
     let user = users::get(&app.db, target)
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)))?;
@@ -1250,12 +1253,13 @@ pub async fn users_email_change_confirm_screen(
     }
     let State(app) = state_ext;
     crate::handlers::enforce_csrf(&jar, Some(&form._csrf))?;
-    let return_to = format!("/admin/users/{id}/email-change");
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
-        return Ok(redirect);
-    }
     let target = UserId::from_str(&id)
         .map_err(|_| HttpError::html(CoreError::BadRequest("invalid user id".into())))?;
+    let step_up_target = crate::handlers::StepUpTarget::ChangeUserEmail(target);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
+        return Ok(redirect);
+    }
     let user = users::get(&app.db, target)
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)))?;
@@ -1299,8 +1303,11 @@ pub async fn users_email_change(
 ) -> Result<Response, HttpError> {
     let State(app) = state_ext;
     crate::handlers::enforce_csrf(&jar, Some(&form._csrf))?;
-    let return_to = format!("/admin/users/{id}/email-change");
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
+    let target = UserId::from_str(&id)
+        .map_err(|_| HttpError::html(CoreError::BadRequest("invalid user id".into())))?;
+    let step_up_target = crate::handlers::StepUpTarget::ChangeUserEmail(target);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
         return Ok(redirect);
     }
     crate::handlers::enforce_rate_limit(
@@ -1310,8 +1317,6 @@ pub async fn users_email_change(
         ip,
         crate::handlers::ErrorAs::Html,
     )?;
-    let target = UserId::from_str(&id)
-        .map_err(|_| HttpError::html(CoreError::BadRequest("invalid user id".into())))?;
 
     let ip_str = ip.to_string();
     let outcome = sui_id_core::email_change::request_change(
@@ -1480,11 +1485,10 @@ pub async fn users_release_confirm_get(
         return Err(crate::errors::HttpError::html_403_auditor());
     }
     let State(app) = state_ext;
-    let return_to = format!(
-        "/admin/users/retired-names/{}/release-confirm",
-        urlencoding_path_segment(&username)
-    );
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
+    let step_up_target =
+        crate::handlers::StepUpTarget::ReleaseUsername(urlencoding_path_segment(&username));
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
         return Ok(redirect);
     }
     let (last_holder_id, retired_at) = lookup_retired_or_deleted(&app, &username)
@@ -1514,11 +1518,10 @@ pub async fn users_release(
     let State(app) = state_ext;
     crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
     crate::handlers::require_confirmed(&form.confirmed)?;
-    let return_to = format!(
-        "/admin/users/retired-names/{}/release-confirm",
-        urlencoding_path_segment(&username)
-    );
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
+    let step_up_target =
+        crate::handlers::StepUpTarget::ReleaseUsername(urlencoding_path_segment(&username));
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
         return Ok(redirect);
     }
     sui_id_store::commands::release_username(
@@ -1619,8 +1622,9 @@ pub async fn users_unlink_federation_confirm_get(
     })?;
     let user_id = target.to_string();
     let provider_id = provider.to_string();
-    let return_to = format!("/admin/users/{user_id}/federation/{provider_id}/unlink-confirm");
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
+    let step_up_target = crate::handlers::StepUpTarget::UnlinkFederation(target, provider);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
         return Ok(redirect);
     }
     let user = users::get(&app.db, target)
@@ -1673,8 +1677,9 @@ pub async fn users_unlink_federation_post(
     })?;
     let user_id = target.to_string();
     let provider_id = provider.to_string();
-    let return_to = format!("/admin/users/{user_id}/federation/{provider_id}/unlink-confirm");
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
+    let step_up_target = crate::handlers::StepUpTarget::UnlinkFederation(target, provider);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
         return Ok(redirect);
     }
     match federation_provider_admin::unlink_user_from_provider(&app, admin_actor, target, provider)
@@ -1682,7 +1687,7 @@ pub async fn users_unlink_federation_post(
     {
         Ok(()) => Ok(Redirect::to(&format!("/admin/users/{user_id}")).into_response()),
         Err(UnlinkFederationProviderError::StepUpRequired) => {
-            Ok(crate::handlers::step_up_redirect(&return_to))
+            Ok(crate::handlers::step_up_redirect(&step_up_target))
         }
         Err(e) => {
             let user = users::get(&app.db, target)
