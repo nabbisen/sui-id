@@ -193,6 +193,49 @@ async fn u02_injected_failure_before_append_rolls_back_disable_and_session_revok
 }
 
 #[tokio::test]
+async fn u02_stale_password_proof_on_a_totp_admin_rolls_back_at_the_gate() {
+    // RFC 154 fix round F8, §4 row 2: the in-transaction re-check inside
+    // the gated command itself (`session_step_up_evidence_within_tx`) is
+    // a different code path from L05's own `complete_step_up` guard --
+    // already covered by
+    // `login::l05_password_proof_rolls_back_once_a_second_factor_has_appeared`
+    // -- so it needs its own proof. An admin session marked fresh by
+    // `password`, for an account that already has a second factor, must
+    // not satisfy a gated command's own re-check either (RFC 154 D3:
+    // freshness counts only at the account's *current* strength).
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    repos::user_totp::upsert_pending(&db, admin, b"totp-secret-placeholder")
+        .await
+        .expect("seed totp");
+    repos::user_totp::confirm_with_recovery(&db, admin, br#"["code-1","code-2"]"#)
+        .await
+        .expect("confirm totp");
+
+    let user = a_user();
+    repos::users::create(&db, &user).await.expect("create user");
+    let target_session_id = seed_active_session(&db, user.id).await;
+    let before_audit = latest_audit_action(&db).await;
+
+    let result = disable_user(&db, admin, session, user.id, None, Utc::now()).await;
+    assert!(
+        matches!(result, Err(StoreError::StepUpRequired)),
+        "a password proof no longer satisfies an admin whose account now has a second factor"
+    );
+
+    let row = repos::users::get(&db, user.id).await.expect("get");
+    assert!(!row.is_disabled, "nothing written on the refusal");
+    let target_session = repos::sessions::get(&db, target_session_id)
+        .await
+        .expect("get session");
+    assert!(
+        target_session.revoked_at.is_none(),
+        "the session revoke rolled back too"
+    );
+    assert_eq!(latest_audit_action(&db).await, before_audit);
+}
+
+#[tokio::test]
 async fn u03_enable_clears_disabled_flag_and_appends_event() {
     let db = fresh_db();
     let (admin, session) = an_admin_session(&db).await;
