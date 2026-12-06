@@ -1317,15 +1317,17 @@ A short FAQ. Source-level evidence is in
 
 > *Q: Is MFA mandatory?*
 >
-> Not by default. Admins can require MFA per-user via the
-> profile UI. Step-up (5-minute freshness window) gates
-> the most dangerous admin operations whether or not a user
-> has MFA enrolled (3.5): one with a second factor proves it
-> there; one without steps up with their password instead
-> (RFC 154 D1) — a local or directory account, that is. A
-> federated account with no second factor still passes
-> unchallenged, for now (RFC 154 stage 1's stated interim,
-> §3.5's dated entry above).
+> No. A second factor is optional for every account; there
+> is no setting, per-user or otherwise, that requires one.
+> Step-up (5-minute freshness window) gates the most
+> dangerous admin operations whether or not a user has MFA
+> enrolled (3.5): one with a second factor proves it there;
+> one without steps up with their password instead (RFC 154
+> D1) — a local or directory account, that is. A federated
+> account with no second factor still passes unchallenged,
+> for now (RFC 154 stage 1's stated interim, §3.5's dated
+> entry above). Requiring a second factor of administrators
+> is recommended as the next RFC after 154 (RFC 154 §8).
 
 > *Q: How does sui-id integrate with HSMs?*
 >
