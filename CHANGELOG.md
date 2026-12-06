@@ -17,21 +17,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   step-up` and shows a password form there rather than a TOTP code
   one. The page now also names the action a person is about to
   confirm (RFC 154 stage 1, D1/D2/D3/D6).
-- **Adding a second factor and starting an email change no longer have
-  their own inline password field.** Both now go through the shared
-  step-up page's password form above, same as every other gated
-  action for an account with no second factor; the behaviour (and the
-  RFC 102 B7 rate limit on a wrong guess) is unchanged, only where the
-  password is entered.
+- **Adding a second factor and starting an email change no longer ask
+  for the password at the action itself.** Both used to; now, like
+  every other gated action for an account with no second factor, they
+  accept any proof from the last five minutes — a recent sign-in
+  included, so an account that just signed in is not asked to type its
+  password a second time. A password is still asked for when there is
+  no such proof, through the shared step-up page rather than the
+  action's own inline field (the RFC 102 B7 rate limit on a wrong
+  guess still applies there).
 
 ### Fixed
 
-- **Five admin actions now return to their own confirm page after
-  stepping up**, instead of the bare list page: disabling a user,
-  deleting a user, resetting a user's MFA, deleting an OAuth client,
-  and deleting a signing key. Each already had its own confirm screen;
-  only the step-up redirect target was wrong, a long-standing bug this
-  stage's audit of every step-up gate's return path turned up.
+- **Seven admin actions now return to where they meant to after
+  stepping up**, instead of falling back to `/me/security`: disabling
+  a user, deleting a user, resetting a user's MFA, deleting an OAuth
+  client, and deleting a signing key each return to their own confirm
+  page; disabling an OAuth client and rotating its secret, which have
+  no confirm page of their own, return to the client list. All seven
+  already intended one of these targets; only the step-up redirect
+  silently missed it, a long-standing bug this stage's audit of every
+  step-up gate's return path turned up (two of the seven — the OAuth
+  client actions — shared the exact mismatch: the gate's own table
+  entry carried a trailing slash the two handlers' literal path never
+  had). The return path is now a typed value the gate itself
+  constructs, not a string a separate table has to recognise, so this
+  class of mismatch cannot recur.
 - **The step-up page's code hint claimed a recovery code was accepted
   there.** It never has been — recovery codes are for account
   recovery, not routine step-up. The hint no longer says so.

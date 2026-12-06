@@ -506,6 +506,89 @@ async fn r102_b7_d1_end_to_end_at_three_sites() {
     );
 }
 
+/// RFC 154 fix round F2: `clients_set_disabled` shares `main`'s
+/// trailing-slash bug (`"/admin/clients/"` vs the literal `/admin/clients`
+/// this handler and `clients_rotate_secret_post` both pass) -- the same
+/// class of bug as the five sites §2's table already walked, but a sixth
+/// and seventh real site, not covered by any existing step-up walk. Walks
+/// it end to end: a stale session is challenged, the challenge points at
+/// `/admin/clients` (this action's own return target, `ManageClient` --
+/// no confirm page to go back to, unlike `clients_delete`), stepping up
+/// there lets the retry through, and nothing was written before that.
+#[tokio::test]
+async fn r102_b7_clients_set_disabled_walks_through_step_up() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let (client_id, _secret) = create_client(&state, &session).await;
+
+    make_step_up_stale(&state, &session).await;
+    let challenged = post(
+        &state,
+        &format!("/admin/clients/{client_id}/disabled"),
+        &session,
+        "_confirmed=1&disabled=true",
+    )
+    .await;
+    assert!(
+        challenged
+            .location
+            .as_deref()
+            .is_some_and(|l| l.starts_with("/me/security/step-up")),
+        "{:?}",
+        challenged.location
+    );
+    assert_eq!(
+        scalar(
+            &state,
+            format!("SELECT is_disabled FROM clients WHERE id = '{client_id}'")
+        )
+        .await,
+        0,
+        "the stale attempt must not have disabled the client"
+    );
+
+    let stepped_up = post(
+        &state,
+        "/me/security/step-up",
+        &session,
+        &format!(
+            "password={}&return_to={}",
+            urlencode(PASSWORD),
+            urlencode("/admin/clients")
+        ),
+    )
+    .await;
+    assert!(stepped_up.status.is_redirection(), "{}", stepped_up.status);
+    // The exact regression this walk exists to catch: `main`'s table had
+    // `"/admin/clients/"` (trailing slash) while this handler's own
+    // literal is `/admin/clients` (none) -- a mismatch that doesn't block
+    // the retry below (the session really is fresh by then), it just
+    // sends the person back to the wrong place. Assert the real
+    // destination, not just "some redirect".
+    assert_eq!(
+        stepped_up.location.as_deref(),
+        Some("/admin/clients"),
+        "stepping up must return to this action's own target, not the generic fallback"
+    );
+
+    let disabled = post(
+        &state,
+        &format!("/admin/clients/{client_id}/disabled"),
+        &session,
+        "_confirmed=1&disabled=true",
+    )
+    .await;
+    assert!(disabled.status.is_redirection(), "{}", disabled.status);
+    assert_eq!(
+        scalar(
+            &state,
+            format!("SELECT is_disabled FROM clients WHERE id = '{client_id}'")
+        )
+        .await,
+        1
+    );
+}
+
 #[tokio::test]
 async fn r102_b7_local_user_without_a_factor_needs_the_password() {
     let state = test_app();
