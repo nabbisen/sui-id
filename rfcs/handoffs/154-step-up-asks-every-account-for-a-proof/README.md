@@ -1,10 +1,11 @@
 # RFC 154 — handoff
 
-**RFC.** [`../../proposed/154-step-up-asks-every-account-for-a-proof.md`](../../proposed/154-step-up-asks-every-account-for-a-proof.md)
+**RFC.** [`../../accepted/154-step-up-asks-every-account-for-a-proof.md`](../../accepted/154-step-up-asks-every-account-for-a-proof.md)
 
 **Status.**
-- **Proposed 2026-12-06**, by the architect, as the `0.97.1` closure assessment owed. D1 to D7 await a decision.
-- Nothing is dispatched. Nothing may be built before the RFC is Accepted (RFC 000).
+- **Accepted 2026-12-06**, every recommendation as written (the RFC's *Approved by*). Built as `0.98.0`, in two stages
+  reviewed one by one (D7). Stage 1 is next.
+- Proposed the same day, and revised before the decision, after a second review against the project's principles.
 
-**Whose turn it is:** the approver's, to accept, amend or decline the RFC's seven recommendations. The
-implementation role has nothing here yet.
+**Whose turn it is:** the architect's, to write stage 1's dispatch. The implementation role starts when it is
+committed here.

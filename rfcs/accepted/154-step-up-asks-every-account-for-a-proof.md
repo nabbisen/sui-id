@@ -1,10 +1,24 @@
 # RFC 154 — Step-up asks every account for a proof
 
-**Status.** Proposed
+**Status.** Accepted
+**Accepted on.** 2026-12-06
+**Approved by.** `@nabbisen`, 2026-12-06, on the revised RFC (`194a5b0`), each recommendation as written:
+- D1 to D3: *"Accept (Recommended)"*;
+- D4 and D5: *"Accept both (Recommended)"*;
+- D6: *"Fold into one gate (Recommended)"*;
+- D7: *"0.98.0, two stages (Recommended)"*;
+- §8's administrators' second factor: *"Next RFC, after 154 (Recommended)"*.
+
+Before deciding, `@nabbisen` asked of D1 to D6: *"Review them carefully with my fundamental philosophy."* That review
+produced the revision recorded below.
+**Independent design review.** [Design review record](../handoffs/154-step-up-asks-every-account-for-a-proof/design-review-2026-12-06.md):
+`@nabbisen`, who authored neither the RFC nor its revision, reviewed both and decided. The revision is the architect's own second review, made at that request, and is not independent of the
+author. The implementation role has not seen the RFC.
+**Implementation owner.** The implementation role, through the dispatches in the handoff.
 **Security review.** Required. It changes what authorizes every step-up-gated action, for every account without a
 second factor.
 **Design prerequisites.** None.
-**Implementation prerequisites.** This RFC Accepted.
+**Implementation prerequisites.** This RFC Accepted (2026-12-06). Built as `0.98.0`'s two stages, stage 1 then stage 2 (D7).
 **Closure prerequisites.** Each condition in §6 is held by a test that a named mutation makes fail, and the threat
 model states the new property as a dated entry, correcting the FAQ answer that contradicts it (§5.6).
 **Tracks.** The `0.97.1` [closure assessment](../handoffs/149-the-console-follows-the-operator/closure-assessment-0.97.0-2026-12-05.md),
@@ -205,12 +219,13 @@ happens today for an account with a second factor.
 Not yet measured: passkey registration starts from script, which receives the step-up redirect as a response. How it
 already handles that for an account with a factor is the stage's first measurement.
 
-**D7. When.** *(Recommended.)* `0.98.0`, as its own cycle. Two stages, reviewed one by one, because each builds on
+**D7. When.** *(Recommended.)* `0.98.0`, as its own cycle. It comes before the three-themes plan's cycle S (RFC 009
+stage 1), which waits on that plan's design work (A1, A2) and must not run beside store work like this RFC's. Two stages, reviewed one by one, because each builds on
 security-relevant state the other has not shipped:
-- **S1**: D1 to D3, D6 for local and directory accounts, and the threat model;
-- **S2**: D4, D5, and the federated half of D6.
+- **stage 1**: D1 to D3, D6 for local and directory accounts, the step-up page (§5.3), and the threat model;
+- **stage 2**: D4, D5, and the federated half of D6.
 
-They ship together: S1 alone would leave federated accounts on the old rule while every other account moves.
+They ship together: stage 1 alone would leave federated accounts on the old rule while every other account moves.
 
 ## §5: what changes
 
