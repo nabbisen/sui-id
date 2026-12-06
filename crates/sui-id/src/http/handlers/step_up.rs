@@ -51,162 +51,36 @@ use sui_id_web::{Flash, FlashKind};
 /// matching the pending row's TTL); cleared on success or failure.
 const WEBAUTHN_STEP_UP_COOKIE: &str = "sui_id_step_up_webauthn_pending";
 
-/// How a `?return_to=` value is recognised in [`RETURN_TARGETS`] (RFC 154
-/// §3.6). Narrower than the stage-1 flat prefix allowlist it replaces: a
-/// path must match a *specific known action's* shape, not merely sit
-/// under an admin-auth or self-service-auth prefix — a strict tightening,
-/// since every shape here is one this file's own catalogue of gated call
-/// sites actually uses.
-enum ReturnMatch {
-    /// The exact path, no more, no less.
-    Exact(&'static str),
-    /// Starts with `prefix`, ends with `suffix` — for an id-carrying path
-    /// like `/admin/users/{id}/delete-confirm`, where the id itself
-    /// (never interpreted, only ever echoed back as a redirect target)
-    /// doesn't matter to the match.
-    PrefixSuffix(&'static str, &'static str),
-    /// The path portion (before any `?`) equals `path` exactly; any
-    /// query string is ignored by the match (but still part of the
-    /// redirect, unmodified) — for `hibp-mode-confirm?mode=...`.
-    PrefixIgnoringQuery(&'static str),
-}
-
-impl ReturnMatch {
-    fn matches(&self, raw: &str) -> bool {
-        match self {
-            ReturnMatch::Exact(p) => raw == *p,
-            ReturnMatch::PrefixSuffix(prefix, suffix) => {
-                raw.starts_with(prefix) && raw.ends_with(suffix)
-            }
-            ReturnMatch::PrefixIgnoringQuery(path) => raw.split('?').next().unwrap_or(raw) == *path,
-        }
-    }
-}
-
-type ActionAccessor = fn(&sui_id_i18n::Strings) -> &'static str;
-
-/// Every path a step-up gate's `return_to` may carry, and the localized
-/// name of the action it returns to (RFC 154 §3.6: "a guard must generate
-/// the list it guards" — this table is now both the validator and the
-/// name source, where the old flat allowlist was only the former).
-///
-/// A return_to that matches no entry here, same-site-shaped or not,
-/// collapses to `/me/security` with [`sui_id_i18n::Strings::step_up_action_generic`]
-/// — see [`resolve_return_target`].
-const RETURN_TARGETS: &[(ReturnMatch, ActionAccessor)] = &[
-    (ReturnMatch::Exact("/me/security"), |t| {
-        t.step_up_action_sign_out_everywhere
-    }),
-    (ReturnMatch::Exact("/me/security/mfa"), |t| {
-        t.step_up_action_manage_mfa
-    }),
-    (ReturnMatch::Exact("/me/security/passkeys"), |t| {
-        t.step_up_action_manage_passkeys
-    }),
-    (ReturnMatch::Exact("/me/security/email/change"), |t| {
-        t.step_up_action_change_own_email
-    }),
-    (
-        ReturnMatch::PrefixSuffix("/admin/users/", "/disable-confirm"),
-        |t| t.step_up_action_disable_user,
-    ),
-    (
-        ReturnMatch::PrefixSuffix("/admin/users/", "/delete-confirm"),
-        |t| t.step_up_action_delete_user,
-    ),
-    (
-        ReturnMatch::PrefixSuffix("/admin/users/", "/mfa-reset-confirm"),
-        |t| t.step_up_action_reset_user_mfa,
-    ),
-    (
-        ReturnMatch::PrefixSuffix("/admin/users/", "/recovery-link-confirm"),
-        |t| t.step_up_action_issue_recovery_link,
-    ),
-    (ReturnMatch::PrefixSuffix("/admin/users/", "/rename"), |t| {
-        t.step_up_action_rename_user
-    }),
-    (
-        ReturnMatch::PrefixSuffix("/admin/users/", "/email-change"),
-        |t| t.step_up_action_change_user_email,
-    ),
-    (
-        ReturnMatch::PrefixSuffix("/admin/users/retired-names/", "/release-confirm"),
-        |t| t.step_up_action_release_username,
-    ),
-    (
-        ReturnMatch::PrefixSuffix("/admin/users/", "/unlink-confirm"),
-        |t| t.step_up_action_unlink_federation,
-    ),
-    (
-        ReturnMatch::PrefixSuffix("/admin/clients/", "/delete-confirm"),
-        |t| t.step_up_action_delete_client,
-    ),
-    (ReturnMatch::Exact("/admin/clients"), |t| {
-        t.step_up_action_manage_client
-    }),
-    (
-        ReturnMatch::PrefixSuffix("/admin/signing-keys/", "/delete-confirm"),
-        |t| t.step_up_action_delete_signing_key,
-    ),
-    (
-        ReturnMatch::Exact("/admin/signing-keys/rotate-confirm"),
-        |t| t.step_up_action_rotate_signing_key,
-    ),
-    (
-        ReturnMatch::PrefixSuffix("/admin/federation-providers/", "/enable-confirm"),
-        |t| t.step_up_action_enable_federation_provider,
-    ),
-    (
-        ReturnMatch::PrefixSuffix("/admin/federation-providers/", "/disable-confirm"),
-        |t| t.step_up_action_disable_federation_provider,
-    ),
-    (
-        ReturnMatch::PrefixSuffix("/admin/federation-providers/", "/delete-confirm"),
-        |t| t.step_up_action_delete_federation_provider,
-    ),
-    (
-        ReturnMatch::PrefixIgnoringQuery("/admin/settings/authentication/hibp-mode-confirm"),
-        |t| t.step_up_action_change_hibp_mode,
-    ),
-    (ReturnMatch::Exact("/admin/settings/email/confirm"), |t| {
-        t.step_up_action_confirm_email_settings
-    }),
-];
-
-/// Safe default when `?return_to=` doesn't resolve to a known target.
+/// Safe default when `?return_to=` doesn't resolve to a known
+/// [`crate::handlers::StepUpTarget`].
 const FALLBACK_RETURN_TO: &str = "/me/security";
 
 /// Resolve a `?return_to=` parameter to a redirect target and the
 /// localized name of what it returns to (RFC 154 §3.6, replacing RFC
-/// 089's flat allowlist).
+/// 089's flat allowlist; fix round F1 replaced the table this matched
+/// against with [`crate::handlers::StepUpTarget`] itself).
 ///
-/// The name is decided from the *raw, validated* input, before any
-/// fallback collapse — so a genuine `/me/security` (the sign-out-
-/// everywhere action) and an invalid or unrecognised `return_to` both
-/// end up redirecting to `/me/security`, but are never given the same
-/// name: the former names its real action; the latter gets the generic
+/// The name is decided from the *parsed* target, before any fallback
+/// collapse — so a genuine `/me/security` (the sign-out-everywhere
+/// action) and an invalid or unrecognised `return_to` both end up
+/// redirecting to `/me/security`, but are never given the same name: the
+/// former names its real action; the latter gets the generic
 /// [`sui_id_i18n::Strings::step_up_action_generic`], never borrowing
 /// another action's wording for a path it didn't ask to return to.
 fn resolve_return_target(raw: &str, t: &'static sui_id_i18n::Strings) -> (String, &'static str) {
-    let Some(raw) = crate::same_site_return_path::same_site_return_path(raw) else {
-        return (FALLBACK_RETURN_TO.to_owned(), t.step_up_action_generic);
-    };
-    for (matcher, action) in RETURN_TARGETS {
-        if matcher.matches(raw) {
-            return (raw.to_owned(), action(t));
-        }
+    match crate::handlers::StepUpTarget::parse(raw) {
+        Some(target) => (target.path(), target.action(t)),
+        None => (FALLBACK_RETURN_TO.to_owned(), t.step_up_action_generic),
     }
-    (FALLBACK_RETURN_TO.to_owned(), t.step_up_action_generic)
 }
 
-/// Like [`resolve_return_target`], format-and-table-validated, without a
-/// name — for the WebAuthn start/finish endpoints, which never render a
-/// page and so have no action name to show.
+/// Like [`resolve_return_target`], parsed-and-validated, without a name —
+/// for the WebAuthn start/finish endpoints, which never render a page and
+/// so have no action name to show.
 fn sanitise_return_to(raw: &str) -> String {
-    match crate::same_site_return_path::same_site_return_path(raw) {
-        Some(raw) if RETURN_TARGETS.iter().any(|(m, _)| m.matches(raw)) => raw.to_owned(),
-        _ => FALLBACK_RETURN_TO.to_owned(),
-    }
+    crate::handlers::StepUpTarget::parse(raw)
+        .map(|target| target.path())
+        .unwrap_or_else(|| FALLBACK_RETURN_TO.to_owned())
 }
 
 #[derive(Debug, Deserialize)]
@@ -230,7 +104,15 @@ async fn step_up_view_kind(
         let has_passkey = sui_id_core::webauthn::has_credentials(&app.db, user_id)
             .await
             .map_err(HttpError::html)?;
-        return Ok(sui_id_web::StepUpView::SecondFactor { has_passkey });
+        let has_totp = sui_id_store::repos::user_totp::get(&app.db, user_id)
+            .await
+            .map_err(|e| HttpError::html(CoreError::from(e)))?
+            .map(|r| r.enabled)
+            .unwrap_or(false);
+        return Ok(sui_id_web::StepUpView::SecondFactor {
+            has_passkey,
+            has_totp,
+        });
     }
     let proof = sui_id_core::step_up::first_factor_proof(&app.db, user_id)
         .await
@@ -286,7 +168,10 @@ pub async fn post(
     let view_kind = step_up_view_kind(&app, ctx.user_id).await?;
 
     match view_kind {
-        sui_id_web::StepUpView::SecondFactor { has_passkey } => {
+        sui_id_web::StepUpView::SecondFactor {
+            has_passkey,
+            has_totp,
+        } => {
             // Rate-limited here, exactly once. The password branch below
             // rate-limits inside `first_factor_proof_decision` instead —
             // never both, or the same POST would count twice against the
@@ -304,6 +189,7 @@ pub async fn post(
                 &return_to,
                 action,
                 has_passkey,
+                has_totp,
                 &form,
                 &jar,
                 lang,
@@ -341,6 +227,7 @@ async fn post_code(
     return_to: &str,
     action: &str,
     has_passkey: bool,
+    has_totp: bool,
     form: &StepUpForm,
     jar: &CookieJar,
     lang: sui_id_i18n::Locale,
@@ -400,7 +287,10 @@ async fn post_code(
                 return_to,
                 action,
                 token.clone(),
-                sui_id_web::StepUpView::SecondFactor { has_passkey },
+                sui_id_web::StepUpView::SecondFactor {
+                    has_passkey,
+                    has_totp,
+                },
                 Some(flash),
                 lang,
             );

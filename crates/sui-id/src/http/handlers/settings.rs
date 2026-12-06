@@ -501,15 +501,13 @@ pub async fn hibp_mode_confirm_post(
     let State(app) = state_ext;
     crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
     crate::handlers::require_confirmed(&form.confirmed)?;
-    let return_to = format!(
-        "/admin/settings/authentication/hibp-mode-confirm?mode={}",
-        form.mode
-    );
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
-        return Ok(redirect);
-    }
     let new_mode = sui_id_store::models::HibpMode::parse(form.mode.trim())
         .ok_or_else(|| HttpError::html(CoreError::BadRequest("invalid hibp mode".into())))?;
+    let step_up_target = crate::handlers::StepUpTarget::ChangeHibpMode(new_mode);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
+        return Ok(redirect);
+    }
     let current = sui_id_store::repos::server_settings::get(&app.db)
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)))?
@@ -910,8 +908,12 @@ pub async fn email_confirm_post(
     let State(app) = state_ext;
     crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
     // RFC 090 P5: revalidate step-up on the final confirm POST.
-    if let Err(redirect) =
-        crate::handlers::require_fresh_step_up(&app, &ctx, "/admin/settings/email/confirm").await
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(
+        &app,
+        &ctx,
+        &crate::handlers::StepUpTarget::ConfirmEmailSettings,
+    )
+    .await
     {
         return Ok(redirect);
     }

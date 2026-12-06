@@ -13,7 +13,7 @@ use std::str::FromStr;
 use sui_id_core::actor::{Actor, AdminActor, ReadOnlyAdminActor};
 use sui_id_core::errors::CoreError;
 use sui_id_core::session;
-use sui_id_shared::ids::{SessionId, UserId};
+use sui_id_shared::ids::{ClientId, FederationProviderId, SessionId, SigningKeyId, UserId};
 use sui_id_store::repos::users;
 
 #[path = "handlers/admin.rs"]
@@ -666,6 +666,210 @@ use cookie::time as cookie_time;
 // that an operator-controlled override can be wired in via Config
 // later without touching every call site.
 
+/// Every `return_to` a step-up gate may send the user back to (RFC 154
+/// fix round F1). A gate takes this, never a free string: a path this
+/// type has no variant for cannot be constructed by a caller, so it
+/// cannot reach [`step_up_redirect`] or [`gated_command_error`] — the
+/// defect class this stage fixed seven instances of (a return path shared
+/// by more than one action, silently falling back to the wrong name)
+/// cannot recur by construction, not merely by this file's own discipline.
+///
+/// [`Self::path`] and [`Self::action`] are exhaustive matches over every
+/// variant — the "one list" RFC 154 §3.6 asked for: a variant added to
+/// one without the other is a compile error. [`Self::parse`] is the one
+/// place an incoming, untrusted `?return_to=` string becomes this type
+/// (only the step-up page itself needs that direction); every other
+/// caller constructs a variant directly, from ids it already has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StepUpTarget {
+    SignOutEverywhere,
+    ManageMfa,
+    ManagePasskeys,
+    ChangeOwnEmail,
+    DisableUser(UserId),
+    DeleteUser(UserId),
+    ResetUserMfa(UserId),
+    IssueRecoveryLink(UserId),
+    RenameUser(UserId),
+    ChangeUserEmail(UserId),
+    /// The retired username's path segment, already percent-encoded by the
+    /// caller (`admin::users::urlencoding_path_segment`) — carried opaque,
+    /// the same way the id-carrying variants above never interpret their
+    /// id, just echo it back.
+    ReleaseUsername(String),
+    UnlinkFederation(UserId, FederationProviderId),
+    DeleteClient(ClientId),
+    ManageClient,
+    DeleteSigningKey(SigningKeyId),
+    RotateSigningKey,
+    EnableFederationProvider(FederationProviderId),
+    DisableFederationProvider(FederationProviderId),
+    DeleteFederationProvider(FederationProviderId),
+    ChangeHibpMode(sui_id_store::models::HibpMode),
+    ConfirmEmailSettings,
+}
+
+impl StepUpTarget {
+    /// The path to redirect back to, once this gate is satisfied.
+    pub fn path(&self) -> String {
+        match self {
+            Self::SignOutEverywhere => "/me/security".to_owned(),
+            Self::ManageMfa => "/me/security/mfa".to_owned(),
+            Self::ManagePasskeys => "/me/security/passkeys".to_owned(),
+            Self::ChangeOwnEmail => "/me/security/email/change".to_owned(),
+            Self::DisableUser(id) => format!("/admin/users/{id}/disable-confirm"),
+            Self::DeleteUser(id) => format!("/admin/users/{id}/delete-confirm"),
+            Self::ResetUserMfa(id) => format!("/admin/users/{id}/mfa-reset-confirm"),
+            Self::IssueRecoveryLink(id) => format!("/admin/users/{id}/recovery-link-confirm"),
+            Self::RenameUser(id) => format!("/admin/users/{id}/rename"),
+            Self::ChangeUserEmail(id) => format!("/admin/users/{id}/email-change"),
+            Self::ReleaseUsername(seg) => {
+                format!("/admin/users/retired-names/{seg}/release-confirm")
+            }
+            Self::UnlinkFederation(uid, pid) => {
+                format!("/admin/users/{uid}/federation/{pid}/unlink-confirm")
+            }
+            Self::DeleteClient(id) => format!("/admin/clients/{id}/delete-confirm"),
+            Self::ManageClient => "/admin/clients".to_owned(),
+            Self::DeleteSigningKey(id) => format!("/admin/signing-keys/{id}/delete-confirm"),
+            Self::RotateSigningKey => "/admin/signing-keys/rotate-confirm".to_owned(),
+            Self::EnableFederationProvider(id) => {
+                format!("/admin/federation-providers/{id}/enable-confirm")
+            }
+            Self::DisableFederationProvider(id) => {
+                format!("/admin/federation-providers/{id}/disable-confirm")
+            }
+            Self::DeleteFederationProvider(id) => {
+                format!("/admin/federation-providers/{id}/delete-confirm")
+            }
+            Self::ChangeHibpMode(mode) => format!(
+                "/admin/settings/authentication/hibp-mode-confirm?mode={}",
+                mode.as_str()
+            ),
+            Self::ConfirmEmailSettings => "/admin/settings/email/confirm".to_owned(),
+        }
+    }
+
+    /// The localized name of the action this target returns to.
+    pub fn action(&self, t: &'static sui_id_i18n::Strings) -> &'static str {
+        match self {
+            Self::SignOutEverywhere => t.step_up_action_sign_out_everywhere,
+            Self::ManageMfa => t.step_up_action_manage_mfa,
+            Self::ManagePasskeys => t.step_up_action_manage_passkeys,
+            Self::ChangeOwnEmail => t.step_up_action_change_own_email,
+            Self::DisableUser(_) => t.step_up_action_disable_user,
+            Self::DeleteUser(_) => t.step_up_action_delete_user,
+            Self::ResetUserMfa(_) => t.step_up_action_reset_user_mfa,
+            Self::IssueRecoveryLink(_) => t.step_up_action_issue_recovery_link,
+            Self::RenameUser(_) => t.step_up_action_rename_user,
+            Self::ChangeUserEmail(_) => t.step_up_action_change_user_email,
+            Self::ReleaseUsername(_) => t.step_up_action_release_username,
+            Self::UnlinkFederation(_, _) => t.step_up_action_unlink_federation,
+            Self::DeleteClient(_) => t.step_up_action_delete_client,
+            Self::ManageClient => t.step_up_action_manage_client,
+            Self::DeleteSigningKey(_) => t.step_up_action_delete_signing_key,
+            Self::RotateSigningKey => t.step_up_action_rotate_signing_key,
+            Self::EnableFederationProvider(_) => t.step_up_action_enable_federation_provider,
+            Self::DisableFederationProvider(_) => t.step_up_action_disable_federation_provider,
+            Self::DeleteFederationProvider(_) => t.step_up_action_delete_federation_provider,
+            Self::ChangeHibpMode(_) => t.step_up_action_change_hibp_mode,
+            Self::ConfirmEmailSettings => t.step_up_action_confirm_email_settings,
+        }
+    }
+
+    /// Recognise an incoming `?return_to=` value as one of this type's
+    /// variants, the one place a string becomes a [`StepUpTarget`]. `None`
+    /// for anything off-site, malformed, or not a path this file knows —
+    /// the caller falls back to a generic target, never borrowing a real
+    /// action's name for a path that isn't it.
+    pub fn parse(raw: &str) -> Option<Self> {
+        let raw = crate::same_site_return_path::same_site_return_path(raw)?;
+        if raw == "/me/security" {
+            return Some(Self::SignOutEverywhere);
+        }
+        if raw == "/me/security/mfa" {
+            return Some(Self::ManageMfa);
+        }
+        if raw == "/me/security/passkeys" {
+            return Some(Self::ManagePasskeys);
+        }
+        if raw == "/me/security/email/change" {
+            return Some(Self::ChangeOwnEmail);
+        }
+        if raw == "/admin/clients" {
+            return Some(Self::ManageClient);
+        }
+        if raw == "/admin/signing-keys/rotate-confirm" {
+            return Some(Self::RotateSigningKey);
+        }
+        if raw == "/admin/settings/email/confirm" {
+            return Some(Self::ConfirmEmailSettings);
+        }
+        if let Some(rest) = raw.strip_prefix("/admin/users/") {
+            if let Some(seg) = rest.strip_suffix("/disable-confirm") {
+                return Some(Self::DisableUser(seg.parse().ok()?));
+            }
+            if let Some(seg) = rest.strip_suffix("/delete-confirm") {
+                return Some(Self::DeleteUser(seg.parse().ok()?));
+            }
+            if let Some(seg) = rest.strip_suffix("/mfa-reset-confirm") {
+                return Some(Self::ResetUserMfa(seg.parse().ok()?));
+            }
+            if let Some(seg) = rest.strip_suffix("/recovery-link-confirm") {
+                return Some(Self::IssueRecoveryLink(seg.parse().ok()?));
+            }
+            if let Some(seg) = rest.strip_suffix("/rename") {
+                return Some(Self::RenameUser(seg.parse().ok()?));
+            }
+            if let Some(seg) = rest.strip_suffix("/email-change") {
+                return Some(Self::ChangeUserEmail(seg.parse().ok()?));
+            }
+            if let Some(seg) = rest.strip_suffix("/unlink-confirm") {
+                let (uid, pid) = seg.split_once("/federation/")?;
+                return Some(Self::UnlinkFederation(uid.parse().ok()?, pid.parse().ok()?));
+            }
+            if let Some(seg) = rest
+                .strip_prefix("retired-names/")
+                .and_then(|s| s.strip_suffix("/release-confirm"))
+            {
+                return Some(Self::ReleaseUsername(seg.to_owned()));
+            }
+            return None;
+        }
+        if let Some(seg) = raw
+            .strip_prefix("/admin/clients/")
+            .and_then(|s| s.strip_suffix("/delete-confirm"))
+        {
+            return Some(Self::DeleteClient(seg.parse().ok()?));
+        }
+        if let Some(seg) = raw
+            .strip_prefix("/admin/signing-keys/")
+            .and_then(|s| s.strip_suffix("/delete-confirm"))
+        {
+            return Some(Self::DeleteSigningKey(seg.parse().ok()?));
+        }
+        if let Some(rest) = raw.strip_prefix("/admin/federation-providers/") {
+            if let Some(seg) = rest.strip_suffix("/enable-confirm") {
+                return Some(Self::EnableFederationProvider(seg.parse().ok()?));
+            }
+            if let Some(seg) = rest.strip_suffix("/disable-confirm") {
+                return Some(Self::DisableFederationProvider(seg.parse().ok()?));
+            }
+            if let Some(seg) = rest.strip_suffix("/delete-confirm") {
+                return Some(Self::DeleteFederationProvider(seg.parse().ok()?));
+            }
+            return None;
+        }
+        if let Some(rest) = raw.strip_prefix("/admin/settings/authentication/hibp-mode-confirm") {
+            let mode_str = rest.strip_prefix("?mode=")?;
+            return Some(Self::ChangeHibpMode(sui_id_store::models::HibpMode::parse(
+                mode_str,
+            )?));
+        }
+        None
+    }
+}
+
 /// Gate the next action on a fresh step-up. Returns `Ok(())` if
 /// the session has a proof that satisfies the account's current
 /// strength within the freshness window — a password proof counts
@@ -677,7 +881,7 @@ use cookie::time as cookie_time;
 /// challenge page otherwise — the caller's idiom is:
 ///
 /// ```ignore
-/// if let Err(redirect) = require_fresh_step_up(&app, &ctx, "/me/security") {
+/// if let Err(redirect) = require_fresh_step_up(&app, &ctx, &StepUpTarget::SignOutEverywhere) {
 ///     return Ok(redirect);
 /// }
 /// // ...do the sensitive thing...
@@ -694,7 +898,7 @@ use cookie::time as cookie_time;
 pub async fn require_fresh_step_up(
     app: &AppState,
     ctx: &SessionContext,
-    return_to: &str,
+    target: &StepUpTarget,
 ) -> Result<(), axum::response::Response> {
     let session_row = match sui_id_store::repos::sessions::get(&app.db, ctx.session_id).await {
         Ok(r) => r,
@@ -728,14 +932,15 @@ pub async fn require_fresh_step_up(
             // `?return_to=https://attacker.example/...` can't be
             // used to bounce a user off-site after a successful
             // challenge.
-            Err(step_up_redirect(return_to))
+            Err(step_up_redirect(target))
         }
     }
 }
 
-/// The redirect to the step-up page, back to `return_to` afterwards.
-pub fn step_up_redirect(return_to: &str) -> axum::response::Response {
-    let encoded: String = url::form_urlencoded::byte_serialize(return_to.as_bytes()).collect();
+/// The redirect to the step-up page, back to `target` afterwards.
+pub fn step_up_redirect(target: &StepUpTarget) -> axum::response::Response {
+    let path = target.path();
+    let encoded: String = url::form_urlencoded::byte_serialize(path.as_bytes()).collect();
     axum::response::Redirect::to(&format!("/me/security/step-up?return_to={encoded}"))
         .into_response()
 }
@@ -747,12 +952,10 @@ pub fn step_up_redirect(return_to: &str) -> axum::response::Response {
 /// error is the ordinary HTML error.
 pub fn gated_command_error(
     err: CoreError,
-    return_to: &str,
+    target: &StepUpTarget,
 ) -> Result<axum::response::Response, HttpError> {
     match err {
-        CoreError::Store(sui_id_store::StoreError::StepUpRequired) => {
-            Ok(step_up_redirect(return_to))
-        }
+        CoreError::Store(sui_id_store::StoreError::StepUpRequired) => Ok(step_up_redirect(target)),
         other => Err(HttpError::html(other)),
     }
 }
@@ -802,7 +1005,7 @@ pub enum StepUpOrFederatedOutcome {
 pub async fn require_fresh_step_up_or_refuse_federated(
     app: &AppState,
     ctx: &SessionContext,
-    return_to: &str,
+    target: &StepUpTarget,
 ) -> Result<StepUpOrFederatedOutcome, axum::response::Response> {
     use sui_id_core::step_up::FirstFactorProof;
     let has_second_factor = sui_id_core::step_up::user_has_mfa(&app.db, ctx.user_id)
@@ -816,8 +1019,25 @@ pub async fn require_fresh_step_up_or_refuse_federated(
             return Ok(StepUpOrFederatedOutcome::FederatedUnavailable);
         }
     }
-    require_fresh_step_up(app, ctx, return_to).await?;
+    require_fresh_step_up(app, ctx, target).await?;
     Ok(StepUpOrFederatedOutcome::Proceed)
+}
+
+/// Whether `admin_id` holds a genuine second factor (RFC 103 D6):
+/// stricter than the general step-up rule, which RFC 154 D1 widened to
+/// also accept a first-factor password proof. Issuing a recovery link
+/// requires this stronger proof regardless, so `admin/users.rs` reads it
+/// directly here rather than through `require_fresh_step_up` -- but only
+/// through this one named function, never `user_has_mfa` itself (fix
+/// round F7; `step_up::tests::no_other_handler_reimplements_the_rule`
+/// enforces it).
+pub async fn administrator_has_second_factor(
+    app: &AppState,
+    admin_id: UserId,
+) -> Result<bool, HttpError> {
+    sui_id_core::step_up::user_has_mfa(&app.db, admin_id)
+        .await
+        .map_err(HttpError::html)
 }
 
 /// What proving the first factor, for a user with **no** second factor,

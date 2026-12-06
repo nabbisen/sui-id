@@ -28,8 +28,11 @@ pub async fn signing_keys_delete_confirm_get(
         return Err(crate::errors::HttpError::html_403_auditor());
     }
     let State(app) = state_ext;
-    let return_to = format!("/admin/signing-keys/{id}/delete-confirm");
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
+    let key_id_for_gate = sui_id_shared::ids::SigningKeyId::from_str(&id)
+        .map_err(|_| HttpError::html(CoreError::BadRequest("invalid signing key id".into())))?;
+    let step_up_target = crate::handlers::StepUpTarget::DeleteSigningKey(key_id_for_gate);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
         return Ok(redirect);
     }
     // RFC 152 D5 (Q7): if this key has actually retired, the longer of
@@ -100,9 +103,12 @@ pub async fn signing_keys_rotate_confirm_get(
     }
     let State(app) = state_ext;
     // RFC 089: /admin/signing-keys/ is in the step-up allowlist.
-    if let Err(redirect) =
-        crate::handlers::require_fresh_step_up(&app, &ctx, "/admin/signing-keys/rotate-confirm")
-            .await
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(
+        &app,
+        &ctx,
+        &crate::handlers::StepUpTarget::RotateSigningKey,
+    )
+    .await
     {
         return Ok(redirect);
     }
@@ -182,9 +188,8 @@ pub async fn signing_keys_rotate(
     crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
     crate::handlers::require_confirmed(&form.confirmed)?;
     // RFC 090: revalidate step-up on the final confirm POST.
-    if let Err(redirect) =
-        crate::handlers::require_fresh_step_up(&app, &ctx, "/admin/signing-keys/rotate-confirm")
-            .await
+    let step_up_target = crate::handlers::StepUpTarget::RotateSigningKey;
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
     {
         return Ok(redirect);
     }
@@ -198,7 +203,7 @@ pub async fn signing_keys_rotate(
     )
     .await
     {
-        return crate::handlers::gated_command_error(e, "/admin/signing-keys/rotate-confirm");
+        return crate::handlers::gated_command_error(e, &step_up_target);
     }
     Ok(Redirect::to("/admin/signing-keys").into_response())
 }
@@ -218,12 +223,13 @@ pub async fn signing_keys_delete(
     // literally named in §2's shared-path table (only one handler ever
     // used `/admin/signing-keys` for this), but the identical bug as
     // `users_set_disabled`/`clients_delete`.
-    let return_to = format!("/admin/signing-keys/{id}/delete-confirm");
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
-        return Ok(redirect);
-    }
     let target = sui_id_shared::ids::SigningKeyId::from_str(&id)
         .map_err(|_| HttpError::html(CoreError::BadRequest("invalid signing key id".into())))?;
+    let step_up_target = crate::handlers::StepUpTarget::DeleteSigningKey(target);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
+        return Ok(redirect);
+    }
     admin_uc::delete_signing_key(
         &app.db,
         &app.clock,

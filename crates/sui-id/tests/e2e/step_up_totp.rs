@@ -39,7 +39,7 @@ async fn step_up_get_renders_form_with_return_to() {
         .oneshot(
             Request::builder()
                 .method(Method::GET)
-                .uri("/me/security/step-up?return_to=/admin/users/some-uuid/delete-confirm")
+                .uri("/me/security/step-up?return_to=/admin/users/00000000-0000-0000-0000-000000000001/delete-confirm")
                 .header(header::COOKIE, format!("sui_id_session={session}"))
                 .body(Body::empty())
                 .expect("req"),
@@ -53,7 +53,17 @@ async fn step_up_get_renders_form_with_return_to() {
     assert!(body.contains(r#"name="code""#));
     assert!(body.contains(r#"name="return_to""#));
     // The supplied return_to round-trips into the form.
-    assert!(body.contains(r#"value="/admin/users/some-uuid/delete-confirm""#));
+    assert!(
+        body.contains(
+            r#"value="/admin/users/00000000-0000-0000-0000-000000000001/delete-confirm""#
+        )
+    );
+    // RFC 154 fix round F3: a TOTP-only account has no passkey to
+    // satisfy a passkey button with, so no passkey form either.
+    assert!(
+        !body.contains(r#"id="step-up-passkey-form""#),
+        "a totp-only account must not be offered a passkey button it can't answer"
+    );
 }
 
 /// RFC 154 D1: an account with no second factor gets the password
@@ -66,7 +76,7 @@ async fn step_up_get_without_a_second_factor_renders_the_password_form() {
         .oneshot(
             Request::builder()
                 .method(Method::GET)
-                .uri("/me/security/step-up?return_to=/admin/users/some-uuid/delete-confirm")
+                .uri("/me/security/step-up?return_to=/admin/users/00000000-0000-0000-0000-000000000001/delete-confirm")
                 .header(header::COOKIE, format!("sui_id_session={session}"))
                 .body(Body::empty())
                 .expect("req"),
@@ -151,7 +161,7 @@ async fn step_up_post_with_correct_totp_marks_session_fresh_and_redirects() {
         .oneshot(
             Request::builder()
                 .method(Method::GET)
-                .uri("/me/security/step-up?return_to=/admin/users/some-uuid/delete-confirm")
+                .uri("/me/security/step-up?return_to=/admin/users/00000000-0000-0000-0000-000000000001/delete-confirm")
                 .header(header::COOKIE, format!("sui_id_session={session}"))
                 .body(Body::empty())
                 .expect("req"),
@@ -167,7 +177,7 @@ async fn step_up_post_with_correct_totp_marks_session_fresh_and_redirects() {
     let body = format!(
         "_csrf={csrf}\
          &code={code}\
-         &return_to=/admin/users/some-uuid/delete-confirm"
+         &return_to=/admin/users/00000000-0000-0000-0000-000000000001/delete-confirm"
     );
     let resp = build_router(state.clone())
         .oneshot(
@@ -194,7 +204,10 @@ async fn step_up_post_with_correct_totp_marks_session_fresh_and_redirects() {
         .get(header::LOCATION)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    assert_eq!(location, "/admin/users/some-uuid/delete-confirm");
+    assert_eq!(
+        location,
+        "/admin/users/00000000-0000-0000-0000-000000000001/delete-confirm"
+    );
 
     // And the session row's last_step_up_at is now set.
     let session_id = sui_id_shared::ids::SessionId::from_uuid(

@@ -120,7 +120,7 @@ pub async fn passkey_register_start(
     match crate::handlers::require_fresh_step_up_or_refuse_federated(
         &app,
         &ctx,
-        "/me/security/passkeys",
+        &crate::handlers::StepUpTarget::ManagePasskeys,
     )
     .await
     {
@@ -168,8 +168,12 @@ pub async fn passkey_register_complete(
     let State(app) = state_ext;
     enforce_csrf(&jar, Some(&form.csrf))?;
     // RFC 154 D1/D6: see `passkey_register_start`.
-    if let Err(resp) =
-        crate::handlers::require_fresh_step_up(&app, &ctx, "/me/security/passkeys").await
+    if let Err(resp) = crate::handlers::require_fresh_step_up(
+        &app,
+        &ctx,
+        &crate::handlers::StepUpTarget::ManagePasskeys,
+    )
+    .await
     {
         return Ok(resp);
     }
@@ -220,8 +224,12 @@ pub async fn passkey_delete(
     // RFC 058: dangerous self-service action — deleting a passkey
     // removes one factor; pre-phishing-the-survivor is a known
     // attacker pattern. Step-up gates the action.
-    if let Err(redirect) =
-        crate::handlers::require_fresh_step_up(&app, &ctx, "/me/security/passkeys").await
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(
+        &app,
+        &ctx,
+        &crate::handlers::StepUpTarget::ManagePasskeys,
+    )
+    .await
     {
         return Ok(redirect);
     }

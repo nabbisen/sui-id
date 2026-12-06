@@ -97,7 +97,12 @@ pub async fn revoke_all_others(
     // 154 D1) — the free pass this comment once described is gone.
     // After step-up the operator is bounced back to /me/security and
     // can click the form again.
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, "/me/security").await
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(
+        &app,
+        &ctx,
+        &crate::handlers::StepUpTarget::SignOutEverywhere,
+    )
+    .await
     {
         return Ok(redirect);
     }
