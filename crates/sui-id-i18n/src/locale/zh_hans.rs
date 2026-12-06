@@ -249,10 +249,10 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
 
     // Step-up auth
     step_up_title: "重新验证身份",
-    step_up_lede: "执行此安全敏感操作之前，请确认您的身份，有效期 5 分钟。",
+    step_up_lede: "执行此安全敏感操作之前，请确认您的身份。这样可以确保该请求来自您本人，而不是使用此浏览器的其他人。确认后 5 分钟内不会再次要求验证。",
     step_up_action_lede: |action| format!("您即将执行以下操作：{action}"),
     step_up_code_label: "确认码",
-    step_up_code_hint: "认证器应用的 6 位验证码。此处不接受恢复码。",
+    step_up_code_hint: "认证器应用的 6 位验证码。",
     step_up_code_invalid: "验证码无效，请重试。",
     step_up_passkey_alt: "或使用通行密钥重新验证：",
     step_up_passkey_button: "使用通行密钥重新验证",

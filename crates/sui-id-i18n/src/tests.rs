@@ -120,23 +120,26 @@ fn serde_legacy_zh_deserialises_to_zh_hans() {
 }
 
 #[test]
-fn step_up_code_hint_never_offers_a_recovery_code() {
-    // RFC 102 B3: a recovery code has never been eligible for step-up --
-    // it is for account recovery, not routine re-authentication -- but the
-    // hint used to say otherwise ("...or a recovery code"). Pinned to the
-    // exact corrected text so a reversion is caught, not just a substring
-    // check that a differently-worded false claim could dodge.
+fn step_up_code_hint_text_is_pinned() {
+    // RFC 154 fix round F3: the hint used to say "...or a recovery code"
+    // -- a recovery code has never been eligible for step-up (RFC 102
+    // B3) -- but RFC 154 §3.7 (never mention a factor the account
+    // doesn't have, or a path that's refused) covers mentioning a
+    // refused option just as much as offering it, so the sentence
+    // naming recovery codes at all was itself the defect, not just its
+    // wording. Pinned to the exact text so a reversion is caught, not
+    // just a substring check a differently-worded claim could dodge.
     assert_eq!(
         Locale::En.strings().step_up_code_hint,
-        "Six-digit code from your authenticator app. A recovery code is not accepted here."
+        "The six-digit code from your authenticator app."
     );
     assert_eq!(
         Locale::Ja.strings().step_up_code_hint,
-        "認証アプリの 6 桁コード。リカバリーコードはここでは使用できません。"
+        "認証アプリの 6 桁コード。"
     );
     assert_eq!(
         Locale::ZhHans.strings().step_up_code_hint,
-        "认证器应用的 6 位验证码。此处不接受恢复码。"
+        "认证器应用的 6 位验证码。"
     );
     // ZhHant delegates to ZhHans (RFC 150-era precedent): same value, no
     // separate source to drift.
@@ -144,4 +147,52 @@ fn step_up_code_hint_never_offers_a_recovery_code() {
         Locale::ZhHant.strings().step_up_code_hint,
         Locale::ZhHans.strings().step_up_code_hint
     );
+}
+
+#[test]
+fn step_up_lede_states_the_reason_and_the_actionable_window() {
+    // RFC 154 fix round F4: the shipped lede dropped both the reason
+    // ("confirm your identity" alone doesn't say why) and an actionable
+    // meaning for "5 minutes" (a bare duration isn't a promise). RFC
+    // 154 §4 D1's own example sentence supplies the reason wording;
+    // restored here along with a concrete "you won't be asked again"
+    // meaning for the window.
+    assert_eq!(
+        Locale::En.strings().step_up_lede,
+        "Before performing this security-sensitive action, please confirm your identity. \
+         This makes sure the request comes from you, and not from someone using this browser. \
+         You won't be asked again for five minutes."
+    );
+    assert_eq!(
+        Locale::Ja.strings().step_up_lede,
+        "セキュリティ上重要な操作を行う前に、本人確認をお願いします。\
+         これは、このブラウザを使う別の人物ではなく、あなた自身からのリクエストであることを確認するためです。\
+         確認後 5 分間は再度本人確認を求められません。"
+    );
+    assert_eq!(
+        Locale::ZhHans.strings().step_up_lede,
+        "执行此安全敏感操作之前，请确认您的身份。这样可以确保该请求来自您本人，而不是使用此浏览器的其他人。确认后 5 分钟内不会再次要求验证。"
+    );
+    assert_eq!(
+        Locale::ZhHant.strings().step_up_lede,
+        Locale::ZhHans.strings().step_up_lede
+    );
+}
+
+#[test]
+fn step_up_code_hint_never_names_a_recovery_code() {
+    // RFC 154 §3.7: the step-up page never mentions a factor or method
+    // the account doesn't have or that's refused -- recovery codes are
+    // never accepted at step-up (RFC 102 B3), so the hint must never
+    // name them in any locale, not even to say so.
+    assert!(!Locale::En.strings().step_up_code_hint.contains("recovery"));
+    assert!(
+        !Locale::Ja
+            .strings()
+            .step_up_code_hint
+            .contains("リカバリー")
+    );
+    assert!(!Locale::ZhHans.strings().step_up_code_hint.contains("恢复"));
+    assert!(!Locale::ZhHant.strings().step_up_code_hint.contains("恢复"));
+    assert!(!Locale::ZhHant.strings().step_up_code_hint.contains("恢復"));
 }

@@ -246,10 +246,10 @@ pub static STRINGS_JA: Strings = Strings {
 
     // Step-up auth
     step_up_title: "再認証",
-    step_up_lede: "セキュリティ上重要な操作を行う前に、本人確認をお願いします。短時間(5 分間)有効です。",
+    step_up_lede: "セキュリティ上重要な操作を行う前に、本人確認をお願いします。これは、このブラウザを使う別の人物ではなく、あなた自身からのリクエストであることを確認するためです。確認後 5 分間は再度本人確認を求められません。",
     step_up_action_lede: |action| format!("次の操作を行います: {action}"),
     step_up_code_label: "確認コード",
-    step_up_code_hint: "認証アプリの 6 桁コード。リカバリーコードはここでは使用できません。",
+    step_up_code_hint: "認証アプリの 6 桁コード。",
     step_up_code_invalid: "コードが正しくありません。もう一度入力してください。",
     step_up_passkey_alt: "または、パスキーで再認証:",
     step_up_passkey_button: "パスキーで再認証",

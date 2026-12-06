@@ -247,10 +247,10 @@ pub static STRINGS_EN: Strings = Strings {
 
     // Step-up auth
     step_up_title: "Re-authenticate",
-    step_up_lede: "Before performing this security-sensitive action, please confirm your identity. Valid for 5 minutes.",
+    step_up_lede: "Before performing this security-sensitive action, please confirm your identity. This makes sure the request comes from you, and not from someone using this browser. You won't be asked again for five minutes.",
     step_up_action_lede: |action| format!("You're about to {action}."),
     step_up_code_label: "Confirmation code",
-    step_up_code_hint: "Six-digit code from your authenticator app. A recovery code is not accepted here.",
+    step_up_code_hint: "The six-digit code from your authenticator app.",
     step_up_code_invalid: "That code is not valid. Please try again.",
     step_up_passkey_alt: "Or re-authenticate with a passkey:",
     step_up_passkey_button: "Re-authenticate with passkey",
