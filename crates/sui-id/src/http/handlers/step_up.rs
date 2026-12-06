@@ -51,56 +51,195 @@ use sui_id_web::{Flash, FlashKind};
 /// matching the pending row's TTL); cleared on success or failure.
 const WEBAUTHN_STEP_UP_COOKIE: &str = "sui_id_step_up_webauthn_pending";
 
-/// Route prefixes that may appear as a `?return_to=` value after a
-/// successful step-up challenge (RFC 089).
+/// How a `?return_to=` value is recognised in [`RETURN_TARGETS`] (RFC 154
+/// §3.6). Narrower than the stage-1 flat prefix allowlist it replaces: a
+/// path must match a *specific known action's* shape, not merely sit
+/// under an admin-auth or self-service-auth prefix — a strict tightening,
+/// since every shape here is one this file's own catalogue of gated call
+/// sites actually uses.
+enum ReturnMatch {
+    /// The exact path, no more, no less.
+    Exact(&'static str),
+    /// Starts with `prefix`, ends with `suffix` — for an id-carrying path
+    /// like `/admin/users/{id}/delete-confirm`, where the id itself
+    /// (never interpreted, only ever echoed back as a redirect target)
+    /// doesn't matter to the match.
+    PrefixSuffix(&'static str, &'static str),
+    /// The path portion (before any `?`) equals `path` exactly; any
+    /// query string is ignored by the match (but still part of the
+    /// redirect, unmodified) — for `hibp-mode-confirm?mode=...`.
+    PrefixIgnoringQuery(&'static str),
+}
+
+impl ReturnMatch {
+    fn matches(&self, raw: &str) -> bool {
+        match self {
+            ReturnMatch::Exact(p) => raw == *p,
+            ReturnMatch::PrefixSuffix(prefix, suffix) => {
+                raw.starts_with(prefix) && raw.ends_with(suffix)
+            }
+            ReturnMatch::PrefixIgnoringQuery(path) => raw.split('?').next().unwrap_or(raw) == *path,
+        }
+    }
+}
+
+type ActionAccessor = fn(&sui_id_i18n::Strings) -> &'static str;
+
+/// Every path a step-up gate's `return_to` may carry, and the localized
+/// name of the action it returns to (RFC 154 §3.6: "a guard must generate
+/// the list it guards" — this table is now both the validator and the
+/// name source, where the old flat allowlist was only the former).
 ///
-/// Prefix matching: any path that starts with one of these values is
-/// permitted. Every prefix is either under admin auth (`/admin/*`) or
-/// self-service auth (`/me/security/*`), both of which are independently
-/// session-gated, so prefix matching is safe.
-const STEP_UP_RETURN_ALLOWLIST: &[&str] = &[
-    "/admin/users/",
-    "/admin/clients/",
-    "/admin/signing-keys/",
-    "/admin/settings/",
-    "/admin/federation-providers/",
-    "/me/security/",
+/// A return_to that matches no entry here, same-site-shaped or not,
+/// collapses to `/me/security` with [`sui_id_i18n::Strings::step_up_action_generic`]
+/// — see [`resolve_return_target`].
+const RETURN_TARGETS: &[(ReturnMatch, ActionAccessor)] = &[
+    (ReturnMatch::Exact("/me/security"), |t| {
+        t.step_up_action_sign_out_everywhere
+    }),
+    (ReturnMatch::Exact("/me/security/mfa"), |t| {
+        t.step_up_action_manage_mfa
+    }),
+    (ReturnMatch::Exact("/me/security/passkeys"), |t| {
+        t.step_up_action_manage_passkeys
+    }),
+    (ReturnMatch::Exact("/me/security/email/change"), |t| {
+        t.step_up_action_change_own_email
+    }),
+    (
+        ReturnMatch::PrefixSuffix("/admin/users/", "/disable-confirm"),
+        |t| t.step_up_action_disable_user,
+    ),
+    (
+        ReturnMatch::PrefixSuffix("/admin/users/", "/delete-confirm"),
+        |t| t.step_up_action_delete_user,
+    ),
+    (
+        ReturnMatch::PrefixSuffix("/admin/users/", "/mfa-reset-confirm"),
+        |t| t.step_up_action_reset_user_mfa,
+    ),
+    (
+        ReturnMatch::PrefixSuffix("/admin/users/", "/recovery-link-confirm"),
+        |t| t.step_up_action_issue_recovery_link,
+    ),
+    (ReturnMatch::PrefixSuffix("/admin/users/", "/rename"), |t| {
+        t.step_up_action_rename_user
+    }),
+    (
+        ReturnMatch::PrefixSuffix("/admin/users/", "/email-change"),
+        |t| t.step_up_action_change_user_email,
+    ),
+    (
+        ReturnMatch::PrefixSuffix("/admin/users/retired-names/", "/release-confirm"),
+        |t| t.step_up_action_release_username,
+    ),
+    (
+        ReturnMatch::PrefixSuffix("/admin/users/", "/unlink-confirm"),
+        |t| t.step_up_action_unlink_federation,
+    ),
+    (
+        ReturnMatch::PrefixSuffix("/admin/clients/", "/delete-confirm"),
+        |t| t.step_up_action_delete_client,
+    ),
+    (ReturnMatch::Exact("/admin/clients"), |t| {
+        t.step_up_action_manage_client
+    }),
+    (
+        ReturnMatch::PrefixSuffix("/admin/signing-keys/", "/delete-confirm"),
+        |t| t.step_up_action_delete_signing_key,
+    ),
+    (
+        ReturnMatch::Exact("/admin/signing-keys/rotate-confirm"),
+        |t| t.step_up_action_rotate_signing_key,
+    ),
+    (
+        ReturnMatch::PrefixSuffix("/admin/federation-providers/", "/enable-confirm"),
+        |t| t.step_up_action_enable_federation_provider,
+    ),
+    (
+        ReturnMatch::PrefixSuffix("/admin/federation-providers/", "/disable-confirm"),
+        |t| t.step_up_action_disable_federation_provider,
+    ),
+    (
+        ReturnMatch::PrefixSuffix("/admin/federation-providers/", "/delete-confirm"),
+        |t| t.step_up_action_delete_federation_provider,
+    ),
+    (
+        ReturnMatch::PrefixIgnoringQuery("/admin/settings/authentication/hibp-mode-confirm"),
+        |t| t.step_up_action_change_hibp_mode,
+    ),
+    (ReturnMatch::Exact("/admin/settings/email/confirm"), |t| {
+        t.step_up_action_confirm_email_settings
+    }),
 ];
 
-/// Validate a `?return_to=` parameter for the step-up endpoint (RFC 089).
+/// Safe default when `?return_to=` doesn't resolve to a known target.
+const FALLBACK_RETURN_TO: &str = "/me/security";
+
+/// Resolve a `?return_to=` parameter to a redirect target and the
+/// localized name of what it returns to (RFC 154 §3.6, replacing RFC
+/// 089's flat allowlist).
 ///
-/// Acceptance criteria (all must pass):
-/// 1. Non-empty, starts with a single `/` (not `//` or `/\`).
-/// 2. Contains no backslash, CR, LF, or NUL.
-/// 3. **Allowlist**: the path begins with one of the step-up-gated
-///    route prefixes in `STEP_UP_RETURN_ALLOWLIST`.
-///
-/// Any path that fails any check collapses to `/me/security` so that
-/// a crafted `?return_to=` cannot redirect the user to an arbitrary
-/// route post-step-up.
-fn sanitise_return_to(raw: &str) -> String {
-    // ── Format checks, shared with every other `?next=`-shaped site ──
+/// The name is decided from the *raw, validated* input, before any
+/// fallback collapse — so a genuine `/me/security` (the sign-out-
+/// everywhere action) and an invalid or unrecognised `return_to` both
+/// end up redirecting to `/me/security`, but are never given the same
+/// name: the former names its real action; the latter gets the generic
+/// [`sui_id_i18n::Strings::step_up_action_generic`], never borrowing
+/// another action's wording for a path it didn't ask to return to.
+fn resolve_return_target(raw: &str, t: &'static sui_id_i18n::Strings) -> (String, &'static str) {
     let Some(raw) = crate::same_site_return_path::same_site_return_path(raw) else {
-        return "/me/security".to_owned();
+        return (FALLBACK_RETURN_TO.to_owned(), t.step_up_action_generic);
     };
-    // ── RFC 089: allowlist check ─────────────────────────────────────
-    // Reject any path not under a step-up-gated prefix, collapsing to
-    // the safe default.  This prevents a crafted link from bouncing
-    // the user to an unintended admin surface after a successful
-    // step-up challenge.
-    let in_allowlist = STEP_UP_RETURN_ALLOWLIST
-        .iter()
-        .any(|prefix| raw.starts_with(prefix));
-    if !in_allowlist {
-        return "/me/security".to_owned();
+    for (matcher, action) in RETURN_TARGETS {
+        if matcher.matches(raw) {
+            return (raw.to_owned(), action(t));
+        }
     }
-    raw.to_owned()
+    (FALLBACK_RETURN_TO.to_owned(), t.step_up_action_generic)
+}
+
+/// Like [`resolve_return_target`], format-and-table-validated, without a
+/// name — for the WebAuthn start/finish endpoints, which never render a
+/// page and so have no action name to show.
+fn sanitise_return_to(raw: &str) -> String {
+    match crate::same_site_return_path::same_site_return_path(raw) {
+        Some(raw) if RETURN_TARGETS.iter().any(|(m, _)| m.matches(raw)) => raw.to_owned(),
+        _ => FALLBACK_RETURN_TO.to_owned(),
+    }
 }
 
 #[derive(Debug, Deserialize)]
 pub struct ReturnToQuery {
     #[serde(default)]
     pub return_to: String,
+}
+
+/// Which view [`get`]/[`post`] render for `user_id` right now — re-derived
+/// from live account state each time (RFC 154 D1/D3: never trust a client-
+/// supplied hint about which proof is expected).
+async fn step_up_view_kind(
+    app: &crate::state::AppState,
+    user_id: sui_id_shared::ids::UserId,
+) -> Result<sui_id_web::StepUpView, HttpError> {
+    use sui_id_core::step_up::FirstFactorProof;
+    let has_second_factor = sui_id_core::step_up::user_has_mfa(&app.db, user_id)
+        .await
+        .map_err(HttpError::html)?;
+    if has_second_factor {
+        let has_passkey = sui_id_core::webauthn::has_credentials(&app.db, user_id)
+            .await
+            .map_err(HttpError::html)?;
+        return Ok(sui_id_web::StepUpView::SecondFactor { has_passkey });
+    }
+    let proof = sui_id_core::step_up::first_factor_proof(&app.db, user_id)
+        .await
+        .map_err(HttpError::html)?;
+    Ok(if proof == FirstFactorProof::Unavailable {
+        sui_id_web::StepUpView::FederatedUnavailable
+    } else {
+        sui_id_web::StepUpView::Password
+    })
 }
 
 pub async fn get(
@@ -111,12 +250,11 @@ pub async fn get(
     Query(q): Query<ReturnToQuery>,
 ) -> Result<Response, HttpError> {
     let State(app) = state_ext;
-    let return_to = sanitise_return_to(&q.return_to);
+    let t = lang.strings();
+    let (return_to, action) = resolve_return_target(&q.return_to, t);
     let token = csrf::ensure_token(&jar);
-    let has_passkey = sui_id_core::webauthn::has_credentials(&app.db, ctx.user_id)
-        .await
-        .map_err(HttpError::html)?;
-    let html = sui_id_web::render_step_up(&return_to, token.clone(), has_passkey, None, lang);
+    let view_kind = step_up_view_kind(&app, ctx.user_id).await?;
+    let html = sui_id_web::render_step_up(&return_to, action, token.clone(), view_kind, None, lang);
     let resp = Html(html).into_response();
     Ok(with_csrf_cookie(resp, &app, &token))
 }
@@ -125,7 +263,10 @@ pub async fn get(
 pub struct StepUpForm {
     #[serde(rename = "_csrf", default)]
     pub csrf: String,
-    pub code: SecretString,
+    #[serde(default)]
+    pub code: Option<SecretString>,
+    #[serde(default)]
+    pub password: Option<SecretString>,
     #[serde(default)]
     pub return_to: String,
 }
@@ -139,24 +280,85 @@ pub async fn post(
     axum::Form(form): axum::Form<StepUpForm>,
 ) -> Result<Response, HttpError> {
     let State(app) = state_ext;
-    crate::handlers::enforce_rate_limit(
-        &app.limiters,
-        &app.clock,
-        crate::handlers::RateLimitKey::StepUp,
-        ip,
-        crate::handlers::ErrorAs::Html,
-    )?;
     enforce_csrf(&jar, Some(&form.csrf))?;
-    let return_to = sanitise_return_to(&form.return_to);
     let t = lang.strings();
+    let (return_to, action) = resolve_return_target(&form.return_to, t);
+    let view_kind = step_up_view_kind(&app, ctx.user_id).await?;
+
+    match view_kind {
+        sui_id_web::StepUpView::SecondFactor { has_passkey } => {
+            // Rate-limited here, exactly once. The password branch below
+            // rate-limits inside `first_factor_proof_decision` instead —
+            // never both, or the same POST would count twice against the
+            // limiter.
+            crate::handlers::enforce_rate_limit(
+                &app.limiters,
+                &app.clock,
+                crate::handlers::RateLimitKey::StepUp,
+                ip,
+                crate::handlers::ErrorAs::Html,
+            )?;
+            post_code(
+                &app,
+                &ctx,
+                &return_to,
+                action,
+                has_passkey,
+                &form,
+                &jar,
+                lang,
+            )
+            .await
+        }
+        sui_id_web::StepUpView::Password => {
+            post_password(&app, &ctx, ip, &return_to, action, &form, &jar, lang).await
+        }
+        sui_id_web::StepUpView::FederatedUnavailable => {
+            // Reached directly (a stale link or bookmark): every real
+            // gate either lets a federated no-second-factor account
+            // through without a challenge, or refuses before ever
+            // redirecting here (RFC 154 D6's three sites). No proof to
+            // accept, so no credential check and no rate limit.
+            let token = csrf::ensure_token(&jar);
+            let html = sui_id_web::render_step_up(
+                &return_to,
+                action,
+                token.clone(),
+                sui_id_web::StepUpView::FederatedUnavailable,
+                None,
+                lang,
+            );
+            let resp = (axum::http::StatusCode::BAD_REQUEST, Html(html)).into_response();
+            Ok(with_csrf_cookie(resp, &app, &token))
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn post_code(
+    app: &crate::state::AppState,
+    ctx: &SessionContext,
+    return_to: &str,
+    action: &str,
+    has_passkey: bool,
+    form: &StepUpForm,
+    jar: &CookieJar,
+    lang: sui_id_i18n::Locale,
+) -> Result<Response, HttpError> {
+    let t = lang.strings();
+    let code = form
+        .code
+        .as_ref()
+        .map(ExposeSecret::expose_secret)
+        .unwrap_or("");
 
     match sui_id_core::step_up::verify_totp_code(
         &app.db,
         &app.clock,
         ctx.user_id,
         ctx.session_id,
-        form.code.expose_secret(),
-        &return_to,
+        code,
+        return_to,
     )
     .await
     {
@@ -164,12 +366,12 @@ pub async fn post(
             // The CSRF cookie was valid; rotate the in-process
             // token but don't burn a fresh one — the sensitive
             // action that follows will use its own CSRF check.
-            Ok(Redirect::to(&return_to).into_response())
+            Ok(Redirect::to(return_to).into_response())
         }
         Err(err) => {
             if matches!(err, CoreError::InvalidCredentials) {
                 // A wrong code: count it on this session (L06).
-                record_failure(&app, &ctx).await;
+                record_failure(app, ctx).await;
             } else if matches!(err, CoreError::Unauthenticated) {
                 // L05 lost a guard: the code was already used by a
                 // concurrent step-up, or the session ended meanwhile. Not a
@@ -189,25 +391,133 @@ pub async fn post(
                     "step-up verification failed for a reason other than a wrong code"
                 );
             }
-            let token = csrf::ensure_token(&jar);
-            let has_passkey = sui_id_core::webauthn::has_credentials(&app.db, ctx.user_id)
-                .await
-                .map_err(HttpError::html)?;
+            let token = csrf::ensure_token(jar);
             let flash = Flash {
                 kind: FlashKind::Error,
                 text: t.step_up_code_invalid.into(),
             };
             let html = sui_id_web::render_step_up(
-                &return_to,
+                return_to,
+                action,
                 token.clone(),
-                has_passkey,
+                sui_id_web::StepUpView::SecondFactor { has_passkey },
                 Some(flash),
                 lang,
             );
             let resp = (axum::http::StatusCode::BAD_REQUEST, Html(html)).into_response();
-            Ok(with_csrf_cookie(resp, &app, &token))
+            Ok(with_csrf_cookie(resp, app, &token))
         }
     }
+}
+
+/// RFC 154 D1: the password branch for an account with no second factor.
+/// `first_factor_proof_decision` verifies the password (or, for a
+/// directory account, re-binds it) and runs L06 on a wrong one; on
+/// success this only records the step-up proof — the credential check
+/// already happened.
+#[allow(clippy::too_many_arguments)]
+async fn post_password(
+    app: &crate::state::AppState,
+    ctx: &SessionContext,
+    ip: std::net::IpAddr,
+    return_to: &str,
+    action: &str,
+    form: &StepUpForm,
+    jar: &CookieJar,
+    lang: sui_id_i18n::Locale,
+) -> Result<Response, HttpError> {
+    use crate::handlers::FirstFactorProofDecision;
+    let t = lang.strings();
+    let password = form.password.as_ref().map(ExposeSecret::expose_secret);
+    let decision = match crate::handlers::first_factor_proof_decision(
+        app,
+        ctx,
+        ip,
+        crate::handlers::ErrorAs::Html,
+        password,
+    )
+    .await
+    {
+        Ok(d) => d,
+        Err(resp) => return Ok(resp),
+    };
+    match decision {
+        FirstFactorProofDecision::Verified => {
+            sui_id_core::step_up::complete_password_step_up(
+                &app.db,
+                &app.clock,
+                ctx.user_id,
+                ctx.session_id,
+                return_to,
+            )
+            .await
+            .map_err(HttpError::html)?;
+            Ok(Redirect::to(return_to).into_response())
+        }
+        FirstFactorProofDecision::WrongPassword => Ok(render_password_retry(
+            app,
+            jar,
+            return_to,
+            action,
+            t.step_up_password_invalid,
+            axum::http::StatusCode::BAD_REQUEST,
+            lang,
+        )),
+        // The directory, not the password, is the problem here — a 503,
+        // not the 400 a wrong password gets.
+        FirstFactorProofDecision::DirectoryUnavailable => Ok(render_password_retry(
+            app,
+            jar,
+            return_to,
+            action,
+            t.factor_add_reauth_unavailable,
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            lang,
+        )),
+        FirstFactorProofDecision::Unavailable => {
+            // `step_up_view_kind` already routed a federated account to
+            // `FederatedUnavailable` before this branch could run; kept
+            // only so this match stays exhaustive against a future
+            // `FirstFactorProof` variant.
+            let token = csrf::ensure_token(jar);
+            let html = sui_id_web::render_step_up(
+                return_to,
+                action,
+                token.clone(),
+                sui_id_web::StepUpView::FederatedUnavailable,
+                None,
+                lang,
+            );
+            let resp = (axum::http::StatusCode::BAD_REQUEST, Html(html)).into_response();
+            Ok(with_csrf_cookie(resp, app, &token))
+        }
+    }
+}
+
+fn render_password_retry(
+    app: &crate::state::AppState,
+    jar: &CookieJar,
+    return_to: &str,
+    action: &str,
+    message: &'static str,
+    status: axum::http::StatusCode,
+    lang: sui_id_i18n::Locale,
+) -> Response {
+    let token = csrf::ensure_token(jar);
+    let flash = Flash {
+        kind: FlashKind::Error,
+        text: message.into(),
+    };
+    let html = sui_id_web::render_step_up(
+        return_to,
+        action,
+        token.clone(),
+        sui_id_web::StepUpView::Password,
+        Some(flash),
+        lang,
+    );
+    let resp = (status, Html(html)).into_response();
+    with_csrf_cookie(resp, app, &token)
 }
 
 /// Run L06 for a wrong factor on this session. A failure to record it is

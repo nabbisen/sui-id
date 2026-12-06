@@ -50,11 +50,17 @@ user's MFA, and rotating the signing key — record what authorized them in a
 `step_up` note field, written in the same transaction as the action:
 
 - `fresh:<method>:<seconds>`: the administrator stepped up with `method`
-  (`totp` or `webauthn`) that many seconds earlier;
-- `not_required:no_second_factor`: the administrator has no second factor, so no
-  step-up was possible;
+  (`totp`, `webauthn`, or — RFC 154 D1, an administrator with no second
+  factor — `password`, satisfied by the sign-in itself within the window)
+  that many seconds earlier;
 - `not_applicable:system_principal`: the operator ran `sui-id admin reset-mfa`,
   with no session (MFA reset only).
+
+Before RFC 154, an administrator with no second factor recorded
+`not_required:no_second_factor` here and passed the gate with no challenge at
+all; that value no longer occurs for a local or directory administrator (a
+federated one with no second factor is RFC 154 stage 1's stated interim —
+see the threat model).
 
 If the step-up has lapsed by the time the action commits, nothing is changed and
 the administrator is asked to step up again.
@@ -285,7 +291,7 @@ longer written.
 | `auth.mfa.factor_removed` | — | User removed a second factor: TOTP disabled, or a passkey deleted. The `method` attribute says which (`totp` or `webauthn`). Recorded in the same transaction as the change. |
 | `auth.mfa.factor_renamed` | — | User renamed a passkey's nickname. |
 | `auth.step_up.success` | — | A step-up re-authentication succeeded on a signed-in session. `method` is `totp` or `webauthn`; `gate` is the page the step-up was for (truncated to 256 bytes). Recorded in the same transaction as the session's new freshness. |
-| `auth.step_up.failure` | — | A step-up re-authentication failed on a signed-in session (wrong code, failed passkey assertion, or wrong password when adding a first second factor). The `count` attribute is the run of consecutive failures on that session. |
+| `auth.step_up.failure` | — | A step-up re-authentication failed on a signed-in session (wrong code, failed passkey assertion, or — RFC 154 D1, any gated action for an account with no second factor, not only adding a first one — a wrong password). The `count` attribute is the run of consecutive failures on that session. |
 | `auth.step_up.session_revoked` | — | The fifth consecutive step-up failure on a session; that session was revoked. **Alert on this.** |
 
 ## Token endpoint events

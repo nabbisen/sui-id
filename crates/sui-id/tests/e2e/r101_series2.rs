@@ -84,6 +84,47 @@ async fn failure_count(state: &AppState, session: &str) -> i64 {
         .expect("failure count")
 }
 
+/// Push `last_step_up_at` outside RFC 102 B4's 5-minute freshness
+/// window (RFC 154 D1/D2 means a fresh sign-in already satisfies it for
+/// an account with no second factor, so a test for a *stale* or
+/// *stolen* session needs this rather than a bare sign-in).
+async fn make_step_up_stale(state: &AppState, session: &str) {
+    let at = chrono::Utc::now() - chrono::Duration::seconds(301);
+    let session = session.to_owned();
+    state
+        .db
+        .with_conn(move |c| {
+            c.execute(
+                "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
+                rusqlite::params![at, session],
+            )?;
+            Ok(())
+        })
+        .await
+        .expect("backdate step-up");
+}
+
+/// `sign_in_as` seeds a session row directly (no HTTP login), so it
+/// carries no step-up proof. Stamp one on, as RFC 154 D2 says a real
+/// password sign-in now would, for a test whose own point is
+/// elsewhere (not step-up timing).
+async fn stamp_fresh_password_proof(state: &AppState, session: &str) {
+    let now = chrono::Utc::now();
+    let session = session.to_owned();
+    state
+        .db
+        .with_conn(move |c| {
+            c.execute(
+                "UPDATE sessions SET last_step_up_at = ?1, last_step_up_method = 'password' \
+                 WHERE id = ?2",
+                rusqlite::params![now, session],
+            )?;
+            Ok(())
+        })
+        .await
+        .expect("stamp step-up");
+}
+
 /// `password` is the signed-in account's own current password (0.97.0
 /// R7): the gate now asks for it when the account has no second
 /// factor, since step-up alone is a no-op for one. The one call site
@@ -440,6 +481,7 @@ async fn sign_in_as(state: &AppState, user_id: UserId) -> String {
             revoked_at: None,
             auth_methods: vec![sui_id_shared::AuthMethod::Pwd],
             last_step_up_at: None,
+            last_step_up_method: None,
             last_used_at: None,
             authenticated_at: now,
             authenticated_by: sui_id_store::models::SignInTimeSource::Credential,
@@ -733,10 +775,12 @@ async fn in_use_vs_free_full_comparison_with_a_previous_address() {
     let free_user = make_target(&state, admin.id, "r101-series2-g3-free").await;
     set_email_and_verify(&state, free_user, "g3-free-old@idp.test").await;
     let free_session = sign_in_as(&state, free_user).await;
+    stamp_fresh_password_proof(&state, &free_session).await;
 
     let in_use_user = make_target(&state, admin.id, "r101-series2-g3-in-use").await;
     set_email_and_verify(&state, in_use_user, "g3-in-use-old@idp.test").await;
     let in_use_session = sign_in_as(&state, in_use_user).await;
+    stamp_fresh_password_proof(&state, &in_use_session).await;
 
     let csrf = csrf_via_overview(&state, &free_session).await;
     let resp_free = request_self(
@@ -1147,18 +1191,19 @@ async fn admin_posting_their_own_account_to_the_admin_route_is_refused() {
 // ---------------------------------------------------------------------
 
 /// R7 item 1 (the finding, as a test): a password-only account, no
-/// second factor. The attacker holds only the session cookie -- no
-/// `current_password`. Refused: no live request row, no
-/// `auth.email.change_requested` event, no mail, and the account's
-/// own address is unchanged. A refused request writes nothing, so a
-/// subsequent forgot-password request for the attacker's address
-/// cannot show the address moved either way -- it only shows that the
-/// reset path still does not know that address, with or without this
-/// gate.
+/// second factor, with a *stale* session (RFC 154 D1/D2: a fresh
+/// sign-in's own password proof would satisfy the gate on its own --
+/// this is the scenario where that proof has lapsed, not a fresh
+/// login). The attacker holds only the cookie, offers no password at
+/// all. Refused: no live request row, no `auth.email.change_requested`
+/// event, no mail, and the account's own address is unchanged. A
+/// refused request writes nothing, so a subsequent forgot-password
+/// request for the attacker's address cannot show the address moved
+/// either way -- it only shows that the reset path still does not
+/// know that address, with or without this gate.
 ///
-/// Mutation: revert `email_change_post`'s gate to a bare
-/// `require_fresh_step_up` call (no `current_password` check at all)
-/// -- the request commits, and this test's own first assertion fails.
+/// Mutation: skip `email_change_post`'s step-up gate entirely -- the
+/// request commits, and this test's own first assertion fails.
 #[tokio::test]
 async fn r7_a_stolen_session_alone_cannot_move_the_address() {
     let (state, mailer) = test_app_with_mailer();
@@ -1168,6 +1213,10 @@ async fn r7_a_stolen_session_alone_cannot_move_the_address() {
         .expect("admin");
     enable_smtp_row(&state).await;
     set_email_and_verify(&state, admin.id, "victim@idp.test").await;
+    // RFC 154 D1/D2: the login above already left a fresh password
+    // proof -- a stolen session needs to be a *stale* one to test
+    // "the cookie alone, with no proof" at all.
+    make_step_up_stale(&state, &session).await;
 
     let before = sui_id_store::repos::audit::recent_for_user(&state.db, admin.id, 50)
         .await
@@ -1189,11 +1238,14 @@ async fn r7_a_stolen_session_alone_cannot_move_the_address() {
         &body,
     )
     .await;
-    assert_eq!(resp.status(), StatusCode::OK, "the confirm screen, refused");
-    let body_text = body_text(resp).await;
+    // No proof at all (RFC 154 D1): redirected to the shared step-up
+    // page rather than refused inline -- it never gets far enough to
+    // ask "is this the right password", because none was offered.
     assert!(
-        body_text.contains("We could not confirm it is you"),
-        "{body_text}"
+        resp.status().is_redirection() && location(&resp).starts_with("/me/security/step-up"),
+        "redirected to step-up: {} {}",
+        resp.status(),
+        location(&resp)
     );
 
     let after = sui_id_store::repos::audit::recent_for_user(&state.db, admin.id, 50)
@@ -1241,14 +1293,11 @@ async fn r7_a_stolen_session_alone_cannot_move_the_address() {
 /// failure on the session exactly as it does for RFC 102 B7
 /// (`r102_l06_*`).
 ///
-/// Mutation: in `require_first_factor_for_email_change`, answer a
-/// wrong password without going through `first_factor_proof_decision`
-/// at all -- for example by checking it directly with
-/// `sui_id_core::step_up::verify_current_password` and returning
-/// `WrongPassword` on its own, bypassing L06. The request is still
-/// refused the same way, but the new failure-count assertion fails
-/// (B7's own `r102_l06_*` tests stay green under this mutation -- they
-/// never call this caller, so they cannot catch it).
+/// Mutation: in `first_factor_proof_decision`, answer a wrong password
+/// without running L06 at all -- the request is still refused the same
+/// way, but the new failure-count assertion fails (B7's own
+/// `r102_l06_*` tests stay green under this mutation -- they never
+/// call this caller, so they cannot catch it).
 #[tokio::test]
 async fn r7_a_wrong_password_is_refused_and_records_nothing() {
     let (state, mailer) = test_app_with_mailer();
@@ -1257,6 +1306,10 @@ async fn r7_a_wrong_password_is_refused_and_records_nothing() {
         .await
         .expect("admin");
     set_email_and_verify(&state, admin.id, "victim@idp.test").await;
+    // RFC 154 D1/D2: a fresh login's own password proof would satisfy
+    // the gate on its own; make it stale so this reaches the step-up
+    // page's password check at all.
+    make_step_up_stale(&state, &session).await;
 
     let before = sui_id_store::repos::audit::recent_for_user(&state.db, admin.id, 50)
         .await
@@ -1265,11 +1318,9 @@ async fn r7_a_wrong_password_is_refused_and_records_nothing() {
         .filter(|r| r.action == "auth.email.change_requested")
         .count();
 
+    // No fresh proof: redirected to the shared step-up page.
     let csrf = csrf_via_overview(&state, &session).await;
-    let body = format!(
-        "_csrf={csrf}&new_address={}&current_password=wrong-password",
-        urlencode("new@idp.test")
-    );
+    let body = format!("_csrf={csrf}&new_address={}", urlencode("new@idp.test"));
     let resp = post(
         &state,
         "/me/security/email/change",
@@ -1278,15 +1329,36 @@ async fn r7_a_wrong_password_is_refused_and_records_nothing() {
         &body,
     )
     .await;
-    assert_eq!(resp.status(), StatusCode::OK);
+    assert!(resp.status().is_redirection());
+    assert_eq!(
+        location(&resp),
+        "/me/security/step-up?return_to=%2Fme%2Fsecurity%2Femail%2Fchange"
+    );
+
+    // The wrong password there is refused, and counted (L06).
+    let step_up_csrf = extract_set_cookie(
+        get(&state, &location(&resp), Some(&session))
+            .await
+            .headers(),
+        "sui_id_csrf",
+    )
+    .expect("csrf cookie");
+    let body = format!(
+        "_csrf={step_up_csrf}&password=wrong-password&return_to=%2Fme%2Fsecurity%2Femail%2Fchange"
+    );
+    let resp = post(
+        &state,
+        "/me/security/step-up",
+        Some(&session),
+        &step_up_csrf,
+        &body,
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     let body_text = body_text(resp).await;
     assert!(
         body_text.contains("We could not confirm it is you"),
         "{body_text}"
-    );
-    assert!(
-        body_text.contains("new@idp.test"),
-        "the same address, on the confirm screen again: {body_text}"
     );
     assert_eq!(
         failure_count(&state, &session).await,
@@ -1416,11 +1488,15 @@ async fn r7_a_federated_account_with_no_second_factor_is_refused_everywhere() {
     assert!(live.is_none(), "nothing was written either way");
 }
 
-/// R7 item 6: the confirm screen shows the current-password field for
-/// an account with no second factor, and none for one that has
-/// already stepped up.
+/// R7 item 6 (RFC 154 D1/D6 widened this): the confirm screen itself
+/// never carries a password field any more -- any proof now happens on
+/// the shared step-up page, not inline on the confirm screen. A fresh
+/// login already satisfies the real submit's gate for an account with
+/// no second factor (D2); once that proof goes stale, the real submit
+/// redirects to the step-up page, which shows the password form for
+/// this account -- and the code form once it has a second factor.
 #[tokio::test]
-async fn r7_confirm_screen_shows_the_password_field_only_without_a_second_factor() {
+async fn r7_confirm_screen_never_carries_a_password_field() {
     let state = test_app();
     let session = complete_setup_and_login(&state).await;
     let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
@@ -1441,14 +1517,55 @@ async fn r7_confirm_screen_shows_the_password_field_only_without_a_second_factor
     assert_eq!(resp.status(), StatusCode::OK);
     let page = body_text(resp).await;
     assert!(
-        page.contains(r#"name="current_password""#),
-        "no second factor: the password field is shown: {page}"
+        !page.contains(r#"name="current_password""#),
+        "the confirm screen never carries a password field: {page}"
     );
 
-    // Enrol a second factor, then step up for real through the HTTP
-    // flow (same pattern as
-    // `step_up_totp::step_up_post_with_correct_totp_marks_session_fresh_and_redirects`)
-    // -- the field disappears.
+    // A fresh login's own proof already satisfies the real submit.
+    let csrf = csrf_via_overview(&state, &session).await;
+    let body = format!("_csrf={csrf}&new_address={}", urlencode("new@idp.test"));
+    let resp = post(
+        &state,
+        "/me/security/email/change",
+        Some(&session),
+        &csrf,
+        &body,
+    )
+    .await;
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "a fresh login proof already satisfies step-up"
+    );
+
+    // Once stale, the real submit redirects to the step-up page, which
+    // shows the password form -- no second factor yet.
+    make_step_up_stale(&state, &session).await;
+    let csrf = csrf_via_overview(&state, &session).await;
+    let body = format!("_csrf={csrf}&new_address={}", urlencode("new2@idp.test"));
+    let resp = post(
+        &state,
+        "/me/security/email/change",
+        Some(&session),
+        &csrf,
+        &body,
+    )
+    .await;
+    assert!(resp.status().is_redirection());
+    assert_eq!(
+        location(&resp),
+        "/me/security/step-up?return_to=%2Fme%2Fsecurity%2Femail%2Fchange"
+    );
+    let step_up_page = get(&state, &location(&resp), Some(&session)).await;
+    assert_eq!(step_up_page.status(), StatusCode::OK);
+    let step_up_body = body_text(step_up_page).await;
+    assert!(
+        step_up_body.contains(r#"name="password""#),
+        "no second factor: the step-up page shows the password form: {step_up_body}"
+    );
+
+    // Enrol a second factor; the step-up page now asks for a code
+    // instead, and a password no longer satisfies it (D3).
     let secret = b"r101-series2-r7-step-up-secret\x00";
     sui_id_store::repos::user_totp::upsert_pending(&state.db, admin.id, secret)
         .await
@@ -1459,14 +1576,20 @@ async fn r7_confirm_screen_shows_the_password_field_only_without_a_second_factor
 
     let resp = get(
         &state,
-        "/me/security/step-up?return_to=/me/security",
+        "/me/security/step-up?return_to=%2Fme%2Fsecurity%2Femail%2Fchange",
         Some(&session),
     )
     .await;
     let step_up_csrf = extract_set_cookie(resp.headers(), "sui_id_csrf").expect("csrf cookie");
+    let page = body_text(resp).await;
+    assert!(
+        page.contains(r#"name="code""#) && !page.contains(r#"name="password""#),
+        "a second factor: the code form, not the password one: {page}"
+    );
     let step = chrono::Utc::now().timestamp() / 30;
     let code = sui_id_core::totp::code_for_step(secret, step).await;
-    let body = format!("_csrf={step_up_csrf}&code={code}&return_to=/me/security");
+    let body =
+        format!("_csrf={step_up_csrf}&code={code}&return_to=%2Fme%2Fsecurity%2Femail%2Fchange");
     let resp = post(
         &state,
         "/me/security/step-up",
@@ -1482,19 +1605,18 @@ async fn r7_confirm_screen_shows_the_password_field_only_without_a_second_factor
     );
 
     let csrf = csrf_via_overview(&state, &session).await;
-    let body = format!("_csrf={csrf}&new_address={}", urlencode("new2@idp.test"));
+    let body = format!("_csrf={csrf}&new_address={}", urlencode("new3@idp.test"));
     let resp = post(
         &state,
-        "/me/security/email/change/confirm",
+        "/me/security/email/change",
         Some(&session),
         &csrf,
         &body,
     )
     .await;
-    assert_eq!(resp.status(), StatusCode::OK);
-    let page = body_text(resp).await;
-    assert!(
-        !page.contains(r#"name="current_password""#),
-        "fresh step-up: no password field: {page}"
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "the fresh TOTP step-up lets the retry through"
     );
 }

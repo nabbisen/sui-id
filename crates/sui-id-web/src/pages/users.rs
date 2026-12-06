@@ -736,7 +736,6 @@ pub fn render_confirm_unlink_federation(
                 extra_hidden: vec![],
                 include_reason_field: false,
                 reason_required: false,
-                factor_proof: None,
                 notice: None,
                 button_label: t.user_detail_federation_unlink_button.into(),
                 button_danger: true,
@@ -942,7 +941,6 @@ pub fn render_admin_email_change_confirm(
                 extra_hidden: vec![("new_address".to_string(), data.new_address.clone())],
                 include_reason_field: false,
                 reason_required: false,
-                factor_proof: None,
                 notice: None,
                 button_label: t.admin_email_change_confirm_button.to_string(),
                 button_danger: false,
@@ -1104,7 +1102,6 @@ pub fn render_release_username_confirm(
                 extra_hidden: vec![],
                 include_reason_field: false,
                 reason_required: false,
-                factor_proof: None,
                 notice: Some(format!(
                     "{} {}",
                     t.release_confirm_warning_external, t.release_confirm_warning_app_keys

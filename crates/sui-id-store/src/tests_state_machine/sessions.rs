@@ -205,6 +205,7 @@ fn run_session_sequence(ops: Vec<SessionOp>) {
                     revoked_at: None,
                     auth_methods: vec![],
                     last_step_up_at: None,
+                    last_step_up_method: None,
                     last_used_at: Some(now),
                     authenticated_at: now,
                     authenticated_by: crate::models::SignInTimeSource::Credential,

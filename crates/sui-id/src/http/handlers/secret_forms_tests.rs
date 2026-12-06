@@ -74,10 +74,7 @@ macro_rules! redaction_test {
 use super::admin::auth::{LoginForm, MfaChallengeForm};
 use super::admin::webauthn::WebauthnAuthCompleteForm;
 use super::forgot_password::{ResetPasswordForm, ResetTokenQuery};
-use super::me_security::forms::{
-    MfaConfirmForm, MfaEnrollStartForm, PasskeyRegisterCompleteForm, PasskeyRegisterStartForm,
-    PasswordChangeForm,
-};
+use super::me_security::forms::{MfaConfirmForm, PasskeyRegisterCompleteForm, PasswordChangeForm};
 use super::oauth_token::{IntrospectForm, RevokeForm};
 use super::oidc::TokenForm;
 use super::settings::EmailSettingsForm;
@@ -137,20 +134,19 @@ redaction_test!(
     "_csrf=c&code=CODE-mfa-confirm-71",
     ["CODE-mfa-confirm-71"]
 );
+// `PasskeyRegisterStartForm` and `MfaEnrollStartForm` carried a
+// `current_password` field under RFC 102 B7; RFC 154 D1/D6 moved that
+// proof to the shared step-up page (`StepUpForm`, below), so neither
+// form has a secret field left to redact.
+
 redaction_test!(
-    passkey_register_start_form,
+    step_up_form_password,
     form,
-    PasskeyRegisterStartForm,
-    "_csrf=c&nickname=laptop&current_password=PW-passkey-start-81",
-    ["PW-passkey-start-81"]
+    StepUpForm,
+    "_csrf=c&password=PW-step-up-13",
+    ["PW-step-up-13"]
 );
-redaction_test!(
-    mfa_enroll_start_form,
-    form,
-    MfaEnrollStartForm,
-    "_csrf=c&current_password=PW-mfa-enroll-82",
-    ["PW-mfa-enroll-82"]
-);
+
 redaction_test!(
     passkey_register_complete_form,
     form,

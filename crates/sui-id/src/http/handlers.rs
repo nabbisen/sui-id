@@ -667,9 +667,12 @@ use cookie::time as cookie_time;
 // later without touching every call site.
 
 /// Gate the next action on a fresh step-up. Returns `Ok(())` if
-/// the session has completed a step-up challenge within the
-/// freshness window (or the user has no MFA enrolled, in which
-/// case step-up is a no-op — see `step_up::policy_for_session`).
+/// the session has a proof that satisfies the account's current
+/// strength within the freshness window — a password proof counts
+/// for an account with no second factor (RFC 154 D1), never one
+/// that has since gained one (D3) — or the user is federated with
+/// no second factor (stage 1's interim; see
+/// `step_up::policy_for_session`).
 /// Returns `Err(Response)` carrying a 303 redirect to the
 /// challenge page otherwise — the caller's idiom is:
 ///
@@ -708,6 +711,7 @@ pub async fn require_fresh_step_up(
         &app.clock,
         ctx.user_id,
         session_row.last_step_up_at,
+        session_row.last_step_up_method.as_deref(),
         sui_id_core::step_up::STEP_UP_FRESHNESS_SECS,
     )
     .await
@@ -753,50 +757,74 @@ pub fn gated_command_error(
     }
 }
 
-/// What the `/me/security` pages should ask for before a factor is added
-/// (RFC 102 B7). Display only: the handlers enforce the real rule.
-pub async fn factor_add_proof_for_page(
-    app: &AppState,
-    user_id: UserId,
-) -> sui_id_web::FactorAddProof {
+/// RFC 154 D1/D6: whether `/me/security`'s MFA and passkey tabs, and the
+/// email-change form, should show the ordinary enroll/change UI or, for a
+/// federated account with no second factor, one sentence instead of it —
+/// stage 2 (D4) gives such an account an equivalent proof; until then it
+/// cannot start here at all. Display only: the handlers below enforce the
+/// real rule via [`require_fresh_step_up_or_refuse_federated`].
+pub async fn federated_mfa_unavailable_for_page(app: &AppState, user_id: UserId) -> bool {
     use sui_id_core::step_up::FirstFactorProof;
     if sui_id_core::step_up::user_has_mfa(&app.db, user_id)
         .await
         .unwrap_or(true)
     {
-        return sui_id_web::FactorAddProof::StepUp;
+        return false;
     }
-    match sui_id_core::step_up::first_factor_proof(&app.db, user_id).await {
-        Ok(FirstFactorProof::Unavailable) => sui_id_web::FactorAddProof::Unavailable,
-        _ => sui_id_web::FactorAddProof::Password,
-    }
+    matches!(
+        sui_id_core::step_up::first_factor_proof(&app.db, user_id).await,
+        Ok(FirstFactorProof::Unavailable)
+    )
 }
 
-/// RFC 102 B7: gate an action that adds, or continues adding, a second
-/// factor, for a user who may already have one. With a factor, the session
-/// must be freshly stepped up; without one, nothing is required here,
-/// because the ceremony being continued was started through
-/// [`require_factor_addition_proof`].
+/// Outcome of [`require_fresh_step_up_or_refuse_federated`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepUpOrFederatedOutcome {
+    /// The gate passed (a fresh second-factor or password proof, or the
+    /// session already satisfies it) — proceed.
+    Proceed,
+    /// A federated account with no second factor. RFC 154 D1 would
+    /// otherwise ask it to step up with a password it doesn't have; this
+    /// site refuses it outright instead, in its own words, until stage 2
+    /// (D4) gives it an equivalent proof.
+    FederatedUnavailable,
+}
+
+/// RFC 154 D1/D6: like [`require_fresh_step_up`], but a federated account
+/// with no second factor is reported back as [`StepUpOrFederatedOutcome::FederatedUnavailable`]
+/// instead of being allowed through or challenged — the stage-1 interim
+/// for the three sites that need a *first*-factor proof from an account
+/// that doesn't have a password to give (starting a factor enrollment,
+/// starting a passkey registration, changing the recovery address).
+/// 0.97.1's own refusal, unchanged; every other account goes through
+/// `require_fresh_step_up` exactly as it always has.
 #[allow(clippy::result_large_err)]
-pub async fn require_step_up_if_factor(
+pub async fn require_fresh_step_up_or_refuse_federated(
     app: &AppState,
     ctx: &SessionContext,
     return_to: &str,
-) -> Result<(), axum::response::Response> {
-    match sui_id_core::step_up::user_has_mfa(&app.db, ctx.user_id).await {
-        Ok(true) => require_fresh_step_up(app, ctx, return_to).await,
-        Ok(false) => Ok(()),
-        // Fail closed: an unreadable factor state never skips the gate.
-        Err(e) => Err(HttpError::html(e).into_response()),
+) -> Result<StepUpOrFederatedOutcome, axum::response::Response> {
+    use sui_id_core::step_up::FirstFactorProof;
+    let has_second_factor = sui_id_core::step_up::user_has_mfa(&app.db, ctx.user_id)
+        .await
+        .map_err(|e| HttpError::html(e).into_response())?;
+    if !has_second_factor {
+        let proof = sui_id_core::step_up::first_factor_proof(&app.db, ctx.user_id)
+            .await
+            .map_err(|e| HttpError::html(e).into_response())?;
+        if proof == FirstFactorProof::Unavailable {
+            return Ok(StepUpOrFederatedOutcome::FederatedUnavailable);
+        }
     }
+    require_fresh_step_up(app, ctx, return_to).await?;
+    Ok(StepUpOrFederatedOutcome::Proceed)
 }
 
 /// What proving the first factor, for a user with **no** second factor,
-/// decided (RFC 102 B7 + 0.97.0 R7). Shared by [`require_factor_addition_proof`]
-/// (adding a second factor) and [`require_first_factor_for_email_change`]
-/// (changing the recovery address) — the decision, the `StepUp` rate-limit
-/// bucket, and L06's recording on a wrong password are identical between
-/// them; only the wording of a refusal is each caller's own.
+/// decided (RFC 102 B7, RFC 154 D1 widened it from "adding a second
+/// factor" and "changing the recovery address" to the step-up page's
+/// password branch generally — its one remaining caller is
+/// `step_up::post_password`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FirstFactorProofDecision {
     /// The password (or, for a directory account, the rebind) matched.
@@ -812,10 +840,11 @@ pub enum FirstFactorProofDecision {
 }
 
 /// The shared half of RFC 102 B7's gate: for a user already known to have
-/// **no** second factor, decide whether `current_password` (or, for a
-/// directory account, a rebind) proves the first factor. Takes the
-/// `StepUp` rate-limit bucket. Callers with a second factor never reach
-/// this — they use [`require_fresh_step_up`] instead.
+/// **no** second factor, decide whether `current_password` (the step-up
+/// page's password field; or, for a directory account, a rebind) proves
+/// the first factor. Takes the `StepUp` rate-limit bucket. Callers with a
+/// second factor never reach this — they use [`require_fresh_step_up`]
+/// instead.
 #[allow(clippy::result_large_err)]
 async fn first_factor_proof_decision(
     app: &AppState,
@@ -884,132 +913,6 @@ async fn first_factor_proof_decision(
         ),
     }
     Ok(FirstFactorProofDecision::WrongPassword)
-}
-
-/// RFC 102 B7: gate the start of adding a second factor.
-///
-/// - The user already has a factor: a fresh step-up is required (redirect).
-/// - No factor, local account: `current_password` must be the password.
-/// - No factor, directory account: `current_password` must re-bind against
-///   a configured user source, for the same stable id.
-/// - No factor, federated account: refused; upstream re-authentication is
-///   not built yet.
-///
-/// A wrong password is a step-up failure: it runs L06 on this session (and
-/// revokes it at the fifth) and uses the step-up rate-limit bucket. Every
-/// wrong-password outcome gets the same response. A directory that cannot
-/// be reached refuses without counting.
-#[allow(clippy::result_large_err, clippy::too_many_arguments)]
-pub async fn require_factor_addition_proof(
-    app: &AppState,
-    ctx: &SessionContext,
-    ip: std::net::IpAddr,
-    lang: sui_id_i18n::Locale,
-    return_to: &str,
-    current_password: Option<&str>,
-    representation: ErrorAs,
-) -> Result<(), axum::response::Response> {
-    let respond = |err: CoreError, status: StatusCode| -> axum::response::Response {
-        let mut e = match representation {
-            ErrorAs::Json => HttpError::api(err),
-            _ => HttpError::html(err).with_lang(lang),
-        };
-        e.force_status(status);
-        e.into_response()
-    };
-    let t = lang.strings();
-
-    match sui_id_core::step_up::user_has_mfa(&app.db, ctx.user_id).await {
-        Ok(true) => return require_fresh_step_up(app, ctx, return_to).await,
-        Ok(false) => {}
-        Err(e) => return Err(HttpError::html(e).into_response()),
-    }
-
-    match first_factor_proof_decision(app, ctx, ip, representation, current_password).await? {
-        FirstFactorProofDecision::Verified => Ok(()),
-        FirstFactorProofDecision::Unavailable => Err(respond(
-            CoreError::BadRequest(t.factor_add_federated_unavailable.into()),
-            StatusCode::BAD_REQUEST,
-        )),
-        FirstFactorProofDecision::DirectoryUnavailable => Err(respond(
-            CoreError::BadRequest(t.factor_add_reauth_unavailable.into()),
-            StatusCode::SERVICE_UNAVAILABLE,
-        )),
-        FirstFactorProofDecision::WrongPassword => Err(respond(
-            CoreError::BadRequest(t.factor_add_reauth_failed.into()),
-            StatusCode::BAD_REQUEST,
-        )),
-    }
-}
-
-/// What gating a change to the account's recovery address (0.97.0 R7)
-/// decided, for a caller that renders its own refusal rather than a
-/// generic error page.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EmailChangeFactorOutcome {
-    /// Proved — the request may proceed.
-    Verified,
-    /// No second factor, and the account cannot prove a first one here
-    /// (a federated account). The caller shows one sentence, never a
-    /// form.
-    Unavailable,
-    /// No second factor, and `current_password` did not match (or, for a
-    /// directory account, no source accepted it). L06 has already run on
-    /// this session.
-    WrongPassword,
-}
-
-/// RFC 102 B7's own first-factor decision, now also the gate for changing
-/// the account's recovery address (0.97.0 R7): a stolen session alone
-/// must not move it, and a fresh step-up is a no-op for an account with
-/// no second factor (`policy_for_session` allows it at once), so such an
-/// account must prove the same first factor B7 asks for when adding one.
-///
-/// - The user already has a factor: a fresh step-up is required (redirect),
-///   exactly as before this gate existed.
-/// - No factor, local or directory account: `current_password` proves it,
-///   via the same decision `require_factor_addition_proof` uses.
-/// - No factor, federated account: refused — an administrator can still
-///   start the change for this account.
-///
-/// A directory that cannot be reached to check the password refuses with
-/// a generic error page, the same wording `require_factor_addition_proof`
-/// uses for that case — the dispatch does not ask for confirm-screen
-/// wording for an infrastructure failure, only for a wrong password.
-#[allow(clippy::result_large_err)]
-pub async fn require_first_factor_for_email_change(
-    app: &AppState,
-    ctx: &SessionContext,
-    ip: std::net::IpAddr,
-    lang: sui_id_i18n::Locale,
-    return_to: &str,
-    current_password: Option<&str>,
-) -> Result<EmailChangeFactorOutcome, axum::response::Response> {
-    match sui_id_core::step_up::user_has_mfa(&app.db, ctx.user_id).await {
-        Ok(true) => {
-            require_fresh_step_up(app, ctx, return_to).await?;
-            Ok(EmailChangeFactorOutcome::Verified)
-        }
-        Ok(false) => {
-            match first_factor_proof_decision(app, ctx, ip, ErrorAs::Html, current_password).await?
-            {
-                FirstFactorProofDecision::Verified => Ok(EmailChangeFactorOutcome::Verified),
-                FirstFactorProofDecision::Unavailable => Ok(EmailChangeFactorOutcome::Unavailable),
-                FirstFactorProofDecision::WrongPassword => {
-                    Ok(EmailChangeFactorOutcome::WrongPassword)
-                }
-                FirstFactorProofDecision::DirectoryUnavailable => {
-                    let t = lang.strings();
-                    let mut e = HttpError::html(CoreError::BadRequest(
-                        t.factor_add_reauth_unavailable.into(),
-                    ));
-                    e.force_status(StatusCode::SERVICE_UNAVAILABLE);
-                    Err(e.into_response())
-                }
-            }
-        }
-        Err(e) => Err(HttpError::html(e).into_response()),
-    }
 }
 
 /// Re-bind a directory user with `password` against every configured user

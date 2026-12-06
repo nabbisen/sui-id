@@ -97,6 +97,19 @@ The properties it establishes:
   reports at error level.
 - An account with no second factor passes a step-up gate without a challenge.
   The gated action's event says so.
+  **Narrowed by [RFC 154](../rfcs/accepted/154-step-up-asks-every-account-for-a-proof.md)
+  stage 1, not removed.** A local or directory account with no second factor
+  now steps up with its first factor instead: the password, re-proved on the
+  shared step-up page, or already proved by the sign-in itself within the
+  5-minute freshness window (a sign-in is a step-up proof, same as a TOTP or
+  WebAuthn one). The proof is checked at the account's *current* strength, so
+  a password proof never satisfies an account that has since gained a second
+  factor, even within the window. A **federated** account with no second
+  factor still passes without a challenge — stage 1's stated interim, closed
+  by stage 2's upstream re-authentication proof (D4) — except at the three
+  sites that need a first-factor-specific proof it cannot give (enrolling a
+  factor, registering a passkey, changing its recovery email), which refuse
+  it outright rather than letting it through.
 
 ### 2026-09-22 — Administrator-issued account recovery (RFC 103)
 
@@ -1305,9 +1318,14 @@ A short FAQ. Source-level evidence is in
 > *Q: Is MFA mandatory?*
 >
 > Not by default. Admins can require MFA per-user via the
-> profile UI. Step-up MFA (5-minute freshness window) gates
-> the most dangerous admin operations regardless of whether
-> a user has MFA enrolled (3.5).
+> profile UI. Step-up (5-minute freshness window) gates
+> the most dangerous admin operations whether or not a user
+> has MFA enrolled (3.5): one with a second factor proves it
+> there; one without steps up with their password instead
+> (RFC 154 D1) — a local or directory account, that is. A
+> federated account with no second factor still passes
+> unchallenged, for now (RFC 154 stage 1's stated interim,
+> §3.5's dated entry above).
 
 > *Q: How does sui-id integrate with HSMs?*
 >

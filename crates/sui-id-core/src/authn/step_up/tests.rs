@@ -1,6 +1,6 @@
 use super::*;
 use crate::password;
-use chrono::Utc;
+use chrono::{Duration, Utc};
 use sui_id_shared::ids::UserId;
 use sui_id_store::crypto::MasterKey;
 use sui_id_store::models::{CredentialRow, UserRow};
@@ -71,20 +71,36 @@ async fn enrol_totp(db: &Database, user_id: UserId) {
         .expect("confirm");
 }
 
+// ── RFC 154 D1-D3: `policy_for_session` ─────────────────────────────────
+
 #[tokio::test]
-async fn user_with_no_mfa_is_always_allowed() {
+async fn no_mfa_user_with_no_proof_at_all_must_challenge() {
+    // D1: a no-second-factor account no longer gets a free pass. No
+    // `last_step_up_at`/`last_step_up_method` at all (the pre-RFC-154
+    // shape) must now challenge, not allow.
     let db = fresh_db();
     let clock = crate::time::system_clock();
     let uid = create_user(&db).await;
-    let r = policy_for_session(&db, &clock, uid, None, STEP_UP_FRESHNESS_SECS)
+    let r = policy_for_session(&db, &clock, uid, None, None, STEP_UP_FRESHNESS_SECS)
         .await
         .unwrap();
-    assert_eq!(r, StepUpDecision::Allow);
+    assert_eq!(r, StepUpDecision::Challenge);
+}
+
+#[tokio::test]
+async fn no_mfa_user_with_fresh_password_proof_is_allowed() {
+    // D1/D2: a password is a valid first-factor proof for an account
+    // with no second factor.
+    let db = fresh_db();
+    let clock = crate::time::system_clock();
+    let uid = create_user(&db).await;
+    let now = clock.now();
     let r = policy_for_session(
         &db,
         &clock,
         uid,
-        Some(Utc::now() - Duration::days(7)),
+        Some(now),
+        Some("password"),
         STEP_UP_FRESHNESS_SECS,
     )
     .await
@@ -93,12 +109,31 @@ async fn user_with_no_mfa_is_always_allowed() {
 }
 
 #[tokio::test]
+async fn no_mfa_user_with_stale_password_proof_must_challenge() {
+    let db = fresh_db();
+    let clock = crate::time::system_clock();
+    let uid = create_user(&db).await;
+    let stale = clock.now() - Duration::seconds(STEP_UP_FRESHNESS_SECS + 60);
+    let r = policy_for_session(
+        &db,
+        &clock,
+        uid,
+        Some(stale),
+        Some("password"),
+        STEP_UP_FRESHNESS_SECS,
+    )
+    .await
+    .unwrap();
+    assert_eq!(r, StepUpDecision::Challenge);
+}
+
+#[tokio::test]
 async fn mfa_user_with_no_step_up_must_challenge() {
     let db = fresh_db();
     let clock = crate::time::system_clock();
     let uid = create_user(&db).await;
     enrol_totp(&db, uid).await;
-    let r = policy_for_session(&db, &clock, uid, None, STEP_UP_FRESHNESS_SECS)
+    let r = policy_for_session(&db, &clock, uid, None, None, STEP_UP_FRESHNESS_SECS)
         .await
         .unwrap();
     assert_eq!(r, StepUpDecision::Challenge);
@@ -111,9 +146,16 @@ async fn mfa_user_with_fresh_step_up_is_allowed() {
     let uid = create_user(&db).await;
     enrol_totp(&db, uid).await;
     let now = clock.now();
-    let r = policy_for_session(&db, &clock, uid, Some(now), STEP_UP_FRESHNESS_SECS)
-        .await
-        .unwrap();
+    let r = policy_for_session(
+        &db,
+        &clock,
+        uid,
+        Some(now),
+        Some("totp"),
+        STEP_UP_FRESHNESS_SECS,
+    )
+    .await
+    .unwrap();
     assert_eq!(r, StepUpDecision::Allow);
 }
 
@@ -124,9 +166,60 @@ async fn mfa_user_with_stale_step_up_must_challenge_again() {
     let uid = create_user(&db).await;
     enrol_totp(&db, uid).await;
     let stale = clock.now() - Duration::seconds(STEP_UP_FRESHNESS_SECS + 60);
-    let r = policy_for_session(&db, &clock, uid, Some(stale), STEP_UP_FRESHNESS_SECS)
-        .await
-        .unwrap();
+    let r = policy_for_session(
+        &db,
+        &clock,
+        uid,
+        Some(stale),
+        Some("totp"),
+        STEP_UP_FRESHNESS_SECS,
+    )
+    .await
+    .unwrap();
+    assert_eq!(r, StepUpDecision::Challenge);
+}
+
+#[tokio::test]
+async fn mfa_user_with_fresh_password_proof_must_still_challenge() {
+    // D3: the "downgrade walk" guard. A password proof never satisfies
+    // an account that *currently* has a second factor, even within the
+    // freshness window and even though the same session might have
+    // been password-fresh before the factor was added.
+    let db = fresh_db();
+    let clock = crate::time::system_clock();
+    let uid = create_user(&db).await;
+    enrol_totp(&db, uid).await;
+    let now = clock.now();
+    let r = policy_for_session(
+        &db,
+        &clock,
+        uid,
+        Some(now),
+        Some("password"),
+        STEP_UP_FRESHNESS_SECS,
+    )
+    .await
+    .unwrap();
+    assert_eq!(r, StepUpDecision::Challenge);
+}
+
+#[tokio::test]
+async fn unparseable_step_up_method_satisfies_nothing() {
+    // A legacy or corrupt method string never counts, whatever its age.
+    let db = fresh_db();
+    let clock = crate::time::system_clock();
+    let uid = create_user(&db).await;
+    let now = clock.now();
+    let r = policy_for_session(
+        &db,
+        &clock,
+        uid,
+        Some(now),
+        Some("unknown"),
+        STEP_UP_FRESHNESS_SECS,
+    )
+    .await
+    .unwrap();
     assert_eq!(r, StepUpDecision::Challenge);
 }
 
@@ -145,6 +238,7 @@ async fn fresh_session(db: &Database, clock: &SharedClock, uid: UserId) -> Sessi
             revoked_at: None,
             auth_methods: vec![sui_id_shared::AuthMethod::Pwd],
             last_step_up_at: None,
+            last_step_up_method: None,
             last_used_at: None,
             authenticated_at: now,
             authenticated_by: sui_id_store::models::SignInTimeSource::Credential,

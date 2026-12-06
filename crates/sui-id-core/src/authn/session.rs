@@ -318,12 +318,12 @@ pub async fn login_with_mfa(
         // the password. The session's `acr` will be "1" and its
         // `amr` will be ["pwd"].
         auth_methods: vec![sui_id_shared::AuthMethod::Pwd],
-        // No step-up has happened (and none was needed for login,
-        // since this user has no MFA enrolled). Sensitive actions
-        // that gate on `step_up::is_fresh` will see `None` here
-        // and behave appropriately for a no-MFA account — see the
-        // `is_fresh` doc comment.
-        last_step_up_at: None,
+        // RFC 154 D2: a password sign-in is itself a proof, for the
+        // no-second-factor account L01 is always for. A gate the live
+        // account later outgrows (RFC 154 D3) is decided at gate time,
+        // not here.
+        last_step_up_at: Some(now),
+        last_step_up_method: Some("password".to_owned()),
         last_used_at: None,
         authenticated_at: now,
         // A password was just checked, at `now` (RFC 152 D2, Q6b).

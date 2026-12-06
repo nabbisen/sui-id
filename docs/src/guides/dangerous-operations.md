@@ -30,9 +30,13 @@ Every dangerous action is gated by:
    the last 5 minutes, a fixed constant). Stale sessions are redirected to
    `/me/security/step-up?return_to=…`
    and the action waits. An operator whose account has no second factor
-   passes this gate without a challenge, except when issuing a recovery
-   link, which is refused outright for an administrator with no second
-   factor. For the five operations recorded atomically (disable user, delete
+   steps up with their password there instead (RFC 154 D1) — the sign-in
+   itself already counts for the first five minutes — except when
+   issuing a recovery link, which is refused outright for an
+   administrator with no second factor, password proof or not. A
+   **federated** administrator with no second factor still passes this
+   gate without a challenge, for now (RFC 154 stage 1's stated interim).
+   For the five operations recorded atomically (disable user, delete
    user, reset MFA, rotate signing key, issue recovery link) the check is
    repeated inside the transaction that commits the action; if the step-up
    lapsed in between, nothing is changed and the operator is sent to step up
@@ -176,16 +180,19 @@ why:
    during off-boarding). Isolated single rows at odd hours are the
    signal worth investigating.
 4. **Check what authorized it.** Every successful step-up is recorded as
-   `auth.step_up.success`, with the `method` (`totp` or `webauthn`) and
+   `auth.step_up.success`, with the `method` (`totp`, `webauthn`, or —
+   an account with no second factor, RFC 154 D1 — `password`) and
    the `gate`, the page it was for. For disable user, delete user, reset MFA,
    rotate signing key and issue recovery link, the action's own row says what
    authorized it in a
    `step_up=` field: `fresh:<method>:<seconds>` (the operator stepped up that
-   many seconds earlier), `not_required:no_second_factor` (the operator's
-   account has none), or, for `sui-id admin reset-mfa` run from the host,
+   many seconds earlier, `<method>` including `password`), `not_required:no_second_factor`
+   (RFC 154 stage 1's federated interim: a **federated** administrator with
+   none), or, for `sui-id admin reset-mfa` run from the host,
    `not_applicable:system_principal` (no session, no actor). A row whose
-   value is `not_required` is an administrator acting with no second factor,
-   and is worth a question. The other four operations, and the self-service
+   value starts `fresh:password:` or is `not_required` is an administrator
+   acting with no second factor, and is worth a question. The other four
+   operations, and the self-service
    actions, do not carry the field; to see whether a step-up preceded one,
    look for an `auth.step_up.success` row by the same actor just before it.
    See [Reading `step_up=`](operators.md#reading-step_up) for the queries.

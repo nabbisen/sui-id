@@ -66,6 +66,7 @@ fn a_session(user_id: UserId, now: chrono::DateTime<Utc>) -> crate::models::Sess
         revoked_at: None,
         auth_methods: vec![sui_id_shared::AuthMethod::Fed],
         last_step_up_at: None,
+        last_step_up_method: None,
         last_used_at: None,
         authenticated_at: now,
         authenticated_by: crate::models::SignInTimeSource::ProviderUnreported,

@@ -341,6 +341,7 @@ async fn complete(
         // L02 decides freshness by method: TOTP and WebAuthn make the new
         // session fresh; a recovery code does not (RFC 102 N5).
         last_step_up_at: None,
+        last_step_up_method: None,
         last_used_at: None,
         authenticated_at: now,
         // A credential (a password, then this second factor) was just

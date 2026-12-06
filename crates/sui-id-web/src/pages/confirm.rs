@@ -97,11 +97,6 @@ pub struct ConfirmScreenData {
     /// The reason is mandatory (RFC 103 D6): the field is marked `required`
     /// and labelled as such. The server enforces it either way.
     pub reason_required: bool,
-    /// RFC 102 B7's first-factor proof, rendered on this confirm screen
-    /// itself (0.97.0 R7's email-change confirm screen is the first
-    /// caller) — `None` for every other confirm screen, which asks for
-    /// nothing here.
-    pub factor_proof: Option<ConfirmFactorProof>,
     /// An extra paragraph under the impact text, for guidance the person
     /// must read before confirming (for example the recovery-link handover).
     pub notice: Option<String>,
@@ -112,17 +107,6 @@ pub struct ConfirmScreenData {
     pub button_danger: bool,
     /// Cancel link URL.
     pub cancel_url: String,
-}
-
-/// What [`ConfirmScreenData::factor_proof`] needs to render
-/// [`super::me_security::factor_add_fields`] with this screen's own
-/// wording (0.97.0 R7) — `password_hint` and `unavailable_text` are the
-/// caller's strings, the same way B7's own pages pass theirs.
-pub struct ConfirmFactorProof {
-    pub proof: super::me_security::FactorAddProof,
-    pub input_id: &'static str,
-    pub password_hint: &'static str,
-    pub unavailable_text: &'static str,
 }
 
 /// Shared confirm-screen body (RFC 059).
@@ -154,7 +138,6 @@ pub fn confirm_screen(data: ConfirmScreenData, lang: sui_id_i18n::Locale) -> imp
         extra_hidden,
         include_reason_field,
         reason_required,
-        factor_proof,
         notice,
         button_label,
         button_danger,
@@ -194,15 +177,6 @@ pub fn confirm_screen(data: ConfirmScreenData, lang: sui_id_i18n::Locale) -> imp
             </div>
         }
     });
-    let factor_proof_block = factor_proof.map(|f| {
-        super::me_security::factor_add_fields(
-            t,
-            f.proof,
-            f.input_id,
-            f.password_hint,
-            f.unavailable_text,
-        )
-    });
     let button_class = if button_danger { "danger" } else { "btn" };
     view! {
         <div class="auth-card max-w-card">
@@ -230,7 +204,6 @@ pub fn confirm_screen(data: ConfirmScreenData, lang: sui_id_i18n::Locale) -> imp
                 <input type="hidden" name="_confirmed" value="1" />
                 {extra_inputs}
                 {reason_block}
-                {factor_proof_block}
                 <div class="row gap-2">
                     <button type="submit" class=button_class>{button_label}</button>
                     <a href=cancel_url class="button secondary">{t.confirm_cancel}</a>
@@ -291,7 +264,6 @@ pub fn render_confirm_disable_user(
                 extra_hidden: vec![("disabled".into(), new_state.into())],
                 include_reason_field: !data.is_disabled,
                 reason_required: false,
-                factor_proof: None,
                 notice: None,
                 button_label: btn.into(),
                 button_danger: btn_danger,
@@ -338,7 +310,6 @@ pub fn render_confirm_delete_user(
                 extra_hidden: vec![],
                 include_reason_field: true,
                 reason_required: false,
-                factor_proof: None,
                 notice: None,
                 button_label: t.confirm_delete_user_button.into(),
                 button_danger: true,
@@ -385,7 +356,6 @@ pub fn render_confirm_reset_mfa(
                 extra_hidden: vec![],
                 include_reason_field: true,
                 reason_required: false,
-                factor_proof: None,
                 notice: None,
                 button_label: t.confirm_reset_mfa_button.into(),
                 button_danger: true,
@@ -435,7 +405,6 @@ pub fn render_confirm_recovery_link(
                 extra_hidden: vec![],
                 include_reason_field: true,
                 reason_required: true,
-                factor_proof: None,
                 notice: Some(t.recovery_link_handover.into()),
                 button_label: t.confirm_recovery_link_button.into(),
                 button_danger: true,
@@ -482,7 +451,6 @@ pub fn render_confirm_delete_client(
                 extra_hidden: vec![],
                 include_reason_field: true,
                 reason_required: false,
-                factor_proof: None,
                 notice: None,
                 button_label: t.confirm_delete_client_button.into(),
                 button_danger: true,
@@ -538,7 +506,6 @@ pub fn render_confirm_delete_signing_key(
                 extra_hidden: vec![],
                 include_reason_field: true,
                 reason_required: false,
-                factor_proof: None,
                 notice,
                 button_label: t.confirm_delete_signing_key_button.into(),
                 button_danger: true,
@@ -603,7 +570,6 @@ pub fn render_confirm_rotate_signing_key(
                 extra_hidden: vec![],
                 include_reason_field: false,
                 reason_required: false,
-                factor_proof: None,
                 notice: None,
                 button_label: t.confirm_rotate_signing_key_button.into(),
                 button_danger: true,
@@ -655,7 +621,6 @@ pub fn render_settings_email_confirm(
                 extra_hidden: vec![("pending_change_id".into(), data.pending_change_id.clone())],
                 include_reason_field: false,
                 reason_required: false,
-                factor_proof: None,
                 notice: None,
                 button_label: t.confirm_email_settings_button.into(),
                 button_danger: false,
@@ -716,7 +681,6 @@ pub fn render_settings_hibp_mode_confirm(
                 extra_hidden: vec![("mode".into(), data.new_mode.clone())],
                 include_reason_field: false,
                 reason_required: false,
-                factor_proof: None,
                 notice: None,
                 button_label: t.settings_auth_hibp_confirm_button.into(),
                 button_danger: true,

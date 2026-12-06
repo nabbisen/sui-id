@@ -28,7 +28,8 @@ pub async fn passkeys_get(
         role: user.role,
         active_tab: MeTab::Passkey,
     };
-    let factor_add_proof = crate::handlers::factor_add_proof_for_page(&app, user_id).await;
+    let federated_mfa_unavailable =
+        crate::handlers::federated_mfa_unavailable_for_page(&app, user_id).await;
     let passkeys = sui_id_store::repos::user_webauthn_credentials::list_for_user(&app.db, user_id)
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
@@ -53,7 +54,7 @@ pub async fn passkeys_get(
     let resp = axum::response::Html(sui_id_web::render_me_passkey(
         MePasskeyData {
             shell,
-            factor_add_proof,
+            federated_mfa_unavailable,
             passkeys: descriptors,
             origin_eligible,
             csrf_token: csrf_tok.clone(),
@@ -99,28 +100,39 @@ pub async fn passkey_register_start(
     state_ext: AppStateExt,
     CurrentUser(user_id): CurrentUser,
     ctx: crate::handlers::SessionContext,
-    crate::handlers::ClientIp(ip): crate::handlers::ClientIp,
     crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
     jar: CookieJar,
     Form(form): Form<PasskeyRegisterStartForm>,
 ) -> Result<Response, HttpError> {
     let State(app) = state_ext;
     enforce_csrf(&jar, Some(&form.csrf))?;
-    // RFC 102 B7: adding a factor requires a fresh step-up, or the current
-    // password for a user with no factor yet. This endpoint is called by
-    // `static/webauthn.js`, so failures answer in JSON.
-    if let Err(resp) = crate::handlers::require_factor_addition_proof(
+    // RFC 154 D1/D6: adding a factor requires a fresh step-up -- a password
+    // proof for a user with no factor yet, same as any other gated action.
+    // This endpoint is called by `static/webauthn.js` with
+    // `redirect: "manual"`; a redirect response (`Err`, from
+    // `require_fresh_step_up`) arrives there as an opaque redirect, which
+    // the script already navigates to unconditionally -- identical
+    // handling for an account that has a factor and one that doesn't
+    // (RFC 154 dispatch §3.5's "measure first": the script never inspects
+    // the response body or Location, it just follows any opaque redirect
+    // to the step-up page). A federated account with no factor is refused
+    // outright, in JSON, as before (D4, stage 2, is not built yet).
+    match crate::handlers::require_fresh_step_up_or_refuse_federated(
         &app,
         &ctx,
-        ip,
-        lang,
         "/me/security/passkeys",
-        form.current_password.as_ref().map(|s| s.expose_secret()),
-        crate::handlers::ErrorAs::Json,
     )
     .await
     {
-        return Ok(resp);
+        Ok(crate::handlers::StepUpOrFederatedOutcome::Proceed) => {}
+        Ok(crate::handlers::StepUpOrFederatedOutcome::FederatedUnavailable) => {
+            let mut e = HttpError::api(CoreError::BadRequest(
+                lang.strings().factor_add_federated_unavailable.into(),
+            ));
+            e.force_status(axum::http::StatusCode::BAD_REQUEST);
+            return Ok(e.into_response());
+        }
+        Err(resp) => return Ok(resp),
     }
     let started =
         sui_id_core::webauthn::start_registration(&app.db, &app.clock, app.issuer(), user_id)
@@ -155,9 +167,9 @@ pub async fn passkey_register_complete(
 ) -> Result<Response, HttpError> {
     let State(app) = state_ext;
     enforce_csrf(&jar, Some(&form.csrf))?;
-    // RFC 102 B7: see `passkey_register_start`.
+    // RFC 154 D1/D6: see `passkey_register_start`.
     if let Err(resp) =
-        crate::handlers::require_step_up_if_factor(&app, &ctx, "/me/security/passkeys").await
+        crate::handlers::require_fresh_step_up(&app, &ctx, "/me/security/passkeys").await
     {
         return Ok(resp);
     }

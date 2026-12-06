@@ -420,38 +420,105 @@ pub fn render_password_change(
 // so the visual treatment is consistent: hover, focus ring, and the
 // `aria-current="page"` pill all behave the same.
 
+/// Which proof the step-up page asks for (RFC 154 D1/§3.6): a second
+/// factor for an account that has one, a password for an account that
+/// doesn't, or — for a federated account with no second factor reached
+/// here directly, e.g. a stale bookmark — no form at all, since stage 1
+/// has no upstream-reauthentication proof to offer it (D4, stage 2).
+pub enum StepUpView {
+    SecondFactor { has_passkey: bool },
+    Password,
+    FederatedUnavailable,
+}
+
 pub fn render_step_up(
     return_to: &str,
+    action: &str,
     csrf_token: String,
-    has_passkey: bool,
+    view_kind: StepUpView,
     flash: Option<Flash>,
     lang: sui_id_i18n::Locale,
 ) -> String {
     let return_to = return_to.to_owned();
+    let action = action.to_owned();
     render(move || {
         let t = lang.strings();
         let return_to_for_input = return_to.clone();
-        let csrf_for_passkey = csrf_token.clone();
-        let return_to_for_passkey = return_to.clone();
-        let passkey_block = if has_passkey {
-            view! {
-                <hr class="divider" />
-                <p class="muted">{format!("{}:", t.step_up_passkey_alt)}</p>
-                <form id="step-up-passkey-form" method="post"
-                      action="/me/security/step-up/webauthn/start"
-                      class="stack">
-                    <input type="hidden" name="_csrf" value=csrf_for_passkey />
-                    <input type="hidden" name="return_to" value=return_to_for_passkey />
-                    <button type="submit" class="secondary">{t.step_up_passkey_button}</button>
+        let action_lede = (t.step_up_action_lede)(&action);
+        let body = match &view_kind {
+            StepUpView::SecondFactor { has_passkey } => {
+                let csrf_for_passkey = csrf_token.clone();
+                let return_to_for_passkey = return_to.clone();
+                let passkey_block = if *has_passkey {
+                    view! {
+                        <hr class="divider" />
+                        <p class="muted">{format!("{}:", t.step_up_passkey_alt)}</p>
+                        <form id="step-up-passkey-form" method="post"
+                              action="/me/security/step-up/webauthn/start"
+                              class="stack">
+                            <input type="hidden" name="_csrf" value=csrf_for_passkey />
+                            <input type="hidden" name="return_to" value=return_to_for_passkey />
+                            <button type="submit" class="secondary">{t.step_up_passkey_button}</button>
+                        </form>
+                        <script src="/static/step-up-webauthn.js"></script>
+                    }
+                    .into_any()
+                } else {
+                    {
+                        let _: () = view! { <></> };
+                        ().into_any()
+                    }
+                };
+                view! {
+                    <form method="post" action="/me/security/step-up"
+                          autocomplete="off" class="stack">
+                        <input type="hidden" name="_csrf" value=csrf_token.clone() />
+                        <input type="hidden" name="return_to" value=return_to_for_input.clone() />
+                        <div class="field">
+                            <label for="code" class="field__label">{t.step_up_code_label}</label>
+                            <input id="code" name="code" type="text"
+                                   required=true
+                                   autocomplete="one-time-code"
+                                   inputmode="text"
+                                   autofocus=true />
+                            <span class="field__hint">{t.step_up_code_hint}</span>
+                        </div>
+                        <div class="row">
+                            <button type="submit">{t.button_confirm}</button>
+                            <a href="/me/security" class="button secondary">{t.button_cancel}</a>
+                        </div>
+                    </form>
+                    {passkey_block}
+                }
+                .into_any()
+            }
+            StepUpView::Password => view! {
+                <form method="post" action="/me/security/step-up"
+                      autocomplete="off" class="stack">
+                    <input type="hidden" name="_csrf" value=csrf_token.clone() />
+                    <input type="hidden" name="return_to" value=return_to_for_input.clone() />
+                    <div class="field">
+                        <label for="password" class="field__label">{t.step_up_password_label}</label>
+                        <input id="password" name="password" type="password"
+                               required=true
+                               autocomplete="current-password"
+                               autofocus=true />
+                        <span class="field__hint">{t.step_up_password_hint}</span>
+                    </div>
+                    <div class="row">
+                        <button type="submit">{t.button_confirm}</button>
+                        <a href="/me/security" class="button secondary">{t.button_cancel}</a>
+                    </div>
                 </form>
-                <script src="/static/step-up-webauthn.js"></script>
             }
-            .into_any()
-        } else {
-            {
-                let _: () = view! { <></> };
-                ().into_any()
+            .into_any(),
+            StepUpView::FederatedUnavailable => view! {
+                <p class="field__hint">{t.step_up_federated_unavailable}</p>
+                <div class="row">
+                    <a href="/me/security" class="button secondary">{t.button_cancel}</a>
+                </div>
             }
+            .into_any(),
         };
         view! {
             <Shell title=t.step_up_title.to_string() nav=Chrome::Bare lang=lang csrf_token=csrf_token.clone()>
@@ -459,26 +526,9 @@ pub fn render_step_up(
                     <div class="auth-card">
                         <h1>{t.step_up_title}</h1>
                         <p class="muted">{t.step_up_lede}</p>
+                        <p class="muted">{action_lede}</p>
                         {flash_banner(flash)}
-                        <form method="post" action="/me/security/step-up"
-                              autocomplete="off" class="stack">
-                            <input type="hidden" name="_csrf" value=csrf_token />
-                            <input type="hidden" name="return_to" value=return_to_for_input />
-                            <div class="field">
-                                <label for="code" class="field__label">{t.step_up_code_label}</label>
-                                <input id="code" name="code" type="text"
-                                       required=true
-                                       autocomplete="one-time-code"
-                                       inputmode="text"
-                                       autofocus=true />
-                                <span class="field__hint">{t.step_up_code_hint}</span>
-                            </div>
-                            <div class="row">
-                                <button type="submit">{t.button_confirm}</button>
-                                <a href="/me/security" class="button secondary">{t.button_cancel}</a>
-                            </div>
-                        </form>
-                        {passkey_block}
+                        {body}
                     </div>
                 </div>
             </Shell>

@@ -482,7 +482,10 @@ async fn directory_session(
         created_at: now,
         revoked_at: None,
         auth_methods: vec![sui_id_shared::AuthMethod::Fed],
-        last_step_up_at: None,
+        // RFC 154 D2: a directory sign-in is itself a proof, for the
+        // no-second-factor account L03 is always for.
+        last_step_up_at: Some(now),
+        last_step_up_method: Some("password".to_owned()),
         last_used_at: None,
         authenticated_at: now,
         // A directory password was just checked, at `now` (RFC 152 D2,

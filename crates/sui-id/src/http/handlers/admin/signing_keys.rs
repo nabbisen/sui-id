@@ -214,9 +214,12 @@ pub async fn signing_keys_delete(
     let State(app) = state_ext;
     crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
     crate::handlers::require_confirmed(&form.confirmed)?;
-    if let Err(redirect) =
-        crate::handlers::require_fresh_step_up(&app, &ctx, "/admin/signing-keys").await
-    {
+    // RFC 154 §3.6: back to this action's own confirm page -- not
+    // literally named in §2's shared-path table (only one handler ever
+    // used `/admin/signing-keys` for this), but the identical bug as
+    // `users_set_disabled`/`clients_delete`.
+    let return_to = format!("/admin/signing-keys/{id}/delete-confirm");
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
         return Ok(redirect);
     }
     let target = sui_id_shared::ids::SigningKeyId::from_str(&id)

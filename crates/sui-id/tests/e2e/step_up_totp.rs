@@ -18,11 +18,28 @@ use tower::ServiceExt;
 async fn step_up_get_renders_form_with_return_to() {
     let state = test_app();
     let session = complete_setup_and_login(&state).await;
+    // RFC 154 D1: the step-up page's form depends on whether the
+    // account has a second factor. This test is about the return_to
+    // round-trip, not which form — enrol TOTP so it exercises the
+    // code form, same as it always has.
+    let user = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("alice exists");
+    sui_id_store::repos::user_totp::upsert_pending(
+        &state.db,
+        user.id,
+        b"return-to-test-secret\0\0\0",
+    )
+    .await
+    .expect("upsert pending totp");
+    sui_id_store::repos::user_totp::confirm_with_recovery(&state.db, user.id, b"[]")
+        .await
+        .expect("confirm totp");
     let resp = build_router(state)
         .oneshot(
             Request::builder()
                 .method(Method::GET)
-                .uri("/me/security/step-up?return_to=/admin/users/")
+                .uri("/me/security/step-up?return_to=/admin/users/some-uuid/delete-confirm")
                 .header(header::COOKIE, format!("sui_id_session={session}"))
                 .body(Body::empty())
                 .expect("req"),
@@ -36,7 +53,31 @@ async fn step_up_get_renders_form_with_return_to() {
     assert!(body.contains(r#"name="code""#));
     assert!(body.contains(r#"name="return_to""#));
     // The supplied return_to round-trips into the form.
-    assert!(body.contains(r#"value="/admin/users/""#));
+    assert!(body.contains(r#"value="/admin/users/some-uuid/delete-confirm""#));
+}
+
+/// RFC 154 D1: an account with no second factor gets the password
+/// form, not the TOTP code form.
+#[tokio::test]
+async fn step_up_get_without_a_second_factor_renders_the_password_form() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let resp = build_router(state)
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/me/security/step-up?return_to=/admin/users/some-uuid/delete-confirm")
+                .header(header::COOKIE, format!("sui_id_session={session}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("step-up GET");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = read_body(resp.into_body()).await;
+    let body = String::from_utf8_lossy(&bytes);
+    assert!(body.contains(r#"name="password""#));
+    assert!(!body.contains(r#"name="code""#));
 }
 
 #[tokio::test]
@@ -110,7 +151,7 @@ async fn step_up_post_with_correct_totp_marks_session_fresh_and_redirects() {
         .oneshot(
             Request::builder()
                 .method(Method::GET)
-                .uri("/me/security/step-up?return_to=/admin/users/")
+                .uri("/me/security/step-up?return_to=/admin/users/some-uuid/delete-confirm")
                 .header(header::COOKIE, format!("sui_id_session={session}"))
                 .body(Body::empty())
                 .expect("req"),
@@ -126,7 +167,7 @@ async fn step_up_post_with_correct_totp_marks_session_fresh_and_redirects() {
     let body = format!(
         "_csrf={csrf}\
          &code={code}\
-         &return_to=/admin/users/"
+         &return_to=/admin/users/some-uuid/delete-confirm"
     );
     let resp = build_router(state.clone())
         .oneshot(
@@ -153,7 +194,7 @@ async fn step_up_post_with_correct_totp_marks_session_fresh_and_redirects() {
         .get(header::LOCATION)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    assert_eq!(location, "/admin/users/");
+    assert_eq!(location, "/admin/users/some-uuid/delete-confirm");
 
     // And the session row's last_step_up_at is now set.
     let session_id = sui_id_shared::ids::SessionId::from_uuid(
