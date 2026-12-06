@@ -115,11 +115,6 @@
       var nickname = regForm.querySelector('input[name="nickname"]').value;
       var body = "_csrf=" + encodeURIComponent(csrf) +
                  "&nickname=" + encodeURIComponent(nickname);
-      // RFC 102 B7: a user with no second factor re-enters the password.
-      var pw = regForm.querySelector('input[name="current_password"]');
-      if (pw) {
-        body += "&current_password=" + encodeURIComponent(pw.value);
-      }
       postForm("/me/security/passkeys/register/start", body)
         .then(function (r) {
           // A user who already has a factor is redirected to step-up; with
