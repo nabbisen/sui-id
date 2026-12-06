@@ -331,6 +331,181 @@ async fn r102_b7_a_fresh_login_proof_satisfies_enrolment_immediately() {
     );
 }
 
+/// RFC 154 D1 end to end, through the real HTTP gate (not the store's own
+/// in-transaction re-check -- `r102_b4_no_second_factor_steps_up_with_a_fresh_password`
+/// in `r102_stage7.rs` proves that side), at the three sites the dispatch
+/// names: signing out other sessions (`/me/security`), disabling a user
+/// (`users_set_disabled`, asserting the exact `step_up=fresh:password:<n>`
+/// note), and deleting an OAuth client (`clients_delete`). An admin with
+/// no second factor, stale, is redirected to the step-up page at each;
+/// submitting the password there completes the action.
+#[tokio::test]
+async fn r102_b7_d1_end_to_end_at_three_sites() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let admin_id = user_of(&state, &session).await;
+
+    // Site 1: `/me/security`'s sign-out of other sessions.
+    let other = sign_in(&state, USERNAME, PASSWORD).await;
+    make_step_up_stale(&state, &session).await;
+    let challenged = post(
+        &state,
+        "/me/security/sessions/revoke-all-others",
+        &session,
+        &format!("current_session={session}"),
+    )
+    .await;
+    assert!(challenged.status.is_redirection(), "{}", challenged.status);
+    let location = challenged.location.as_deref().expect("redirect location");
+    assert!(location.starts_with("/me/security/step-up"), "{location}");
+    let stepped_up = post(
+        &state,
+        "/me/security/step-up",
+        &session,
+        &format!(
+            "password={}&return_to={}",
+            urlencode(PASSWORD),
+            urlencode(location)
+        ),
+    )
+    .await;
+    assert!(stepped_up.status.is_redirection(), "{}", stepped_up.status);
+    let after = post(
+        &state,
+        "/me/security/sessions/revoke-all-others",
+        &session,
+        &format!("current_session={session}"),
+    )
+    .await;
+    assert!(after.status.is_redirection(), "{}", after.status);
+    assert!(is_revoked(&state, &other).await, "other session revoked");
+
+    // Site 2: disabling a user (`users_set_disabled`).
+    let bob = create_user_with_password(
+        &state.db,
+        &state.clock,
+        &admin_actor_for(admin_id),
+        sui_id_core::admin::CreateUserSpec {
+            username: "bob",
+            display_name: None,
+            email: None,
+            is_admin: false,
+        },
+        "bob-very-strong-password",
+    )
+    .await
+    .expect("create bob")
+    .id;
+    make_step_up_stale(&state, &session).await;
+    let challenged = post(
+        &state,
+        &format!("/admin/users/{bob}/disabled"),
+        &session,
+        "_confirmed=1&disabled=true",
+    )
+    .await;
+    assert!(
+        challenged
+            .location
+            .as_deref()
+            .is_some_and(|l| l.starts_with("/me/security/step-up")),
+        "{:?}",
+        challenged.location
+    );
+    assert_eq!(
+        scalar(
+            &state,
+            format!("SELECT is_disabled FROM users WHERE id = '{bob}'")
+        )
+        .await,
+        0,
+        "the stale attempt must not have disabled bob"
+    );
+    let stepped_up = post(
+        &state,
+        "/me/security/step-up",
+        &session,
+        &format!(
+            "password={}&return_to={}",
+            urlencode(PASSWORD),
+            urlencode(&format!("/admin/users/{bob}/disable-confirm"))
+        ),
+    )
+    .await;
+    assert!(stepped_up.status.is_redirection(), "{}", stepped_up.status);
+    let disabled = post(
+        &state,
+        &format!("/admin/users/{bob}/disabled"),
+        &session,
+        "_confirmed=1&disabled=true",
+    )
+    .await;
+    assert!(disabled.status.is_redirection(), "{}", disabled.status);
+    let note = text(
+        &state,
+        format!("SELECT note FROM audit_log WHERE action = 'user.disable' AND target = '{bob}'"),
+    )
+    .await
+    .expect("disable note");
+    assert!(note.contains("step_up=fresh:password:"), "{note}");
+
+    // Site 3: deleting an OAuth client (`clients_delete`).
+    let (client_id, _secret) = create_client(&state, &session).await;
+    make_step_up_stale(&state, &session).await;
+    let challenged = post(
+        &state,
+        &format!("/admin/clients/{client_id}/delete"),
+        &session,
+        "_confirmed=1&reason=cleanup",
+    )
+    .await;
+    assert!(
+        challenged
+            .location
+            .as_deref()
+            .is_some_and(|l| l.starts_with("/me/security/step-up")),
+        "{:?}",
+        challenged.location
+    );
+    assert_eq!(
+        scalar(
+            &state,
+            format!("SELECT is_deleted FROM clients WHERE id = '{client_id}'")
+        )
+        .await,
+        0,
+        "the stale attempt must not have deleted the client"
+    );
+    let stepped_up = post(
+        &state,
+        "/me/security/step-up",
+        &session,
+        &format!(
+            "password={}&return_to={}",
+            urlencode(PASSWORD),
+            urlencode(&format!("/admin/clients/{client_id}/delete-confirm"))
+        ),
+    )
+    .await;
+    assert!(stepped_up.status.is_redirection(), "{}", stepped_up.status);
+    let deleted = post(
+        &state,
+        &format!("/admin/clients/{client_id}/delete"),
+        &session,
+        "_confirmed=1&reason=cleanup",
+    )
+    .await;
+    assert!(deleted.status.is_redirection(), "{}", deleted.status);
+    assert_eq!(
+        scalar(
+            &state,
+            format!("SELECT is_deleted FROM clients WHERE id = '{client_id}'")
+        )
+        .await,
+        1
+    );
+}
+
 #[tokio::test]
 async fn r102_b7_local_user_without_a_factor_needs_the_password() {
     let state = test_app();
