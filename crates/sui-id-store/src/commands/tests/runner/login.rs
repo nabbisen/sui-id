@@ -777,6 +777,78 @@ async fn l05_injected_failure_before_append_rolls_back_everything() {
     record_exactly_once_coverage("L05");
 }
 
+/// RFC 154 3.2's guard: a password proof satisfies only the no-factor,
+/// non-federated session `policy_for_session` issued it for. If a second
+/// factor is enrolled after the step-up page's password check but before
+/// L05 commits (a second browser tab, say), L05 must not accept the proof
+/// anyway -- it re-reads the account's current factors inside its own
+/// transaction and refuses.
+#[tokio::test]
+async fn l05_password_proof_rolls_back_once_a_second_factor_has_appeared() {
+    let db = fresh_db();
+    let user = a_user();
+    repos::users::create(&db, &user).await.expect("create user");
+    let session_id = seed_active_session(&db, user.id).await;
+
+    repos::user_totp::upsert_pending(&db, user.id, b"totp-secret-placeholder")
+        .await
+        .expect("seed totp");
+    repos::user_totp::confirm_with_recovery(&db, user.id, br#"["code-1","code-2"]"#)
+        .await
+        .expect("confirm totp");
+
+    let result = complete_step_up(
+        &db,
+        user.id,
+        session_id,
+        StepUpProof::Password,
+        "/me/security".into(),
+        Utc::now(),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(StoreError::NotFound)),
+        "a password proof no longer satisfies an account that now has a second factor"
+    );
+
+    let session = repos::sessions::get(&db, session_id)
+        .await
+        .expect("get session");
+    assert!(session.last_step_up_at.is_none(), "rolled back");
+    assert_eq!(
+        latest_audit_action(&db).await,
+        None,
+        "nothing written on the refusal"
+    );
+
+    // Control: the identical call, on an account that never gained a
+    // second factor, really does succeed -- without this, the assertion
+    // above would pass just as well if the guard were unreachable.
+    let other_user = a_user();
+    repos::users::create(&db, &other_user)
+        .await
+        .expect("create user");
+    let other_session_id = seed_active_session(&db, other_user.id).await;
+    complete_step_up(
+        &db,
+        other_user.id,
+        other_session_id,
+        StepUpProof::Password,
+        "/me/security".into(),
+        Utc::now(),
+    )
+    .await
+    .expect("a password proof satisfies an account with no second factor");
+    let other_session = repos::sessions::get(&db, other_session_id)
+        .await
+        .expect("get session");
+    assert!(other_session.last_step_up_at.is_some());
+    assert_eq!(
+        other_session.last_step_up_method,
+        Some("password".to_owned())
+    );
+}
+
 /// RFC 152 D2 (Q6b), test 10: L05 moves `authenticated_at` *and*
 /// `authenticated_by` together, in the same write -- a completed step-up
 /// is a credential sui-id itself just checked, whatever the session's
