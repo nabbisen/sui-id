@@ -24,6 +24,7 @@ fn map(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRow> {
         revoked_at: row.get::<_, Option<DateTime<Utc>>>(4)?,
         auth_methods,
         last_step_up_at: row.get::<_, Option<DateTime<Utc>>>(6)?,
+        last_step_up_method: row.get::<_, Option<String>>(10)?,
         last_used_at: row.get::<_, Option<DateTime<Utc>>>(7)?,
         authenticated_at: row.get::<_, Option<DateTime<Utc>>>(8)?.ok_or_else(|| {
             rusqlite::Error::FromSqlConversionFailure(
@@ -54,7 +55,7 @@ fn map(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRow> {
 }
 
 const SELECT_COLS: &str = "id, user_id, expires_at, created_at, revoked_at, auth_methods, \
-    last_step_up_at, last_used_at, authenticated_at, authenticated_by";
+    last_step_up_at, last_used_at, authenticated_at, authenticated_by, last_step_up_method";
 
 /// Insert a session row. **Crate-private (RFC 102 A4):** a session for a
 /// sign-in is created only through the sign-in commands L01-L04, each of
@@ -83,8 +84,9 @@ pub(crate) fn insert_within_tx(conn: &rusqlite::Connection, s: &SessionRow) -> S
     let methods_json = serde_json::to_string(&s.auth_methods)?;
     conn.execute(
         "INSERT INTO sessions(id, user_id, expires_at, created_at, revoked_at, \
-         auth_methods, last_step_up_at, last_used_at, authenticated_at, authenticated_by) \
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+         auth_methods, last_step_up_at, last_used_at, authenticated_at, authenticated_by, \
+         last_step_up_method) \
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             s.id.to_string(),
             s.user_id.to_string(),
@@ -96,6 +98,7 @@ pub(crate) fn insert_within_tx(conn: &rusqlite::Connection, s: &SessionRow) -> S
             s.last_used_at,
             s.authenticated_at,
             s.authenticated_by.as_str(),
+            s.last_step_up_method,
         ],
     )?;
     Ok(())
@@ -122,12 +125,12 @@ pub async fn get_with_user_active(db: &Database, id: SessionId) -> StoreResult<(
         conn.prepare(
             "SELECT s.id, s.user_id, s.expires_at, s.created_at, s.revoked_at, \
              s.auth_methods, s.last_step_up_at, s.last_used_at, s.authenticated_at, \
-             s.authenticated_by, \
+             s.authenticated_by, s.last_step_up_method, \
              u.is_disabled = 0 AND u.is_deleted = 0 \
              FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?1",
         )?
         .query_row([id.to_string()], |row| {
-            Ok((map(row)?, row.get::<_, bool>(10)?))
+            Ok((map(row)?, row.get::<_, bool>(11)?))
         })
         .map_err(|e| match e {
             rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,

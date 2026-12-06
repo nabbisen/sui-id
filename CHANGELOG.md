@@ -7,6 +7,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The step-up page now asks a local or directory account with no
+  second factor for its password**, instead of letting the gated
+  action through unchallenged. A sign-in itself already counts as this
+  proof for five minutes, so most of the time nothing changes; once
+  that window lapses, the gated action redirects to `/me/security/
+  step-up` and shows a password form there rather than a TOTP code
+  one. The page now also names the action a person is about to
+  confirm (RFC 154 stage 1, D1/D2/D3/D6).
+- **Adding a second factor and starting an email change no longer have
+  their own inline password field.** Both now go through the shared
+  step-up page's password form above, same as every other gated
+  action for an account with no second factor; the behaviour (and the
+  RFC 102 B7 rate limit on a wrong guess) is unchanged, only where the
+  password is entered.
+
+### Fixed
+
+- **Five admin actions now return to their own confirm page after
+  stepping up**, instead of the bare list page: disabling a user,
+  deleting a user, resetting a user's MFA, deleting an OAuth client,
+  and deleting a signing key. Each already had its own confirm screen;
+  only the step-up redirect target was wrong, a long-standing bug this
+  stage's audit of every step-up gate's return path turned up.
+- **The step-up page's code hint claimed a recovery code was accepted
+  there.** It never has been — recovery codes are for account
+  recovery, not routine step-up. The hint no longer says so.
+
+### Security
+
+- **An account with no second factor no longer passes a step-up gate
+  for free.** Before this release, an account that had never enrolled
+  a second factor skipped every step-up challenge entirely — a stolen
+  session alone was enough to disable another user, delete a client,
+  rotate the signing key, or any other step-up-gated action, with no
+  further proof asked. It now steps up with its first factor (the
+  password) instead, exactly as an account with a second factor steps
+  up with that. A password proof never satisfies an account that has
+  *since* gained a second factor, even within the five-minute
+  freshness window, closing a downgrade path the naive fix would have
+  left open. A federated account with no second factor is this stage's
+  stated interim: it still passes without a challenge, except at the
+  three sites that need a first-factor-specific proof it cannot give
+  (enrolling a factor, registering a passkey, changing its recovery
+  email), which refuse it outright instead. Stage 2 (RFC 154 D4) closes
+  that interim with an upstream re-authentication proof. (RFC 154
+  stage 1.)
+
 ## [0.97.1] — 2026-12-06
 
 **Added:** an administrator can edit and rename a user (RFC 150); a person can verify and change their own email

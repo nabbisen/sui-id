@@ -234,9 +234,11 @@ pub async fn users_set_disabled(
     // `users_disable_confirm_get` emits `_confirmed=1`; we now reject
     // direct POSTs without it.
     crate::handlers::require_confirmed(&form.confirmed)?;
-    // RFC 058: step-up immediately after CSRF + confirm gate.
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, "/admin/users").await
-    {
+    // RFC 058: step-up immediately after CSRF + confirm gate. RFC 154
+    // §3.6: back to this same action's own confirm page, like every
+    // other confirm-gated admin action, not the flat list.
+    let return_to = format!("/admin/users/{id}/disable-confirm");
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
         return Ok(redirect);
     }
     let target = UserId::from_str(&id)
@@ -251,7 +253,7 @@ pub async fn users_set_disabled(
         admin_uc::set_user_disabled(&app.db, &app.clock, admin_actor, target, value, reason_opt)
             .await
     {
-        return crate::handlers::gated_command_error(e, "/admin/users");
+        return crate::handlers::gated_command_error(e, &return_to);
     }
     Ok(Redirect::to("/admin/users").into_response())
 }
@@ -267,8 +269,9 @@ pub async fn users_delete(
     let State(app) = state_ext;
     crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
     crate::handlers::require_confirmed(&form.confirmed)?;
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, "/admin/users").await
-    {
+    // RFC 154 §3.6: back to this action's own confirm page.
+    let return_to = format!("/admin/users/{id}/delete-confirm");
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
         return Ok(redirect);
     }
     let target = UserId::from_str(&id)
@@ -276,7 +279,7 @@ pub async fn users_delete(
     if let Err(e) =
         admin_uc::delete_user(&app.db, &app.clock, admin_actor, target, form.reason_opt()).await
     {
-        return crate::handlers::gated_command_error(e, "/admin/users");
+        return crate::handlers::gated_command_error(e, &return_to);
     }
     Ok(Redirect::to("/admin/users").into_response())
 }
@@ -294,8 +297,9 @@ pub async fn users_mfa_reset(
     let State(app) = state_ext;
     crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
     crate::handlers::require_confirmed(&form.confirmed)?;
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, "/admin/users").await
-    {
+    // RFC 154 §3.6: back to this action's own confirm page.
+    let return_to = format!("/admin/users/{id}/mfa-reset-confirm");
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
         return Ok(redirect);
     }
     let target = UserId::from_str(&id)
@@ -303,7 +307,7 @@ pub async fn users_mfa_reset(
     if let Err(e) =
         admin_uc::admin_reset_mfa(&app.db, &app.clock, admin_actor, target, form.reason_opt()).await
     {
-        return crate::handlers::gated_command_error(e, "/admin/users");
+        return crate::handlers::gated_command_error(e, &return_to);
     }
     Ok(Redirect::to("/admin/users").into_response())
 }

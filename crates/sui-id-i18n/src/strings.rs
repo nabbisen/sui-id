@@ -379,11 +379,56 @@ pub struct Strings {
     // ---- Step-up auth ----
     pub step_up_title: &'static str,
     pub step_up_lede: &'static str,
+    /// RFC 154 §3.6: names the action the person is about to confirm,
+    /// read from the return-path table (`step_up_action_*` below) and
+    /// shown as its own line — never composed grammatically into
+    /// [`Self::step_up_lede`], whose sentence structure is each
+    /// locale's own and would not survive splicing a noun phrase in.
+    pub step_up_action_lede: fn(&str) -> String,
     pub step_up_code_label: &'static str,
     pub step_up_code_hint: &'static str,
     pub step_up_code_invalid: &'static str,
     pub step_up_passkey_alt: &'static str,
     pub step_up_passkey_button: &'static str,
+    /// RFC 154 §3.6, the generic fallback: shown when `?return_to=` did
+    /// not match any entry in the table (an invalid or unlisted path) —
+    /// never [`Self::step_up_action_sign_out_everywhere`]'s wording, even
+    /// though both collapse to the same `/me/security` redirect.
+    pub step_up_action_generic: &'static str,
+    /// Sign out every other session (`/me/security`'s own action).
+    pub step_up_action_sign_out_everywhere: &'static str,
+    pub step_up_action_manage_mfa: &'static str,
+    pub step_up_action_manage_passkeys: &'static str,
+    pub step_up_action_change_own_email: &'static str,
+    pub step_up_action_disable_user: &'static str,
+    pub step_up_action_delete_user: &'static str,
+    pub step_up_action_reset_user_mfa: &'static str,
+    pub step_up_action_issue_recovery_link: &'static str,
+    pub step_up_action_rename_user: &'static str,
+    pub step_up_action_change_user_email: &'static str,
+    pub step_up_action_release_username: &'static str,
+    pub step_up_action_unlink_federation: &'static str,
+    pub step_up_action_delete_client: &'static str,
+    pub step_up_action_manage_client: &'static str,
+    pub step_up_action_delete_signing_key: &'static str,
+    pub step_up_action_rotate_signing_key: &'static str,
+    pub step_up_action_enable_federation_provider: &'static str,
+    pub step_up_action_disable_federation_provider: &'static str,
+    pub step_up_action_delete_federation_provider: &'static str,
+    pub step_up_action_change_hibp_mode: &'static str,
+    pub step_up_action_confirm_email_settings: &'static str,
+    /// RFC 154 D1: label of the password field on the step-up page, shown
+    /// to an account with no second factor.
+    pub step_up_password_label: &'static str,
+    pub step_up_password_hint: &'static str,
+    pub step_up_password_invalid: &'static str,
+    /// The stage-1 interim: shown instead of any form, for a federated
+    /// account with no second factor that lands here directly (every
+    /// ordinary gate lets it through without a challenge; only the three
+    /// federated-interim-sensitive sites redirect here at all, and they
+    /// refuse before doing so — this is the fallback if one is reached by
+    /// a stale link or a future gate that forgets that).
+    pub step_up_federated_unavailable: &'static str,
 
     // ---- MFA challenge (login flow) ----
     pub mfa_challenge_title: &'static str,
@@ -441,12 +486,14 @@ pub struct Strings {
     pub profile_passkeys_register_section: &'static str,
     pub profile_passkeys_nickname_label: &'static str,
     pub profile_passkeys_nickname_hint: &'static str,
-    /// RFC 102 B7: label of the current-password field shown when a user
-    /// with no second factor adds their first one.
+    /// RFC 154 D1: label of the current-password field on the shared
+    /// step-up page, shown to any account with no second factor —
+    /// adding one, or any other gated action. (RFC 102 B7 named this for
+    /// adding a factor specifically; D1 widened it to every gate.)
     pub factor_add_password_label: &'static str,
     /// Hint under that field.
     pub factor_add_password_hint: &'static str,
-    /// Uniform failure when the re-authentication for adding a factor fails.
+    /// Uniform failure when the step-up page's password proof fails.
     pub factor_add_reauth_failed: &'static str,
     /// The directory could not be reached to confirm the password.
     pub factor_add_reauth_unavailable: &'static str,
@@ -582,10 +629,6 @@ pub struct Strings {
     pub me_email_change_confirm_no_current: &'static str,
     pub me_email_change_confirm_button: &'static str,
     pub me_email_change_confirm_cancel: &'static str,
-    /// Hint under the current-password field on the email-change confirm
-    /// screen (0.97.0 R7, an account with no second factor). The field
-    /// label itself reuses [`Self::factor_add_password_label`].
-    pub me_email_change_password_hint: &'static str,
     /// Shown instead of the form, and instead of the confirm screen, for
     /// a federated account with no second factor (0.97.0 R7) — upstream
     /// re-authentication is not built yet, so only an administrator can

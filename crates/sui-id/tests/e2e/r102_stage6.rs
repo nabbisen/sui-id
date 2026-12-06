@@ -420,6 +420,7 @@ async fn r102_l05_race_one_totp_code_on_two_step_ups_gives_one_success() {
             revoked_at: None,
             auth_methods: vec![sui_id_shared::AuthMethod::Pwd],
             last_step_up_at: None,
+            last_step_up_method: None,
             last_used_at: None,
             authenticated_at: now,
             authenticated_by: sui_id_store::models::SignInTimeSource::Credential,

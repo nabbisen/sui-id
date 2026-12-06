@@ -92,12 +92,11 @@ pub async fn revoke_all_others(
     enforce_csrf(&jar, Some(&form.csrf))?;
 
     // Step-up gate: signing every other browser out at once is a
-    // significant action; require a fresh strong-factor proof.
-    // Users without MFA enrolled are passed through (the gate
-    // is a no-op for them — see step_up::policy_for_session
-    // doc comment for why a password re-prompt would buy
-    // nothing). After step-up the operator is bounced back to
-    // /me/security and can click the form again.
+    // significant action; require a fresh strong-factor proof. A user
+    // without MFA enrolled steps up with their password instead (RFC
+    // 154 D1) — the free pass this comment once described is gone.
+    // After step-up the operator is bounced back to /me/security and
+    // can click the form again.
     if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, "/me/security").await
     {
         return Ok(redirect);

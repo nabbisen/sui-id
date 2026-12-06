@@ -20,12 +20,12 @@
 //!
 //! ## What we *don't* do here
 //!
-//! - **Force step-up on accounts that don't have MFA enrolled.** If
-//!   the user's only factor is a password, a "step-up" challenge
-//!   would be a password re-prompt — same factor, same theft model,
-//!   no security gain, large UX cost. We document this clearly and
-//!   leave it to operators (and to this project's own roadmap of
-//!   making MFA mandatory) to close the gap by enrolling MFA.
+//! - **Force step-up on a federated account that has no second
+//!   factor.** Stage 1 of RFC 154 (D1-D3) closed this gap for local
+//!   and directory accounts: they now step up with their first
+//!   factor (the password) when they have no second one. A
+//!   federated account still gets a free pass here until stage 2
+//!   (D4) gives it an equivalent upstream-reauthentication proof.
 //! - **Per-action policy customisation.** The freshness window is
 //!   one number. If you need different windows for different
 //!   actions, the better answer is to require MFA for the user
@@ -40,7 +40,7 @@
 use crate::errors::{CoreError, CoreResult};
 use crate::time::SharedClock;
 use crate::webauthn;
-use chrono::{DateTime, Duration};
+use chrono::DateTime;
 use sui_id_shared::ids::{SessionId, UserId};
 use sui_id_store::Database;
 use sui_id_store::commands::StepUpProof;
@@ -59,10 +59,12 @@ pub use sui_id_store::commands::STEP_UP_FRESHNESS_SECS;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StepUpDecision {
     /// The session is allowed through without a challenge — either
-    /// because the user has no MFA enrolled (so a step-up would
-    /// just be a password re-prompt and not a meaningful gate), or
-    /// because the session's `last_step_up_at` is within the
-    /// freshness window.
+    /// because `last_step_up_at`/`last_step_up_method` names a proof
+    /// that satisfies the account's current strength within the
+    /// freshness window (RFC 154 D1/D3: a password proof counts for
+    /// an account with no second factor, never one that has since
+    /// gained one), or because the user is federated with no second
+    /// factor (stage 1's interim; RFC 154 D4 closes this in stage 2).
     Allow,
     /// The session must complete a step-up challenge before the
     /// caller proceeds. The handler typically responds with a
@@ -73,46 +75,59 @@ pub enum StepUpDecision {
 /// Decide whether a session can perform a sensitive action right
 /// now, or must first complete a step-up challenge.
 ///
-/// The rule:
+/// The rule (RFC 154 §3.1's `step_up_rule`, re-exported from
+/// `sui-id-store` so the HTTP gate and the in-transaction re-check in
+/// every gated command decide this one way):
 ///
-/// - If the user has *no* MFA factor enrolled (no TOTP, no
-///   passkeys), allow. Step-up for a password-only account would
-///   be a password re-prompt, which buys nothing against an
-///   attacker who already has the cookie *and* the password.
-/// - Otherwise, require `last_step_up_at >= now - freshness_secs`.
-///   Sessions with `last_step_up_at = None` (password-only
-///   established, or pre-migration row) always need to challenge.
+/// - A federated account with no second factor is allowed through
+///   (the stage-1 interim; RFC 154 D4 gives it an equivalent proof in
+///   stage 2).
+/// - Otherwise, `last_step_up_at`/`last_step_up_method` must name a
+///   method that satisfies the account's *current* strength (D3: a
+///   password proof only satisfies an account with no second
+///   factor, even within the window — never one that has since
+///   gained one), within `freshness_secs` of now.
 ///
-/// # Factor eligibility (RFC 089)
+/// # Factor eligibility (RFC 089, RFC 154 D1)
 ///
-/// Only TOTP codes and WebAuthn assertions satisfy step-up.
-/// **Recovery codes are explicitly excluded** — they are for account
-/// recovery, not for routine step-up re-authentication — and
-/// [`verify_totp_code`] refuses them (RFC 102 B3).
+/// TOTP codes and WebAuthn assertions satisfy step-up for any
+/// account. A password additionally satisfies an account with no
+/// second factor (D1) — but never one that has one (D3). **Recovery
+/// codes are never eligible** — they are for account recovery, not
+/// for routine step-up re-authentication — and [`verify_totp_code`]
+/// refuses them (RFC 102 B3).
 ///
-/// Two paths set `last_step_up_at`: the step-up challenge handlers
-/// (`/me/security/step-up` POST and the WebAuthn finish endpoint), and the
-/// sign-in second factor, where RFC 102 L02 decides by method: a TOTP or
-/// WebAuthn sign-in is fresh, a recovery-code sign-in is not.
+/// Three paths set `last_step_up_at`/`last_step_up_method`: the
+/// step-up challenge handlers (`/me/security/step-up` POST and the
+/// WebAuthn finish endpoint, method `totp`/`webauthn`/`password`);
+/// the sign-in second factor (RFC 102 L02: `totp`/`webauthn` fresh, a
+/// recovery code not); and, since RFC 154 D2, a password or directory
+/// sign-in for an account with no second factor (L01/L03, method
+/// `password`).
 pub async fn policy_for_session(
     db: &Database,
     clock: &SharedClock,
     user_id: UserId,
     last_step_up_at: Option<DateTime<chrono::Utc>>,
+    last_step_up_method: Option<&str>,
     freshness_secs: i64,
 ) -> CoreResult<StepUpDecision> {
-    if !user_has_mfa(db, user_id).await? {
-        return Ok(StepUpDecision::Allow);
-    }
-    let last = match last_step_up_at {
-        Some(t) => t,
-        None => return Ok(StepUpDecision::Challenge),
-    };
-    let cutoff = clock.now() - Duration::seconds(freshness_secs);
-    if last >= cutoff {
-        Ok(StepUpDecision::Allow)
-    } else {
-        Ok(StepUpDecision::Challenge)
+    let has_second_factor = user_has_mfa(db, user_id).await?;
+    let is_federated = !sui_id_store::repos::federation_link::list_for_user(db, user_id)
+        .await?
+        .is_empty();
+    let now = clock.now();
+    use sui_id_store::commands::StepUpRuleOutcome as Outcome;
+    match sui_id_store::commands::step_up_rule(
+        has_second_factor,
+        is_federated,
+        last_step_up_at,
+        last_step_up_method,
+        now,
+        freshness_secs,
+    ) {
+        Outcome::Fresh(_) | Outcome::FederatedInterimNotRequired => Ok(StepUpDecision::Allow),
+        Outcome::Stale => Ok(StepUpDecision::Challenge),
     }
 }
 
@@ -218,6 +233,22 @@ async fn complete(
         other => other.into(),
     })?;
     Ok(())
+}
+
+/// Commit a step-up challenge satisfied by the account's first factor
+/// (RFC 154 D1): the password has already been verified by the caller
+/// (`first_factor_proof_decision`, which also runs L06 on a wrong one),
+/// so this only records the proof — no credential check here, unlike
+/// [`verify_totp_code`]/[`finish_webauthn`], which verify and commit in
+/// one call because their credential check *is* their job.
+pub async fn complete_password_step_up(
+    db: &Database,
+    clock: &SharedClock,
+    user_id: UserId,
+    session_id: SessionId,
+    gate: &str,
+) -> CoreResult<()> {
+    complete(db, clock, user_id, session_id, StepUpProof::Password, gate).await
 }
 
 // ---------- WebAuthn-driven step-up ----------

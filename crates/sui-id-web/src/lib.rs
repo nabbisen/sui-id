@@ -51,7 +51,6 @@ pub use pages::{
     EmptyStateAction,
     // RFC 064 — empty-state primitives
     EmptyStateData,
-    FactorAddProof,
     Flash,
     FlashKind,
     LoginContext,
@@ -90,6 +89,7 @@ pub use pages::{
     SettingsLogsData,
     SettingsOtherData,
     SettingsSecurityData,
+    StepUpView,
     UserDetailData,
     UserDetailFederatedLink,
     UserDetailSession,

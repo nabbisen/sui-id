@@ -591,6 +591,12 @@ pub struct SessionRow {
     /// authentication, or the row predates the v0.20.0 migration —
     /// either way the freshness check refuses.
     pub last_step_up_at: Option<DateTime<Utc>>,
+    /// Which factor made `last_step_up_at` fresh: `"totp"`, `"webauthn"`,
+    /// `"password"`, or `None` for a pre-RFC-102-stage-3 row or a session
+    /// that has never stepped up. RFC 154 §3.1's rule reads this alongside
+    /// `last_step_up_at`, not `last_step_up_at` alone — a stale or
+    /// unparseable value satisfies nothing, whatever its age.
+    pub last_step_up_method: Option<String>,
     /// Most recent moment at which this session was presented in
     /// an authenticated request. Backs the v0.25.0 idle-session
     /// timeout — when `now - last_used_at >

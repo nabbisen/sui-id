@@ -50,7 +50,7 @@ pub const STEP_UP_FRESHNESS_SECS: i64 = 300;
 /// The `step_up` attribute every gated command's descriptor requires.
 const STEP_UP_ATTRIBUTE: AttributeSpec = AttributeSpec {
     name: "step_up",
-    description: "what authorized the action: \"fresh:<method>:<seconds>\", \"not_required:no_second_factor\", or \"not_applicable:system_principal\" (the CLI only)",
+    description: "what authorized the action: \"fresh:<method>:<seconds>\" (method totp, webauthn, or -- RFC 154 D1, an account with no second factor -- password), \"not_required:no_second_factor\" (RFC 154 stage 1's federated interim only), or \"not_applicable:system_principal\" (the CLI only)",
     required: true,
 };
 
@@ -66,7 +66,11 @@ pub enum SessionStepUpEvidence {
     /// The session stepped up with `method` `age_secs` seconds ago, within
     /// [`STEP_UP_FRESHNESS_SECS`].
     Fresh { method: String, age_secs: i64 },
-    /// The acting user has no second factor, so no step-up was possible.
+    /// RFC 154 stage 1's federated interim: the acting user is federated
+    /// and has no second factor, so there is no proof to ask for yet
+    /// (D4, stage 2, gives it one). A local or directory account with no
+    /// second factor no longer reaches this — it steps up with its
+    /// password instead (D1) and records `Fresh` like any other method.
     NotRequired,
 }
 
@@ -80,12 +84,104 @@ impl SessionStepUpEvidence {
     }
 }
 
+/// RFC 154 §3.1: which proof a recorded `last_step_up_method` represents,
+/// compared against what an account's strength requires. A value that
+/// doesn't parse (unknown legacy text, or none) satisfies nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordedStepUpMethod {
+    Totp,
+    Webauthn,
+    /// RFC 154 D1/D2: a first-factor proof — a current password, or the
+    /// sign-in that just checked one. Satisfies an account with no second
+    /// factor; never one that has one (D3).
+    Password,
+}
+
+impl RecordedStepUpMethod {
+    pub fn parse(method: &str) -> Option<Self> {
+        match method {
+            "totp" => Some(Self::Totp),
+            "webauthn" => Some(Self::Webauthn),
+            "password" => Some(Self::Password),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Totp => "totp",
+            Self::Webauthn => "webauthn",
+            Self::Password => "password",
+        }
+    }
+
+    /// RFC 154 D3: whether this method satisfies a step-up gate for an
+    /// account that has a second factor. Only a second factor does —
+    /// `password` proves a first factor only, even within the window, so
+    /// it can never be the thing that lets a downgrade walk (sign in with
+    /// a password, add a factor, then act within five minutes) through.
+    pub fn satisfies_second_factor(self) -> bool {
+        matches!(self, Self::Totp | Self::Webauthn)
+    }
+}
+
+/// RFC 154 §3.1: the one rule deciding whether a session's recorded
+/// step-up counts as fresh, given what the account can prove. Read by
+/// both [`session_step_up_evidence_within_tx`] (the in-transaction
+/// re-check) and `sui-id-core`'s `policy_for_session` (the HTTP gate) —
+/// "one rule, decided in one place" (RFC 154 §3.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepUpRuleOutcome {
+    /// The session is fresh, with this method.
+    Fresh(RecordedStepUpMethod),
+    /// The session is not fresh; the caller must challenge or refuse.
+    Stale,
+    /// RFC 154 stage 2 removes this arm: a federated account with no
+    /// second factor is not yet asked to prove anything (`0.97.1`'s
+    /// behaviour, kept until D4 ships).
+    FederatedInterimNotRequired,
+}
+
+/// Evaluate RFC 154 §3.1's rule from the account's strength and the
+/// session's recorded freshness. Pure — every caller supplies its own
+/// reads so this has nothing to say about *how* `has_second_factor` or
+/// `is_federated` were determined, live or otherwise.
+pub fn step_up_rule(
+    has_second_factor: bool,
+    is_federated: bool,
+    last_step_up_at: Option<chrono::DateTime<chrono::Utc>>,
+    last_step_up_method: Option<&str>,
+    now: chrono::DateTime<chrono::Utc>,
+    freshness_secs: i64,
+) -> StepUpRuleOutcome {
+    if !has_second_factor && is_federated {
+        return StepUpRuleOutcome::FederatedInterimNotRequired;
+    }
+    let (Some(at), Some(method)) = (
+        last_step_up_at,
+        last_step_up_method.and_then(RecordedStepUpMethod::parse),
+    ) else {
+        return StepUpRuleOutcome::Stale;
+    };
+    let strong_enough = !has_second_factor || method.satisfies_second_factor();
+    if !strong_enough {
+        return StepUpRuleOutcome::Stale;
+    }
+    if at <= now && (now - at).num_seconds() <= freshness_secs {
+        StepUpRuleOutcome::Fresh(method)
+    } else {
+        StepUpRuleOutcome::Stale
+    }
+}
+
 /// Re-read the acting session inside a gated command's transaction and
 /// derive its step-up evidence. The session must be live and the actor's
-/// (otherwise `StepUpRequired`). A user with no second factor is
-/// `NotRequired`; a user with one must have stepped up within
+/// (otherwise `StepUpRequired`). RFC 154 §3.1: a federated account with no
+/// second factor is `NotRequired` (the stage-1 interim); every other
+/// account must have stepped up, at its own strength, within
 /// [`STEP_UP_FRESHNESS_SECS`] of `now`, or the command rolls back with
-/// `StepUpRequired` (freshness lapsed between the gate and the commit).
+/// `StepUpRequired` (freshness lapsed, or never existed, between the gate
+/// and the commit).
 fn session_step_up_evidence_within_tx(
     conn: &rusqlite::Connection,
     session_id: sui_id_shared::ids::SessionId,
@@ -104,23 +200,33 @@ fn session_step_up_evidence_within_tx(
         [actor.to_string()],
         |r| r.get(0),
     )?;
-    if !has_second_factor {
-        return Ok(SessionStepUpEvidence::NotRequired);
-    }
+    let is_federated: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM federation_link WHERE user_id = ?1)",
+        [actor.to_string()],
+        |r| r.get(0),
+    )?;
     let (last, method): (Option<chrono::DateTime<chrono::Utc>>, Option<String>) = conn.query_row(
         "SELECT last_step_up_at, last_step_up_method FROM sessions WHERE id = ?1",
         [session_id.to_string()],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    match last {
-        Some(at) if at <= now && (now - at).num_seconds() <= STEP_UP_FRESHNESS_SECS => {
-            Ok(SessionStepUpEvidence::Fresh {
-                // A step-up recorded before RFC 102 stage 3 has no method.
-                method: method.unwrap_or_else(|| "unknown".to_owned()),
-                age_secs: (now - at).num_seconds(),
-            })
-        }
-        _ => Err(crate::StoreError::StepUpRequired),
+    match step_up_rule(
+        has_second_factor,
+        is_federated,
+        last,
+        method.as_deref(),
+        now,
+        STEP_UP_FRESHNESS_SECS,
+    ) {
+        StepUpRuleOutcome::Fresh(m) => Ok(SessionStepUpEvidence::Fresh {
+            method: m.as_str().to_owned(),
+            #[allow(clippy::expect_used)]
+            age_secs: (now
+                - last.expect("step_up_rule only returns Fresh when last_step_up_at is Some"))
+            .num_seconds(),
+        }),
+        StepUpRuleOutcome::FederatedInterimNotRequired => Ok(SessionStepUpEvidence::NotRequired),
+        StepUpRuleOutcome::Stale => Err(crate::StoreError::StepUpRequired),
     }
 }
 
@@ -1703,8 +1809,15 @@ pub async fn issue_recovery_link_as_admin(
     db.class_a(context, move |tx: &mut ClassATx<'_, U37>| {
         let reason = validated_recovery_reason(&reason)?;
         let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, admin, now)?;
-        if !matches!(step_up, SessionStepUpEvidence::Fresh { .. }) {
-            // D6: `not_required` is refused for this operation.
+        // RFC 103 D6, kept under RFC 154 D1: this operation demands a
+        // genuine *second*-factor proof, specifically -- not merely
+        // `Fresh`. An administrator with no second factor can now reach
+        // `Fresh { method: "password", .. }` on a plain step-up (D1), and
+        // a password re-prompt is no stronger a proof for this than it
+        // ever was; `not_required` is refused here too, as before.
+        let satisfies_second_factor = matches!(&step_up, SessionStepUpEvidence::Fresh { method, .. }
+            if RecordedStepUpMethod::parse(method).is_some_and(RecordedStepUpMethod::satisfies_second_factor));
+        if !satisfies_second_factor {
             return Err(crate::StoreError::StepUpRequired);
         }
         let t = check_recovery_target(tx.tx(), target, Some(admin))?;
@@ -4476,6 +4589,7 @@ fn promote(
         revoked_at: None,
         auth_methods: vec![sui_id_shared::AuthMethod::Fed, method],
         last_step_up_at: (method != sui_id_shared::AuthMethod::RecoveryCode).then_some(now),
+        last_step_up_method: None,
         last_used_at: None,
         authenticated_at: now,
         // RFC 152 D2 (Q6b) §2: a local second factor was just checked,
@@ -4989,6 +5103,13 @@ pub enum StepUpProof {
     Webauthn {
         pending_id: sui_id_shared::ids::WebauthnPendingId,
     },
+    /// RFC 154 D1/D2: a first-factor proof, for the account `policy_for_session`
+    /// found to have no second factor when it issued this challenge. L05
+    /// re-checks that inside this transaction (below) -- a second factor or
+    /// a federation link that appeared since means this proof no longer
+    /// applies, and the step-up rolls back with `NotFound` like any other
+    /// guard this command loses.
+    Password,
 }
 
 /// Run L05. In one transaction: re-read the session (exists, belongs to
@@ -5021,6 +5142,23 @@ pub async fn complete_step_up(
                     now,
                 )?;
                 "webauthn"
+            }
+            StepUpProof::Password => {
+                let has_second_factor: bool = tx.tx().query_row(
+                    "SELECT EXISTS(SELECT 1 FROM user_totp WHERE user_id = ?1 AND enabled = 1) \
+                     OR EXISTS(SELECT 1 FROM user_webauthn_credentials WHERE user_id = ?1)",
+                    [user_id.to_string()],
+                    |r| r.get(0),
+                )?;
+                let is_federated: bool = tx.tx().query_row(
+                    "SELECT EXISTS(SELECT 1 FROM federation_link WHERE user_id = ?1)",
+                    [user_id.to_string()],
+                    |r| r.get(0),
+                )?;
+                if has_second_factor || is_federated {
+                    return Err(crate::StoreError::NotFound);
+                }
+                "password"
             }
         };
         crate::repos::sessions::record_step_up_within_tx(tx.tx(), session_id, method, now)?;

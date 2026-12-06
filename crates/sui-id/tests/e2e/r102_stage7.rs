@@ -195,16 +195,23 @@ async fn r102_b4_fresh_step_up_is_recorded_on_every_gated_command() {
     }
 }
 
+/// RFC 154 D1: the pre-154 free pass for an account with no second
+/// factor is gone. `admin()`'s login already left a fresh password
+/// proof on the session (L01/D2), which satisfies the gate for an
+/// account that currently has no second factor (D1) — so every gated
+/// command here records `fresh:password:<age>`, not `not_required`.
 #[tokio::test]
-async fn r102_b4_no_second_factor_is_recorded_as_not_required() {
+async fn r102_b4_no_second_factor_steps_up_with_a_fresh_password() {
     let a = admin().await;
     for (action, note, actor) in run_all_five(&a).await {
         let note = note.unwrap_or_else(|| panic!("{action}: no note"));
-        assert_eq!(
-            step_up_of(&note),
-            "not_required:no_second_factor",
-            "{action}"
-        );
+        let evidence = step_up_of(&note);
+        let age: i64 = evidence
+            .strip_prefix("fresh:password:")
+            .unwrap_or_else(|| panic!("{action}: {evidence}"))
+            .parse()
+            .expect("seconds");
+        assert!((0..=300).contains(&age), "{action}: age {age}");
         assert_eq!(
             actor.as_deref(),
             Some(a.id.to_string().as_str()),
@@ -379,7 +386,11 @@ async fn post_disable(a: &Admin, bob: UserId) -> axum::http::Response<Body> {
         .expect("disable")
 }
 
-const STEP_UP_REDIRECT: &str = "/me/security/step-up?return_to=%2Fadmin%2Fusers";
+/// RFC 154 §3.6: `users_set_disabled`'s gate now returns to its own
+/// confirm page, not the flat `/admin/users` list.
+fn step_up_redirect_for(bob: UserId) -> String {
+    format!("/me/security/step-up?return_to=%2Fadmin%2Fusers%2F{bob}%2Fdisable-confirm")
+}
 
 fn location(resp: &axum::http::Response<Body>) -> Option<&str> {
     resp.headers()
@@ -442,7 +453,11 @@ async fn r102_b4_lapse_after_the_gate_redirects_to_step_up() {
     let (a, bob) = admin_on_clock(&clock, base, 600).await;
     clock.arm(usize::MAX);
     let resp = post_disable(&a, bob).await;
-    assert_eq!(location(&resp), Some(STEP_UP_REDIRECT), "the gate refuses");
+    assert_eq!(
+        location(&resp),
+        Some(step_up_redirect_for(bob).as_str()),
+        "the gate refuses"
+    );
     let through_the_gate = clock.reads();
     assert!(through_the_gate >= 1, "the gate reads the clock");
 
@@ -461,7 +476,7 @@ async fn r102_b4_lapse_after_the_gate_redirects_to_step_up() {
     assert_eq!(resp.status(), StatusCode::SEE_OTHER);
     assert_eq!(
         location(&resp),
-        Some(STEP_UP_REDIRECT),
+        Some(step_up_redirect_for(bob).as_str()),
         "the command's rollback becomes the step-up redirect"
     );
     assert_eq!(

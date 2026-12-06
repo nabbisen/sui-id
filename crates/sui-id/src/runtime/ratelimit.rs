@@ -114,7 +114,9 @@ pub struct Limiters {
     pub email_change: Limiter<IpAddr>,
     /// Per-IP throttle on step-up re-authentication (RFC 102 B2): the
     /// step-up TOTP form, both WebAuthn step-up endpoints, and every
-    /// password re-entry for adding a first second factor (B7). Separate
+    /// password re-entry on the shared step-up page for an account with
+    /// no second factor (RFC 102 B7's original "adding a first second
+    /// factor" case, widened by RFC 154 D1 to any gated action). Separate
     /// from `login` so a signed-in session's guesses do not spend, or
     /// borrow from, the sign-in budget.
     pub step_up: Limiter<IpAddr>,

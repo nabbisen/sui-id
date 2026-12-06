@@ -445,7 +445,10 @@ async fn u37_web_needs_a_fresh_step_up() {
     let db = fresh_db();
     let target = seed_user(&db, |_| {}).await;
 
-    // No second factor: `not_required` is refused for this operation.
+    // No second factor: `an_admin_session` gives a fresh *password*
+    // proof (RFC 154 D1), but this operation requires a proof that
+    // satisfies a second factor specifically (D6) — a password proof
+    // never does, fresh or not.
     let (no_factor, no_factor_session) = an_admin_session(&db).await;
     let r = issue_web(
         &db,
@@ -458,7 +461,7 @@ async fn u37_web_needs_a_fresh_step_up() {
     .await;
     assert!(
         matches!(r, Err(StoreError::StepUpRequired)),
-        "not_required rolls back"
+        "a password proof does not satisfy a second-factor-only gate"
     );
 
     // A factor, but the step-up lapsed.

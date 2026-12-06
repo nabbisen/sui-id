@@ -3,21 +3,16 @@
 use super::*;
 use crate::layout::{Chrome, Shell};
 
-/// What a user must present to add a second factor (RFC 102 B7), as the
-/// page shows it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FactorAddProof {
-    /// The user already has a factor: the server redirects to step-up.
-    StepUp,
-    /// No factor yet: the current (local or directory) password.
-    Password,
-    /// No factor yet, and no re-authentication is available (federated).
-    Unavailable,
-}
-
 pub struct MeMfaData {
     pub shell: MeShellData,
-    pub factor_add_proof: FactorAddProof,
+    /// RFC 154 D1/D6: true only for a federated account with no second
+    /// factor — until stage 2 (D4) gives it an equivalent proof, it
+    /// cannot start enrolling one here at all. Every other account (with
+    /// or without a second factor already) sees the ordinary enroll
+    /// button; a no-factor local or directory account is asked for its
+    /// password on the shared step-up page, like any other gated action,
+    /// not inline on this card.
+    pub federated_mfa_unavailable: bool,
     pub totp_enabled: bool,
     pub passkey_count: usize,
     pub recovery_codes_remaining: usize,
@@ -39,7 +34,7 @@ pub fn render_me_mfa(
         let tabs = me_security_tabs(MeTab::Mfa, lang);
         let MeMfaData {
             shell,
-            factor_add_proof,
+            federated_mfa_unavailable,
             totp_enabled,
             passkey_count,
             recovery_codes_remaining,
@@ -112,11 +107,14 @@ pub fn render_me_mfa(
                                     </form>
                                     </>
                                 }.into_any()
+                            } else if federated_mfa_unavailable {
+                                view! {
+                                    <p class="field__hint">{t.factor_add_federated_unavailable}</p>
+                                }.into_any()
                             } else {
                                 view! {
                                     <form method="post" action="/me/security/mfa/enroll/start" class="stack">
                                         <input type="hidden" name="_csrf" value=csrf_for_enroll />
-                                        {factor_add_fields(t, factor_add_proof, "totp-current-password", t.factor_add_password_hint, t.factor_add_federated_unavailable)}
                                         <div>
                                             <button type="submit">{t.profile_mfa_enroll_button}</button>
                                         </div>
@@ -143,37 +141,4 @@ pub fn render_me_mfa(
             </Shell>
         }
     })
-}
-
-/// The re-authentication fields for adding a factor (RFC 102 B7), and
-/// reused for the email-change gate (0.97.0 R7, whose page needs
-/// different wording): a current-password field when the user has no
-/// factor yet, an explanation when neither is available, and nothing
-/// when step-up applies. `password_hint` and `unavailable_text` are the
-/// caller's own strings — B7's call sites pass `t.factor_add_password_hint`
-/// and `t.factor_add_federated_unavailable`, unchanged.
-pub fn factor_add_fields(
-    t: &'static sui_id_i18n::Strings,
-    proof: FactorAddProof,
-    input_id: &'static str,
-    password_hint: &'static str,
-    unavailable_text: &'static str,
-) -> impl IntoView {
-    match proof {
-        FactorAddProof::StepUp => view! { <span/> }.into_any(),
-        FactorAddProof::Password => view! {
-            <div class="field">
-                <label for=input_id class="field__label">{t.factor_add_password_label}</label>
-                <input id=input_id name="current_password" type="password"
-                       autocomplete="current-password" required=true
-                       aria-describedby=format!("{input_id}-hint") />
-                <span id=format!("{input_id}-hint") class="field__hint">{password_hint}</span>
-            </div>
-        }
-        .into_any(),
-        FactorAddProof::Unavailable => view! {
-            <p class="field__hint">{unavailable_text}</p>
-        }
-        .into_any(),
-    }
 }

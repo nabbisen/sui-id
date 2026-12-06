@@ -423,9 +423,12 @@ pub async fn clients_delete(
     crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
     // RFC 060: enforce the confirm screen's `_confirmed=1` token.
     crate::handlers::require_confirmed(&form.confirmed)?;
-    if let Err(redirect) =
-        crate::handlers::require_fresh_step_up(&app, &ctx, "/admin/clients").await
-    {
+    // RFC 154 §3.6: back to this action's own confirm page -- found
+    // alongside §2's table during this stage's catalogue, not literally
+    // named there (only `/admin/clients`'s two no-confirm-page actions
+    // are), but the identical bug.
+    let return_to = format!("/admin/clients/{id}/delete-confirm");
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &return_to).await {
         return Ok(redirect);
     }
     let target = ClientId::from_str(&id)

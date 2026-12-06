@@ -1168,7 +1168,7 @@ not expect them to be renamed without a deprecation cycle):
 | `auth.mfa.factor_added` | A user added a second factor (`method`: `totp`, `recovery_codes` or `webauthn`). |
 | `webauthn.credential.delete` | A user deleted one of their passkeys. |
 | `auth.step_up.success` | A step-up re-authentication succeeded on a signed-in session. Note: `method` (`totp` or `webauthn`) and `gate` (the page the step-up was for). |
-| `auth.step_up.failure` | A step-up failed on a signed-in session (wrong code, failed passkey assertion, or wrong password when adding a first factor). Note: `count`, the run of consecutive failures on that session. |
+| `auth.step_up.failure` | A step-up failed on a signed-in session (wrong code, failed passkey assertion, or — any gated action for an account with no second factor, not only adding a first one — a wrong password). Note: `count`, the run of consecutive failures on that session. |
 | `auth.step_up.session_revoked` | Five consecutive step-up failures on one session; the session was revoked. **Alert on this.** |
 | `user.disable`, `user.enable`, `user.delete`, `signing_key.rotate` | An administrator disabled, re-enabled or deleted a user, or rotated the signing key. The note ends with `step_up=…`; see [Reading `step_up=`](#reading-step_up). |
 
@@ -1191,15 +1191,26 @@ The value is one of:
 
 | Value | Meaning |
 |---|---|
-| `fresh:<method>:<seconds>` | The administrator re-authenticated with `<method>` (`totp` or `webauthn`) `<seconds>` seconds before the action committed. A step-up made before the method was tracked reads `fresh:unknown:<seconds>`. |
-| `not_required:no_second_factor` | The administrator's account has no second factor, so there was nothing to re-authenticate with. Issuing a recovery link **never** records this: it is refused for an administrator with no second factor. |
+| `fresh:<method>:<seconds>` | The administrator re-authenticated with `<method>` (`totp`, `webauthn` or — RFC 154 D1, an administrator with no second factor — `password`, satisfied by the sign-in itself within the window) `<seconds>` seconds before the action committed. A step-up made before the method was tracked reads `fresh:unknown:<seconds>`. |
 | `not_applicable:system_principal` | The operator ran `sui-id admin reset-mfa` or `sui-id admin issue-recovery-link` from the host. There is no session and no administrator; the row has no actor and `via=cli`. Only those two commands record this value. |
+
+**Before RFC 154**, an administrator with no second factor recorded
+`not_required:no_second_factor` here and passed the gate with no challenge at
+all. That value no longer occurs for a local or directory administrator: one
+with no second factor now steps up with its first factor instead (the
+password), and records `fresh:password:<seconds>` like any other method.
+Issuing a recovery link still refuses an administrator with no second factor
+outright rather than letting a password proof satisfy it — it never records
+`fresh:password:…`, before or after RFC 154. Rows written before RFC 154
+still carry the old `not_required:no_second_factor` value and are not
+rewritten.
 
 The step-up is checked again as the action commits. If it lapsed between the
 confirmation page and the commit, nothing is changed and the administrator is
 sent back to re-authenticate.
 
-To review these rows, and to find administrators acting without a second factor:
+To review these rows, and to find administrators acting with only a password
+proof (no second factor):
 
 ```sql
 SELECT at, actor, action, target, note
@@ -1209,10 +1220,12 @@ WHERE action IN ('user.disable', 'user.enable', 'user.delete',
                  'user.recovery_link.issued')
 ORDER BY seq DESC;
 
--- Only the actions taken by an account with no second factor.
+-- Only the actions taken by an account with no second factor. Before RFC
+-- 154 these read 'step_up=not_required%'; a current row reads
+-- 'step_up=fresh:password:%' instead.
 SELECT at, actor, action, target, note
 FROM audit_log
-WHERE note LIKE '%step_up=not_required%'
+WHERE note LIKE '%step_up=not_required%' OR note LIKE '%step_up=fresh:password:%'
 ORDER BY seq DESC;
 ```
 
@@ -1470,9 +1483,12 @@ Once the first factor is enabled, password-only login is no longer
 sufficient: the user must also pass the second factor. If both are
 enabled, either suffices at the challenge page.
 
-Adding a second factor needs proof. A user who already has one must pass a
-fresh step-up first. A user with none re-enters their password (a local
-password, or the directory password for an LDAP account). Accounts that sign in
+Adding a second factor needs proof, through the same step-up page every other
+sensitive action uses (RFC 154 D1). A user who already has one must pass a
+fresh step-up first (a code or passkey). A user with none is asked for their
+password there (a local password, or the directory password for an LDAP
+account) — unless they signed in within the last five minutes, in which case
+that sign-in already counts and nothing more is asked. Accounts that sign in
 through an external identity provider cannot add a first factor here yet. A
 wrong password counts as a step-up failure, and five in a row sign that session
 out.

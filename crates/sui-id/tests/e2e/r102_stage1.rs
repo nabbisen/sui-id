@@ -135,6 +135,14 @@ async fn scalar(state: &AppState, sql: String) -> i64 {
         .expect("scalar")
 }
 
+async fn text(state: &AppState, sql: String) -> Option<String> {
+    state
+        .db
+        .with_conn(move |c| Ok(c.query_row(&sql, [], |r| r.get(0))?))
+        .await
+        .expect("text")
+}
+
 async fn exec(state: &AppState, sql: String) {
     state
         .db
@@ -157,6 +165,25 @@ async fn events(state: &AppState, action: &str) -> i64 {
         format!("SELECT COUNT(*) FROM audit_log WHERE action = '{action}'"),
     )
     .await
+}
+
+/// Push `last_step_up_at` outside the freshness window (RFC 102 B4's
+/// 5 minutes) without touching `last_step_up_method` — the proof is
+/// still the one it was, just stale.
+async fn make_step_up_stale(state: &AppState, session: &str) {
+    let at = chrono::Utc::now() - chrono::Duration::seconds(301);
+    let session = session.to_owned();
+    state
+        .db
+        .with_conn(move |c| {
+            c.execute(
+                "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
+                rusqlite::params![at, session],
+            )?;
+            Ok(())
+        })
+        .await
+        .expect("backdate step-up");
 }
 
 async fn is_revoked(state: &AppState, session: &str) -> bool {
@@ -289,55 +316,14 @@ async fn r102_b7_passkey_holder_cannot_enrol_totp_without_step_up_even_with_pass
     assert!(redirected_to_step_up(&r), "enroll confirm: {}", r.status);
 }
 
+/// RFC 154 D1/D2: signing in already left a fresh password proof on the
+/// session for an account with no second factor, so enrolment proceeds
+/// immediately -- no separate password prompt right after login.
 #[tokio::test]
-async fn r102_b7_local_user_without_a_factor_needs_the_password() {
+async fn r102_b7_a_fresh_login_proof_satisfies_enrolment_immediately() {
     let state = test_app();
     let session = complete_setup_and_login(&state).await;
-
-    // No password: refused, no enrolment row, counted.
-    let r = post(&state, "/me/security/mfa/enroll/start", &session, "").await;
-    assert_eq!(r.status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        scalar(&state, "SELECT COUNT(*) FROM user_totp".into()).await,
-        0
-    );
-
-    // Wrong password: the same response, counted.
-    let r2 = post(
-        &state,
-        "/me/security/mfa/enroll/start",
-        &session,
-        &format!("current_password={}", urlencode(WRONG_PASSWORD)),
-    )
-    .await;
-    assert_eq!(r2.status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        scalar(&state, "SELECT COUNT(*) FROM user_totp".into()).await,
-        0
-    );
-    assert_eq!(failure_count(&state, &session).await, 2);
-    assert_eq!(events(&state, "auth.step_up.failure").await, 2);
-
-    // The passkey start answers in JSON, and also needs the password.
-    let r3 = post(
-        &state,
-        "/me/security/passkeys/register/start",
-        &session,
-        "nickname=mine",
-    )
-    .await;
-    assert_eq!(r3.status, StatusCode::BAD_REQUEST);
-    assert!(r3.body.starts_with('{'), "JSON error: {}", r3.body);
-    assert_eq!(failure_count(&state, &session).await, 3);
-
-    // The right password proceeds to the enrolment page.
-    let ok = post(
-        &state,
-        "/me/security/mfa/enroll/start",
-        &session,
-        &format!("current_password={}", urlencode(PASSWORD)),
-    )
-    .await;
+    let ok = post(&state, "/me/security/mfa/enroll/start", &session, "").await;
     assert_eq!(ok.status, StatusCode::OK);
     assert_eq!(
         scalar(&state, "SELECT COUNT(*) FROM user_totp".into()).await,
@@ -346,15 +332,95 @@ async fn r102_b7_local_user_without_a_factor_needs_the_password() {
 }
 
 #[tokio::test]
-async fn r102_n1_fifth_wrong_password_on_the_enrolment_form_revokes_the_session() {
+async fn r102_b7_local_user_without_a_factor_needs_the_password() {
     let state = test_app();
     let session = complete_setup_and_login(&state).await;
+    // Let the login's own step-up proof go stale, so this account
+    // reaches the gate with no fresh proof -- same as any account
+    // whose freshness window has lapsed.
+    make_step_up_stale(&state, &session).await;
+
+    // No fresh step-up: redirected to the shared step-up page, no
+    // enrolment row.
+    let r = post(&state, "/me/security/mfa/enroll/start", &session, "").await;
+    assert!(redirected_to_step_up(&r), "enroll start: {}", r.status);
+    assert_eq!(
+        scalar(&state, "SELECT COUNT(*) FROM user_totp".into()).await,
+        0
+    );
+
+    // Wrong password at the step-up page: refused, counted.
+    let r2 = post(
+        &state,
+        "/me/security/step-up",
+        &session,
+        &format!(
+            "password={}&return_to=%2Fme%2Fsecurity%2Fmfa",
+            urlencode(WRONG_PASSWORD)
+        ),
+    )
+    .await;
+    assert_eq!(r2.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        scalar(&state, "SELECT COUNT(*) FROM user_totp".into()).await,
+        0
+    );
+    assert_eq!(failure_count(&state, &session).await, 1);
+    assert_eq!(events(&state, "auth.step_up.failure").await, 1);
+
+    // The passkey start also redirects to the same step-up page (it's
+    // called by `static/webauthn.js` with `redirect: "manual"`, and
+    // handles an opaque redirect identically regardless of what's
+    // behind it).
+    let r3 = post(
+        &state,
+        "/me/security/passkeys/register/start",
+        &session,
+        "nickname=mine",
+    )
+    .await;
+    assert!(redirected_to_step_up(&r3), "passkey start: {}", r3.status);
+
+    // The right password at the step-up page satisfies it...
+    let stepped_up = post(
+        &state,
+        "/me/security/step-up",
+        &session,
+        &format!(
+            "password={}&return_to=%2Fme%2Fsecurity%2Fmfa",
+            urlencode(PASSWORD)
+        ),
+    )
+    .await;
+    assert!(
+        stepped_up.status.is_redirection(),
+        "step-up succeeds: {}",
+        stepped_up.status
+    );
+
+    // ...and enrolment now proceeds.
+    let ok = post(&state, "/me/security/mfa/enroll/start", &session, "").await;
+    assert_eq!(ok.status, StatusCode::OK);
+    assert_eq!(
+        scalar(&state, "SELECT COUNT(*) FROM user_totp".into()).await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn r102_n1_fifth_wrong_password_on_the_step_up_page_revokes_the_session() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    make_step_up_stale(&state, &session).await;
     for i in 1..=5 {
         let r = post(
             &state,
-            "/me/security/mfa/enroll/start",
+            "/me/security/step-up",
             &session,
-            &format!("current_password={}", urlencode(WRONG_PASSWORD)),
+            &format!(
+                "password={}&return_to=%2Fme%2Fsecurity%2Fmfa",
+                urlencode(WRONG_PASSWORD)
+            ),
         )
         .await;
         assert_eq!(r.status, StatusCode::BAD_REQUEST, "attempt {i}");
@@ -391,42 +457,55 @@ async fn r102_b7_directory_user_rebinds_and_federated_user_is_refused() {
         users,
     })];
     let bob = sign_in(&state, "bob", "bob-directory-password").await;
+    // RFC 154 D1/D2: the directory sign-in (L03) already left a fresh
+    // password proof. Make it stale so the gate actually redirects to
+    // the step-up page for every case below, same as the local-user test.
+    make_step_up_stale(&state, &bob).await;
 
     // Wrong directory password: counted.
     let r = post(
         &state,
-        "/me/security/mfa/enroll/start",
+        "/me/security/step-up",
         &bob,
-        "current_password=nope",
+        "password=nope&return_to=%2Fme%2Fsecurity%2Fmfa",
     )
     .await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
     assert_eq!(failure_count(&state, &bob).await, 1);
 
-    // The directory password re-binds.
-    let ok = post(
+    // The directory password re-binds, satisfying step-up...
+    let stepped_up = post(
         &state,
-        "/me/security/mfa/enroll/start",
+        "/me/security/step-up",
         &bob,
-        "current_password=bob-directory-password",
+        "password=bob-directory-password&return_to=%2Fme%2Fsecurity%2Fmfa",
     )
     .await;
+    assert!(stepped_up.status.is_redirection(), "{}", stepped_up.status);
+    // ...and enrolment now proceeds.
+    let ok = post(&state, "/me/security/mfa/enroll/start", &bob, "").await;
     assert_eq!(ok.status, StatusCode::OK);
 
-    // No reachable source: refused, not counted.
+    // No reachable source: refused, not counted. Stale again -- the
+    // enrolment above just re-satisfied step-up, which also reset the
+    // failure counter to 0 (the same reset a successful TOTP or
+    // WebAuthn step-up gets).
+    make_step_up_stale(&state, &bob).await;
     let mut offline = state.clone();
     offline.user_sources = Vec::new();
     let r = post(
         &offline,
-        "/me/security/mfa/enroll/start",
+        "/me/security/step-up",
         &bob,
-        "current_password=bob-directory-password",
+        "password=bob-directory-password&return_to=%2Fme%2Fsecurity%2Fmfa",
     )
     .await;
     assert_eq!(r.status, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(failure_count(&state, &bob).await, 1);
+    assert_eq!(failure_count(&state, &bob).await, 0);
 
-    // A federated account: refused, not counted.
+    // A federated account: refused outright, before any password is
+    // asked for (D6's three sites refuse a federated no-second-factor
+    // account rather than redirecting it to a page it can't use).
     let bob_id = user_of(&state, &bob).await;
     let provider = uuid::Uuid::new_v4();
     exec(
@@ -445,11 +524,13 @@ async fn r102_b7_directory_user_rebinds_and_federated_user_is_refused() {
         &state,
         "/me/security/passkeys/register/start",
         &bob,
-        "nickname=x&current_password=bob-directory-password",
+        "nickname=x",
     )
     .await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
-    assert_eq!(failure_count(&state, &bob).await, 1);
+    // Refused outright, before any credential check -- not counted either,
+    // same as the unreachable-source case above.
+    assert_eq!(failure_count(&state, &bob).await, 0);
 }
 
 // ── L06 on the step-up form ──────────────────────────────────────────
@@ -566,6 +647,14 @@ async fn r102_b3_recovery_code_does_not_satisfy_step_up() {
     let session = complete_setup_and_login(&state).await;
     let (_secret, codes) = enroll_mfa_for(&state, &session).await;
     let user = user_of(&state, &session).await;
+    // Enrolment confirm already left a fresh TOTP proof (L02) -- record
+    // it, so "unchanged" below means what it says rather than merely
+    // "still null".
+    let before = text(
+        &state,
+        format!("SELECT last_step_up_at FROM sessions WHERE id = '{session}'"),
+    )
+    .await;
     let r = post(
         &state,
         "/me/security/step-up",
@@ -581,15 +670,12 @@ async fn r102_b3_recovery_code_does_not_satisfy_step_up() {
         8,
         "not consumed"
     );
-    assert_eq!(
-        scalar(
-            &state,
-            format!("SELECT last_step_up_at IS NULL FROM sessions WHERE id = '{session}'")
-        )
-        .await,
-        1,
-        "freshness unchanged"
-    );
+    let after = text(
+        &state,
+        format!("SELECT last_step_up_at FROM sessions WHERE id = '{session}'"),
+    )
+    .await;
+    assert_eq!(before, after, "freshness unchanged");
 }
 
 // ── auth.mfa.factor_added is atomic with the enrolment ──────────────

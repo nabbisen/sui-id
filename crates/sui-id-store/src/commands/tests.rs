@@ -782,3 +782,197 @@ fn u10_records_a_warn_mode_breach_hit_and_only_then() {
         ]
     );
 }
+
+// ── RFC 154 §3.1: `step_up_rule`, the one rule both the HTTP gate and
+//    every in-transaction re-check decide freshness by ──────────────────
+
+fn step_up_now() -> chrono::DateTime<chrono::Utc> {
+    chrono::Utc::now()
+}
+
+#[test]
+fn no_second_factor_no_proof_is_stale() {
+    // D1: the old free pass is gone. No proof at all must challenge.
+    assert_eq!(
+        step_up_rule(
+            false,
+            false,
+            None,
+            None,
+            step_up_now(),
+            STEP_UP_FRESHNESS_SECS
+        ),
+        StepUpRuleOutcome::Stale
+    );
+}
+
+#[test]
+fn no_second_factor_fresh_password_is_fresh() {
+    // D1/D2: a password proof satisfies an account with no second factor.
+    let now = step_up_now();
+    assert_eq!(
+        step_up_rule(
+            false,
+            false,
+            Some(now),
+            Some("password"),
+            now,
+            STEP_UP_FRESHNESS_SECS
+        ),
+        StepUpRuleOutcome::Fresh(RecordedStepUpMethod::Password)
+    );
+}
+
+#[test]
+fn no_second_factor_stale_password_is_stale() {
+    let now = step_up_now();
+    let at = now - chrono::Duration::seconds(STEP_UP_FRESHNESS_SECS + 1);
+    assert_eq!(
+        step_up_rule(
+            false,
+            false,
+            Some(at),
+            Some("password"),
+            now,
+            STEP_UP_FRESHNESS_SECS
+        ),
+        StepUpRuleOutcome::Stale
+    );
+}
+
+#[test]
+fn second_factor_fresh_password_is_stale() {
+    // D3: the downgrade-walk guard. A password proof never satisfies an
+    // account that currently has a second factor, however fresh.
+    let now = step_up_now();
+    assert_eq!(
+        step_up_rule(
+            true,
+            false,
+            Some(now),
+            Some("password"),
+            now,
+            STEP_UP_FRESHNESS_SECS
+        ),
+        StepUpRuleOutcome::Stale
+    );
+}
+
+#[test]
+fn second_factor_fresh_totp_is_fresh() {
+    let now = step_up_now();
+    assert_eq!(
+        step_up_rule(
+            true,
+            false,
+            Some(now),
+            Some("totp"),
+            now,
+            STEP_UP_FRESHNESS_SECS
+        ),
+        StepUpRuleOutcome::Fresh(RecordedStepUpMethod::Totp)
+    );
+}
+
+#[test]
+fn second_factor_fresh_webauthn_is_fresh() {
+    let now = step_up_now();
+    assert_eq!(
+        step_up_rule(
+            true,
+            false,
+            Some(now),
+            Some("webauthn"),
+            now,
+            STEP_UP_FRESHNESS_SECS
+        ),
+        StepUpRuleOutcome::Fresh(RecordedStepUpMethod::Webauthn)
+    );
+}
+
+#[test]
+fn unparseable_method_is_stale_whatever_its_age() {
+    let now = step_up_now();
+    assert_eq!(
+        step_up_rule(
+            false,
+            false,
+            Some(now),
+            Some("unknown"),
+            now,
+            STEP_UP_FRESHNESS_SECS
+        ),
+        StepUpRuleOutcome::Stale
+    );
+    assert_eq!(
+        step_up_rule(false, false, Some(now), None, now, STEP_UP_FRESHNESS_SECS),
+        StepUpRuleOutcome::Stale
+    );
+}
+
+#[test]
+fn federated_with_no_second_factor_is_the_stage_one_interim_regardless_of_proof() {
+    // The 0.97.1 free pass stays, for a federated account only, until
+    // RFC 154 D4 (stage 2) gives it an equivalent proof.
+    let now = step_up_now();
+    assert_eq!(
+        step_up_rule(false, true, None, None, now, STEP_UP_FRESHNESS_SECS),
+        StepUpRuleOutcome::FederatedInterimNotRequired
+    );
+    assert_eq!(
+        step_up_rule(
+            false,
+            true,
+            Some(now),
+            Some("password"),
+            now,
+            STEP_UP_FRESHNESS_SECS
+        ),
+        StepUpRuleOutcome::FederatedInterimNotRequired
+    );
+}
+
+#[test]
+fn federated_with_second_factor_follows_the_ordinary_rule() {
+    // D1's interim is only for a federated account with *no* second
+    // factor; one that has enrolled TOTP/WebAuthn (through whatever path
+    // let it, e.g. a local credential kept from before a federation link
+    // was added) is held to the ordinary rule, same as any other account.
+    let now = step_up_now();
+    assert_eq!(
+        step_up_rule(true, true, None, None, now, STEP_UP_FRESHNESS_SECS),
+        StepUpRuleOutcome::Stale
+    );
+    assert_eq!(
+        step_up_rule(
+            true,
+            true,
+            Some(now),
+            Some("totp"),
+            now,
+            STEP_UP_FRESHNESS_SECS
+        ),
+        StepUpRuleOutcome::Fresh(RecordedStepUpMethod::Totp)
+    );
+}
+
+#[test]
+fn recorded_step_up_method_parse_and_second_factor_eligibility() {
+    assert_eq!(
+        RecordedStepUpMethod::parse("totp"),
+        Some(RecordedStepUpMethod::Totp)
+    );
+    assert_eq!(
+        RecordedStepUpMethod::parse("webauthn"),
+        Some(RecordedStepUpMethod::Webauthn)
+    );
+    assert_eq!(
+        RecordedStepUpMethod::parse("password"),
+        Some(RecordedStepUpMethod::Password)
+    );
+    assert_eq!(RecordedStepUpMethod::parse("recovery_code"), None);
+    assert_eq!(RecordedStepUpMethod::parse(""), None);
+    assert!(RecordedStepUpMethod::Totp.satisfies_second_factor());
+    assert!(RecordedStepUpMethod::Webauthn.satisfies_second_factor());
+    assert!(!RecordedStepUpMethod::Password.satisfies_second_factor());
+}

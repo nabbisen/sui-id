@@ -104,6 +104,7 @@ async fn seed_active_session(db: &Database, user_id: UserId) -> sui_id_shared::i
             revoked_at: None,
             auth_methods: vec![],
             last_step_up_at: None,
+            last_step_up_method: None,
             last_used_at: None,
             authenticated_at: now,
             authenticated_by: crate::models::SignInTimeSource::Credential,
@@ -115,8 +116,11 @@ async fn seed_active_session(db: &Database, user_id: UserId) -> sui_id_shared::i
 }
 
 /// An administrator with a live session and no second factor: the acting
-/// side of a step-up-gated command (RFC 102 B4). Its step-up evidence is
-/// `not_required:no_second_factor`.
+/// side of a step-up-gated command (RFC 102 B4). RFC 154 D1/D2: its
+/// session carries a fresh password proof, exactly as a real password
+/// sign-in for a no-second-factor account marks one (L01) — the step-up
+/// evidence this produces is `fresh:password:0`, not `not_required` (that
+/// free pass is gone).
 async fn an_admin_session(db: &Database) -> (UserId, sui_id_shared::ids::SessionId) {
     let mut admin = a_user();
     admin.is_admin = true;
@@ -124,8 +128,27 @@ async fn an_admin_session(db: &Database) -> (UserId, sui_id_shared::ids::Session
     repos::users::create(db, &admin)
         .await
         .expect("create admin");
-    let session = seed_active_session(db, admin.id).await;
-    (admin.id, session)
+    let id = sui_id_shared::ids::SessionId::new();
+    let now = Utc::now();
+    repos::sessions::insert(
+        db,
+        &SessionRow {
+            id,
+            user_id: admin.id,
+            expires_at: now + TimeDelta::hours(1),
+            created_at: now,
+            revoked_at: None,
+            auth_methods: vec![],
+            last_step_up_at: Some(now),
+            last_step_up_method: Some("password".to_owned()),
+            last_used_at: None,
+            authenticated_at: now,
+            authenticated_by: crate::models::SignInTimeSource::Credential,
+        },
+    )
+    .await
+    .expect("seed admin session");
+    (admin.id, id)
 }
 
 /// RFC 094 M2a's structural gate (`scripts/check-m2a-rollback-coverage.sh`,

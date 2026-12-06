@@ -140,7 +140,7 @@ async fn u02_disable_flips_flag_revokes_session_and_records_reason() {
     assert_eq!(tail.action, "user.disable");
     assert_eq!(
         tail.note.as_deref(),
-        Some("reason=policy%20violation step_up=not_required:no_second_factor")
+        Some("reason=policy%20violation step_up=fresh:password:0")
     );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_exactly_once_coverage("U02");
@@ -163,10 +163,7 @@ async fn u02_disable_without_reason_records_only_the_step_up_evidence() {
         .into_iter()
         .next()
         .expect("row");
-    assert_eq!(
-        tail.note.as_deref(),
-        Some("step_up=not_required:no_second_factor")
-    );
+    assert_eq!(tail.note.as_deref(), Some("step_up=fresh:password:0"));
 }
 
 #[tokio::test]
@@ -219,10 +216,7 @@ async fn u03_enable_clears_disabled_flag_and_appends_event() {
         .next()
         .expect("row");
     assert_eq!(tail.action, "user.enable");
-    assert_eq!(
-        tail.note.as_deref(),
-        Some("step_up=not_required:no_second_factor")
-    );
+    assert_eq!(tail.note.as_deref(), Some("step_up=fresh:password:0"));
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_exactly_once_coverage("U03");
 }
@@ -294,7 +288,7 @@ async fn u04_delete_soft_deletes_revokes_session_and_records_reason() {
     assert_eq!(tail.action, "user.delete");
     assert_eq!(
         tail.note.as_deref(),
-        Some("reason=gdpr%20request step_up=not_required:no_second_factor")
+        Some("reason=gdpr%20request step_up=fresh:password:0")
     );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_exactly_once_coverage("U04");
@@ -761,7 +755,7 @@ async fn u40_rename_updates_username_and_retires_the_old_one_recording_old_and_n
         Some(
             format!(
                 "old_username={old_username} new_username=renamed \
-                 step_up=not_required:no_second_factor"
+                 step_up=fresh:password:0"
             )
             .as_str()
         )
@@ -1019,7 +1013,7 @@ async fn u41_releases_a_renamed_away_name_removing_its_retired_row() {
         Some(
             format!(
                 "username={old_username} last_holder_id={} \
-                 step_up=not_required:no_second_factor",
+                 step_up=fresh:password:0",
                 user.id
             )
             .as_str()

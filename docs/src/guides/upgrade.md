@@ -56,6 +56,24 @@ before upgrading across more than one or two of them.
 
 ## Version-specific notes
 
+### v0.98.x
+
+See the `[Unreleased]` section of `CHANGELOG.md` (not yet tagged).
+
+**An account with no second factor is now asked to step up with its
+password before a sensitive action, where it previously went through
+unchallenged.** If your administrators or users do not have a second
+factor enrolled, the next time one of them disables or deletes a
+user, deletes an OAuth client, deletes a signing key, or performs any
+other step-up-gated action more than five minutes after signing in,
+they will see the step-up page ask for their password instead of
+proceeding immediately. Enrolling a second factor (from Account →
+Security) removes this extra step, the same as it already does for
+every other step-up-gated action. A federated account (signed in
+through an external identity provider) with no second factor is
+unaffected for now — this is a stated interim, closed in a later
+release.
+
 ### v0.97.x
 
 See the [`0.97.1` CHANGELOG

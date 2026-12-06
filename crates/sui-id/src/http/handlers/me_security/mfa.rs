@@ -29,7 +29,8 @@ pub async fn mfa_get(
         role: user.role,
         active_tab: MeTab::Mfa,
     };
-    let factor_add_proof = crate::handlers::factor_add_proof_for_page(&app, user_id).await;
+    let federated_mfa_unavailable =
+        crate::handlers::federated_mfa_unavailable_for_page(&app, user_id).await;
     let totp_enabled = user_totp::get(&app.db, user_id)
         .await
         .ok()
@@ -51,7 +52,7 @@ pub async fn mfa_get(
     let resp = axum::response::Html(sui_id_web::render_me_mfa(
         sui_id_web::MeMfaData {
             shell,
-            factor_add_proof,
+            federated_mfa_unavailable,
             totp_enabled,
             passkey_count,
             recovery_codes_remaining,
@@ -71,27 +72,30 @@ pub async fn mfa_enroll_start(
     state_ext: AppStateExt,
     CurrentUser(user_id): CurrentUser,
     ctx: crate::handlers::SessionContext,
-    crate::handlers::ClientIp(ip): crate::handlers::ClientIp,
     crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
     jar: CookieJar,
     Form(form): Form<MfaEnrollStartForm>,
 ) -> Result<Response, HttpError> {
     let State(app) = state_ext;
     enforce_csrf(&jar, Some(&form.csrf))?;
-    // RFC 102 B7: adding a factor requires a fresh step-up, or the current
-    // password for a user with no factor yet.
-    if let Err(resp) = crate::handlers::require_factor_addition_proof(
-        &app,
-        &ctx,
-        ip,
-        lang,
-        "/me/security/mfa",
-        form.current_password.as_ref().map(|s| s.expose_secret()),
-        crate::handlers::ErrorAs::Html,
-    )
-    .await
+    // RFC 154 D1/D6: adding a factor requires a fresh step-up -- a password
+    // proof for a user with no factor yet, same as any other gated action.
+    // A federated account with no factor is refused outright (D4, stage 2,
+    // is not built yet).
+    match crate::handlers::require_fresh_step_up_or_refuse_federated(&app, &ctx, "/me/security/mfa")
+        .await
     {
-        return Ok(resp);
+        Ok(crate::handlers::StepUpOrFederatedOutcome::Proceed) => {}
+        Ok(crate::handlers::StepUpOrFederatedOutcome::FederatedUnavailable) => {
+            let t = lang.strings();
+            let mut e = HttpError::html(CoreError::BadRequest(
+                t.factor_add_federated_unavailable.into(),
+            ))
+            .with_lang(lang);
+            e.force_status(axum::http::StatusCode::BAD_REQUEST);
+            return Ok(e.into_response());
+        }
+        Err(resp) => return Ok(resp),
     }
     let user = sui_id_store::repos::users::get(&app.db, user_id)
         .await
@@ -135,8 +139,7 @@ pub async fn mfa_enroll_confirm(
     enforce_csrf(&jar, Some(&form.csrf))?;
     // RFC 102 B7: a user who already has a factor must be freshly stepped
     // up. A user with none reached this form through the gated start.
-    if let Err(resp) =
-        crate::handlers::require_step_up_if_factor(&app, &ctx, "/me/security/mfa").await
+    if let Err(resp) = crate::handlers::require_fresh_step_up(&app, &ctx, "/me/security/mfa").await
     {
         return Ok(resp);
     }
@@ -204,8 +207,7 @@ pub async fn mfa_regenerate_recovery(
     enforce_csrf(&jar, Some(&form.csrf))?;
     // RFC 102 B7: fresh recovery codes are a factor; a user with TOTP
     // enabled must be freshly stepped up to mint them.
-    if let Err(resp) =
-        crate::handlers::require_step_up_if_factor(&app, &ctx, "/me/security/mfa").await
+    if let Err(resp) = crate::handlers::require_fresh_step_up(&app, &ctx, "/me/security/mfa").await
     {
         return Ok(resp);
     }
@@ -259,12 +261,13 @@ async fn render_mfa_tab_with_fresh_codes(
         role: user.role,
         active_tab: sui_id_web::MeTab::Mfa,
     };
-    let factor_add_proof = crate::handlers::factor_add_proof_for_page(app, user_id).await;
+    let federated_mfa_unavailable =
+        crate::handlers::federated_mfa_unavailable_for_page(app, user_id).await;
     let token = csrf::ensure_token(jar);
     let resp = Html(sui_id_web::render_me_mfa(
         sui_id_web::MeMfaData {
             shell,
-            factor_add_proof,
+            federated_mfa_unavailable,
             totp_enabled,
             passkey_count,
             recovery_codes_remaining,
