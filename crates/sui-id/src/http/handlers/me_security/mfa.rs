@@ -87,13 +87,23 @@ pub async fn mfa_enroll_start(
     {
         Ok(crate::handlers::StepUpOrFederatedOutcome::Proceed) => {}
         Ok(crate::handlers::StepUpOrFederatedOutcome::FederatedUnavailable) => {
-            let t = lang.strings();
-            let mut e = HttpError::html(CoreError::BadRequest(
-                t.factor_add_federated_unavailable.into(),
-            ))
-            .with_lang(lang);
-            e.force_status(axum::http::StatusCode::BAD_REQUEST);
-            return Ok(e.into_response());
+            // The generic `HttpError::html` error page renders only a
+            // status-keyed title, never this message (RFC 154 D6 review:
+            // the real sentence must reach the user, the way
+            // `email_change_post`'s own refusal already does by
+            // re-rendering its real page instead).
+            return render_mfa_tab_with_fresh_codes(
+                &app,
+                &jar,
+                user_id,
+                lang,
+                None,
+                sui_id_web::Flash {
+                    kind: sui_id_web::FlashKind::Error,
+                    text: lang.strings().factor_add_federated_unavailable.into(),
+                },
+            )
+            .await;
         }
         Err(resp) => return Ok(resp),
     }

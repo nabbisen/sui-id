@@ -582,6 +582,63 @@ async fn r102_b7_local_user_without_a_factor_needs_the_password() {
     );
 }
 
+/// RFC 154 3.5: `mfa_regenerate_recovery` gates through the same shared
+/// step-up page as the other three sites, for a no-factor account too --
+/// not only for the with-factor case `r102_b7_stolen_session_with_a_factor_cannot_add_one_without_step_up`
+/// already covers. A no-factor account has never enrolled TOTP at all, so
+/// the request past the gate is refused on that unrelated ground (no
+/// `user_totp` row -- `CoreError::NotFound`) rather than succeeding --
+/// what this test proves is that the gate itself, not the business rule
+/// behind it, treated this site identically to the other three: redirected
+/// while stale, satisfied by the right password.
+#[tokio::test]
+async fn r102_b7_local_user_without_a_factor_reaches_the_gate_at_regenerate_too() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    make_step_up_stale(&state, &session).await;
+
+    let r = post(
+        &state,
+        "/me/security/mfa/recovery-codes/regenerate",
+        &session,
+        "",
+    )
+    .await;
+    assert!(redirected_to_step_up(&r), "regenerate: {}", r.status);
+
+    let stepped_up = post(
+        &state,
+        "/me/security/step-up",
+        &session,
+        &format!(
+            "password={}&return_to=%2Fme%2Fsecurity%2Fmfa",
+            urlencode(PASSWORD)
+        ),
+    )
+    .await;
+    assert!(
+        stepped_up.status.is_redirection(),
+        "step-up succeeds: {}",
+        stepped_up.status
+    );
+
+    // Past the gate: refused by the unrelated business rule, not sent
+    // back to step-up again.
+    let r2 = post(
+        &state,
+        "/me/security/mfa/recovery-codes/regenerate",
+        &session,
+        "",
+    )
+    .await;
+    assert!(
+        !redirected_to_step_up(&r2),
+        "the gate is satisfied now: {}",
+        r2.status
+    );
+    assert_eq!(r2.status, StatusCode::NOT_FOUND);
+}
+
 #[tokio::test]
 async fn r102_n1_fifth_wrong_password_on_the_step_up_page_revokes_the_session() {
     let state = test_app();
@@ -703,9 +760,48 @@ async fn r102_b7_directory_user_rebinds_and_federated_user_is_refused() {
     )
     .await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    // No `Accept-Language` header: the default locale is Japanese
+    // (`Locale::ALL`'s first entry), not English.
+    let federated_unavailable = sui_id_i18n::Locale::Ja
+        .strings()
+        .factor_add_federated_unavailable;
+    assert!(
+        r.body.contains(federated_unavailable),
+        "names the real reason, not a generic error: {}",
+        r.body
+    );
     // Refused outright, before any credential check -- not counted either,
     // same as the unreachable-source case above.
     assert_eq!(failure_count(&state, &bob).await, 0);
+
+    // `mfa_enroll_start` refuses it too, re-rendering the real MFA tab
+    // page with the same sentence as a flash notice (not the generic
+    // error page, which would have discarded it -- RFC 154 D6 review).
+    let r = post(&state, "/me/security/mfa/enroll/start", &bob, "").await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(r.body.contains(federated_unavailable), "{}", r.body);
+    assert_eq!(failure_count(&state, &bob).await, 0);
+
+    // The federated interim's other half: a site that does *not* refuse a
+    // federated no-second-factor account (the general gate, stage 2's D4
+    // will eventually challenge) still passes it through unchallenged,
+    // exactly as `0.97.1` did -- not merely at the chooser's unit level,
+    // but through the real HTTP gate. `bob` has only the one session, so
+    // "revoke all others" trivially succeeds; what matters is that it
+    // succeeds immediately, never redirected to the step-up page.
+    let r = post(
+        &state,
+        "/me/security/sessions/revoke-all-others",
+        &bob,
+        &format!("current_session={bob}"),
+    )
+    .await;
+    assert!(r.status.is_redirection(), "{}", r.status);
+    assert_eq!(
+        r.location.as_deref(),
+        Some("/me/security?msg=no_other_sessions"),
+        "not sent to step-up"
+    );
 }
 
 // ── L06 on the step-up form ──────────────────────────────────────────
