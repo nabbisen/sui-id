@@ -7,7 +7,16 @@
   reviewed one by one (D7). Stage 1 is dispatched.
 - Proposed the same day, and revised before the decision, after a second review against the project's principles.
 
-**Whose turn it is:** the implementation role's, on stage 2. It can start now.
+**Whose turn it is:** the implementation role's, on stage 2's fix round. It can start now, on `main`.
+
+**Stage 2 returned 2026-12-07** (`main` at `d4b6050`, CI `47817870370`, 29 of 29). The architect's review asks for
+one fix round, five items:
+- a step-up that fails before the claim (a cancel at the provider, or an expired attempt) returns the person to the
+  step-up page with a true sentence, only when the request carries the session that started it;
+- a callback with no session cookie is refused and audited, as §4's binding row says;
+- a test for a returning federated user's sign-in;
+- the D5 test asserts what the actions did;
+- one CHANGELOG bullet, without the stage narrative.
 
 **Stage 2 dispatched 2026-12-07:**
 [`0.98.0-stage-2-federated-accounts-2026-12-07.md`](0.98.0-stage-2-federated-accounts-2026-12-07.md). It covers
