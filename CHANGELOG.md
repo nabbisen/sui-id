@@ -7,25 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.98.0] — 2026-12-08
+
+**Added:** a federated account with no second factor can add one, and change its address, after confirming at
+its provider. **Changed:** an account with no second factor is now asked for a proof before a sensitive action
+once five minutes have passed since sign-in — local: its password; directory: its directory password;
+federated: one sign-in at its provider. **Fixed:** seven admin actions now return to their own page after
+step-up. **Security:** no account passes a step-up gate on a session alone; `serde_json` 1.0.157.
+
 ### Added
 
 - **A federated account with no second factor can now add one, start a
   passkey registration, or change its own email address.** All three
-  used to refuse it outright (RFC 154 D6); they now gate through the
+  used to refuse it outright (RFC 154 D5); they now gate through the
   shared step-up page like any other account, which offers it a button
-  for each linked provider instead of a password field (RFC 154 stage
-  2, D4).
+  for each linked provider instead of a password field (RFC 154 D4).
 
 ### Changed
 
 - **The step-up page now asks a local or directory account with no
-  second factor for its password**, instead of letting the gated
-  action through unchallenged. A sign-in itself already counts as this
-  proof for five minutes, so most of the time nothing changes; once
-  that window lapses, the gated action redirects to `/me/security/
-  step-up` and shows a password form there rather than a TOTP code
-  one. The page now also names the action a person is about to
-  confirm (RFC 154 stage 1, D1/D2/D3/D6).
+  second factor for its password (a directory account's is checked by
+  its directory)**, instead of letting the gated action through
+  unchallenged. A sign-in itself already counts as this proof for five
+  minutes, so most of the time nothing changes; once that window
+  lapses, the gated action redirects to `/me/security/step-up` and
+  shows a password form there rather than a TOTP code one. The page
+  now also names the action a person is about to confirm (RFC 154 D1,
+  D2, D3, D6).
 - **Adding a second factor and starting an email change no longer ask
   for the password at the action itself.** Both used to; now, like
   every other gated action for an account with no second factor, they
@@ -44,14 +52,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   client, and deleting a signing key each return to their own confirm
   page; disabling an OAuth client and rotating its secret, which have
   no confirm page of their own, return to the client list. All seven
-  already intended one of these targets; only the step-up redirect
-  silently missed it, a long-standing bug this stage's audit of every
-  step-up gate's return path turned up (two of the seven — the OAuth
-  client actions — shared the exact mismatch: the gate's own table
-  entry carried a trailing slash the two handlers' literal path never
-  had). The return path is now a typed value the gate itself
-  constructs, not a string a separate table has to recognise, so this
-  class of mismatch cannot recur.
+  already meant to return there; the step-up redirect missed it. The
+  return path is now a typed value the gate itself constructs, not a
+  string a separate table has to recognise, so this class of mismatch
+  cannot recur.
 - **The step-up page's code hint claimed a recovery code was accepted
   there.** It never has been — recovery codes are for account
   recovery, not routine step-up. The hint no longer says so.
@@ -67,10 +71,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gated action goes through: a password, for a local account; a
   directory rebind; or a sign-in at the provider, for a federated
   account (one button per linked provider, on the same step-up page).
-  None of these proofs satisfies an account that has *since* gained a
-  second factor, or been unlinked, even within the five-minute
-  freshness window, closing a downgrade path the naive fix would have
-  left open. (RFC 154 D1–D4.)
+  A proof counts only while the account can still produce it: a
+  password or a provider sign-in stops counting the moment the
+  account gains a second factor, a password stops counting once the
+  account is linked to a provider, and a provider sign-in stops
+  counting once it is unlinked, even inside the five-minute window.
+  (RFC 154 D1–D4.)
+- **`serde_json` 1.0.157**, for RUSTSEC-2026-0650: a crafted JSON body
+  could make parsing exhaust the stack and abort the process, through
+  the `raw_value` feature that `axum` enables. sui-id's parses of
+  untrusted JSON are capped at 64 KiB, and whether that is enough to
+  trigger it was not measured, so upgrade. RUSTSEC-2026-0649 is also
+  fixed by this version, and is not reached — sui-id uses no
+  `RawValue`.
 
 ## [0.97.1] — 2026-12-06
 

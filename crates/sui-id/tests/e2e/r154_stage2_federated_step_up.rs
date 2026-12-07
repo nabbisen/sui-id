@@ -1051,17 +1051,17 @@ async fn a_cancelled_sign_in_with_no_session_cookie_is_byte_for_byte_sign_ins_ow
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_expired_attempt_with_the_starting_session_says_not_completed() {
+async fn a_failed_claim_with_the_starting_session_says_not_completed() {
     let (state, slot, _provider_id, _user_id, session) = setup(AuthTime::Now).await;
     let started = start_step_up(&state, session, &slot, "/me/security/mfa").await;
     assert!(started.status.is_redirection(), "{}", started.status);
     let location = location_of(&started);
 
     // A wrong browser-binding cookie: `claim` refuses before any
-    // mutation -- the same "nothing to terminalize yet" shape an expired
-    // or already-used attempt gets (`federation_login_attempt::claim`'s
-    // own closed failure set; this is the one this test can force
-    // deterministically rather than waiting out a TTL).
+    // mutation -- the same "nothing to terminalize yet" shape
+    // `federation_login_attempt::claim`'s own closed failure set gives
+    // for an expired or already-used attempt too; this is the one this
+    // test can force deterministically rather than waiting out a TTL.
     let before = step_up_refused_count(&state).await;
     let callback = callback_as(&state, &location, "wrong-browser-binding", Some(session)).await;
     assert!(callback.status.is_redirection(), "{}", callback.status);

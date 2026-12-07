@@ -58,7 +58,8 @@ before upgrading across more than one or two of them.
 
 ### v0.98.x
 
-See the `[Unreleased]` section of `CHANGELOG.md` (not yet tagged).
+See the [`0.98.0` CHANGELOG
+entry](https://github.com/nabbisen/sui-id/blob/0.98.0/CHANGELOG.md#0980--2026-12-08).
 
 **An account with no second factor is now asked to step up with a
 first-factor proof before a sensitive action, where it previously went
@@ -72,8 +73,16 @@ per linked identity provider, for a federated account (signed in
 through an external identity provider) — clicking it sends them to
 that provider once, the same way signing in does, and brings them back
 already stepped up. Enrolling a second factor (from Account →
-Security) removes this extra step, the same as it already does for
-every other step-up-gated action.
+Security) does not remove this step — an account with a second factor
+is still stepped up, now with that factor instead. It changes what the
+step-up page asks for, not whether it asks.
+
+**The migration** (`0062_rfc154_federated_step_up_attempt.sql`) rebuilds
+`federation_login_attempt` to add the columns a step-up re-authentication
+needs. Existing rows are kept, carried over as `sign_in` attempts; no
+table references this one by foreign key, so the rebuild needs no
+foreign-key handling; and a sign-in already in progress at the upgrade
+is unaffected — every column it had keeps its value.
 
 ### v0.97.x
 

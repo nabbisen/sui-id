@@ -734,10 +734,18 @@ jobs:
 
       - name: Render the release notes
         # RFC 143 stage 3 part A/B. The version is the tag name on a real
-        # release, "Unreleased" on a rehearsal (any other ref); `--ref`
-        # pins the rewritten link targets to the same ref either way, so
-        # a rehearsal's own notes point at `main` and a release's point
-        # at the tag.
+        # release; `--ref` pins the rewritten link targets to the same
+        # ref either way, so a rehearsal's own notes point at `main` and
+        # a release's point at the tag.
+        #
+        # On a rehearsal (any ref that is not a tag): render "Unreleased"
+        # while it has content; once it is empty, render the section for
+        # the version in Cargo.toml's [workspace.package], which is what
+        # the real publish will render (RFC 154 stage 2 release prep,
+        # ROADMAP's follow-up "a rehearsal cannot render release notes on
+        # a release-prep branch"). Decide emptiness explicitly -- no
+        # fallback, since the script exits 1 for a broken link too, and a
+        # fallback would hide one.
         env:
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
@@ -746,7 +754,12 @@ jobs:
           if [ "$REF_TYPE" = "tag" ]; then
             version="$REF_NAME"
           else
-            version="Unreleased"
+            unreleased_lines=$(awk '/^## \[Unreleased\]/{f=1;next} f&&/^## \[/{exit} f&&NF{n++} END{print n+0}' CHANGELOG.md)
+            if [ "$unreleased_lines" -gt 0 ]; then
+              version="Unreleased"
+            else
+              version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version *= *"\([^"]*\)".*/\1/p' Cargo.toml)
+            fi
           fi
           python3.14 scripts/extract-changelog-section.py \
             --changelog CHANGELOG.md \
