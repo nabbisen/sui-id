@@ -281,7 +281,17 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     step_up_password_label: "当前密码",
     step_up_password_hint: "请输入您的当前密码以继续。",
     step_up_password_invalid: "无法确认是您本人操作。请检查密码后重试。",
-    step_up_federated_unavailable: "通过外部身份提供方登录的账户目前还不能在此处重新验证身份。",
+    step_up_federated_sign_in_with: |provider| format!("通过 {provider} 重新登录"),
+    step_up_federated_none_available: "您用于登录的服务目前都不可用，因此无法确认。请联系管理员。",
+    step_up_federated_reason_not_confirmed_fresh: |provider| {
+        format!("{provider} 未确认新的登录，因此无法确认。请重试，或联系管理员。")
+    },
+    step_up_federated_reason_other_identity: |provider| {
+        format!("您在 {provider} 上登录的是另一个账户。请使用此处所用的账户重新登录。")
+    },
+    step_up_federated_reason_provider_unavailable: |provider| {
+        format!("目前无法连接到 {provider}。请稍后再试。")
+    },
 
     // MFA challenge (login flow)
     mfa_challenge_shell_title: "需要验证",

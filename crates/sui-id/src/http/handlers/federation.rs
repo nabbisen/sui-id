@@ -35,7 +35,8 @@ use sui_id_store::registry;
 
 use crate::cache_freshness::{ActivationGeneration, CacheKey, ProviderVersion};
 use crate::federation_attempt_terminalize::{
-    DeniedDetail, TerminalFailureReason, UpstreamFailureDetail, terminalize_and_audit,
+    DeniedDetail, StepUpRefusalDetail, TerminalFailureReason, UpstreamFailureDetail,
+    terminalize_and_audit,
 };
 use crate::id_token::verify_id_token;
 use crate::identity_capability::construct_identity_capability;
@@ -325,6 +326,208 @@ fn not_confirmed_fresh_redirect(next_path: Option<&str>) -> Redirect {
     Redirect::to(&url)
 }
 
+/// RFC 154 stage 2 §3.2: redirect a refused federated step-up back to the
+/// step-up page for the session actually present, naming the reason.
+/// **Not used for `other_session`**: that refusal's own call site
+/// ([`step_up_other_session_refused`]) redirects to the page's bare,
+/// ordinary view instead -- the dispatch's own distinction, "it belongs
+/// to someone else's attempt," so this session sees no sentence and no
+/// `return_to` that names another session's own target.
+fn step_up_refused_redirect(
+    next_path: Option<&str>,
+    reason: &str,
+    provider_name: &str,
+) -> Redirect {
+    use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
+    let enc = |s: &str| utf8_percent_encode(s, NON_ALPHANUMERIC).to_string();
+    let mut url = format!(
+        "/me/security/step-up?fed_step_up_error={reason}&fed_step_up_provider={}",
+        enc(provider_name)
+    );
+    if let Some(n) = next_path {
+        url.push_str("&return_to=");
+        url.push_str(&enc(n));
+    }
+    Redirect::to(&url)
+}
+
+/// RFC 154 stage 2 §3.2: mark a step-up attempt `failed` and record
+/// `auth.step_up.federated_refused` atomically (`terminalize_and_audit`),
+/// then redirect to the step-up page with the reason sentence. One shared
+/// call site for every refusal from the claim onward: the dispatch's own
+/// "every check that sign-in makes still applies" means every one of
+/// sign-in's own post-claim failures (PKCE, discovery, token exchange, ID
+/// token validation, a disabled provider) is equally fatal to a step-up
+/// attempt -- just reported under `ProviderUnavailable` and redirected
+/// here instead of sign-in's own reason and `/admin/login`.
+async fn step_up_refused(
+    app: &crate::state::AppState,
+    jar: CookieJar,
+    attempt: &sui_id_store::models::FederationLoginAttemptRow,
+    provider_name: &str,
+    detail: StepUpRefusalDetail,
+) -> Terminal {
+    terminalize_and_audit(
+        &app.db,
+        attempt.id,
+        TerminalFailureReason::StepUpRefused(detail),
+        app.clock.now(),
+        attempt.provider_id,
+        attempt.step_up_user_id,
+    )
+    .await;
+    terminal(
+        jar,
+        step_up_refused_redirect(attempt.next_path.as_deref(), detail.as_str(), provider_name),
+    )
+}
+
+/// RFC 154 stage 2 §3.2, check 1's own refusal: the callback's session
+/// does not match `step_up_session_id` (wrong, absent after a match was
+/// required, or no longer live/this user's). Audited the same way as
+/// [`step_up_refused`], but the redirect is the page's bare, ordinary
+/// view -- "its user sees nothing until they try again," and the session
+/// actually present here has no business with this attempt at all.
+async fn step_up_other_session_refused(
+    app: &crate::state::AppState,
+    jar: CookieJar,
+    attempt: &sui_id_store::models::FederationLoginAttemptRow,
+) -> Terminal {
+    terminalize_and_audit(
+        &app.db,
+        attempt.id,
+        TerminalFailureReason::StepUpRefused(StepUpRefusalDetail::OtherSession),
+        app.clock.now(),
+        attempt.provider_id,
+        attempt.step_up_user_id,
+    )
+    .await;
+    terminal(jar, Redirect::to("/me/security/step-up"))
+}
+
+/// RFC 154 stage 2 §3.2's callback, for a `purpose = step_up` attempt:
+/// checks 1 (same session, same browser, still live, still this user's),
+/// 2 (same upstream identity) and 3 (a confirmed new sign-in), then
+/// commits `StepUpProof::Federated` on the existing session (L05). No
+/// session is created or replaced, and `L06` never runs (RFC 154 D4):
+/// nothing here bounds guessing at a secret sui-id itself checks.
+async fn complete_federated_step_up(
+    app: &crate::state::AppState,
+    jar: CookieJar,
+    claimed: sui_id_store::models::FederationLoginAttemptRow,
+    provider_name: &str,
+    capability: &crate::identity_capability::IdentityCapability,
+    freshness: Option<(
+        chrono::DateTime<chrono::Utc>,
+        sui_id_store::models::SignInTimeSource,
+    )>,
+) -> Result<Terminal, HttpError> {
+    use sui_id_core::session;
+
+    // Check 1: the request's own session cookie must name
+    // `step_up_session_id`, live, and still `step_up_user_id`'s. The
+    // browser-binding cookie alone (already checked by `claim`) only
+    // proves this browser started *some* attempt -- this is what stops a
+    // thief's attempt being finished in the real person's browser.
+    let Some(session_id) = crate::handlers::presented_session_id(&jar) else {
+        // No session at all: nothing to show a step-up page for.
+        return Ok(terminal(jar, Redirect::to("/admin/login")));
+    };
+    if Some(session_id) != claimed.step_up_session_id {
+        return Ok(step_up_other_session_refused(app, jar, &claimed).await);
+    }
+    let Some(step_up_user_id) = claimed.step_up_user_id else {
+        // Unreachable: migration 0062's own CHECK guarantees a `StepUp`
+        // row always carries this. Refused defensively, not a real branch.
+        return Ok(step_up_other_session_refused(app, jar, &claimed).await);
+    };
+    match session::resolve(&app.db, &app.clock, session_id).await {
+        Ok(resolved_user_id) if resolved_user_id == step_up_user_id => {}
+        _ => return Ok(step_up_other_session_refused(app, jar, &claimed).await),
+    }
+
+    // Check 2: the ID token's `(iss, sub)` must resolve, through
+    // `federation_link::find_by_sub`, to `step_up_user_id` -- another
+    // subject, or one linked to someone else, is refused.
+    match sui_id_store::repos::federation_link::find_by_sub(
+        &app.db,
+        claimed.provider_id,
+        capability.sub(),
+    )
+    .await
+    {
+        Ok(Some(link)) if link.user_id == step_up_user_id => {}
+        Ok(_) => {
+            return Ok(step_up_refused(
+                app,
+                jar,
+                &claimed,
+                provider_name,
+                StepUpRefusalDetail::OtherIdentity,
+            )
+            .await);
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "federation step-up: link lookup failed");
+            return Ok(step_up_refused(
+                app,
+                jar,
+                &claimed,
+                provider_name,
+                StepUpRefusalDetail::ProviderUnavailable,
+            )
+            .await);
+        }
+    }
+
+    // Check 3: `resolve_federated_sign_in_time` must have confirmed a new
+    // sign-in.
+    if freshness.is_none() {
+        return Ok(step_up_refused(
+            app,
+            jar,
+            &claimed,
+            provider_name,
+            StepUpRefusalDetail::NotConfirmedFresh,
+        )
+        .await);
+    }
+
+    // L05: commit the step-up on the existing session. Its own
+    // transaction re-checks the account still has no second factor,
+    // still links this provider, and that the attempt is still
+    // `exchanging` -- a race since checks 1-3 above (a factor added, or
+    // the link removed, in another tab) rolls the whole thing back with
+    // nothing to report: not hostile, not one of the four closed reasons,
+    // so neither the attempt nor the audit log records anything beyond
+    // the attempt's own `failed` terminalization (module doc deviation,
+    // §4's "L05's guard" row).
+    let now = app.clock.now();
+    let return_to = claimed
+        .next_path
+        .clone()
+        .unwrap_or_else(|| "/me/security".to_owned());
+    match sui_id_store::commands::complete_step_up(
+        &app.db,
+        step_up_user_id,
+        session_id,
+        sui_id_store::commands::StepUpProof::Federated {
+            attempt_id: claimed.id,
+        },
+        return_to.clone(),
+        now,
+    )
+    .await
+    {
+        Ok(_) => Ok(terminal(jar, Redirect::to(&return_to))),
+        Err(e) => {
+            tracing::warn!(error = %e, "federation step-up: L05 refused");
+            let _ = federation_login_attempt::terminalize_failed(&app.db, claimed.id, now).await;
+            Ok(terminal(jar, Redirect::to("/me/security/step-up")))
+        }
+    }
+}
+
 /// Lowercase hex, matching `sui_id_core::tokens::sha256_hex`'s own output
 /// shape exactly -- `validate_nonce` compares digests, not nonces, and
 /// `nonce_sha256` is a 32-byte `BLOB`, not hex `TEXT` (RFC 096
@@ -484,6 +687,49 @@ pub async fn federated_start(
         }
     };
 
+    let next_path = crate::same_site_return_path::same_site_return_path(&q.next).map(str::to_owned);
+    redirect_to_upstream(
+        &app,
+        jar,
+        &provider,
+        &discovery,
+        next_path,
+        AttemptSeed::SignIn,
+    )
+    .await
+}
+
+/// RFC 154 stage 2 §3.2: which caller [`redirect_to_upstream`] is building
+/// an attempt row for -- a sign-in (no local actor yet) or a step-up
+/// (an already-authenticated session and user, re-proving itself). Picks
+/// [`federation_login_attempt::insert`] or [`federation_login_attempt::
+/// insert_step_up`] and whether a fresh sign-in is unconditionally asked
+/// for (a step-up always asks; a sign-in only when RFC 152 Q6b's own
+/// `next` marker says to).
+enum AttemptSeed {
+    SignIn,
+    StepUp {
+        session_id: SessionId,
+        user_id: UserId,
+    },
+}
+
+/// RFC 096-B1 stage 4 / RFC 154 stage 2 §3.2: build the PKCE/nonce/state/
+/// browser-binding values, insert the attempt row (sign-in or step-up,
+/// per `seed`), and redirect to the provider -- the one piece of this
+/// mechanism a sign-in start and a step-up start share in full. Everything
+/// before this point (loading the provider, checking it is enabled and
+/// reachable, and -- for a step-up start only -- the session/account
+/// preconditions) is each caller's own, since what counts as "refused"
+/// and how differs between them.
+async fn redirect_to_upstream(
+    app: &crate::state::AppState,
+    jar: CookieJar,
+    provider: &sui_id_store::models::FederationProviderRow,
+    discovery: &crate::discovery::ValidatedDiscovery,
+    next_path: Option<String>,
+    seed: AttemptSeed,
+) -> Result<Response, HttpError> {
     // Build PKCE (S256).
     let pkce_verifier = sui_id_core::tokens::random_token(32);
     // base64url-encode the SHA-256 digest bytes (PKCE uses raw bytes, not hex).
@@ -510,24 +756,13 @@ pub async fn federated_start(
     // `:564` bump as `nonce`, same reason.
     let state_param = sui_id_core::tokens::random_token(32);
 
-    // RFC 096 `:564`: the fourth independent CSPRNG value, bound into
-    // the sealed verifier's AAD by `federation_login_attempt::insert` via
-    // the attempt row it creates below, and (RFC 096 `:564-566`) carried to
-    // the browser in its own cookie. **Not yet compared to anything at
-    // claim time** -- stage 3's `claim` (already accepted) checks status,
-    // clock regression and expiry, and this stage's own new validation
-    // block (below) does not add a browser-binding comparison either,
-    // since neither dispatch named one. Generated and stored so the value
-    // exists for whichever stage does add that check, not a decision this
-    // stage is making about whether to enforce it.
+    // RFC 096 `:564`: the fourth independent CSPRNG value, carried to the
+    // browser in its own cookie (RFC 096 `:564-566`) and compared, in
+    // constant time, against this attempt row's own stored
+    // `browser_binding_sha256` by `federation_login_attempt::claim` --
+    // **the binding is enforced**, at claim time, for every attempt
+    // (`claim`'s own `AttemptBrowserBindingMismatch` refusal).
     let browser_binding = sui_id_core::tokens::random_token(32);
-
-    // RFC 096-B1 stage 12a, §2: `next` used to be carried in the retired
-    // sealed state cookie alongside everything else; the attempt row's own
-    // `next_path` column (below) has carried it durably since stage 2, and
-    // the callback reads `claimed.next_path`, never a cookie -- so this is
-    // the one and only place `next` needs computing now.
-    let next_path = crate::same_site_return_path::same_site_return_path(&q.next).map(str::to_owned);
 
     // RFC 096-B1 stage 4: the durable attempt row the callback claims and
     // validates against -- now the *only* record of this request, since
@@ -538,10 +773,13 @@ pub async fn federated_start(
     // RFC 152 D2 (Q6b) §3: `next` carrying an unexpired re-authentication
     // marker means `authorize` specifically needs a fresh sign-in from
     // this federated attempt -- ask the provider for one too, and record
-    // when, so the callback can check its `auth_time` against it.
-    let fresh_requested = next_path
-        .as_deref()
-        .is_some_and(|n| crate::reauth_state::requested_in(app.db.key(), now, n));
+    // when, so the callback can check its `auth_time` against it. RFC 154
+    // stage 2 §3.2: a step-up attempt always asks (migration 0062's own
+    // `CHECK`: `fresh_requested_at` is never `NULL` on a `step_up` row).
+    let fresh_requested = matches!(seed, AttemptSeed::StepUp { .. })
+        || next_path
+            .as_deref()
+            .is_some_and(|n| crate::reauth_state::requested_in(app.db.key(), now, n));
     let fresh_requested_at = fresh_requested.then_some(now);
     let (provider_config_version, provider_activation_generation) =
         (provider.config_version, provider.activation_generation);
@@ -549,23 +787,48 @@ pub async fn federated_start(
         "{}/auth/federated/callback",
         app.config.server.issuer.trim_end_matches('/')
     );
-    let attempt = federation_login_attempt::insert(
-        &app.db,
-        provider.id,
-        provider_config_version,
-        provider_activation_generation,
-        sha256_32(state_param.as_bytes()),
-        sha256_32(nonce.as_bytes()),
-        sha256_32(browser_binding.as_bytes()),
-        pkce_verifier.as_bytes(),
-        redirect_uri.clone(),
-        next_path,
-        fresh_requested_at,
-        now,
-    )
-    .await
-    .map_err(|e| {
-        tracing::error!(slug = %slug, error = %e, "federation: attempt row insert failed");
+    let insert_result = match seed {
+        AttemptSeed::SignIn => {
+            federation_login_attempt::insert(
+                &app.db,
+                provider.id,
+                provider_config_version,
+                provider_activation_generation,
+                sha256_32(state_param.as_bytes()),
+                sha256_32(nonce.as_bytes()),
+                sha256_32(browser_binding.as_bytes()),
+                pkce_verifier.as_bytes(),
+                redirect_uri.clone(),
+                next_path.clone(),
+                fresh_requested_at,
+                now,
+            )
+            .await
+        }
+        AttemptSeed::StepUp {
+            session_id,
+            user_id,
+        } => {
+            federation_login_attempt::insert_step_up(
+                &app.db,
+                provider.id,
+                provider_config_version,
+                provider_activation_generation,
+                sha256_32(state_param.as_bytes()),
+                sha256_32(nonce.as_bytes()),
+                sha256_32(browser_binding.as_bytes()),
+                pkce_verifier.as_bytes(),
+                redirect_uri.clone(),
+                next_path.clone(),
+                session_id,
+                user_id,
+                now,
+            )
+            .await
+        }
+    };
+    let attempt = insert_result.map_err(|e| {
+        tracing::error!(slug = %provider.slug, error = %e, "federation: attempt row insert failed");
         HttpError::html(CoreError::Internal)
     })?;
     let _ = attempt; // held only for its side effect here; the callback re-finds it by state hash.
@@ -614,6 +877,124 @@ pub async fn federated_start(
     }
 
     Ok((jar.add(browser_binding_cookie), Redirect::to(&upstream_url)).into_response())
+}
+
+// ── POST /me/security/step-up/federated/{slug} ───────────────────────────────
+
+#[derive(Deserialize)]
+pub struct StepUpFederatedStartForm {
+    #[serde(rename = "_csrf", default)]
+    csrf: String,
+    #[serde(default)]
+    return_to: String,
+}
+
+/// RFC 154 stage 2 §3.2: start a federated step-up re-authentication,
+/// carrying the [`crate::handlers::StepUpTarget`] the page's own button
+/// named.
+///
+/// **Refuses with nothing written** (no attempt row at all) when the
+/// session is not signed in, the account already has a second factor, or
+/// the account is not linked to this provider -- none of those is this
+/// provider's own fault, so there is nothing here for an attempt row to
+/// explain later. **Shows the step-up page with the refusal** when the
+/// account's own preconditions held but the provider itself is disabled
+/// or unreachable.
+pub async fn start_federated_step_up(
+    state_ext: AppStateExt,
+    ctx: crate::handlers::SessionContext,
+    Path(slug): Path<String>,
+    jar: CookieJar,
+    axum::Form(form): axum::Form<StepUpFederatedStartForm>,
+) -> Result<Response, HttpError> {
+    let State(app) = state_ext;
+    crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
+
+    let next_path = crate::handlers::StepUpTarget::parse(&form.return_to).map(|t| t.path());
+
+    // Deliberately not a direct second-factor lookup of its own: this
+    // module's own guard test requires every such decision to go through
+    // `step_up_view_kind`, the same function the step-up page itself
+    // re-derives its view from. `Provider` is exactly "no second factor,
+    // federated" -- anything else refuses here.
+    if !matches!(
+        crate::handlers::step_up::step_up_view_kind(&app, ctx.user_id).await?,
+        sui_id_web::StepUpView::Provider { .. }
+    ) {
+        return Err(HttpError::html(CoreError::BadRequest(
+            "this account already has a second factor".into(),
+        )));
+    }
+
+    let provider = sui_id_store::repos::federation_provider::get_by_slug(&app.db, &slug)
+        .await
+        .map_err(|_| HttpError::html(CoreError::NotFound))?;
+
+    let linked = sui_id_store::repos::federation_link::list_for_user(&app.db, ctx.user_id)
+        .await
+        .map_err(|e| HttpError::html(CoreError::from(e)))?
+        .iter()
+        .any(|l| l.provider_id == provider.id);
+    if !linked {
+        return Err(HttpError::html(CoreError::BadRequest(
+            "this account is not linked to that provider".into(),
+        )));
+    }
+
+    if !provider.enabled {
+        return Ok(terminal(
+            jar,
+            step_up_refused_redirect(
+                next_path.as_deref(),
+                StepUpRefusalDetail::ProviderUnavailable.as_str(),
+                &provider.display_name,
+            ),
+        )
+        .into_response());
+    }
+
+    let Some(client) = app.federation_http_client() else {
+        tracing::warn!(slug = %slug, "federation step-up start skipped: no CA certificates on this host");
+        return Ok(terminal(
+            jar,
+            step_up_refused_redirect(
+                next_path.as_deref(),
+                StepUpRefusalDetail::ProviderUnavailable.as_str(),
+                &provider.display_name,
+            ),
+        )
+        .into_response());
+    };
+
+    let discovery = match fetch_discovery(client, &provider.issuer, &provider.allowed_origins).await
+    {
+        Ok(d) => d,
+        Err(e) => {
+            tracing::warn!(slug = %slug, error = %e, "federation step-up start: discovery failed");
+            return Ok(terminal(
+                jar,
+                step_up_refused_redirect(
+                    next_path.as_deref(),
+                    StepUpRefusalDetail::ProviderUnavailable.as_str(),
+                    &provider.display_name,
+                ),
+            )
+            .into_response());
+        }
+    };
+
+    redirect_to_upstream(
+        &app,
+        jar,
+        &provider,
+        &discovery,
+        next_path,
+        AttemptSeed::StepUp {
+            session_id: ctx.session_id,
+            user_id: ctx.user_id,
+        },
+    )
+    .await
 }
 
 // ── GET /auth/federated/callback ─────────────────────────────────────────────
@@ -733,6 +1114,17 @@ pub async fn federated_callback(
             .map_err(|_| HttpError::html(CoreError::NotFound))?;
 
     if !provider.enabled {
+        if pre_claim_attempt.purpose == sui_id_store::models::FederationLoginAttemptPurpose::StepUp
+        {
+            return Ok(step_up_refused(
+                &app,
+                jar,
+                &pre_claim_attempt,
+                &provider.display_name,
+                StepUpRefusalDetail::ProviderUnavailable,
+            )
+            .await);
+        }
         return Ok(terminal(
             jar,
             Redirect::to("/admin/login?fed_error=disabled"),
@@ -791,6 +1183,24 @@ pub async fn federated_callback(
             // request lost (`Conflict`) may already be owned by a
             // concurrent winner this request must not disturb.
             tracing::warn!(slug = %provider.slug, error = ?e, "federation: attempt claim failed");
+            if pre_claim_attempt.purpose
+                == sui_id_store::models::FederationLoginAttemptPurpose::StepUp
+            {
+                // Same "nothing to terminalize" reasoning as the comment
+                // above, purpose-agnostic: no audit write, just a redirect
+                // to the step-up page instead of sign-in's own
+                // `/admin/login` (meaningless here -- the session this
+                // request's own cookie names, if any, is already signed
+                // in).
+                return Ok(terminal(
+                    jar,
+                    step_up_refused_redirect(
+                        pre_claim_attempt.next_path.as_deref(),
+                        StepUpRefusalDetail::ProviderUnavailable.as_str(),
+                        &provider.display_name,
+                    ),
+                ));
+            }
             return Ok(terminal(
                 jar,
                 Redirect::to(&format!("/admin/login?fed_error={}", claim_fed_error(&e))),
@@ -826,6 +1236,16 @@ pub async fn federated_callback(
         Ok(v) => v,
         Err(e) => {
             tracing::error!(slug = %provider.slug, error = %e, "federation: pkce verifier decrypt failed");
+            if claimed.purpose == sui_id_store::models::FederationLoginAttemptPurpose::StepUp {
+                return Ok(step_up_refused(
+                    &app,
+                    jar,
+                    &claimed,
+                    &provider.display_name,
+                    StepUpRefusalDetail::ProviderUnavailable,
+                )
+                .await);
+            }
             terminalize_and_audit(
                 &app.db,
                 claimed.id,
@@ -845,6 +1265,16 @@ pub async fn federated_callback(
     // at startup.
     let Some(client) = app.federation_http_client() else {
         tracing::warn!(slug = %provider.slug, "federation token exchange skipped: no CA certificates on this host");
+        if claimed.purpose == sui_id_store::models::FederationLoginAttemptPurpose::StepUp {
+            return Ok(step_up_refused(
+                &app,
+                jar,
+                &claimed,
+                &provider.display_name,
+                StepUpRefusalDetail::ProviderUnavailable,
+            )
+            .await);
+        }
         terminalize_and_audit(
             &app.db,
             claimed.id,
@@ -870,6 +1300,16 @@ pub async fn federated_callback(
                 "federation token exchange: discovery failed"
             };
             tracing::warn!(slug = %provider.slug, error = %e, "{log_msg}");
+            if claimed.purpose == sui_id_store::models::FederationLoginAttemptPurpose::StepUp {
+                return Ok(step_up_refused(
+                    &app,
+                    jar,
+                    &claimed,
+                    &provider.display_name,
+                    StepUpRefusalDetail::ProviderUnavailable,
+                )
+                .await);
+            }
             // RFC 096-B1 stage 6c, F05: a post-claim transport failure --
             // the attempt is now `exchanging` (claimed above), so this is
             // F05's own job, through `terminalize_and_audit` rather than
@@ -916,6 +1356,16 @@ pub async fn federated_callback(
         Ok(s) => s,
         Err(e) => {
             tracing::error!(slug = %provider.slug, error = %e, "federation: client secret decrypt failed");
+            if claimed.purpose == sui_id_store::models::FederationLoginAttemptPurpose::StepUp {
+                return Ok(step_up_refused(
+                    &app,
+                    jar,
+                    &claimed,
+                    &provider.display_name,
+                    StepUpRefusalDetail::ProviderUnavailable,
+                )
+                .await);
+            }
             terminalize_and_audit(
                 &app.db,
                 claimed.id,
@@ -950,6 +1400,16 @@ pub async fn federated_callback(
             method = configured_auth_method,
             "federation: token endpoint does not advertise the configured auth method"
         );
+        if claimed.purpose == sui_id_store::models::FederationLoginAttemptPurpose::StepUp {
+            return Ok(step_up_refused(
+                &app,
+                jar,
+                &claimed,
+                &provider.display_name,
+                StepUpRefusalDetail::ProviderUnavailable,
+            )
+            .await);
+        }
         terminalize_and_audit(
             &app.db,
             claimed.id,
@@ -998,6 +1458,16 @@ pub async fn federated_callback(
         Ok(r) => r,
         Err(e) => {
             tracing::warn!(error = %e.without_url(), slug = %provider.slug, "token exchange failed");
+            if claimed.purpose == sui_id_store::models::FederationLoginAttemptPurpose::StepUp {
+                return Ok(step_up_refused(
+                    &app,
+                    jar,
+                    &claimed,
+                    &provider.display_name,
+                    StepUpRefusalDetail::ProviderUnavailable,
+                )
+                .await);
+            }
             terminalize_and_audit(
                 &app.db,
                 claimed.id,
@@ -1019,6 +1489,16 @@ pub async fn federated_callback(
         Ok(t) => t,
         Err(e) => {
             tracing::warn!(error = %e, "federation token parse failed");
+            if claimed.purpose == sui_id_store::models::FederationLoginAttemptPurpose::StepUp {
+                return Ok(step_up_refused(
+                    &app,
+                    jar,
+                    &claimed,
+                    &provider.display_name,
+                    StepUpRefusalDetail::ProviderUnavailable,
+                )
+                .await);
+            }
             terminalize_and_audit(
                 &app.db,
                 claimed.id,
@@ -1053,6 +1533,16 @@ pub async fn federated_callback(
         Some(jwt) => jwt,
         None => {
             tracing::warn!(slug = %provider.slug, "federation: id_token absent (mandatory, RFC 096 :593-594)");
+            if claimed.purpose == sui_id_store::models::FederationLoginAttemptPurpose::StepUp {
+                return Ok(step_up_refused(
+                    &app,
+                    jar,
+                    &claimed,
+                    &provider.display_name,
+                    StepUpRefusalDetail::ProviderUnavailable,
+                )
+                .await);
+            }
             terminalize_and_audit(
                 &app.db,
                 claimed.id,
@@ -1085,6 +1575,16 @@ pub async fn federated_callback(
         // no matching `[[federation_providers]]` block is a startup
         // configuration drift this handler cannot resolve on its own.
         tracing::error!(slug = %provider.slug, "federation: enabled provider has no matching config block");
+        if claimed.purpose == sui_id_store::models::FederationLoginAttemptPurpose::StepUp {
+            return Ok(step_up_refused(
+                &app,
+                jar,
+                &claimed,
+                &provider.display_name,
+                StepUpRefusalDetail::ProviderUnavailable,
+            )
+            .await);
+        }
         terminalize_and_audit(
             &app.db,
             claimed.id,
@@ -1113,6 +1613,16 @@ pub async fn federated_callback(
             // The field name only: the value could carry an issuer query.
             tracing::error!(slug = %provider.slug, field = e.field(),
                 "federation: provider has no usable stored policy");
+            if claimed.purpose == sui_id_store::models::FederationLoginAttemptPurpose::StepUp {
+                return Ok(step_up_refused(
+                    &app,
+                    jar,
+                    &claimed,
+                    &provider.display_name,
+                    StepUpRefusalDetail::ProviderUnavailable,
+                )
+                .await);
+            }
             terminalize_and_audit(
                 &app.db,
                 claimed.id,
@@ -1141,6 +1651,16 @@ pub async fn federated_callback(
         Ok(claims) => claims,
         Err(e) => {
             tracing::warn!(slug = %provider.slug, error = ?e, "federation: id_token signature/structure verification failed");
+            if claimed.purpose == sui_id_store::models::FederationLoginAttemptPurpose::StepUp {
+                return Ok(step_up_refused(
+                    &app,
+                    jar,
+                    &claimed,
+                    &provider.display_name,
+                    StepUpRefusalDetail::ProviderUnavailable,
+                )
+                .await);
+            }
             terminalize_and_audit(
                 &app.db,
                 claimed.id,
@@ -1176,6 +1696,16 @@ pub async fn federated_callback(
     let expected_nonce_hex = hex_lower(&claimed.nonce_sha256);
     if let Err(e) = validate_nonce(&verified_claims, &expected_nonce_hex) {
         tracing::warn!(slug = %provider.slug, error = ?e, "federation: nonce mismatch");
+        if claimed.purpose == sui_id_store::models::FederationLoginAttemptPurpose::StepUp {
+            return Ok(step_up_refused(
+                &app,
+                jar,
+                &claimed,
+                &provider.display_name,
+                StepUpRefusalDetail::ProviderUnavailable,
+            )
+            .await);
+        }
         terminalize_and_audit(
             &app.db,
             claimed.id,
@@ -1199,6 +1729,16 @@ pub async fn federated_callback(
         Ok(i) => i,
         Err(e) => {
             tracing::warn!(slug = %provider.slug, error = ?e, "federation: identity claims rejected");
+            if claimed.purpose == sui_id_store::models::FederationLoginAttemptPurpose::StepUp {
+                return Ok(step_up_refused(
+                    &app,
+                    jar,
+                    &claimed,
+                    &provider.display_name,
+                    StepUpRefusalDetail::ProviderUnavailable,
+                )
+                .await);
+            }
             terminalize_and_audit(
                 &app.db,
                 claimed.id,
@@ -1220,6 +1760,16 @@ pub async fn federated_callback(
     // this attempt existed.
     if let Err(e) = validate_iat(&verified_claims, claimed.created_at, validation_now) {
         tracing::warn!(slug = %provider.slug, error = ?e, "federation: iat rejected");
+        if claimed.purpose == sui_id_store::models::FederationLoginAttemptPurpose::StepUp {
+            return Ok(step_up_refused(
+                &app,
+                jar,
+                &claimed,
+                &provider.display_name,
+                StepUpRefusalDetail::ProviderUnavailable,
+            )
+            .await);
+        }
         terminalize_and_audit(
             &app.db,
             claimed.id,
@@ -1239,6 +1789,16 @@ pub async fn federated_callback(
         Ok(o) => o,
         Err(e) => {
             tracing::warn!(slug = %provider.slug, error = ?e, "federation: optional claims rejected");
+            if claimed.purpose == sui_id_store::models::FederationLoginAttemptPurpose::StepUp {
+                return Ok(step_up_refused(
+                    &app,
+                    jar,
+                    &claimed,
+                    &provider.display_name,
+                    StepUpRefusalDetail::ProviderUnavailable,
+                )
+                .await);
+            }
             terminalize_and_audit(
                 &app.db,
                 claimed.id,
@@ -1276,6 +1836,22 @@ pub async fn federated_callback(
         ),
         validation_now,
     );
+
+    // RFC 154 stage 2 §3.2: a step-up re-authentication takes a wholly
+    // different path from here on -- no provisioning, no MFA-pending
+    // continuation, no `resolve_verified_identity` at all (the account is
+    // already linked, by definition, for a step-up attempt to exist).
+    if claimed.purpose == sui_id_store::models::FederationLoginAttemptPurpose::StepUp {
+        return complete_federated_step_up(
+            &app,
+            jar,
+            claimed,
+            &provider.display_name,
+            &capability,
+            freshness,
+        )
+        .await;
+    }
 
     // RFC 096-B1 stage 5: resolve the capability to one of the five named
     // states (RFC 096 `:693-711`) -- a decision, not a mutation. "What it

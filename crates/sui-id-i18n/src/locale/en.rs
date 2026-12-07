@@ -279,7 +279,21 @@ pub static STRINGS_EN: Strings = Strings {
     step_up_password_label: "Current password",
     step_up_password_hint: "Enter your current password to continue.",
     step_up_password_invalid: "We could not confirm it is you. Check your password and try again.",
-    step_up_federated_unavailable: "Accounts that sign in through an external identity provider cannot re-authenticate here yet.",
+    step_up_federated_sign_in_with: |provider| format!("Sign in again with {provider}"),
+    step_up_federated_none_available: "None of the services you sign in with is available right now, so this can't be confirmed. Ask an administrator.",
+    step_up_federated_reason_not_confirmed_fresh: |provider| {
+        format!(
+            "{provider} did not confirm a new sign-in, so this can't be confirmed. Try again, or ask an administrator."
+        )
+    },
+    step_up_federated_reason_other_identity: |provider| {
+        format!(
+            "You signed in to {provider} as a different account. Sign in again with the account you use here."
+        )
+    },
+    step_up_federated_reason_provider_unavailable: |provider| {
+        format!("{provider} can't be reached right now. Try again later.")
+    },
 
     // MFA challenge (login flow)
     mfa_challenge_shell_title: "Verification required",

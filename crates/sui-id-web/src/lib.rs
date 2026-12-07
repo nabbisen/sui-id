@@ -89,6 +89,7 @@ pub use pages::{
     SettingsLogsData,
     SettingsOtherData,
     SettingsSecurityData,
+    StepUpFederatedProvider,
     StepUpView,
     UserDetailData,
     UserDetailFederatedLink,

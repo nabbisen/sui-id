@@ -420,15 +420,26 @@ pub fn render_password_change(
 // so the visual treatment is consistent: hover, focus ring, and the
 // `aria-current="page"` pill all behave the same.
 
+/// One linked, enabled provider the federated step-up page can offer as a
+/// button (RFC 154 stage 2 §3.3).
+pub struct StepUpFederatedProvider {
+    pub slug: String,
+    pub display_name: String,
+}
+
 /// Which proof the step-up page asks for (RFC 154 D1/§3.6): a second
 /// factor for an account that has one, a password for an account that
-/// doesn't, or — for a federated account with no second factor reached
-/// here directly, e.g. a stale bookmark — no form at all, since stage 1
-/// has no upstream-reauthentication proof to offer it (D4, stage 2).
+/// doesn't, or — for a federated account with no second factor — one
+/// button per linked, enabled provider (RFC 154 stage 2, D4/D5).
 pub enum StepUpView {
-    SecondFactor { has_passkey: bool, has_totp: bool },
+    SecondFactor {
+        has_passkey: bool,
+        has_totp: bool,
+    },
     Password,
-    FederatedUnavailable,
+    Provider {
+        providers: Vec<StepUpFederatedProvider>,
+    },
 }
 
 pub fn render_step_up(
@@ -530,13 +541,41 @@ pub fn render_step_up(
                 </form>
             }
             .into_any(),
-            StepUpView::FederatedUnavailable => view! {
-                <p class="field__hint">{t.step_up_federated_unavailable}</p>
-                <div class="row">
-                    <a href="/me/security" class="button secondary">{t.button_cancel}</a>
-                </div>
+            StepUpView::Provider { providers } => {
+                if providers.is_empty() {
+                    view! {
+                        <p class="field__hint">{t.step_up_federated_none_available}</p>
+                        <div class="row">
+                            <a href="/me/security" class="button secondary">{t.button_cancel}</a>
+                        </div>
+                    }
+                    .into_any()
+                } else {
+                    let buttons: Vec<_> = providers
+                        .iter()
+                        .map(|p| {
+                            let action = format!("/me/security/step-up/federated/{}", p.slug);
+                            let label = (t.step_up_federated_sign_in_with)(&p.display_name);
+                            let csrf_for_provider = csrf_token.clone();
+                            let return_to_for_provider = return_to_for_input.clone();
+                            view! {
+                                <form method="post" action=action class="stack">
+                                    <input type="hidden" name="_csrf" value=csrf_for_provider />
+                                    <input type="hidden" name="return_to" value=return_to_for_provider />
+                                    <button type="submit">{label}</button>
+                                </form>
+                            }
+                        })
+                        .collect();
+                    view! {
+                        <div class="stack">{buttons}</div>
+                        <div class="row">
+                            <a href="/me/security" class="button secondary">{t.button_cancel}</a>
+                        </div>
+                    }
+                    .into_any()
+                }
             }
-            .into_any(),
         };
         view! {
             <Shell title=t.step_up_title.to_string() nav=Chrome::Bare lang=lang csrf_token=csrf_token.clone()>

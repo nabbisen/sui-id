@@ -206,7 +206,11 @@ pub enum StepUpRefusalDetail {
 }
 
 impl StepUpRefusalDetail {
-    fn as_str(self) -> &'static str {
+    /// `pub(crate)`, not private: `handlers/federation.rs`'s own redirect
+    /// to the step-up page needs the exact same token this records in the
+    /// `reason` attribute, so the query string and the audit row never
+    /// drift apart the way two independent string literals could.
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::OtherSession => "other_session",
             Self::OtherIdentity => "other_identity",

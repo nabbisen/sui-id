@@ -87,12 +87,50 @@ fn sanitise_return_to(raw: &str) -> String {
 pub struct ReturnToQuery {
     #[serde(default)]
     pub return_to: String,
+    /// RFC 154 stage 2 §3.3: set by a refused federated step-up's own
+    /// redirect (`handlers/federation.rs`'s `step_up_refused_redirect`).
+    /// One of `not_confirmed_fresh`/`other_identity`/`provider_unavailable`
+    /// -- `other_session`'s own refusal redirects to the bare page
+    /// instead, so that reason never reaches here.
+    #[serde(default)]
+    pub fed_step_up_error: Option<String>,
+    #[serde(default)]
+    pub fed_step_up_provider: Option<String>,
+}
+
+/// RFC 154 stage 2 §3.3's reason sentence for a refused federated
+/// step-up, localized and naming the provider. `None` for an unknown
+/// token (never produced by this binary's own redirects, but a GET is
+/// client-controlled) so the page falls back to its ordinary view
+/// rather than rendering a blank or misleading flash.
+fn federated_refusal_flash(
+    t: &sui_id_i18n::Strings,
+    reason: &str,
+    provider_name: &str,
+) -> Option<sui_id_web::Flash> {
+    let text = match reason {
+        "not_confirmed_fresh" => (t.step_up_federated_reason_not_confirmed_fresh)(provider_name),
+        "other_identity" => (t.step_up_federated_reason_other_identity)(provider_name),
+        "provider_unavailable" => (t.step_up_federated_reason_provider_unavailable)(provider_name),
+        _ => return None,
+    };
+    Some(sui_id_web::Flash {
+        kind: sui_id_web::FlashKind::Error,
+        text,
+    })
 }
 
 /// Which view [`get`]/[`post`] render for `user_id` right now — re-derived
 /// from live account state each time (RFC 154 D1/D3: never trust a client-
 /// supplied hint about which proof is expected).
-async fn step_up_view_kind(
+///
+/// `pub(crate)`, not private: RFC 154 stage 2 §3.2's federated step-up
+/// start (`handlers/federation.rs`) calls this too, rather than checking
+/// `user_has_mfa` on its own -- `no_other_handler_reimplements_the_rule`
+/// (this module's own guard test) requires every "does this account have
+/// a second factor" decision to go through step_up.rs's own callers list,
+/// and this is the one that already answers it.
+pub(crate) async fn step_up_view_kind(
     app: &crate::state::AppState,
     user_id: sui_id_shared::ids::UserId,
 ) -> Result<sui_id_web::StepUpView, HttpError> {
@@ -117,11 +155,31 @@ async fn step_up_view_kind(
     let proof = sui_id_core::step_up::first_factor_proof(&app.db, user_id)
         .await
         .map_err(HttpError::html)?;
-    Ok(if proof == FirstFactorProof::Unavailable {
-        sui_id_web::StepUpView::FederatedUnavailable
-    } else {
-        sui_id_web::StepUpView::Password
-    })
+    if proof == FirstFactorProof::Unavailable {
+        // RFC 154 stage 2 §3.2/§3.3: federated, no second factor -- one
+        // button per linked provider that is still enabled. A linked but
+        // disabled provider is not offered (§3.3's own rule); an empty
+        // result after that filter is still `Provider { providers: [] }`,
+        // not a different variant -- the page's own "none available"
+        // message is the empty-list case, not a third `StepUpView` arm.
+        let links = sui_id_store::repos::federation_link::list_for_user(&app.db, user_id)
+            .await
+            .map_err(|e| HttpError::html(CoreError::from(e)))?;
+        let mut providers = Vec::with_capacity(links.len());
+        for link in links {
+            let provider = sui_id_store::repos::federation_provider::get(&app.db, link.provider_id)
+                .await
+                .map_err(|e| HttpError::html(CoreError::from(e)))?;
+            if provider.enabled {
+                providers.push(sui_id_web::StepUpFederatedProvider {
+                    slug: provider.slug,
+                    display_name: provider.display_name,
+                });
+            }
+        }
+        return Ok(sui_id_web::StepUpView::Provider { providers });
+    }
+    Ok(sui_id_web::StepUpView::Password)
 }
 
 pub async fn get(
@@ -136,7 +194,11 @@ pub async fn get(
     let (return_to, action) = resolve_return_target(&q.return_to, t);
     let token = csrf::ensure_token(&jar);
     let view_kind = step_up_view_kind(&app, ctx.user_id).await?;
-    let html = sui_id_web::render_step_up(&return_to, action, token.clone(), view_kind, None, lang);
+    let flash = q.fed_step_up_error.as_deref().and_then(|reason| {
+        federated_refusal_flash(t, reason, q.fed_step_up_provider.as_deref().unwrap_or(""))
+    });
+    let html =
+        sui_id_web::render_step_up(&return_to, action, token.clone(), view_kind, flash, lang);
     let resp = Html(html).into_response();
     Ok(with_csrf_cookie(resp, &app, &token))
 }
@@ -199,18 +261,17 @@ pub async fn post(
         sui_id_web::StepUpView::Password => {
             post_password(&app, &ctx, ip, &return_to, action, &form, &jar, lang).await
         }
-        sui_id_web::StepUpView::FederatedUnavailable => {
-            // Reached directly (a stale link or bookmark): every real
-            // gate either lets a federated no-second-factor account
-            // through without a challenge, or refuses before ever
-            // redirecting here (RFC 154 D6's three sites). No proof to
-            // accept, so no credential check and no rate limit.
+        sui_id_web::StepUpView::Provider { providers } => {
+            // Reached directly: the Provider view's own buttons post to
+            // `POST /me/security/step-up/federated/{slug}`, never here.
+            // No proof to accept, so no credential check and no rate
+            // limit.
             let token = csrf::ensure_token(&jar);
             let html = sui_id_web::render_step_up(
                 &return_to,
                 action,
                 token.clone(),
-                sui_id_web::StepUpView::FederatedUnavailable,
+                sui_id_web::StepUpView::Provider { providers },
                 None,
                 lang,
             );
@@ -366,15 +427,19 @@ async fn post_password(
         )),
         FirstFactorProofDecision::Unavailable => {
             // `step_up_view_kind` already routed a federated account to
-            // `FederatedUnavailable` before this branch could run; kept
-            // only so this match stays exhaustive against a future
-            // `FirstFactorProof` variant.
+            // `Provider` before this branch could run; kept only so this
+            // match stays exhaustive against a future `FirstFactorProof`
+            // variant. No live provider list to re-derive here, so the
+            // defensive fallback is the empty list -- the page's own
+            // "none available" message, never reached in practice.
             let token = csrf::ensure_token(jar);
             let html = sui_id_web::render_step_up(
                 return_to,
                 action,
                 token.clone(),
-                sui_id_web::StepUpView::FederatedUnavailable,
+                sui_id_web::StepUpView::Provider {
+                    providers: Vec::new(),
+                },
                 None,
                 lang,
             );

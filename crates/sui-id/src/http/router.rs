@@ -532,6 +532,11 @@ pub fn build_router(app: AppState) -> Router {
             "/me/security/step-up/webauthn/finish",
             post(crate::handlers::step_up::webauthn_finish),
         )
+        // RFC 154 stage 2 §3.2: federated step-up re-authentication.
+        .route(
+            "/me/security/step-up/federated/{slug}",
+            post(crate::handlers::federation::start_federated_step_up),
+        )
         .route("/static/{*path}", get(crate::assets::serve));
 
     // RFC 006: mount /metrics only when metrics_enabled = true (P5).

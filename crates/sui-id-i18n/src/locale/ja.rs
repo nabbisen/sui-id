@@ -278,7 +278,21 @@ pub static STRINGS_JA: Strings = Strings {
     step_up_password_label: "現在のパスワード",
     step_up_password_hint: "続行するには現在のパスワードを入力してください。",
     step_up_password_invalid: "本人確認ができませんでした。パスワードを確認して再度お試しください。",
-    step_up_federated_unavailable: "外部の ID プロバイダーでサインインするアカウントは、まだここで再認証できません。",
+    step_up_federated_sign_in_with: |provider| format!("{provider} で再度サインインする"),
+    step_up_federated_none_available: "サインインに使用できるサービスが現在どれも利用できないため、確認できません。管理者にお問い合わせください。",
+    step_up_federated_reason_not_confirmed_fresh: |provider| {
+        format!(
+            "{provider} が新しいサインインを確認できなかったため、確認できません。もう一度試すか、管理者にお問い合わせください。"
+        )
+    },
+    step_up_federated_reason_other_identity: |provider| {
+        format!(
+            "{provider} に別のアカウントでサインインしました。ここで使用しているアカウントで再度サインインしてください。"
+        )
+    },
+    step_up_federated_reason_provider_unavailable: |provider| {
+        format!("{provider} に現在接続できません。しばらくしてからもう一度お試しください。")
+    },
 
     // MFA challenge (login flow)
     mfa_challenge_shell_title: "確認が必要",

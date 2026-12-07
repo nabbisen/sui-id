@@ -422,13 +422,25 @@ pub struct Strings {
     pub step_up_password_label: &'static str,
     pub step_up_password_hint: &'static str,
     pub step_up_password_invalid: &'static str,
-    /// The stage-1 interim: shown instead of any form, for a federated
-    /// account with no second factor that lands here directly (every
-    /// ordinary gate lets it through without a challenge; only the three
-    /// federated-interim-sensitive sites redirect here at all, and they
-    /// refuse before doing so — this is the fallback if one is reached by
-    /// a stale link or a future gate that forgets that).
-    pub step_up_federated_unavailable: &'static str,
+    /// RFC 154 stage 2 §3.3: button label for one linked, enabled
+    /// provider on the `StepUpView::Provider` page. The argument is the
+    /// provider's own display name.
+    pub step_up_federated_sign_in_with: fn(&str) -> String,
+    /// RFC 154 stage 2 §3.3: shown instead of any button when the
+    /// account's federated-step-up account has no linked provider left
+    /// enabled.
+    pub step_up_federated_none_available: &'static str,
+    /// RFC 154 stage 2 §3.3's `not_confirmed_fresh` reason sentence. The
+    /// argument is the provider's own display name.
+    pub step_up_federated_reason_not_confirmed_fresh: fn(&str) -> String,
+    /// RFC 154 stage 2 §3.3's `other_identity` reason sentence. The
+    /// argument is the provider's own display name.
+    pub step_up_federated_reason_other_identity: fn(&str) -> String,
+    /// RFC 154 stage 2 §3.3's `provider_unavailable` reason sentence. The
+    /// argument is the provider's own display name. `other_session` has
+    /// no sentence at all (dispatch §3.3: "it belongs to someone else's
+    /// attempt"), so there is no field for it.
+    pub step_up_federated_reason_provider_unavailable: fn(&str) -> String,
 
     // ---- MFA challenge (login flow) ----
     pub mfa_challenge_title: &'static str,
