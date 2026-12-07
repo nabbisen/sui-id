@@ -66,12 +66,6 @@ pub enum SessionStepUpEvidence {
     /// The session stepped up with `method` `age_secs` seconds ago, within
     /// [`STEP_UP_FRESHNESS_SECS`].
     Fresh { method: String, age_secs: i64 },
-    /// RFC 154 stage 1's federated interim: the acting user is federated
-    /// and has no second factor, so there is no proof to ask for yet
-    /// (D4, stage 2, gives it one). A local or directory account with no
-    /// second factor no longer reaches this — it steps up with its
-    /// password instead (D1) and records `Fresh` like any other method.
-    NotRequired,
 }
 
 impl SessionStepUpEvidence {
@@ -79,7 +73,6 @@ impl SessionStepUpEvidence {
     pub fn as_attribute(&self) -> String {
         match self {
             Self::Fresh { method, age_secs } => format!("fresh:{method}:{age_secs}"),
-            Self::NotRequired => "not_required:no_second_factor".to_owned(),
         }
     }
 }
@@ -92,9 +85,16 @@ pub enum RecordedStepUpMethod {
     Totp,
     Webauthn,
     /// RFC 154 D1/D2: a first-factor proof — a current password, or the
-    /// sign-in that just checked one. Satisfies an account with no second
-    /// factor; never one that has one (D3).
+    /// sign-in that just checked one. Satisfies a not-federated account
+    /// with no second factor; never one that has one (D3), and never one
+    /// that is federated (RFC 154 stage 2 §3.1: it stops counting the
+    /// moment the account links a provider).
     Password,
+    /// RFC 154 stage 2 (D4), stored as `"federated"`: a confirmed fresh
+    /// upstream sign-in. Satisfies a federated account with no second
+    /// factor; never one that has one, and never one that is unlinked
+    /// (it stops counting the moment the account is unlinked).
+    Federated,
 }
 
 impl RecordedStepUpMethod {
@@ -103,6 +103,7 @@ impl RecordedStepUpMethod {
             "totp" => Some(Self::Totp),
             "webauthn" => Some(Self::Webauthn),
             "password" => Some(Self::Password),
+            "federated" => Some(Self::Federated),
             _ => None,
         }
     }
@@ -112,16 +113,31 @@ impl RecordedStepUpMethod {
             Self::Totp => "totp",
             Self::Webauthn => "webauthn",
             Self::Password => "password",
+            Self::Federated => "federated",
         }
     }
 
     /// RFC 154 D3: whether this method satisfies a step-up gate for an
     /// account that has a second factor. Only a second factor does —
-    /// `password` proves a first factor only, even within the window, so
-    /// it can never be the thing that lets a downgrade walk (sign in with
-    /// a password, add a factor, then act within five minutes) through.
+    /// `password`/`federated` prove a first factor only, even within the
+    /// window, so neither can ever be the thing that lets a downgrade
+    /// walk (prove a first factor, add a factor, then act within five
+    /// minutes) through.
     pub fn satisfies_second_factor(self) -> bool {
         matches!(self, Self::Totp | Self::Webauthn)
+    }
+
+    /// RFC 154 stage 2 §3.1's table: whether this method counts right
+    /// now, given what the account can currently prove. `totp`/
+    /// `webauthn` always count; `password` only for a not-federated
+    /// account with no second factor; `federated` only for a federated
+    /// account with no second factor.
+    pub fn counts_now(self, has_second_factor: bool, is_federated: bool) -> bool {
+        match self {
+            Self::Totp | Self::Webauthn => true,
+            Self::Password => !has_second_factor && !is_federated,
+            Self::Federated => !has_second_factor && is_federated,
+        }
     }
 }
 
@@ -136,10 +152,6 @@ pub enum StepUpRuleOutcome {
     Fresh(RecordedStepUpMethod),
     /// The session is not fresh; the caller must challenge or refuse.
     Stale,
-    /// RFC 154 stage 2 removes this arm: a federated account with no
-    /// second factor is not yet asked to prove anything (`0.97.1`'s
-    /// behaviour, kept until D4 ships).
-    FederatedInterimNotRequired,
 }
 
 /// Evaluate RFC 154 §3.1's rule from the account's strength and the
@@ -154,17 +166,13 @@ pub fn step_up_rule(
     now: chrono::DateTime<chrono::Utc>,
     freshness_secs: i64,
 ) -> StepUpRuleOutcome {
-    if !has_second_factor && is_federated {
-        return StepUpRuleOutcome::FederatedInterimNotRequired;
-    }
     let (Some(at), Some(method)) = (
         last_step_up_at,
         last_step_up_method.and_then(RecordedStepUpMethod::parse),
     ) else {
         return StepUpRuleOutcome::Stale;
     };
-    let strong_enough = !has_second_factor || method.satisfies_second_factor();
-    if !strong_enough {
+    if !method.counts_now(has_second_factor, is_federated) {
         return StepUpRuleOutcome::Stale;
     }
     if at <= now && (now - at).num_seconds() <= freshness_secs {
@@ -176,9 +184,8 @@ pub fn step_up_rule(
 
 /// Re-read the acting session inside a gated command's transaction and
 /// derive its step-up evidence. The session must be live and the actor's
-/// (otherwise `StepUpRequired`). RFC 154 §3.1: a federated account with no
-/// second factor is `NotRequired` (the stage-1 interim); every other
-/// account must have stepped up, at its own strength, within
+/// (otherwise `StepUpRequired`). RFC 154 stage 2 §3.1: every account must
+/// have stepped up, at its own current strength, within
 /// [`STEP_UP_FRESHNESS_SECS`] of `now`, or the command rolls back with
 /// `StepUpRequired` (freshness lapsed, or never existed, between the gate
 /// and the commit).
@@ -225,7 +232,6 @@ fn session_step_up_evidence_within_tx(
                 - last.expect("step_up_rule only returns Fresh when last_step_up_at is Some"))
             .num_seconds(),
         }),
-        StepUpRuleOutcome::FederatedInterimNotRequired => Ok(SessionStepUpEvidence::NotRequired),
         StepUpRuleOutcome::Stale => Err(crate::StoreError::StepUpRequired),
     }
 }

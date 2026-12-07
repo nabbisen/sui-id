@@ -60,19 +60,20 @@ before upgrading across more than one or two of them.
 
 See the `[Unreleased]` section of `CHANGELOG.md` (not yet tagged).
 
-**An account with no second factor is now asked to step up with its
-password before a sensitive action, where it previously went through
-unchallenged.** If your administrators or users do not have a second
-factor enrolled, the next time one of them disables or deletes a
-user, deletes an OAuth client, deletes a signing key, or performs any
+**An account with no second factor is now asked to step up with a
+first-factor proof before a sensitive action, where it previously went
+through unchallenged.** If your administrators or users do not have a
+second factor enrolled, the next time one of them disables or deletes
+a user, deletes an OAuth client, deletes a signing key, or performs any
 other step-up-gated action more than five minutes after signing in,
-they will see the step-up page ask for their password instead of
-proceeding immediately. Enrolling a second factor (from Account →
+they will see the step-up page ask for a proof instead of proceeding
+immediately: a password, for a local or directory account; one button
+per linked identity provider, for a federated account (signed in
+through an external identity provider) — clicking it sends them to
+that provider once, the same way signing in does, and brings them back
+already stepped up. Enrolling a second factor (from Account →
 Security) removes this extra step, the same as it already does for
-every other step-up-gated action. A federated account (signed in
-through an external identity provider) with no second factor is
-unaffected for now — this is a stated interim, closed in a later
-release.
+every other step-up-gated action.
 
 ### v0.97.x
 

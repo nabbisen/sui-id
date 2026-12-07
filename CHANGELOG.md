@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A federated account with no second factor can now add one, start a
+  passkey registration, or change its own email address.** All three
+  used to refuse it outright (RFC 154 D6); they now gate through the
+  shared step-up page like any other account, which offers it a button
+  for each linked provider instead of a password field (RFC 154 stage
+  2, D4).
+
 ### Changed
 
 - **The step-up page now asks a local or directory account with no
@@ -59,13 +68,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   up with that. A password proof never satisfies an account that has
   *since* gained a second factor, even within the five-minute
   freshness window, closing a downgrade path the naive fix would have
-  left open. A federated account with no second factor is this stage's
-  stated interim: it still passes without a challenge, except at the
-  three sites that need a first-factor-specific proof it cannot give
-  (enrolling a factor, registering a passkey, changing its recovery
-  email), which refuse it outright instead. Stage 2 (RFC 154 D4) closes
-  that interim with an upstream re-authentication proof. (RFC 154
-  stage 1.)
+  left open. (RFC 154 stage 1.)
+- **A federated account with no second factor no longer passes a
+  step-up gate for free either.** Stage 1 (above) closed this for local
+  and directory accounts only; a federated account still went through
+  unchallenged. It now proves itself at its upstream provider instead
+  (one button per linked provider, on the same step-up page), the
+  equivalent of a password proof for an account that cannot type one.
+  A `federated` proof never satisfies an account that has since gained
+  a second factor or been unlinked, the same downgrade guard as a
+  password proof. (RFC 154 stage 2, D4.)
 
 ## [0.97.1] — 2026-12-06
 

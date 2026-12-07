@@ -6,9 +6,6 @@ use crate::layout::{Chrome, Shell};
 
 pub struct MePasskeyData {
     pub shell: MeShellData,
-    /// RFC 154 D1/D6: true only for a federated account with no second
-    /// factor — see `MeMfaData::federated_mfa_unavailable`.
-    pub federated_mfa_unavailable: bool,
     pub passkeys: Vec<PasskeyDescriptor>,
     /// False = origin is plain HTTP on a non-localhost host → show warning.
     pub origin_eligible: bool,
@@ -26,7 +23,6 @@ pub fn render_me_passkey(
         let tabs = me_security_tabs(MeTab::Passkey, lang);
         let MePasskeyData {
             shell,
-            federated_mfa_unavailable,
             passkeys,
             origin_eligible,
             csrf_token,
@@ -117,30 +113,22 @@ pub fn render_me_passkey(
                     {origin_eligible.then(|| view! {
                         <section class="card">
                             <h3 class="card__title">{t.profile_passkeys_register_section}</h3>
-                            {if federated_mfa_unavailable {
-                                view! {
-                                    <p class="field__hint">{t.factor_add_federated_unavailable}</p>
-                                }.into_any()
-                            } else {
-                                view! {
-                                    <form id="passkey-register-form" method="post"
-                                          action="/me/security/passkeys/register/start" class="stack">
-                                        <input type="hidden" name="_csrf" value=csrf_token.clone()/>
-                                        <div class="field">
-                                            <label for="pk-nickname" class="field__label">
-                                                {t.profile_passkeys_nickname_label}
-                                            </label>
-                                            <input id="pk-nickname" name="nickname" type="text" required=true
-                                                   maxlength="64"
-                                                   aria-describedby="pk-nickname-hint" />
-                                            <span id="pk-nickname-hint" class="field__hint">{t.profile_passkeys_nickname_hint}</span>
-                                        </div>
-                                        <div>
-                                            <button type="submit">{t.profile_passkeys_register_button}</button>
-                                        </div>
-                                    </form>
-                                }.into_any()
-                            }}
+                            <form id="passkey-register-form" method="post"
+                                  action="/me/security/passkeys/register/start" class="stack">
+                                <input type="hidden" name="_csrf" value=csrf_token.clone()/>
+                                <div class="field">
+                                    <label for="pk-nickname" class="field__label">
+                                        {t.profile_passkeys_nickname_label}
+                                    </label>
+                                    <input id="pk-nickname" name="nickname" type="text" required=true
+                                           maxlength="64"
+                                           aria-describedby="pk-nickname-hint" />
+                                    <span id="pk-nickname-hint" class="field__hint">{t.profile_passkeys_nickname_hint}</span>
+                                </div>
+                                <div>
+                                    <button type="submit">{t.profile_passkeys_register_button}</button>
+                                </div>
+                            </form>
                         </section>
                     })}
                     <script src="/static/webauthn.js"></script>

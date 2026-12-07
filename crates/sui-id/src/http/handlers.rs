@@ -873,10 +873,11 @@ impl StepUpTarget {
 /// Gate the next action on a fresh step-up. Returns `Ok(())` if
 /// the session has a proof that satisfies the account's current
 /// strength within the freshness window — a password proof counts
-/// for an account with no second factor (RFC 154 D1), never one
-/// that has since gained one (D3) — or the user is federated with
-/// no second factor (stage 1's interim; see
-/// `step_up::policy_for_session`).
+/// for a not-federated account with no second factor (RFC 154 D1),
+/// a confirmed fresh upstream sign-in counts for a federated account
+/// with no second factor (RFC 154 stage 2, D4), and neither ever
+/// counts for an account that has since gained a second factor (D3)
+/// or crossed to the other case (see `step_up::policy_for_session`).
 /// Returns `Err(Response)` carrying a 303 redirect to the
 /// challenge page otherwise — the caller's idiom is:
 ///
@@ -958,69 +959,6 @@ pub fn gated_command_error(
         CoreError::Store(sui_id_store::StoreError::StepUpRequired) => Ok(step_up_redirect(target)),
         other => Err(HttpError::html(other)),
     }
-}
-
-/// RFC 154 D1/D6: whether `/me/security`'s MFA and passkey tabs, and the
-/// email-change form, should show the ordinary enroll/change UI or, for a
-/// federated account with no second factor, one sentence instead of it —
-/// stage 2 (D4) gives such an account an equivalent proof; until then it
-/// cannot start here at all. Display only: the handlers below enforce the
-/// real rule via [`require_fresh_step_up_or_refuse_federated`].
-pub async fn federated_mfa_unavailable_for_page(app: &AppState, user_id: UserId) -> bool {
-    use sui_id_core::step_up::FirstFactorProof;
-    if sui_id_core::step_up::user_has_mfa(&app.db, user_id)
-        .await
-        .unwrap_or(true)
-    {
-        return false;
-    }
-    matches!(
-        sui_id_core::step_up::first_factor_proof(&app.db, user_id).await,
-        Ok(FirstFactorProof::Unavailable)
-    )
-}
-
-/// Outcome of [`require_fresh_step_up_or_refuse_federated`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StepUpOrFederatedOutcome {
-    /// The gate passed (a fresh second-factor or password proof, or the
-    /// session already satisfies it) — proceed.
-    Proceed,
-    /// A federated account with no second factor. RFC 154 D1 would
-    /// otherwise ask it to step up with a password it doesn't have; this
-    /// site refuses it outright instead, in its own words, until stage 2
-    /// (D4) gives it an equivalent proof.
-    FederatedUnavailable,
-}
-
-/// RFC 154 D1/D6: like [`require_fresh_step_up`], but a federated account
-/// with no second factor is reported back as [`StepUpOrFederatedOutcome::FederatedUnavailable`]
-/// instead of being allowed through or challenged — the stage-1 interim
-/// for the three sites that need a *first*-factor proof from an account
-/// that doesn't have a password to give (starting a factor enrollment,
-/// starting a passkey registration, changing the recovery address).
-/// 0.97.1's own refusal, unchanged; every other account goes through
-/// `require_fresh_step_up` exactly as it always has.
-#[allow(clippy::result_large_err)]
-pub async fn require_fresh_step_up_or_refuse_federated(
-    app: &AppState,
-    ctx: &SessionContext,
-    target: &StepUpTarget,
-) -> Result<StepUpOrFederatedOutcome, axum::response::Response> {
-    use sui_id_core::step_up::FirstFactorProof;
-    let has_second_factor = sui_id_core::step_up::user_has_mfa(&app.db, ctx.user_id)
-        .await
-        .map_err(|e| HttpError::html(e).into_response())?;
-    if !has_second_factor {
-        let proof = sui_id_core::step_up::first_factor_proof(&app.db, ctx.user_id)
-            .await
-            .map_err(|e| HttpError::html(e).into_response())?;
-        if proof == FirstFactorProof::Unavailable {
-            return Ok(StepUpOrFederatedOutcome::FederatedUnavailable);
-        }
-    }
-    require_fresh_step_up(app, ctx, target).await?;
-    Ok(StepUpOrFederatedOutcome::Proceed)
 }
 
 /// Whether `admin_id` holds a genuine second factor (RFC 103 D6):

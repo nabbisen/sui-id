@@ -336,7 +336,6 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     factor_add_password_hint: "要添加第一个第二因素，请输入当前密码。",
     factor_add_reauth_failed: "无法确认您的身份。请检查密码后重试。",
     factor_add_reauth_unavailable: "目前无法通过目录验证您的密码，请稍后重试。",
-    factor_add_federated_unavailable: "通过外部身份提供方登录的账户暂时无法在此添加第二因素。",
     profile_passkeys_register_button: "注册通行密钥",
     profile_lang_section: "显示语言",
     profile_lang_lede: "sui-id 登录后使用的语言。浏览器默认将根据浏览器的 Accept-Language 设置自动选择。",
@@ -428,7 +427,6 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     me_email_change_confirm_no_current: "在您登录状态下打开该链接之前，不会有任何更改。",
     me_email_change_confirm_button: "发送确认链接",
     me_email_change_confirm_cancel: "取消",
-    me_email_change_unavailable: "您的账户通过外部身份提供方登录，暂时无法在此更改地址。管理员可以为您开始更改。",
     me_overview_email_change_button: "更改邮箱",
     me_overview_email_pending_change: |new_address, expires| {
         format!("正在等待确认更改为 {new_address}，截止 {expires}")

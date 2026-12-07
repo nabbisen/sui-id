@@ -20,12 +20,6 @@
 //!
 //! ## What we *don't* do here
 //!
-//! - **Force step-up on a federated account that has no second
-//!   factor.** Stage 1 of RFC 154 (D1-D3) closed this gap for local
-//!   and directory accounts: they now step up with their first
-//!   factor (the password) when they have no second one. A
-//!   federated account still gets a free pass here until stage 2
-//!   (D4) gives it an equivalent upstream-reauthentication proof.
 //! - **Per-action policy customisation.** The freshness window is
 //!   one number. If you need different windows for different
 //!   actions, the better answer is to require MFA for the user
@@ -58,13 +52,15 @@ pub use sui_id_store::commands::STEP_UP_FRESHNESS_SECS;
 /// Outcome of `policy_for_session`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StepUpDecision {
-    /// The session is allowed through without a challenge — either
-    /// because `last_step_up_at`/`last_step_up_method` names a proof
-    /// that satisfies the account's current strength within the
-    /// freshness window (RFC 154 D1/D3: a password proof counts for
-    /// an account with no second factor, never one that has since
-    /// gained one), or because the user is federated with no second
-    /// factor (stage 1's interim; RFC 154 D4 closes this in stage 2).
+    /// The session is allowed through without a challenge:
+    /// `last_step_up_at`/`last_step_up_method` names a proof that
+    /// satisfies the account's current strength within the freshness
+    /// window (RFC 154 D1/D3: a password proof counts for a
+    /// not-federated account with no second factor, never one that has
+    /// since gained one or since linked a provider; RFC 154 stage 2 D4:
+    /// a `federated` proof counts for a federated account with no
+    /// second factor the same way, and stops counting the moment it is
+    /// unlinked).
     Allow,
     /// The session must complete a step-up challenge before the
     /// caller proceeds. The handler typically responds with a
@@ -77,33 +73,33 @@ pub enum StepUpDecision {
 ///
 /// The rule (RFC 154 §3.1's `step_up_rule`, re-exported from
 /// `sui-id-store` so the HTTP gate and the in-transaction re-check in
-/// every gated command decide this one way):
+/// every gated command decide this one way): `last_step_up_at`/
+/// `last_step_up_method` must name a method that satisfies the
+/// account's *current* strength (RFC 154 stage 2 §3.1's table — see
+/// [`sui_id_store::commands::RecordedStepUpMethod::counts_now`]),
+/// within `freshness_secs` of now.
 ///
-/// - A federated account with no second factor is allowed through
-///   (the stage-1 interim; RFC 154 D4 gives it an equivalent proof in
-///   stage 2).
-/// - Otherwise, `last_step_up_at`/`last_step_up_method` must name a
-///   method that satisfies the account's *current* strength (D3: a
-///   password proof only satisfies an account with no second
-///   factor, even within the window — never one that has since
-///   gained one), within `freshness_secs` of now.
+/// # Factor eligibility (RFC 089, RFC 154 D1, stage 2 D4)
 ///
-/// # Factor eligibility (RFC 089, RFC 154 D1)
+/// TOTP codes and WebAuthn assertions satisfy step-up for any account.
+/// A password additionally satisfies a not-federated account with no
+/// second factor (D1); a confirmed fresh upstream sign-in
+/// (`federated`) additionally satisfies a federated account with no
+/// second factor (stage 2, D4) — but neither ever satisfies an account
+/// that has a second factor (D3), and each stops counting the moment
+/// the account crosses to the other case (gains a second factor,
+/// links a provider, or is unlinked). **Recovery codes are never
+/// eligible** — they are for account recovery, not for routine
+/// step-up re-authentication — and [`verify_totp_code`] refuses them
+/// (RFC 102 B3).
 ///
-/// TOTP codes and WebAuthn assertions satisfy step-up for any
-/// account. A password additionally satisfies an account with no
-/// second factor (D1) — but never one that has one (D3). **Recovery
-/// codes are never eligible** — they are for account recovery, not
-/// for routine step-up re-authentication — and [`verify_totp_code`]
-/// refuses them (RFC 102 B3).
-///
-/// Three paths set `last_step_up_at`/`last_step_up_method`: the
-/// step-up challenge handlers (`/me/security/step-up` POST and the
-/// WebAuthn finish endpoint, method `totp`/`webauthn`/`password`);
-/// the sign-in second factor (RFC 102 L02: `totp`/`webauthn` fresh, a
-/// recovery code not); and, since RFC 154 D2, a password or directory
-/// sign-in for an account with no second factor (L01/L03, method
-/// `password`).
+/// Four paths set `last_step_up_at`/`last_step_up_method`: the
+/// step-up challenge handlers (`/me/security/step-up` POST, the
+/// WebAuthn finish endpoint, and the federated step-up callback,
+/// method `totp`/`webauthn`/`password`/`federated`); the sign-in
+/// second factor (RFC 102 L02: `totp`/`webauthn` fresh, a recovery
+/// code not); and, since RFC 154 D2, a password or directory sign-in
+/// for an account with no second factor (L01/L03, method `password`).
 pub async fn policy_for_session(
     db: &Database,
     clock: &SharedClock,
@@ -126,7 +122,7 @@ pub async fn policy_for_session(
         now,
         freshness_secs,
     ) {
-        Outcome::Fresh(_) | Outcome::FederatedInterimNotRequired => Ok(StepUpDecision::Allow),
+        Outcome::Fresh(_) => Ok(StepUpDecision::Allow),
         Outcome::Stale => Ok(StepUpDecision::Challenge),
     }
 }
@@ -405,10 +401,12 @@ pub enum FirstFactorProof {
     /// An account from a directory user source: the directory password,
     /// verified by re-binding.
     DirectoryPassword,
-    /// A federated account. Upstream re-authentication (`prompt=login`,
-    /// `max_age=0`) exists since RFC 152 Q6b, but whether a federated
-    /// user may enrol a first factor through it is a separate decision,
-    /// not yet made — enrolment stays refused here until it is.
+    /// A federated account: no password of its own to re-enter. This no
+    /// longer means "cannot prove anything" — RFC 154 stage 2 (D4) gives
+    /// it an equivalent first-factor proof through the step-up page's
+    /// own `Provider` view (`POST /me/security/step-up/federated/{slug}`),
+    /// which every one of this enum's three call sites now reaches
+    /// through the ordinary step-up gate rather than refusing outright.
     Unavailable,
 }
 

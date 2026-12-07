@@ -127,9 +127,11 @@ so requiring Class A of it is not a gap, it is incoherent. The row's
 *RFC 102 B4 (stage 7, 2026-09-17): the five step-up-gated sealed commands —
 `user.disable`, `user.enable`, `user.delete`, `mfa.admin_reset` and
 `signing_key.rotate` — carry a required `step_up` attribute, computed by the
-command from the acting session inside its transaction: `fresh:<method>:<seconds>`,
-`not_required:no_second_factor`, or, on the operator CLI's MFA reset only,
-`not_applicable:system_principal`. Until stage 7, `signing_key.rotate` was written
+command from the acting session inside its transaction: `fresh:<method>:<seconds>`
+(RFC 154 stage 2: `<method>` includes `federated`), or, on the operator CLI's
+MFA reset only, `not_applicable:system_principal`. (A row written before RFC
+154 may instead read `not_required:no_second_factor`; RFC 154 stage 2 closed
+the last case that could still produce it.) Until stage 7, `signing_key.rotate` was written
 best effort after a separate key rotation; its row claimed Class A for a command
 that had no production caller. The eight other gated actions (RFC 102 B-F8) are
 not converted and carry no `step_up` yet: client disable, delete and

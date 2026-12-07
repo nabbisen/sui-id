@@ -654,7 +654,12 @@ fn derive_ranges_matches_the_accepted_stage1_table() {
         // `email_verification_tokens` just above); no existing table or
         // column is touched -- opens no new boundary; same mechanical
         // move.
-        vec![2, 3, 4, 13, 15, 21, 24, 35, 36, 37, 58, 61],
+        // RFC 154 stage 2 §3.2 (migration 0062): extends it again, to
+        // 62. `federation_login_attempt` is rebuilt (three new columns
+        // and a multi-column `CHECK`), but it is already excluded (not
+        // seeded data, the same footing as `sessions` at migration 57)
+        // -- opens no new boundary; same mechanical move.
+        vec![2, 3, 4, 13, 15, 21, 24, 35, 36, 37, 58, 62],
         "range ends changed -- full ranges: {ranges:#?}"
     );
 

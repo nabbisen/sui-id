@@ -509,8 +509,6 @@ pub struct Strings {
     pub factor_add_reauth_failed: &'static str,
     /// The directory could not be reached to confirm the password.
     pub factor_add_reauth_unavailable: &'static str,
-    /// Federated accounts cannot add a first factor yet.
-    pub factor_add_federated_unavailable: &'static str,
     pub profile_passkeys_register_button: &'static str,
     pub profile_lang_section: &'static str,
     pub profile_lang_lede: &'static str,
@@ -641,11 +639,6 @@ pub struct Strings {
     pub me_email_change_confirm_no_current: &'static str,
     pub me_email_change_confirm_button: &'static str,
     pub me_email_change_confirm_cancel: &'static str,
-    /// Shown instead of the form, and instead of the confirm screen, for
-    /// a federated account with no second factor (0.97.0 R7) — upstream
-    /// re-authentication is not built yet, so only an administrator can
-    /// start the change.
-    pub me_email_change_unavailable: &'static str,
     pub me_overview_email_change_button: &'static str,
     /// "Change to `<new>` waiting for confirmation, until `<expires>`"
     /// (dispatch §3.7). Two arguments: new address, then the

@@ -495,7 +495,7 @@ async fn sign_in_as(state: &AppState, user_id: UserId) -> String {
 
 /// R7 item 5: a target account with a `federation_link` row, so
 /// `first_factor_proof` returns `Unavailable` for it (same precedent
-/// as `r102_b7_directory_user_rebinds_and_federated_user_is_refused`).
+/// as `r102_b7_directory_user_rebinds_and_federated_user_is_challenged`).
 async fn provision_federated_user(state: &AppState, admin_id: UserId, username: &str) -> UserId {
     use sui_id_store::models::{FederationProviderRow, ProvisionMode, ValidationStatus};
     let target = make_target(state, admin_id, username).await;
@@ -1409,22 +1409,22 @@ async fn r7_the_right_password_lets_the_request_through() {
     find_mail_to(&mails, "new@idp.test");
 }
 
-/// R7 item 5: a federated account with no second factor cannot prove a
-/// first one here -- the GET shows one sentence instead of the form,
-/// and a forged POST to either route is refused with it too, so a
-/// crafted confirm-screen or submit POST gets nowhere. An
+/// R7 item 5 (RFC 154 stage 2 §3.1/§3.4 widened this): a federated
+/// account with no second factor, and no recorded step-up proof yet,
+/// is challenged at every one of these three sites -- the shared
+/// step-up gate, same as any other account with no fresh proof -- not
+/// refused outright with a sentence (D6's old behaviour) and not
+/// passed through unchallenged (the stage-1 interim, also gone). An
 /// administrator can still start the change for this account (dispatch
 /// §1) -- not re-tested here; `request_admin` is untouched by this
 /// gate.
 ///
-/// Mutation: in `require_first_factor_for_email_change`, let
-/// `FirstFactorProofDecision::Unavailable` fall through to `Verified`
-/// -- the GET still shows the sentence (it goes through
-/// `factor_add_proof_for_page`, which this mutation does not touch),
-/// but the forged `POST /me/security/email/change` now gets through,
-/// and this test's own assertion on that response fails.
+/// Mutation: in `email_change_post`, skip the `require_fresh_step_up`
+/// call -- the GET still redirects (untouched), but the forged real-
+/// submit `POST /me/security/email/change` now gets through, and this
+/// test's own assertion on that response fails.
 #[tokio::test]
-async fn r7_a_federated_account_with_no_second_factor_is_refused_everywhere() {
+async fn r7_a_federated_account_with_no_second_factor_is_challenged_everywhere() {
     let state = test_app();
     let _admin_session = complete_setup_and_login(&state).await;
     let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
@@ -1434,13 +1434,12 @@ async fn r7_a_federated_account_with_no_second_factor_is_refused_everywhere() {
     let session = sign_in_as(&state, federated).await;
 
     let resp = get(&state, "/me/security/email/change", Some(&session)).await;
-    assert_eq!(resp.status(), StatusCode::OK);
-    let body = body_text(resp).await;
     assert!(
-        body.contains("signs in through an external identity provider"),
-        "the GET shows the sentence, not the form: {body}"
+        resp.status().is_redirection() && location(&resp).starts_with("/me/security/step-up"),
+        "redirected to step-up: {} {}",
+        resp.status(),
+        location(&resp)
     );
-    assert!(!body.contains("name=\"new_address\""), "{body}");
 
     let csrf = csrf_via_overview(&state, &session).await;
     let body = format!("_csrf={csrf}&new_address={}", urlencode("x@idp.test"));
@@ -1452,11 +1451,11 @@ async fn r7_a_federated_account_with_no_second_factor_is_refused_everywhere() {
         &body,
     )
     .await;
-    assert_eq!(resp.status(), StatusCode::OK);
-    let page = body_text(resp).await;
     assert!(
-        page.contains("signs in through an external identity provider"),
-        "a forged confirm-screen POST is refused with the same sentence: {page}"
+        resp.status().is_redirection() && location(&resp).starts_with("/me/security/step-up"),
+        "a forged confirm-screen POST is challenged the same way: {} {}",
+        resp.status(),
+        location(&resp)
     );
 
     let csrf = csrf_via_overview(&state, &session).await;
@@ -1472,11 +1471,11 @@ async fn r7_a_federated_account_with_no_second_factor_is_refused_everywhere() {
         &body,
     )
     .await;
-    assert_eq!(resp.status(), StatusCode::OK);
-    let page = body_text(resp).await;
     assert!(
-        page.contains("signs in through an external identity provider"),
-        "a forged real-submit POST is refused with the same sentence: {page}"
+        resp.status().is_redirection() && location(&resp).starts_with("/me/security/step-up"),
+        "a forged real-submit POST is challenged the same way: {} {}",
+        resp.status(),
+        location(&resp)
     );
     let live = sui_id_store::repos::email_change_requests::find_live_for_user(
         &state.db,

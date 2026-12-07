@@ -29,8 +29,6 @@ pub async fn mfa_get(
         role: user.role,
         active_tab: MeTab::Mfa,
     };
-    let federated_mfa_unavailable =
-        crate::handlers::federated_mfa_unavailable_for_page(&app, user_id).await;
     let totp_enabled = user_totp::get(&app.db, user_id)
         .await
         .ok()
@@ -52,7 +50,6 @@ pub async fn mfa_get(
     let resp = axum::response::Html(sui_id_web::render_me_mfa(
         sui_id_web::MeMfaData {
             shell,
-            federated_mfa_unavailable,
             totp_enabled,
             passkey_count,
             recovery_codes_remaining,
@@ -80,36 +77,17 @@ pub async fn mfa_enroll_start(
     enforce_csrf(&jar, Some(&form.csrf))?;
     // RFC 154 D1/D6: adding a factor requires a fresh step-up -- a password
     // proof for a user with no factor yet, same as any other gated action.
-    // A federated account with no factor is refused outright (D4, stage 2,
-    // is not built yet).
-    match crate::handlers::require_fresh_step_up_or_refuse_federated(
+    // RFC 154 stage 2 (D4): a federated account with no factor proves
+    // itself through the step-up page's own `Provider` view instead,
+    // through this same gate -- no separate outcome to handle here.
+    if let Err(resp) = crate::handlers::require_fresh_step_up(
         &app,
         &ctx,
         &crate::handlers::StepUpTarget::ManageMfa,
     )
     .await
     {
-        Ok(crate::handlers::StepUpOrFederatedOutcome::Proceed) => {}
-        Ok(crate::handlers::StepUpOrFederatedOutcome::FederatedUnavailable) => {
-            // The generic `HttpError::html` error page renders only a
-            // status-keyed title, never this message (RFC 154 D6 review:
-            // the real sentence must reach the user, the way
-            // `email_change_post`'s own refusal already does by
-            // re-rendering its real page instead).
-            return render_mfa_tab_with_fresh_codes(
-                &app,
-                &jar,
-                user_id,
-                lang,
-                None,
-                sui_id_web::Flash {
-                    kind: sui_id_web::FlashKind::Error,
-                    text: lang.strings().factor_add_federated_unavailable.into(),
-                },
-            )
-            .await;
-        }
-        Err(resp) => return Ok(resp),
+        return Ok(resp);
     }
     let user = sui_id_store::repos::users::get(&app.db, user_id)
         .await
@@ -289,13 +267,10 @@ async fn render_mfa_tab_with_fresh_codes(
         role: user.role,
         active_tab: sui_id_web::MeTab::Mfa,
     };
-    let federated_mfa_unavailable =
-        crate::handlers::federated_mfa_unavailable_for_page(app, user_id).await;
     let token = csrf::ensure_token(jar);
     let resp = Html(sui_id_web::render_me_mfa(
         sui_id_web::MeMfaData {
             shell,
-            federated_mfa_unavailable,
             totp_enabled,
             passkey_count,
             recovery_codes_remaining,

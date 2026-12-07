@@ -1191,17 +1191,20 @@ The value is one of:
 
 | Value | Meaning |
 |---|---|
-| `fresh:<method>:<seconds>` | The administrator re-authenticated with `<method>` (`totp`, `webauthn` or — RFC 154 D1, an administrator with no second factor — `password`, satisfied by the sign-in itself within the window) `<seconds>` seconds before the action committed. A step-up made before the method was tracked reads `fresh:unknown:<seconds>`. |
+| `fresh:<method>:<seconds>` | The administrator re-authenticated with `<method>` (`totp`, `webauthn`, `password` — RFC 154 D1, a not-federated administrator with no second factor, satisfied by the sign-in itself within the window — or `federated` — RFC 154 stage 2 D4, a federated administrator with no second factor, satisfied by a confirmed fresh upstream sign-in) `<seconds>` seconds before the action committed. A step-up made before the method was tracked reads `fresh:unknown:<seconds>`. |
 | `not_applicable:system_principal` | The operator ran `sui-id admin reset-mfa` or `sui-id admin issue-recovery-link` from the host. There is no session and no administrator; the row has no actor and `via=cli`. Only those two commands record this value. |
 
 **Before RFC 154**, an administrator with no second factor recorded
-`not_required:no_second_factor` here and passed the gate with no challenge at
-all. That value no longer occurs for a local or directory administrator: one
-with no second factor now steps up with its first factor instead (the
-password), and records `fresh:password:<seconds>` like any other method.
-Issuing a recovery link still refuses an administrator with no second factor
-outright rather than letting a password proof satisfy it — it never records
-`fresh:password:…`, before or after RFC 154. Rows written before RFC 154
+`not_required:no_second_factor` here and passed the gate with no challenge
+at all. That value no longer occurs for any administrator, federated or
+not: one with no second factor now steps up with a first-factor proof
+instead — a password for a local or directory administrator, or a
+confirmed fresh upstream sign-in for a federated one (RFC 154 stage 2,
+D4) — and records `fresh:password:<seconds>` or `fresh:federated:<seconds>`
+like any other method. Issuing a recovery link still refuses an
+administrator with no second factor outright rather than letting a
+first-factor proof satisfy it — it never records `fresh:password:…` or
+`fresh:federated:…`, before or after RFC 154. Rows written before RFC 154
 still carry the old `not_required:no_second_factor` value and are not
 rewritten.
 
@@ -1222,10 +1225,13 @@ ORDER BY seq DESC;
 
 -- Only the actions taken by an account with no second factor. Before RFC
 -- 154 these read 'step_up=not_required%'; a current row reads
--- 'step_up=fresh:password:%' instead.
+-- 'step_up=fresh:password:%' (not federated) or 'step_up=fresh:federated:%'
+-- (RFC 154 stage 2) instead.
 SELECT at, actor, action, target, note
 FROM audit_log
-WHERE note LIKE '%step_up=not_required%' OR note LIKE '%step_up=fresh:password:%'
+WHERE note LIKE '%step_up=not_required%'
+   OR note LIKE '%step_up=fresh:password:%'
+   OR note LIKE '%step_up=fresh:federated:%'
 ORDER BY seq DESC;
 ```
 

@@ -177,13 +177,9 @@ pub async fn email_verification_request(
 }
 
 /// Renders `GET /me/security/email/change`'s own page (0.97.0 R7):
-/// shared by the GET handler itself, a forged confirm-screen POST from
-/// an account this gate finds federated-unavailable for (dispatch §3.2),
-/// and the existing refusals that write nothing (RFC 101 series 2:
-/// invalid address, same as current, too many requests; 0.97.0 R7: the
-/// federated-unavailable case). `federated_mfa_unavailable_for_page`
-/// decides whether the page shows the form or, for a federated account
-/// with no second factor, one sentence instead.
+/// shared by the GET handler itself and the existing refusals that
+/// write nothing (RFC 101 series 2: invalid address, same as current,
+/// too many requests).
 async fn render_email_change_form_page(
     app: &crate::state::AppState,
     jar: &CookieJar,
@@ -194,8 +190,6 @@ async fn render_email_change_form_page(
     let user = sui_id_store::repos::users::get(&app.db, user_id)
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
-    let federated_unavailable =
-        crate::handlers::federated_mfa_unavailable_for_page(app, user_id).await;
     let shell = MeShellData {
         username: user.username,
         role: user.role,
@@ -207,7 +201,6 @@ async fn render_email_change_form_page(
             shell,
             csrf_token: token.clone(),
             flash,
-            federated_unavailable,
         },
         lang,
     ))
@@ -217,10 +210,10 @@ async fn render_email_change_form_page(
 
 /// `GET /me/security/email/change` (RFC 101 series 2, R4, dispatch
 /// §3.3): behind a fresh step-up (RFC 154 D1: now a real gate for a
-/// no-factor local or directory account too, not a no-op). A federated
-/// account with no second factor is never challenged here — the plain
-/// gate allows it through (the stage-1 interim) — and instead sees the
-/// form, or, since it has no factor, one sentence instead of it.
+/// no-factor local or directory account too, not a no-op; RFC 154 stage
+/// 2 D4: a federated account with no second factor proves itself
+/// through the step-up page's own `Provider` view, through this same
+/// gate).
 pub async fn email_change_form_get(
     state_ext: AppStateExt,
     ctx: crate::handlers::SessionContext,
@@ -249,12 +242,10 @@ pub struct EmailChangeConfirmScreenForm {
 
 /// `POST /me/security/email/change/confirm` (dispatch §3.3): writes
 /// nothing. The real submit is this screen's own form action,
-/// `POST /me/security/email/change` below. RFC 154 D1/D6: a federated
-/// account with no second factor is refused here too (the same
-/// sentence as the GET), so a forged POST gets nowhere; every other
-/// account proved itself (second factor, or now first-factor password)
-/// on the shared step-up page already, so this screen carries no
-/// password field of its own.
+/// `POST /me/security/email/change` below. Every account proved itself
+/// (second factor, first-factor password, or RFC 154 stage 2's
+/// federated proof) on the shared step-up page already, so this screen
+/// carries no password field of its own.
 pub async fn email_change_confirm_screen_post(
     state_ext: AppStateExt,
     ctx: crate::handlers::SessionContext,
@@ -272,11 +263,6 @@ pub async fn email_change_confirm_screen_post(
     .await
     {
         return Ok(redirect);
-    }
-    let federated_unavailable =
-        crate::handlers::federated_mfa_unavailable_for_page(&app, ctx.user_id).await;
-    if federated_unavailable {
-        return render_email_change_form_page(&app, &jar, ctx.user_id, lang, None).await;
     }
     let user = sui_id_store::repos::users::get(&app.db, ctx.user_id)
         .await
@@ -309,13 +295,11 @@ pub struct EmailChangeSubmitForm {
 
 /// `POST /me/security/email/change` (dispatch §3.3; RFC 154 D1/D6).
 /// Behind CSRF, `RateLimitKey::EmailChange`, and the shared step-up
-/// gate: a fresh step-up proves it now for every local or directory
-/// account, with or without a second factor (D1) — this handler no
-/// longer checks a password itself. A federated account with no second
-/// factor is refused outright (the stage-1 interim) and re-renders the
-/// *form*, with the sentence instead of it. A request that commits --
-/// `Sent` or `MailFailed` -- re-renders the overview page, the same
-/// shape `email_verification_request` above uses.
+/// gate: a fresh step-up proves it now for every account, with or
+/// without a second factor (D1), federated or not (RFC 154 stage 2,
+/// D4) — this handler no longer checks a credential itself. A request
+/// that commits -- `Sent` or `MailFailed` -- re-renders the overview
+/// page, the same shape `email_verification_request` above uses.
 pub async fn email_change_post(
     state_ext: AppStateExt,
     ctx: crate::handlers::SessionContext,
@@ -326,18 +310,14 @@ pub async fn email_change_post(
 ) -> Result<Response, HttpError> {
     let State(app) = state_ext;
     crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
-    match crate::handlers::require_fresh_step_up_or_refuse_federated(
+    if let Err(resp) = crate::handlers::require_fresh_step_up(
         &app,
         &ctx,
         &crate::handlers::StepUpTarget::ChangeOwnEmail,
     )
     .await
     {
-        Ok(crate::handlers::StepUpOrFederatedOutcome::Proceed) => {}
-        Ok(crate::handlers::StepUpOrFederatedOutcome::FederatedUnavailable) => {
-            return render_email_change_form_page(&app, &jar, ctx.user_id, lang, None).await;
-        }
-        Err(resp) => return Ok(resp),
+        return Ok(resp);
     }
     crate::handlers::enforce_rate_limit(
         &app.limiters,

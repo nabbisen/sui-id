@@ -338,7 +338,6 @@ pub static STRINGS_EN: Strings = Strings {
     factor_add_password_hint: "Enter your current password to add your first second factor.",
     factor_add_reauth_failed: "We could not confirm it is you. Check your password and try again.",
     factor_add_reauth_unavailable: "Your password could not be checked with your directory right now. Try again later.",
-    factor_add_federated_unavailable: "Accounts that sign in through an external identity provider cannot add a second factor here yet.",
     profile_passkeys_register_button: "Register passkey",
     profile_lang_section: "Display language",
     profile_lang_lede: "The language sui-id uses for screens after sign-in. \"Browser default\" follows your browser's Accept-Language setting.",
@@ -433,7 +432,6 @@ pub static STRINGS_EN: Strings = Strings {
     me_email_change_confirm_no_current: "Nothing changes until you open that link while signed in.",
     me_email_change_confirm_button: "Send confirmation link",
     me_email_change_confirm_cancel: "Cancel",
-    me_email_change_unavailable: "Your account signs in through an external identity provider, so you cannot change its address here yet. An administrator can start the change for you.",
     me_overview_email_change_button: "Change email",
     me_overview_email_pending_change: |new_address, expires| {
         format!("Change to {new_address} waiting for confirmation, until {expires}")

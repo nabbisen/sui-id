@@ -299,13 +299,6 @@ pub struct MeEmailChangeFormData {
     /// same as the current one, too many requests) — the GET handler
     /// passes `None`.
     pub flash: Option<Flash>,
-    /// RFC 154 D1/D6: true only for a federated account with no second
-    /// factor — it cannot change its own address here yet (stage 2's D4
-    /// gives it an equivalent proof). Every other account sees the form;
-    /// a no-factor local or directory account proves itself on the
-    /// shared step-up page before reaching this screen, not with a
-    /// password field here.
-    pub federated_unavailable: bool,
 }
 
 pub fn render_me_email_change_form(
@@ -314,23 +307,18 @@ pub fn render_me_email_change_form(
 ) -> String {
     render(move || {
         let t = lang.strings();
-        let body = if data.federated_unavailable {
-            view! { <p class="field__hint">{t.me_email_change_unavailable}</p> }.into_any()
-        } else {
-            view! {
-                <form method="post" action="/me/security/email/change/confirm" class="stack mt-4">
-                    <input type="hidden" name="_csrf" value=data.csrf_token.clone() />
-                    <label>
-                        {t.me_email_change_form_label}
-                        <input type="email" name="new_address" required=true />
-                    </label>
-                    <div class="row gap-2">
-                        <button type="submit" class="btn">{t.me_email_change_form_button}</button>
-                        <a href="/me/security" class="button secondary">{t.me_email_change_confirm_cancel}</a>
-                    </div>
-                </form>
-            }
-            .into_any()
+        let body = view! {
+            <form method="post" action="/me/security/email/change/confirm" class="stack mt-4">
+                <input type="hidden" name="_csrf" value=data.csrf_token.clone() />
+                <label>
+                    {t.me_email_change_form_label}
+                    <input type="email" name="new_address" required=true />
+                </label>
+                <div class="row gap-2">
+                    <button type="submit" class="btn">{t.me_email_change_form_button}</button>
+                    <a href="/me/security" class="button secondary">{t.me_email_change_confirm_cancel}</a>
+                </div>
+            </form>
         };
         view! {
             <Shell title=t.me_email_change_form_title.to_string()

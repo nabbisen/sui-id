@@ -64,10 +64,12 @@ The properties it establishes:
 - **Adding a factor requires proof.** A user who already has a second factor
   must have a fresh step-up before registering a passkey, regenerating
   recovery codes or enrolling TOTP. A user with none must re-prove the
-  primary credential: the local password, or a fresh bind for a directory
-  account. A federated account cannot add a first factor until re-authentication
-  upstream exists. A wrong password is a step-up failure and is counted and
-  throttled like one.
+  primary credential: the local password, a fresh bind for a directory
+  account, or, for a federated account, a confirmed fresh sign-in at its
+  upstream provider (RFC 154 stage 2, D4). A wrong password is a step-up
+  failure and is counted and throttled like one; a refused federated
+  step-up is not — it is a provider identity or availability outcome, not
+  a guessable credential.
 - **Gated actions record their authorization — for sealed commands only.**
   Disabling, enabling and deleting a user, resetting a user's MFA and rotating
   the signing key each write an event that says what authorized them: a
@@ -95,21 +97,19 @@ The properties it establishes:
   causes of an audit-write failure also break the other writes; what remains
   is a fault specific to the audit log or its hash chain, which the server
   reports at error level.
-- An account with no second factor passes a step-up gate without a challenge.
-  The gated action's event says so.
-  **Narrowed by [RFC 154](../rfcs/accepted/154-step-up-asks-every-account-for-a-proof.md)
-  stage 1, not removed.** A local or directory account with no second factor
-  now steps up with its first factor instead: the password, re-proved on the
-  shared step-up page, or already proved by the sign-in itself within the
-  5-minute freshness window (a sign-in is a step-up proof, same as a TOTP or
-  WebAuthn one). The proof is checked at the account's *current* strength, so
-  a password proof never satisfies an account that has since gained a second
-  factor, even within the window. A **federated** account with no second
-  factor still passes without a challenge — stage 1's stated interim, closed
-  by stage 2's upstream re-authentication proof (D4) — except at the three
-  sites that need a first-factor-specific proof it cannot give (enrolling a
-  factor, registering a passkey, changing its recovery email), which refuse
-  it outright rather than letting it through.
+- **Closed by [RFC 154](../rfcs/accepted/154-step-up-asks-every-account-for-a-proof.md).**
+  Every account proves something at a step-up gate, whatever its strength. An
+  account with a second factor proves it (TOTP or WebAuthn, within the
+  5-minute freshness window). An account with no second factor proves a
+  first factor instead: a not-federated account re-proves its password on the
+  shared step-up page, or is already covered by the sign-in itself within the
+  window (a sign-in is a step-up proof, same as a TOTP or WebAuthn one); a
+  federated account instead re-proves itself at its upstream provider
+  (`prompt=login&max_age=0`), through the step-up page's own `Provider` view
+  (stage 2, D4). The proof is checked at the account's *current* strength and
+  federation state, so a password proof never satisfies an account that has
+  since gained a second factor or linked a provider, and a `federated` proof
+  never satisfies one that has since been unlinked, even within the window.
 
 ### 2026-09-22 — Administrator-issued account recovery (RFC 103)
 
@@ -1322,12 +1322,12 @@ A short FAQ. Source-level evidence is in
 > Step-up (5-minute freshness window) gates the most
 > dangerous admin operations whether or not a user has MFA
 > enrolled (3.5): one with a second factor proves it there;
-> one without steps up with their password instead (RFC 154
-> D1) — a local or directory account, that is. A federated
-> account with no second factor still passes unchallenged,
-> for now (RFC 154 stage 1's stated interim, §3.5's dated
-> entry above). Requiring a second factor of administrators
-> is recommended as the next RFC after 154 (RFC 154 §8).
+> one without steps up with a first-factor proof instead — a
+> password for a local or directory account (RFC 154 D1), or
+> re-proving itself at its upstream provider for a federated
+> one (RFC 154 stage 2, D4; §3.5's dated entry above).
+> Requiring a second factor of administrators is recommended
+> as the next RFC after 154 (RFC 154 §8).
 
 > *Q: How does sui-id integrate with HSMs?*
 >

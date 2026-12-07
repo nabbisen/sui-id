@@ -42,8 +42,10 @@ const EXPECTED: &[(&str, usize)] = &[
     ("crates/sui-id-store/src/commands.rs", 8),
     ("crates/sui-id-store/src/repos/email_outbox.rs", 4),
     (
+        // RFC 154 stage 2 §3.2: `insert_step_up` seals its own PKCE
+        // verifier, the same shape `insert`'s already does -- 4 -> 5.
         "crates/sui-id-store/src/repos/federation_login_attempt.rs",
-        4,
+        5,
     ),
     ("crates/sui-id-store/src/repos/federation_mfa_pending.rs", 2),
     // Review fix round 1 (H1): dropped from 5 to 3 -- `reseal_all` no

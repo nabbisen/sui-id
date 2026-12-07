@@ -337,7 +337,6 @@ pub static STRINGS_JA: Strings = Strings {
     factor_add_password_hint: "最初の 2 要素目を追加するには、現在のパスワードを入力してください。",
     factor_add_reauth_failed: "本人確認ができませんでした。パスワードを確認して、もう一度お試しください。",
     factor_add_reauth_unavailable: "現在、ディレクトリでパスワードを確認できません。しばらくしてからお試しください。",
-    factor_add_federated_unavailable: "外部の ID プロバイダーでサインインするアカウントは、ここではまだ 2 要素目を追加できません。",
     profile_passkeys_register_button: "パスキーを登録",
     profile_lang_section: "表示言語",
     profile_lang_lede: "サインイン後の画面で使用する言語。「ブラウザに従う」を選ぶとブラウザの設定 (Accept-Language) に応じて自動選択されます。",
@@ -433,7 +432,6 @@ pub static STRINGS_JA: Strings = Strings {
     me_email_change_confirm_no_current: "署名入りの状態でそのリンクを開くまで、何も変更されません。",
     me_email_change_confirm_button: "確認リンクを送信",
     me_email_change_confirm_cancel: "キャンセル",
-    me_email_change_unavailable: "このアカウントは外部の ID プロバイダーでサインインしているため、ここではまだメールアドレスを変更できません。管理者に変更を依頼してください。",
     me_overview_email_change_button: "メールアドレスを変更",
     me_overview_email_pending_change: |new_address, expires| {
         format!("{new_address} への変更が確認待ちです（期限: {expires}）")

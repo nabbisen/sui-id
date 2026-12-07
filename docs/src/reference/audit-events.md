@@ -50,17 +50,18 @@ user's MFA, and rotating the signing key — record what authorized them in a
 `step_up` note field, written in the same transaction as the action:
 
 - `fresh:<method>:<seconds>`: the administrator stepped up with `method`
-  (`totp`, `webauthn`, or — RFC 154 D1, an administrator with no second
-  factor — `password`, satisfied by the sign-in itself within the window)
-  that many seconds earlier;
+  (`totp`, `webauthn`, `password` — RFC 154 D1, a not-federated
+  administrator with no second factor, satisfied by the sign-in itself
+  within the window — or `federated` — RFC 154 stage 2 D4, a federated
+  administrator with no second factor, satisfied by a confirmed fresh
+  upstream sign-in) that many seconds earlier;
 - `not_applicable:system_principal`: the operator ran `sui-id admin reset-mfa`,
   with no session (MFA reset only).
 
 Before RFC 154, an administrator with no second factor recorded
-`not_required:no_second_factor` here and passed the gate with no challenge at
-all; that value no longer occurs for a local or directory administrator (a
-federated one with no second factor is RFC 154 stage 1's stated interim —
-see the threat model).
+`not_required:no_second_factor` here and passed the gate with no challenge
+at all. That value no longer occurs for any administrator, federated or
+not — RFC 154 stage 2 closed the last case of it (see the threat model).
 
 If the step-up has lapsed by the time the action commits, nothing is changed and
 the administrator is asked to step up again.

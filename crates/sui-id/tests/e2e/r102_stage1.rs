@@ -753,7 +753,7 @@ async fn r102_n1_fifth_wrong_password_on_the_step_up_page_revokes_the_session() 
 }
 
 #[tokio::test]
-async fn r102_b7_directory_user_rebinds_and_federated_user_is_refused() {
+async fn r102_b7_directory_user_rebinds_and_federated_user_is_challenged() {
     use sui_id_store::user_source::InMemoryUserSource;
     let mut state = test_app();
     let _admin = complete_setup_and_login(&state).await;
@@ -818,20 +818,52 @@ async fn r102_b7_directory_user_rebinds_and_federated_user_is_refused() {
     assert_eq!(r.status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(failure_count(&state, &bob).await, 0);
 
-    // A federated account: refused outright, before any password is
-    // asked for (D6's three sites refuse a federated no-second-factor
-    // account rather than redirecting it to a page it can't use).
+    // A federated account: RFC 154 stage 2 §3.1 means linking a provider
+    // stops the existing password freshness from counting at all (the
+    // dispatch's own "a password freshness stops counting the moment the
+    // account is linked"), so every gate below now redirects to the
+    // step-up page -- neither D6's old outright refusal nor the stage-1
+    // interim's free pass exists any more.
     let bob_id = user_of(&state, &bob).await;
-    let provider = uuid::Uuid::new_v4();
+    let now = chrono::Utc::now();
+    let provider_row = sui_id_store::models::FederationProviderRow {
+        id: sui_id_shared::ids::FederationProviderId::new(),
+        slug: "up".into(),
+        display_name: "Up".into(),
+        issuer: "https://up.test".into(),
+        client_id: "c".into(),
+        client_secret_enc: None,
+        scopes: "openid email".into(),
+        provision_mode: sui_id_store::models::ProvisionMode::LinkOnly,
+        enabled: true,
+        allowed_origins: String::new(),
+        config_version: 0,
+        activation_generation: 0,
+        validation_status: sui_id_store::models::ValidationStatus::RequiresReview,
+        evidence_config_version: None,
+        evidence_activation_generation: None,
+        evidence_policy_digest: None,
+        evidence_observed_at: None,
+        evidence_metadata_fingerprint: None,
+        evidence_jwks_fingerprint: None,
+        created_at: now,
+        updated_at: now,
+        id_token_algs: Some("RS256".into()),
+    };
+    sui_id_store::repos::federation_provider::create_enabled_for_test(
+        &state.db,
+        &provider_row,
+        None,
+    )
+    .await
+    .expect("seed enabled federation provider");
     exec(
         &state,
         format!(
-            "INSERT INTO federation_provider (id, slug, display_name, issuer, client_id, \
-             created_at, updated_at) VALUES ('{provider}', 'up', 'Up', 'https://up.test', 'c', \
-             '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'); \
-             INSERT INTO federation_link (user_id, provider_id, upstream_sub, linked_at, \
-             last_seen_at) VALUES ('{bob_id}', '{provider}', 'sub-1', '2026-01-01T00:00:00Z', \
-             '2026-01-01T00:00:00Z');"
+            "INSERT INTO federation_link (user_id, provider_id, upstream_sub, linked_at, \
+             last_seen_at) VALUES ('{bob_id}', '{}', 'sub-1', '2026-01-01T00:00:00Z', \
+             '2026-01-01T00:00:00Z');",
+            provider_row.id
         ),
     )
     .await;
@@ -842,36 +874,19 @@ async fn r102_b7_directory_user_rebinds_and_federated_user_is_refused() {
         "nickname=x",
     )
     .await;
-    assert_eq!(r.status, StatusCode::BAD_REQUEST);
-    // No `Accept-Language` header: the default locale is Japanese
-    // (`Locale::ALL`'s first entry), not English.
-    let federated_unavailable = sui_id_i18n::Locale::Ja
-        .strings()
-        .factor_add_federated_unavailable;
-    assert!(
-        r.body.contains(federated_unavailable),
-        "names the real reason, not a generic error: {}",
-        r.body
-    );
+    assert!(redirected_to_step_up(&r), "{}", r.status);
     // Refused outright, before any credential check -- not counted either,
     // same as the unreachable-source case above.
     assert_eq!(failure_count(&state, &bob).await, 0);
 
-    // `mfa_enroll_start` refuses it too, re-rendering the real MFA tab
-    // page with the same sentence as a flash notice (not the generic
-    // error page, which would have discarded it -- RFC 154 D6 review).
     let r = post(&state, "/me/security/mfa/enroll/start", &bob, "").await;
-    assert_eq!(r.status, StatusCode::OK);
-    assert!(r.body.contains(federated_unavailable), "{}", r.body);
+    assert!(redirected_to_step_up(&r), "{}", r.status);
     assert_eq!(failure_count(&state, &bob).await, 0);
 
-    // The federated interim's other half: a site that does *not* refuse a
-    // federated no-second-factor account (the general gate, stage 2's D4
-    // will eventually challenge) still passes it through unchallenged,
-    // exactly as `0.97.1` did -- not merely at the chooser's unit level,
-    // but through the real HTTP gate. `bob` has only the one session, so
-    // "revoke all others" trivially succeeds; what matters is that it
-    // succeeds immediately, never redirected to the step-up page.
+    // The general gate is no longer an exception either: stage 1's
+    // interim (letting a federated no-second-factor account through
+    // unchallenged) is gone in stage 2, so "revoke all others" is
+    // challenged exactly like the two sites above.
     let r = post(
         &state,
         "/me/security/sessions/revoke-all-others",
@@ -879,11 +894,20 @@ async fn r102_b7_directory_user_rebinds_and_federated_user_is_refused() {
         &format!("current_session={bob}"),
     )
     .await;
-    assert!(r.status.is_redirection(), "{}", r.status);
-    assert_eq!(
-        r.location.as_deref(),
-        Some("/me/security?msg=no_other_sessions"),
-        "not sent to step-up"
+    assert!(
+        redirected_to_step_up(&r),
+        "stage 2 removes the interim free pass: {}",
+        r.status
+    );
+
+    // The step-up page itself offers the linked, enabled provider as a
+    // button, naming it, rather than any form field.
+    let page = get(&state, "/me/security/step-up", &bob).await;
+    assert!(page.body.contains("Up"), "{}", page.body);
+    assert!(
+        page.body.contains("/me/security/step-up/federated/up"),
+        "{}",
+        page.body
     );
 }
 

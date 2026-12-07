@@ -28,8 +28,6 @@ pub async fn passkeys_get(
         role: user.role,
         active_tab: MeTab::Passkey,
     };
-    let federated_mfa_unavailable =
-        crate::handlers::federated_mfa_unavailable_for_page(&app, user_id).await;
     let passkeys = sui_id_store::repos::user_webauthn_credentials::list_for_user(&app.db, user_id)
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
@@ -54,7 +52,6 @@ pub async fn passkeys_get(
     let resp = axum::response::Html(sui_id_web::render_me_passkey(
         MePasskeyData {
             shell,
-            federated_mfa_unavailable,
             passkeys: descriptors,
             origin_eligible,
             csrf_token: csrf_tok.clone(),
@@ -100,7 +97,6 @@ pub async fn passkey_register_start(
     state_ext: AppStateExt,
     CurrentUser(user_id): CurrentUser,
     ctx: crate::handlers::SessionContext,
-    crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
     jar: CookieJar,
     Form(form): Form<PasskeyRegisterStartForm>,
 ) -> Result<Response, HttpError> {
@@ -115,24 +111,17 @@ pub async fn passkey_register_start(
     // handling for an account that has a factor and one that doesn't
     // (RFC 154 dispatch §3.5's "measure first": the script never inspects
     // the response body or Location, it just follows any opaque redirect
-    // to the step-up page). A federated account with no factor is refused
-    // outright, in JSON, as before (D4, stage 2, is not built yet).
-    match crate::handlers::require_fresh_step_up_or_refuse_federated(
+    // to the step-up page). RFC 154 stage 2 (D4): a federated account with
+    // no factor proves itself through the step-up page's own `Provider`
+    // view instead, through this same gate.
+    if let Err(resp) = crate::handlers::require_fresh_step_up(
         &app,
         &ctx,
         &crate::handlers::StepUpTarget::ManagePasskeys,
     )
     .await
     {
-        Ok(crate::handlers::StepUpOrFederatedOutcome::Proceed) => {}
-        Ok(crate::handlers::StepUpOrFederatedOutcome::FederatedUnavailable) => {
-            let mut e = HttpError::api(CoreError::BadRequest(
-                lang.strings().factor_add_federated_unavailable.into(),
-            ));
-            e.force_status(axum::http::StatusCode::BAD_REQUEST);
-            return Ok(e.into_response());
-        }
-        Err(resp) => return Ok(resp),
+        return Ok(resp);
     }
     let started =
         sui_id_core::webauthn::start_registration(&app.db, &app.clock, app.issuer(), user_id)

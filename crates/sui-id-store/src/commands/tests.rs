@@ -192,7 +192,10 @@ fn k01_descriptor_maps_are_exhaustive_and_correct() {
         algorithm: "ed25519".into(),
         starts_signing_at: chrono::Utc::now(),
         reason: None,
-        step_up: SessionStepUpEvidence::NotRequired,
+        step_up: SessionStepUpEvidence::Fresh {
+            method: "totp".into(),
+            age_secs: 10,
+        },
     };
     assert_eq!(K01::descriptor(&event).name, "signing_key.rotate");
 }
@@ -469,27 +472,21 @@ fn b4_every_gated_descriptor_requires_step_up() {
 #[test]
 fn b4_session_evidence_renders_only_session_forms() {
     // Structural: `SessionStepUpEvidence` is what a session-bound entry
-    // computes, and it has exactly these two forms. The system-principal
+    // computes, and RFC 154 stage 2 §3.1 leaves it exactly this one form
+    // -- stage 1's `NotRequired` interim is gone. The system-principal
     // form is written only by the operator entries, `U07Event::OperatorReset`
     // and `U37Event::OperatorIssued`.
-    for evidence in [
-        SessionStepUpEvidence::Fresh {
-            method: "totp".into(),
-            age_secs: 12,
-        },
-        SessionStepUpEvidence::NotRequired,
-    ] {
-        let rendered = evidence.as_attribute();
-        assert!(
-            rendered.starts_with("fresh:") || rendered == "not_required:no_second_factor",
-            "{rendered}"
-        );
-        assert!(!rendered.contains("not_applicable"));
-        // Exhaustive: adding a variant fails to compile here until it is
-        // considered.
-        match evidence {
-            SessionStepUpEvidence::Fresh { .. } | SessionStepUpEvidence::NotRequired => {}
-        }
+    let evidence = SessionStepUpEvidence::Fresh {
+        method: "totp".into(),
+        age_secs: 12,
+    };
+    let rendered = evidence.as_attribute();
+    assert!(rendered.starts_with("fresh:"), "{rendered}");
+    assert!(!rendered.contains("not_applicable"));
+    // Exhaustive: adding a variant fails to compile here until it is
+    // considered.
+    match evidence {
+        SessionStepUpEvidence::Fresh { .. } => {}
     }
     assert_eq!(
         SessionStepUpEvidence::Fresh {
@@ -509,7 +506,10 @@ fn b4_only_the_operator_reset_records_not_applicable() {
         totp_removed: false,
         passkeys_removed: 0,
         reason: None,
-        step_up: SessionStepUpEvidence::NotRequired,
+        step_up: SessionStepUpEvidence::Fresh {
+            method: "totp".into(),
+            age_secs: 12,
+        },
     };
     let cli = U07Event::OperatorReset {
         user_id: uid,
@@ -524,10 +524,7 @@ fn b4_only_the_operator_reset_records_not_applicable() {
             .find(|(k, _)| *k == "step_up")
             .map(|(_, v)| v.to_owned())
     };
-    assert_eq!(
-        step_up(&web).as_deref(),
-        Some("not_required:no_second_factor")
-    );
+    assert_eq!(step_up(&web).as_deref(), Some("fresh:totp:12"));
     assert_eq!(
         step_up(&cli).as_deref(),
         Some("not_applicable:system_principal")
@@ -911,14 +908,23 @@ fn unparseable_method_is_stale_whatever_its_age() {
 }
 
 #[test]
-fn federated_with_no_second_factor_is_the_stage_one_interim_regardless_of_proof() {
-    // The 0.97.1 free pass stays, for a federated account only, until
-    // RFC 154 D4 (stage 2) gives it an equivalent proof.
+fn federated_with_no_second_factor_and_no_proof_is_stale() {
+    // RFC 154 stage 2 §3.1: the stage-1 free pass is gone. A federated
+    // account with no second factor and no recorded proof must challenge,
+    // same as any other account.
     let now = step_up_now();
     assert_eq!(
         step_up_rule(false, true, None, None, now, STEP_UP_FRESHNESS_SECS),
-        StepUpRuleOutcome::FederatedInterimNotRequired
+        StepUpRuleOutcome::Stale
     );
+}
+
+#[test]
+fn federated_with_no_second_factor_fresh_password_is_stale() {
+    // RFC 154 stage 2 §3.1's table: `password` stops counting the moment
+    // the account is linked to a provider, even though it would have
+    // counted for the same account before it linked one (D1/D2).
+    let now = step_up_now();
     assert_eq!(
         step_up_rule(
             false,
@@ -928,7 +934,62 @@ fn federated_with_no_second_factor_is_the_stage_one_interim_regardless_of_proof(
             now,
             STEP_UP_FRESHNESS_SECS
         ),
-        StepUpRuleOutcome::FederatedInterimNotRequired
+        StepUpRuleOutcome::Stale
+    );
+}
+
+#[test]
+fn federated_with_no_second_factor_fresh_federated_proof_is_fresh() {
+    // RFC 154 stage 2 (D4): the equivalent first-factor proof a federated
+    // account with no second factor now has.
+    let now = step_up_now();
+    assert_eq!(
+        step_up_rule(
+            false,
+            true,
+            Some(now),
+            Some("federated"),
+            now,
+            STEP_UP_FRESHNESS_SECS
+        ),
+        StepUpRuleOutcome::Fresh(RecordedStepUpMethod::Federated)
+    );
+}
+
+#[test]
+fn not_federated_with_no_second_factor_fresh_federated_proof_is_stale() {
+    // The mirror image: `federated` stops counting the moment the
+    // account is unlinked, even if the proof was recorded while it was
+    // still linked.
+    let now = step_up_now();
+    assert_eq!(
+        step_up_rule(
+            false,
+            false,
+            Some(now),
+            Some("federated"),
+            now,
+            STEP_UP_FRESHNESS_SECS
+        ),
+        StepUpRuleOutcome::Stale
+    );
+}
+
+#[test]
+fn second_factor_fresh_federated_proof_is_stale() {
+    // D3's downgrade-walk guard applies to `federated` too: it never
+    // satisfies an account that currently has a second factor.
+    let now = step_up_now();
+    assert_eq!(
+        step_up_rule(
+            true,
+            true,
+            Some(now),
+            Some("federated"),
+            now,
+            STEP_UP_FRESHNESS_SECS
+        ),
+        StepUpRuleOutcome::Stale
     );
 }
 
@@ -970,9 +1031,35 @@ fn recorded_step_up_method_parse_and_second_factor_eligibility() {
         RecordedStepUpMethod::parse("password"),
         Some(RecordedStepUpMethod::Password)
     );
+    assert_eq!(
+        RecordedStepUpMethod::parse("federated"),
+        Some(RecordedStepUpMethod::Federated)
+    );
     assert_eq!(RecordedStepUpMethod::parse("recovery_code"), None);
     assert_eq!(RecordedStepUpMethod::parse(""), None);
     assert!(RecordedStepUpMethod::Totp.satisfies_second_factor());
     assert!(RecordedStepUpMethod::Webauthn.satisfies_second_factor());
     assert!(!RecordedStepUpMethod::Password.satisfies_second_factor());
+    assert!(!RecordedStepUpMethod::Federated.satisfies_second_factor());
+}
+
+#[test]
+fn recorded_step_up_method_counts_now_matches_the_table() {
+    // RFC 154 stage 2 §3.1's table, exhaustively: (has_second_factor,
+    // is_federated) against every method.
+    use RecordedStepUpMethod::{Federated, Password, Totp, Webauthn};
+    for (has_second_factor, is_federated) in
+        [(true, true), (true, false), (false, true), (false, false)]
+    {
+        assert!(Totp.counts_now(has_second_factor, is_federated));
+        assert!(Webauthn.counts_now(has_second_factor, is_federated));
+    }
+    assert!(Password.counts_now(false, false));
+    assert!(!Password.counts_now(false, true));
+    assert!(!Password.counts_now(true, false));
+    assert!(!Password.counts_now(true, true));
+    assert!(Federated.counts_now(false, true));
+    assert!(!Federated.counts_now(false, false));
+    assert!(!Federated.counts_now(true, false));
+    assert!(!Federated.counts_now(true, true));
 }

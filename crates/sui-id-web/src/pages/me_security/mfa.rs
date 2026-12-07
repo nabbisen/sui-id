@@ -5,14 +5,6 @@ use crate::layout::{Chrome, Shell};
 
 pub struct MeMfaData {
     pub shell: MeShellData,
-    /// RFC 154 D1/D6: true only for a federated account with no second
-    /// factor — until stage 2 (D4) gives it an equivalent proof, it
-    /// cannot start enrolling one here at all. Every other account (with
-    /// or without a second factor already) sees the ordinary enroll
-    /// button; a no-factor local or directory account is asked for its
-    /// password on the shared step-up page, like any other gated action,
-    /// not inline on this card.
-    pub federated_mfa_unavailable: bool,
     pub totp_enabled: bool,
     pub passkey_count: usize,
     pub recovery_codes_remaining: usize,
@@ -34,7 +26,6 @@ pub fn render_me_mfa(
         let tabs = me_security_tabs(MeTab::Mfa, lang);
         let MeMfaData {
             shell,
-            federated_mfa_unavailable,
             totp_enabled,
             passkey_count,
             recovery_codes_remaining,
@@ -106,10 +97,6 @@ pub fn render_me_mfa(
                                         <button type="submit" class="danger">{t.profile_mfa_disable_button}</button>
                                     </form>
                                     </>
-                                }.into_any()
-                            } else if federated_mfa_unavailable {
-                                view! {
-                                    <p class="field__hint">{t.factor_add_federated_unavailable}</p>
                                 }.into_any()
                             } else {
                                 view! {

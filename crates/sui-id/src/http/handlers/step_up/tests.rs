@@ -274,10 +274,12 @@ fn unlink_federation_keeps_its_two_ids_in_order_through_the_round_trip() {
 /// `handlers.rs` -- not walked at all, since it is `handlers.rs`'s sibling
 /// file, not under this directory). Every handler under this directory
 /// must decide whether a session is stepped up through
-/// [`super::super::super::require_fresh_step_up`] or
-/// [`super::super::super::require_fresh_step_up_or_refuse_federated`]
-/// (re-exported by `handlers.rs`), never its own call to `user_has_mfa`,
-/// `first_factor_proof` or `first_factor_proof_decision`.
+/// [`super::super::super::require_fresh_step_up`] (re-exported by
+/// `handlers.rs`), never its own call to `user_has_mfa`,
+/// `first_factor_proof` or `first_factor_proof_decision`. RFC 154 stage 2
+/// §3.4 removes `require_fresh_step_up_or_refuse_federated`, the
+/// stage-1-only second way through this gate -- `require_fresh_step_up`
+/// is the only one left.
 ///
 /// Fix round F7: `admin/users.rs` used to be exempted file-wide for
 /// `user_has_mfa` (RFC 103 D6 needs a genuine second-factor proof for
@@ -334,7 +336,7 @@ fn no_other_handler_reimplements_the_rule() {
     assert!(
         offenders.is_empty(),
         "a handler outside step_up.rs re-implements the step-up rule instead of calling \
-         require_fresh_step_up / require_fresh_step_up_or_refuse_federated:\n{}",
+         require_fresh_step_up:\n{}",
         offenders.join("\n")
     );
 }
