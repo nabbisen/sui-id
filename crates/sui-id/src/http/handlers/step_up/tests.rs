@@ -196,8 +196,12 @@ fn every_step_up_target_round_trips_through_its_own_path() {
     let t = sui_id_i18n::Locale::En.strings();
     for target in &targets {
         let path = target.path();
-        let parsed = StepUpTarget::parse(&path)
-            .unwrap_or_else(|| panic!("{path} did not round-trip back to a target"));
+        let parsed = StepUpTarget::parse(&path);
+        assert!(
+            parsed.is_some(),
+            "{path} did not round-trip back to a target"
+        );
+        let parsed = parsed.unwrap();
         assert_eq!(&parsed, target, "{path} parsed back to a different target");
         assert_eq!(
             parsed.action(t),
@@ -220,13 +224,15 @@ fn unlink_federation_keeps_its_two_ids_in_order_through_the_round_trip() {
     let provider = FederationProviderId::new();
 
     let path = StepUpTarget::UnlinkFederation(user, provider).path();
-    match StepUpTarget::parse(&path) {
-        Some(StepUpTarget::UnlinkFederation(parsed_user, parsed_provider)) => {
-            assert_eq!(parsed_user, user);
-            assert_eq!(parsed_provider, provider);
-            assert_ne!(parsed_user, other_user);
-        }
-        other => panic!("expected UnlinkFederation, got {other:?}"),
+    let parsed = StepUpTarget::parse(&path);
+    assert!(
+        matches!(parsed, Some(StepUpTarget::UnlinkFederation(_, _))),
+        "expected UnlinkFederation, got {parsed:?}"
+    );
+    if let Some(StepUpTarget::UnlinkFederation(parsed_user, parsed_provider)) = parsed {
+        assert_eq!(parsed_user, user);
+        assert_eq!(parsed_provider, provider);
+        assert_ne!(parsed_user, other_user);
     }
 }
 
