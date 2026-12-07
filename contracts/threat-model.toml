@@ -257,6 +257,7 @@ entry_points = [
   "POST /me/security/email/verification",
   "GET /me/security/step-up",
   "POST /me/security/step-up",
+  "POST /me/security/step-up/federated/{slug}",
   "POST /me/security/step-up/webauthn/finish",
   "POST /me/security/step-up/webauthn/start",
   "GET /oauth2/authorize",

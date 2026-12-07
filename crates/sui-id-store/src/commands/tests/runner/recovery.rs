@@ -1,6 +1,10 @@
 use super::*;
 use crate::errors::RecoveryRefusal;
-use crate::models::{PasswordResetTokenRow, ResetTokenOrigin, Role, UserSource};
+use crate::models::{
+    FederationLinkRow, FederationProviderRow, PasswordResetTokenRow, ProvisionMode,
+    ResetTokenOrigin, Role, UserSource, ValidationStatus,
+};
+use sui_id_shared::ids::FederationProviderId;
 
 // ── RFC 103 stage 3 — U37, the D3 invalidations, U10 `origin` ─────────
 
@@ -23,6 +27,62 @@ pub(super) async fn seed_admin_with_fresh_step_up(
     })
     .await
     .expect("step up");
+    (admin, session)
+}
+
+/// An administrator genuinely federated (a real `federation_link` row, so
+/// `counts_now`'s own rule -- not just D6's -- treats the proof as live),
+/// with no second factor, fresh by `federated` (RFC 154 stage 2 D4) rather
+/// than `totp`: exactly the account D6 must still refuse.
+pub(super) async fn seed_federated_admin_with_fresh_step_up(
+    db: &Database,
+) -> (UserId, sui_id_shared::ids::SessionId) {
+    let (admin, session) = an_admin_session(db).await;
+    let now = Utc::now();
+    let provider_id = FederationProviderId::new();
+    let provider = FederationProviderRow {
+        id: provider_id,
+        slug: "d6-provider".into(),
+        display_name: "D6 Provider".into(),
+        issuer: "https://idp.d6.example".into(),
+        client_id: "client".into(),
+        client_secret_enc: None,
+        scopes: "openid email".into(),
+        provision_mode: ProvisionMode::ProvisionOnFirstLogin,
+        enabled: true,
+        allowed_origins: String::new(),
+        config_version: 0,
+        activation_generation: 0,
+        validation_status: ValidationStatus::RequiresReview,
+        evidence_config_version: None,
+        evidence_activation_generation: None,
+        evidence_policy_digest: None,
+        evidence_observed_at: None,
+        evidence_metadata_fingerprint: None,
+        evidence_jwks_fingerprint: None,
+        created_at: now,
+        updated_at: now,
+        id_token_algs: None,
+    };
+    repos::federation_provider::create_enabled_for_test(db, &provider, None)
+        .await
+        .expect("seed provider");
+    repos::federation_link::upsert(
+        db,
+        FederationLinkRow {
+            user_id: admin,
+            provider_id,
+            upstream_sub: "sub-d6-admin".into(),
+            upstream_email: None,
+            linked_at: now,
+            last_seen_at: now,
+        },
+    )
+    .await
+    .expect("link admin to provider");
+    db.with_conn(move |c| repos::sessions::record_step_up_within_tx(c, session, "federated", now))
+        .await
+        .expect("step up");
     (admin, session)
 }
 
@@ -473,6 +533,25 @@ async fn u37_web_needs_a_fresh_step_up() {
         "lapsed rolls back"
     );
 
+    assert_eq!(token_rows(&db).await, 0);
+    assert_eq!(audit_rows(&db).await, 0);
+}
+
+/// RFC 154 stage 2: D4 lets `federated` stand in for `password` as a
+/// first-factor proof, but D6 asks for a proof that satisfies a second
+/// factor specifically -- `federated` never does (same footing as
+/// `password`), so a federated administrator fresh by `federated` is
+/// refused here exactly like one fresh by `password` already is above.
+#[tokio::test]
+async fn u37_a_federated_fresh_proof_does_not_satisfy_d6() {
+    let db = fresh_db();
+    let target = seed_user(&db, |_| {}).await;
+    let (admin, session) = seed_federated_admin_with_fresh_step_up(&db).await;
+    let r = issue_web(&db, admin, session, target, REASON, Utc::now()).await;
+    assert!(
+        matches!(r, Err(StoreError::StepUpRequired)),
+        "a federated proof does not satisfy a second-factor-only gate"
+    );
     assert_eq!(token_rows(&db).await, 0);
     assert_eq!(audit_rows(&db).await, 0);
 }

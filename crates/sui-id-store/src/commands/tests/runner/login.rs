@@ -902,6 +902,217 @@ async fn l05_moves_authenticated_at_and_authenticated_by_together() {
     );
 }
 
+/// RFC 154 stage 2 §3.4: a step-up-purpose attempt bound to this exact
+/// session/user, matching `federation.rs`'s own `start_federated_step_up`
+/// (`AttemptSeed::StepUp`). `require_step_up_attempt_within_tx` checks
+/// purpose + session + user, not `status` -- no `claim()` call needed.
+async fn a_step_up_federation_attempt(
+    db: &Database,
+    provider_id: FederationProviderId,
+    session_id: SessionId,
+    user_id: UserId,
+    tag: u8,
+) -> FederationLoginAttemptId {
+    let now = Utc::now();
+    let row = repos::federation_login_attempt::insert_step_up(
+        db,
+        provider_id,
+        0,
+        0,
+        [tag; 32],
+        [tag.wrapping_add(1); 32],
+        [tag.wrapping_add(2); 32],
+        b"verifier",
+        "https://example.com/cb".into(),
+        None,
+        session_id,
+        user_id,
+        now,
+    )
+    .await
+    .expect("insert step-up attempt");
+    // `require_step_up_attempt_within_tx`'s own `complete_within_tx` only
+    // transitions `exchanging -> completed` -- the real HTTP callback
+    // claims the attempt (`pending -> exchanging`) before L05 ever runs.
+    repos::federation_login_attempt::claim(
+        db,
+        row.id,
+        now,
+        provider_id,
+        0,
+        0,
+        [tag.wrapping_add(2); 32],
+    )
+    .await
+    .expect("claim step-up attempt")
+    .id
+}
+
+/// RFC 154 stage 2 §3.4's own in-transaction guard: a federated proof
+/// satisfies only a no-second-factor session. If a second factor is
+/// enrolled after the HTTP layer's own checks pass but before L05
+/// commits, L05 re-reads the account's current factors inside its own
+/// transaction and refuses -- same shape as
+/// `l05_password_proof_rolls_back_once_a_second_factor_has_appeared`.
+#[tokio::test]
+async fn l05_federated_proof_rolls_back_once_a_second_factor_has_appeared() {
+    let db = fresh_db();
+    let user = a_user();
+    repos::users::create(&db, &user).await.expect("create user");
+    let session_id = seed_active_session(&db, user.id).await;
+    let provider_id = seed_federation_provider(&db).await;
+    seed_federation_link(&db, user.id, provider_id).await;
+    let attempt_id = a_step_up_federation_attempt(&db, provider_id, session_id, user.id, 1).await;
+
+    repos::user_totp::upsert_pending(&db, user.id, b"totp-secret-placeholder")
+        .await
+        .expect("seed totp");
+    repos::user_totp::confirm_with_recovery(&db, user.id, br#"["code-1","code-2"]"#)
+        .await
+        .expect("confirm totp");
+
+    let result = complete_step_up(
+        &db,
+        user.id,
+        session_id,
+        StepUpProof::Federated { attempt_id },
+        "/me/security".into(),
+        Utc::now(),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(StoreError::NotFound)),
+        "a federated proof no longer satisfies an account that now has a second factor"
+    );
+
+    let session = repos::sessions::get(&db, session_id)
+        .await
+        .expect("get session");
+    assert!(session.last_step_up_at.is_none(), "rolled back");
+    assert_eq!(
+        latest_audit_action(&db).await,
+        None,
+        "nothing written on the refusal"
+    );
+
+    // Control: the identical call, on an account that never gained a
+    // second factor, really does succeed.
+    let other_user = a_user();
+    repos::users::create(&db, &other_user)
+        .await
+        .expect("create user");
+    let other_session_id = seed_active_session(&db, other_user.id).await;
+    seed_federation_link(&db, other_user.id, provider_id).await;
+    let other_attempt_id =
+        a_step_up_federation_attempt(&db, provider_id, other_session_id, other_user.id, 2).await;
+    complete_step_up(
+        &db,
+        other_user.id,
+        other_session_id,
+        StepUpProof::Federated {
+            attempt_id: other_attempt_id,
+        },
+        "/me/security".into(),
+        Utc::now(),
+    )
+    .await
+    .expect("a federated proof satisfies an account with no second factor");
+    let other_session = repos::sessions::get(&db, other_session_id)
+        .await
+        .expect("get session");
+    assert!(other_session.last_step_up_at.is_some());
+    assert_eq!(
+        other_session.last_step_up_method,
+        Some("federated".to_owned())
+    );
+}
+
+/// RFC 154 stage 2 §3.4's own in-transaction guard, the link side: the
+/// HTTP layer's own check 2 (`federation.rs`'s `find_by_sub`) already re-
+/// validates the link at callback time, so a link removed before the
+/// callback never reaches L05 at all -- this test exercises L05's *own*
+/// `still_linked` re-check directly, the one guard no HTTP-level check
+/// duplicates (a link removed in the narrower window between the HTTP
+/// check and this transaction's commit).
+#[tokio::test]
+async fn l05_federated_proof_rolls_back_once_the_link_has_been_removed() {
+    let db = fresh_db();
+    let user = a_user();
+    repos::users::create(&db, &user).await.expect("create user");
+    let session_id = seed_active_session(&db, user.id).await;
+    let provider_id = seed_federation_provider(&db).await;
+    seed_federation_link(&db, user.id, provider_id).await;
+    let attempt_id = a_step_up_federation_attempt(&db, provider_id, session_id, user.id, 3).await;
+
+    // No `federation_link::delete` exists (removal isn't a production
+    // surface); matches `federation.rs`'s own
+    // `f03_invalidated_when_the_link_is_removed_without_the_row_cascading`.
+    db.with_conn({
+        let user_id = user.id;
+        move |conn| {
+            conn.execute_batch("PRAGMA foreign_keys = OFF;")?;
+            conn.execute(
+                "DELETE FROM federation_link WHERE user_id = ?1 AND provider_id = ?2",
+                [user_id.to_string(), provider_id.to_string()],
+            )?;
+            conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+            Ok(())
+        }
+    })
+    .await
+    .expect("remove the link without cascading the row");
+
+    let result = complete_step_up(
+        &db,
+        user.id,
+        session_id,
+        StepUpProof::Federated { attempt_id },
+        "/me/security".into(),
+        Utc::now(),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(StoreError::NotFound)),
+        "a federated proof no longer satisfies an account whose link was removed"
+    );
+
+    let session = repos::sessions::get(&db, session_id)
+        .await
+        .expect("get session");
+    assert!(session.last_step_up_at.is_none(), "rolled back");
+    assert_eq!(
+        latest_audit_action(&db).await,
+        None,
+        "nothing written on the refusal"
+    );
+
+    // Control: the identical call, with the link still in place, succeeds.
+    let other_user = a_user();
+    repos::users::create(&db, &other_user)
+        .await
+        .expect("create user");
+    let other_session_id = seed_active_session(&db, other_user.id).await;
+    seed_federation_link(&db, other_user.id, provider_id).await;
+    let other_attempt_id =
+        a_step_up_federation_attempt(&db, provider_id, other_session_id, other_user.id, 4).await;
+    complete_step_up(
+        &db,
+        other_user.id,
+        other_session_id,
+        StepUpProof::Federated {
+            attempt_id: other_attempt_id,
+        },
+        "/me/security".into(),
+        Utc::now(),
+    )
+    .await
+    .expect("a federated proof satisfies a still-linked account");
+    let other_session = repos::sessions::get(&db, other_session_id)
+        .await
+        .expect("get session");
+    assert!(other_session.last_step_up_at.is_some());
+}
+
 // ── L06 — step-up failure ────────────────────────────────────────────
 
 #[tokio::test]

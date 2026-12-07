@@ -1815,12 +1815,14 @@ pub async fn issue_recovery_link_as_admin(
     db.class_a(context, move |tx: &mut ClassATx<'_, U37>| {
         let reason = validated_recovery_reason(&reason)?;
         let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, admin, now)?;
-        // RFC 103 D6, kept under RFC 154 D1: this operation demands a
+        // RFC 103 D6, kept under RFC 154 stage 2: this operation demands a
         // genuine *second*-factor proof, specifically -- not merely
         // `Fresh`. An administrator with no second factor can now reach
-        // `Fresh { method: "password", .. }` on a plain step-up (D1), and
-        // a password re-prompt is no stronger a proof for this than it
-        // ever was; `not_required` is refused here too, as before.
+        // `Fresh { method: "password", .. }` (D1) or, if federated,
+        // `Fresh { method: "federated", .. }` (D4) on a plain step-up;
+        // neither is a stronger proof for this than a password re-prompt
+        // ever was, so both are refused here, same as any other first-
+        // factor-only proof.
         let satisfies_second_factor = matches!(&step_up, SessionStepUpEvidence::Fresh { method, .. }
             if RecordedStepUpMethod::parse(method).is_some_and(RecordedStepUpMethod::satisfies_second_factor));
         if !satisfies_second_factor {
