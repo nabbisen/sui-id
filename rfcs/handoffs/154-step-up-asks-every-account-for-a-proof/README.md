@@ -7,7 +7,16 @@
   reviewed one by one (D7). Both stages have landed.
 - Proposed the same day, and revised before the decision, after a second review against the project's principles.
 
-**Whose turn it is:** the architect's: the `0.98.0` closure check for this RFC, then release preparation.
+**Whose turn it is:** the implementation role's, on `0.98.0`'s release preparation. It can start now, on `main`.
+
+**Release preparation dispatched 2026-12-08:**
+[`release-0.98.0-preparation-2026-12-08.md`](release-0.98.0-preparation-2026-12-08.md). Besides the version bump, the
+CHANGELOG and the upgrade note, it fixes the rehearsal's release notes (§A2), so the rehearsal can run on the prepared
+commit. The release also carries `serde_json` 1.0.157 (`c554751`), for RUSTSEC-2026-0650, which the Step 0 audit found
+on `main`.
+
+**Closure checked 2026-12-08:** [`closure-assessment-0.98.0-2026-12-08.md`](closure-assessment-0.98.0-2026-12-08.md).
+Every §6 condition is held by a test that a named mutation fails. RFC 154 moves to `done/` with the release records.
 
 **Stage 2 landed 2026-12-08** (`8aaac72`, CI `47841883268`, 29 of 29), after one fix round. A step-up that fails
 before the claim now returns the person to the step-up page with a true sentence (`not_completed`), but only when the
