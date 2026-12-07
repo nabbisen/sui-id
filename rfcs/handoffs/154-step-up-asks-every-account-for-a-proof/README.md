@@ -4,10 +4,15 @@
 
 **Status.**
 - **Accepted 2026-12-06**, every recommendation as written (the RFC's *Approved by*). Built as `0.98.0`, in two stages
-  reviewed one by one (D7). Stage 1 is dispatched.
+  reviewed one by one (D7). Both stages have landed.
 - Proposed the same day, and revised before the decision, after a second review against the project's principles.
 
-**Whose turn it is:** the implementation role's, on stage 2's fix round. It can start now, on `main`.
+**Whose turn it is:** the architect's: the `0.98.0` closure check for this RFC, then release preparation.
+
+**Stage 2 landed 2026-12-08** (`8aaac72`, CI `47841883268`, 29 of 29), after one fix round. A step-up that fails
+before the claim now returns the person to the step-up page with a true sentence (`not_completed`), but only when the
+request carries the session that started it. Anyone else sees sign-in's response, unchanged. A callback with no
+session is refused and audited. The architect re-ran the round's six mutations on `8aaac72`; each fails.
 
 **Stage 2 returned 2026-12-07** (`main` at `d4b6050`, CI `47817870370`, 29 of 29). The architect's review asks for
 one fix round, five items:
