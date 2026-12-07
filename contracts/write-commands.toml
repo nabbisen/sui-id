@@ -1076,8 +1076,8 @@ class = "P"
 status = "implemented"  # implemented | target-absent | target-legacy
 sealed = false
 owner = "Federated login attempt start / RFC 096 federation login"
-rationale = "short-lived one-time protocol state, the same shape as U32/U33/T01 (sealed = false, Class P): precedes any authentication outcome, so there is no login event to chain yet. F01-F06 are RFC 094's own closed design of the six post-claim transitions on an *existing* attempt row (guarded exchanging -> completed/failed, MFA continuation, WebAuthn ceremony); this is the CREATE that precedes all of them, a different operation shape within the same family -- numbered into it the way RFC 102 added U30-U33 to the existing U family without reopening RFC 094, not an owner-only extension of a closed six"
-mutation_surface = "`federation_login_attempt::insert`"
+rationale = "short-lived one-time protocol state, the same shape as U32/U33/T01 (sealed = false, Class P): precedes any authentication outcome, so there is no login event to chain yet. F01-F06 are RFC 094's own closed design of the six post-claim transitions on an *existing* attempt row (guarded exchanging -> completed/failed, MFA continuation, WebAuthn ceremony); this is the CREATE that precedes all of them, a different operation shape within the same family -- numbered into it the way RFC 102 added U30-U33 to the existing U family without reopening RFC 094, not an owner-only extension of a closed six. RFC 154 stage 2 §3.2 added `insert_step_up`: a step-up re-authentication attempt, not a sign-in -- a local session is already authenticated when it is created, but the row itself still names no *step-up* outcome until the callback resolves it (fresh/stale, refused), so it is the same Class-P shape as `insert`'s own sign-in row, not a new command"
+mutation_surface = "`federation_login_attempt::insert`, `federation_login_attempt::insert_step_up`"
 files = ["crates/sui-id-store/src/repos/federation_login_attempt.rs"]
 test_id = "`a_pending_row_is_inserted_and_readable`"
 

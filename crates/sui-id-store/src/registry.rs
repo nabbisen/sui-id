@@ -239,6 +239,10 @@ pub enum AuditEventKind {
     AuthStepUpFailure,
     /// `auth.step_up.session_revoked` — L06, threshold-crossing branch.
     AuthStepUpSessionRevoked,
+    /// `auth.step_up.federated_refused` — RFC 154 stage 2 §3.2: a federated
+    /// step-up attempt was refused (another session, another identity, not
+    /// confirmed fresh, or the provider unavailable/disabled).
+    AuthStepUpFederatedRefused,
     /// `auth.mfa.factor_added` — U12, U14 and U15 (RFC 102 B7).
     AuthMfaFactorAdded,
     /// `auth.login.success` — L01, the password sign-in (RFC 102 Part A).

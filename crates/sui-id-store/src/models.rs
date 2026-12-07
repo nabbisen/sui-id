@@ -1223,6 +1223,39 @@ impl std::str::FromStr for FederationLoginAttemptStatus {
     }
 }
 
+/// `federation_login_attempt.purpose` (RFC 154 stage 2 §3.2, migration
+/// 0062): whether an attempt is an ordinary sign-in, or a step-up
+/// re-authentication on an existing session. The table's own `CHECK`
+/// enforces that a `StepUp` row always carries `step_up_session_id` and
+/// `step_up_user_id`, and a `SignIn` row never does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FederationLoginAttemptPurpose {
+    SignIn,
+    StepUp,
+}
+
+impl FederationLoginAttemptPurpose {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::SignIn => "sign_in",
+            Self::StepUp => "step_up",
+        }
+    }
+}
+
+impl std::str::FromStr for FederationLoginAttemptPurpose {
+    type Err = crate::errors::StoreError;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "sign_in" => Ok(Self::SignIn),
+            "step_up" => Ok(Self::StepUp),
+            other => Err(crate::errors::StoreError::InvalidData(format!(
+                "unknown federation_login_attempt purpose: {other:?}"
+            ))),
+        }
+    }
+}
+
 /// A row in the `federation_login_attempt` table (RFC 096 :577-589, migration
 /// 0046). `pkce_verifier_sealed` is AAD-bound to `id`, `provider_id`,
 /// `provider_config_version` and `provider_activation_generation` — all four
@@ -1249,8 +1282,19 @@ pub struct FederationLoginAttemptRow {
     /// unexpired re-authentication marker matching this exact request:
     /// the moment sui-id asked the upstream provider for a fresh
     /// sign-in (`prompt=login&max_age=0`). `None` for an ordinary
-    /// federated sign-in that was not asked to be fresh.
+    /// federated sign-in that was not asked to be fresh. Always `Some`
+    /// for a `StepUp` attempt (migration 0062's own `CHECK`): a step-up
+    /// always asks the provider for a fresh sign-in.
     pub fresh_requested_at: Option<DateTime<Utc>>,
+    /// RFC 154 stage 2 §3.2. `SignIn` for every attempt before this
+    /// stage, and for every ordinary sign-in since.
+    pub purpose: FederationLoginAttemptPurpose,
+    /// The session this step-up is re-authenticating. `None` for a
+    /// `SignIn` attempt.
+    pub step_up_session_id: Option<sui_id_shared::ids::SessionId>,
+    /// The user this step-up is re-authenticating. `None` for a
+    /// `SignIn` attempt.
+    pub step_up_user_id: Option<sui_id_shared::ids::UserId>,
 }
 
 /// `federation_mfa_pending.status` (RFC 096 :731-732, migration 0047).

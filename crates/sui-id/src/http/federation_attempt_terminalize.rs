@@ -65,7 +65,8 @@ use sui_id_store::repos::audit::emit_must_attempt;
 use sui_id_store::repos::federation_login_attempt;
 use sui_id_store::repos::federation_provider::{
     AUDIT_LINK_REQUIRED_DESCRIPTOR, AUDIT_SIGNIN_DENIED_DESCRIPTOR,
-    AUDIT_SIGNIN_UPSTREAM_FAILURE_DESCRIPTOR, AUDIT_TAKEOVER_BLOCKED_DESCRIPTOR,
+    AUDIT_SIGNIN_UPSTREAM_FAILURE_DESCRIPTOR, AUDIT_STEP_UP_FEDERATED_REFUSED_DESCRIPTOR,
+    AUDIT_TAKEOVER_BLOCKED_DESCRIPTOR,
 };
 
 /// The closed set of `reason` tokens a [`TerminalFailureReason::
@@ -185,12 +186,42 @@ impl DeniedDetail {
     }
 }
 
+/// RFC 154 stage 2 §3.2: the closed set of `reason` tokens a
+/// [`TerminalFailureReason::StepUpRefused`] emission can carry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepUpRefusalDetail {
+    /// Check 1: the callback's own session does not match
+    /// `step_up_session_id`, or that session is no longer live or no
+    /// longer `step_up_user_id`'s.
+    OtherSession,
+    /// Check 2: the ID token's `(iss, sub)` resolves to someone other than
+    /// `step_up_user_id` (including "no local link at all").
+    OtherIdentity,
+    /// Check 3: `resolve_federated_sign_in_time` found no confirmed new
+    /// sign-in.
+    NotConfirmedFresh,
+    /// The provider is disabled, or could not be reached, between the
+    /// start and the callback (or at the start itself).
+    ProviderUnavailable,
+}
+
+impl StepUpRefusalDetail {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::OtherSession => "other_session",
+            Self::OtherIdentity => "other_identity",
+            Self::NotConfirmedFresh => "not_confirmed_fresh",
+            Self::ProviderUnavailable => "provider_unavailable",
+        }
+    }
+}
+
 /// F05's closed reason enum — the manifest's own *"exact Class-B sum"*.
-/// Picks which of the four registry-declared descriptors
-/// [`terminalize_and_audit`] emits. `UpstreamFailure` and `Denied` each
-/// carry their own closed detail (module doc, above); `TakeoverBlocked`
-/// and `LinkRequired` carry none, because each has exactly one legitimate
-/// `reason` value today.
+/// Picks which of the five registry-declared descriptors
+/// [`terminalize_and_audit`] emits. `UpstreamFailure`, `Denied` and
+/// `StepUpRefused` each carry their own closed detail (module doc, above);
+/// `TakeoverBlocked` and `LinkRequired` carry none, because each has
+/// exactly one legitimate `reason` value today.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TerminalFailureReason {
     /// A transport/token-level failure talking to the upstream IdP, found
@@ -206,6 +237,11 @@ pub enum TerminalFailureReason {
     /// Every other post-claim denial: validation, mapping, disabled
     /// provider/user, or sign-in commit failure.
     Denied(DeniedDetail),
+    /// RFC 154 stage 2 §3.2: a federated step-up re-authentication was
+    /// refused. Unlike the four sign-in reasons above, this one's actor
+    /// is always known (`step_up_user_id`) -- see [`terminalize_and_audit`]'s
+    /// `target_is_actor` handling.
+    StepUpRefused(StepUpRefusalDetail),
 }
 
 impl TerminalFailureReason {
@@ -215,6 +251,7 @@ impl TerminalFailureReason {
             Self::TakeoverBlocked => &AUDIT_TAKEOVER_BLOCKED_DESCRIPTOR,
             Self::LinkRequired => &AUDIT_LINK_REQUIRED_DESCRIPTOR,
             Self::Denied(_) => &AUDIT_SIGNIN_DENIED_DESCRIPTOR,
+            Self::StepUpRefused(_) => &AUDIT_STEP_UP_FEDERATED_REFUSED_DESCRIPTOR,
         }
     }
 
@@ -226,7 +263,18 @@ impl TerminalFailureReason {
             Self::TakeoverBlocked => "email_collision",
             Self::LinkRequired => "unlinked_identity",
             Self::Denied(d) => d.as_str(),
+            Self::StepUpRefused(d) => d.as_str(),
         }
+    }
+
+    /// Whether this reason's `target` is the same user as its `actor`
+    /// (RFC 154 stage 2 §3.2: a step-up acts on oneself, the same
+    /// convention `L05_SUCCESS` already uses). `false` for the four
+    /// sign-in reasons, every one of which `terminalize_and_audit`'s
+    /// existing call sites already write with `target: None` regardless
+    /// of whether `actor` happens to be known -- unchanged by this stage.
+    fn target_is_actor(self) -> bool {
+        matches!(self, Self::StepUpRefused(_))
     }
 }
 
@@ -250,12 +298,17 @@ pub async fn terminalize_and_audit(
         .attribute("provider_id", provider_id.to_string())
         .attribute("reason", reason.reason_token())
         .build();
+    let target = if reason.target_is_actor() {
+        actor.map(|u| sui_id_store::registry::AuditTarget(u.to_string()))
+    } else {
+        None
+    };
     let _ = emit_must_attempt(
         db,
         reason.descriptor(),
         at,
         actor,
-        None,
+        target,
         "denied",
         attributes,
     )

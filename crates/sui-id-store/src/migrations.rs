@@ -411,6 +411,12 @@ const MIGRATIONS: &[Migration] = &[
         sql: include_str!("./migrations/0061_rfc101_email_change.sql"),
         before_sql: None,
     },
+    Migration {
+        version: 62,
+        name: "0062_rfc154_federated_step_up_attempt",
+        sql: include_str!("./migrations/0062_rfc154_federated_step_up_attempt.sql"),
+        before_sql: None,
+    },
 ];
 
 /// The highest schema version this build of sui-id-store knows how to

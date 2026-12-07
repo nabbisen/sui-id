@@ -27,15 +27,17 @@
 
 use crate::db::Database;
 use crate::errors::{StoreError, StoreResult};
-use crate::models::{FederationLoginAttemptRow, FederationLoginAttemptStatus};
+use crate::models::{
+    FederationLoginAttemptPurpose, FederationLoginAttemptRow, FederationLoginAttemptStatus,
+};
 use chrono::{DateTime, Duration, Utc};
 use rusqlite::params;
-use sui_id_shared::ids::{FederationLoginAttemptId, FederationProviderId};
+use sui_id_shared::ids::{FederationLoginAttemptId, FederationProviderId, SessionId, UserId};
 
 const SELECT_COLUMNS: &str = "id, provider_id, provider_config_version, \
     provider_activation_generation, state_sha256, nonce_sha256, browser_binding_sha256, \
     pkce_verifier_sealed, exact_redirect_uri, next_path, created_at, expires_at, status, \
-    claimed_at, fresh_requested_at";
+    claimed_at, fresh_requested_at, purpose, step_up_session_id, step_up_user_id";
 
 fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FederationLoginAttemptRow> {
     let id_str: String = row.get(0)?;
@@ -79,6 +81,40 @@ fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FederationLoginAttemptRo
         })?,
         claimed_at: row.get(13)?,
         fresh_requested_at: row.get(14)?,
+        purpose: {
+            let purpose_str: String = row.get(15)?;
+            purpose_str.parse().map_err(|_: StoreError| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    15,
+                    rusqlite::types::Type::Text,
+                    "unknown federation_login_attempt purpose".into(),
+                )
+            })?
+        },
+        step_up_session_id: row
+            .get::<_, Option<String>>(16)?
+            .map(|s| {
+                s.parse().map_err(|e| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        16,
+                        rusqlite::types::Type::Text,
+                        Box::new(e),
+                    )
+                })
+            })
+            .transpose()?,
+        step_up_user_id: row
+            .get::<_, Option<String>>(17)?
+            .map(|s| {
+                s.parse().map_err(|e| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        17,
+                        rusqlite::types::Type::Text,
+                        Box::new(e),
+                    )
+                })
+            })
+            .transpose()?,
     })
 }
 
@@ -166,6 +202,9 @@ pub async fn insert(
         status: FederationLoginAttemptStatus::Pending,
         claimed_at: None,
         fresh_requested_at,
+        purpose: FederationLoginAttemptPurpose::SignIn,
+        step_up_session_id: None,
+        step_up_user_id: None,
     };
 
     let insert_row = row.clone();
@@ -193,6 +232,100 @@ pub async fn insert(
                 insert_row.status.as_str(),
                 insert_row.claimed_at,
                 insert_row.fresh_requested_at,
+            ],
+        )?;
+        Ok(())
+    })
+    .await?;
+
+    Ok(row)
+}
+
+/// RFC 154 stage 2 §3.2: create a `pending` `federation_login_attempt` row
+/// for a step-up re-authentication on an existing session, rather than a
+/// sign-in. Always carries a `fresh_requested_at` (migration 0062's own
+/// `CHECK`: a step-up always asks the provider for a fresh sign-in) and the
+/// `(session_id, user_id)` pair the eventual callback must match exactly —
+/// see `commands::complete_step_up`'s `StepUpProof::Federated` guard, which
+/// re-reads both inside its own transaction rather than trusting the
+/// callback's own, earlier checks.
+///
+/// Otherwise identical to [`insert`]: same AAD binding, same sealing of
+/// `pkce_verifier_plain`, same single clock read from the caller.
+#[allow(clippy::too_many_arguments)]
+pub async fn insert_step_up(
+    db: &Database,
+    provider_id: FederationProviderId,
+    provider_config_version: i64,
+    provider_activation_generation: i64,
+    state_sha256: [u8; 32],
+    nonce_sha256: [u8; 32],
+    browser_binding_sha256: [u8; 32],
+    pkce_verifier_plain: &[u8],
+    exact_redirect_uri: String,
+    next_path: Option<String>,
+    step_up_session_id: SessionId,
+    step_up_user_id: UserId,
+    now: DateTime<Utc>,
+) -> StoreResult<FederationLoginAttemptRow> {
+    let id = FederationLoginAttemptId::new();
+    let aad = build_aad(
+        id,
+        provider_id,
+        provider_config_version,
+        provider_activation_generation,
+    );
+    let pkce_verifier_sealed = crate::crypto::seal(db.key(), pkce_verifier_plain, &aad)?;
+
+    let row = FederationLoginAttemptRow {
+        id,
+        provider_id,
+        provider_config_version,
+        provider_activation_generation,
+        state_sha256,
+        nonce_sha256,
+        browser_binding_sha256,
+        pkce_verifier_sealed,
+        exact_redirect_uri,
+        next_path,
+        created_at: now,
+        expires_at: now + Duration::seconds(ATTEMPT_LIFETIME_SECS),
+        status: FederationLoginAttemptStatus::Pending,
+        claimed_at: None,
+        fresh_requested_at: Some(now),
+        purpose: FederationLoginAttemptPurpose::StepUp,
+        step_up_session_id: Some(step_up_session_id),
+        step_up_user_id: Some(step_up_user_id),
+    };
+
+    let insert_row = row.clone();
+    db.with_conn(move |conn| {
+        conn.execute(
+            "INSERT INTO federation_login_attempt( \
+                id, provider_id, provider_config_version, provider_activation_generation, \
+                state_sha256, nonce_sha256, browser_binding_sha256, pkce_verifier_sealed, \
+                exact_redirect_uri, next_path, created_at, expires_at, status, claimed_at, \
+                fresh_requested_at, purpose, step_up_session_id, step_up_user_id \
+            ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
+            params![
+                insert_row.id.to_string(),
+                insert_row.provider_id.to_string(),
+                insert_row.provider_config_version,
+                insert_row.provider_activation_generation,
+                insert_row.state_sha256.as_slice(),
+                insert_row.nonce_sha256.as_slice(),
+                insert_row.browser_binding_sha256.as_slice(),
+                insert_row.pkce_verifier_sealed,
+                insert_row.exact_redirect_uri,
+                insert_row.next_path,
+                insert_row.created_at,
+                insert_row.expires_at,
+                insert_row.status.as_str(),
+                insert_row.claimed_at,
+                insert_row.fresh_requested_at,
+                insert_row.purpose.as_str(),
+                insert_row.step_up_session_id.map(|s| s.to_string()),
+                insert_row.step_up_user_id.map(|u| u.to_string()),
             ],
         )?;
         Ok(())
@@ -503,6 +636,53 @@ pub fn complete_within_tx(
         return Err(StoreError::Conflict);
     }
     Ok(())
+}
+
+/// RFC 154 stage 2 §3.2, L05's `StepUpProof::Federated` guard: re-read this
+/// attempt inside L05's own transaction, independent of and after the
+/// callback's own checks (same session/browser, same upstream identity,
+/// confirmed-fresh sign-in time) have already passed — this function checks
+/// only what the callback could not have frozen: that the attempt really is
+/// a `StepUp` attempt naming exactly this `(session_id, user_id)` pair, not
+/// some other attempt a caller's `attempt_id` might otherwise be confused
+/// with (a different user's step-up, or a sign-in attempt that happens to
+/// share no relation at all). `NotFound` on any mismatch, the same way
+/// every other guard this command loses reports (module doc, `StepUpProof`).
+///
+/// Transitions `exchanging -> completed` via [`complete_within_tx`] as part
+/// of the same check — this is the one place that transition happens for a
+/// step-up attempt, paired atomically with L05's own step-up recording,
+/// mirroring how sign-in pairs its own `exchanging -> completed` with
+/// session creation (L04) rather than running it as a separate step.
+pub fn require_step_up_attempt_within_tx(
+    conn: &rusqlite::Connection,
+    id: FederationLoginAttemptId,
+    session_id: SessionId,
+    user_id: UserId,
+) -> StoreResult<FederationLoginAttemptRow> {
+    let row = conn
+        .prepare(&format!(
+            "SELECT {SELECT_COLUMNS} FROM federation_login_attempt WHERE id = ?1"
+        ))?
+        .query_row(params![id.to_string()], map_row)
+        .map_err(|e| match e {
+            rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+            other => StoreError::from(other),
+        })?;
+
+    if row.purpose != FederationLoginAttemptPurpose::StepUp
+        || row.step_up_session_id != Some(session_id)
+        || row.step_up_user_id != Some(user_id)
+    {
+        return Err(StoreError::NotFound);
+    }
+
+    complete_within_tx(conn, id)?;
+
+    Ok(FederationLoginAttemptRow {
+        status: FederationLoginAttemptStatus::Completed,
+        ..row
+    })
 }
 
 /// RFC 096-B2 S2b §B: every `pending`/`exchanging` attempt for one

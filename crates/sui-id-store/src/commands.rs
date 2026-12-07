@@ -5049,7 +5049,7 @@ static L05_SUCCESS: EventDescriptor = EventDescriptor {
     attributes: &[
         AttributeSpec {
             name: "method",
-            description: "the factor that satisfied the step-up: \"totp\" or \"webauthn\"",
+            description: "the factor that satisfied the step-up: \"totp\", \"webauthn\", \"password\" (RFC 154 D1/D2), or \"federated\" (RFC 154 stage 2, D4/D5)",
             required: false,
         },
         AttributeSpec {
@@ -5110,6 +5110,21 @@ pub enum StepUpProof {
     /// applies, and the step-up rolls back with `NotFound` like any other
     /// guard this command loses.
     Password,
+    /// RFC 154 stage 2 §3.2, D4/D5: a federated account with no second
+    /// factor re-authenticated at its upstream provider. `attempt_id` names
+    /// the `federation_login_attempt` row the callback already resolved —
+    /// same session, same upstream identity, confirmed-fresh sign-in time
+    /// (all checked by the callback before this is ever constructed; see
+    /// `federation.rs`'s `complete_federated_step_up`). L05 re-checks, in
+    /// its own transaction, exactly what the callback could not have
+    /// frozen: the account still has no second factor, the attempt still
+    /// names this exact `(session_id, user_id)` pair, and the attempt is
+    /// still `exchanging` -- any of those having changed since means this
+    /// proof no longer applies, same `NotFound` rollback as every other
+    /// guard here.
+    Federated {
+        attempt_id: FederationLoginAttemptId,
+    },
 }
 
 /// Run L05. In one transaction: re-read the session (exists, belongs to
@@ -5159,6 +5174,34 @@ pub async fn complete_step_up(
                     return Err(crate::StoreError::NotFound);
                 }
                 "password"
+            }
+            StepUpProof::Federated { attempt_id } => {
+                let has_second_factor: bool = tx.tx().query_row(
+                    "SELECT EXISTS(SELECT 1 FROM user_totp WHERE user_id = ?1 AND enabled = 1) \
+                     OR EXISTS(SELECT 1 FROM user_webauthn_credentials WHERE user_id = ?1)",
+                    [user_id.to_string()],
+                    |r| r.get(0),
+                )?;
+                if has_second_factor {
+                    return Err(crate::StoreError::NotFound);
+                }
+                let attempt =
+                    crate::repos::federation_login_attempt::require_step_up_attempt_within_tx(
+                        tx.tx(),
+                        attempt_id,
+                        session_id,
+                        user_id,
+                    )?;
+                let still_linked: bool = tx.tx().query_row(
+                    "SELECT EXISTS(SELECT 1 FROM federation_link \
+                     WHERE user_id = ?1 AND provider_id = ?2)",
+                    [user_id.to_string(), attempt.provider_id.to_string()],
+                    |r| r.get(0),
+                )?;
+                if !still_linked {
+                    return Err(crate::StoreError::NotFound);
+                }
+                "federated"
             }
         };
         crate::repos::sessions::record_step_up_within_tx(tx.tx(), session_id, method, now)?;

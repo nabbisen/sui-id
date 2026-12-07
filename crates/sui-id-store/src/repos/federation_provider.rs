@@ -809,6 +809,39 @@ pub static AUDIT_SIGNIN_DENIED_DESCRIPTOR: MustAttemptDescriptor = MustAttemptDe
     ],
 };
 
+/// RFC 154 stage 2 §3.2: a federated step-up re-authentication was
+/// refused -- another session's attempt, a different upstream identity, no
+/// confirmed fresh sign-in, or the provider unavailable/disabled between
+/// the start and the callback. Unlike the sign-in family above, the actor
+/// is always known: a step-up only ever runs on an already-identified,
+/// signed-in session (`step_up_user_id`), so `actor`/`target` are
+/// `Required`, matching `L05_SUCCESS`'s own shape rather than the sign-in
+/// descriptors' `None`/`Optional`.
+///
+/// **Does not run L06** (RFC 154 D4, `federation_attempt_terminalize.rs`'s
+/// own call site): L06 bounds guessing at a secret sui-id itself checks,
+/// and a federated step-up checks nothing of the kind.
+pub static AUDIT_STEP_UP_FEDERATED_REFUSED_DESCRIPTOR: MustAttemptDescriptor =
+    MustAttemptDescriptor {
+        kind: AuditEventKind::AuthStepUpFederatedRefused,
+        name: "auth.step_up.federated_refused",
+        actor: ActorRequirement::Required,
+        target: TargetRequirement::Required,
+        attributes: &[
+            AttributeSpec {
+                name: "provider_id",
+                description: "internal id of the federation provider the step-up attempt was for",
+                required: true,
+            },
+            AttributeSpec {
+                name: "reason",
+                description: "bounded reason token: \"other_session\", \"other_identity\", \
+                               \"not_confirmed_fresh\", or \"provider_unavailable\"",
+                required: true,
+            },
+        ],
+    };
+
 // ── Master-key rotation (held finding R) ────────────────────────────────────
 
 /// Leave every `client_secret_enc` row exactly as stored, and count it.
