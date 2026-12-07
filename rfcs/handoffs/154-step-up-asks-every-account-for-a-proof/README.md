@@ -7,7 +7,15 @@
   reviewed one by one (D7). Stage 1 is dispatched.
 - Proposed the same day, and revised before the decision, after a second review against the project's principles.
 
-**Whose turn it is:** the architect's, to write stage 2's dispatch.
+**Whose turn it is:** the implementation role's, on stage 2. It can start now.
+
+**Stage 2 dispatched 2026-12-07:**
+[`0.98.0-stage-2-federated-accounts-2026-12-07.md`](0.98.0-stage-2-federated-accounts-2026-12-07.md). It covers
+the carried-over `parse` guard first, then D4, D5 and the end of stage 1's interim.
+
+The dispatch states D3's rule exactly: a first-factor proof counts only if the account can produce it now. So
+`password` stops counting once the account is linked to a provider, and `federated` once it is unlinked. That
+narrows D3 as accepted and decides nothing new.
 
 **Stage 1 landed 2026-12-07** (`03693a2`), after one fix round. It was replayed onto `main` from `stage/0.98.0-stage-1`
 at `e3efcd8` (branch CI `47722261251`, 29 of 29). The gates take a typed `StepUpTarget`. The step-up page:
