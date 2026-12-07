@@ -84,14 +84,17 @@ async fn status_of(db: &Database, id: FederationLoginAttemptId) -> String {
     .unwrap()
 }
 
-/// Each of the five reasons terminalizes the attempt and records the
-/// matching event name -- the "exact Class-B sum" the dispatch names, each
-/// one checked by name rather than assumed from the enum alone -- and the
-/// bounded `reason` token lands exactly as `reason_token()` would produce
-/// it, not merely "some string". The fifth, `StepUpRefused` (RFC 154 stage
-/// 2 §3.2), is the one case run with `actor: Some(..)`, matching its own
-/// `target_is_actor() == true` -- the other four always run with `actor:
-/// None`, the real call sites' own shape before a local user is resolved.
+/// Each of `TerminalFailureReason`'s five variants terminalizes the
+/// attempt and records the matching event name -- the "exact Class-B sum"
+/// the dispatch names, each one checked by name rather than assumed from
+/// the enum alone -- and the bounded `reason` token lands exactly as
+/// `reason_token()` would produce it, not merely "some string". The
+/// fifth, `StepUpRefused` (RFC 154 stage 2 §3.2), gets two samples of its
+/// own closed `StepUpRefusalDetail` (`other_identity`, and review fix
+/// round F1's `not_completed`), both run with `actor: Some(..)`, matching
+/// `target_is_actor() == true` -- the other four variants always run with
+/// `actor: None`, the real call sites' own shape before a local user is
+/// resolved.
 #[tokio::test]
 async fn each_reason_terminalizes_and_records_its_own_event_name() {
     let step_up_user = UserId::new();
@@ -124,6 +127,14 @@ async fn each_reason_terminalizes_and_records_its_own_event_name() {
             TerminalFailureReason::StepUpRefused(StepUpRefusalDetail::OtherIdentity),
             "auth.step_up.federated_refused",
             "other_identity",
+            Some(step_up_user),
+        ),
+        (
+            // Stage 2 review fix round F1: the fifth `StepUpRefusalDetail`
+            // reason, widened from the four this type shipped with.
+            TerminalFailureReason::StepUpRefused(StepUpRefusalDetail::NotCompleted),
+            "auth.step_up.federated_refused",
+            "not_completed",
             Some(step_up_user),
         ),
     ];

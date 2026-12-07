@@ -428,6 +428,45 @@ async fn callback_as(
     }
 }
 
+/// Review fix round F1: the provider's own `error=` callback (the person
+/// cancelled, or refused consent) instead of a real `code=`. Takes the
+/// `state` parameter directly (callers extract it from `start_step_up`'s
+/// own redirect location the same way [`callback_as`] does internally),
+/// since this request carries no `code` for `callback_as`'s own location
+/// string to be built around.
+async fn callback_error_as(
+    state: &AppState,
+    state_param: &str,
+    browser_binding_cookie: &str,
+    presented_session: Option<SessionId>,
+) -> Resp {
+    let mut cookie = format!("sui_id_fed_browser_binding={browser_binding_cookie}");
+    if let Some(s) = presented_session {
+        cookie.push_str(&format!("; sui_id_session={s}"));
+    }
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!(
+                    "/auth/federated/callback?error=access_denied&state={state_param}"
+                ))
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("callback");
+    let status = resp.status();
+    let headers = resp.headers().clone();
+    let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).into_owned();
+    Resp {
+        status,
+        headers,
+        body,
+    }
+}
+
 fn location_of(r: &Resp) -> String {
     r.headers
         .get(header::LOCATION)
@@ -468,6 +507,25 @@ async fn step_up_success_count(state: &AppState) -> i64 {
         })
         .await
         .expect("count success events")
+}
+
+/// The most recently created attempt's own `status` column, as a string
+/// (`"pending"`, `"exchanging"`, `"completed"`, or `"failed"`). Review
+/// fix round F2: proving an attempt is actually terminalized, not just
+/// that the redirect looks right.
+async fn latest_attempt_status(state: &AppState) -> String {
+    state
+        .db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT status FROM federation_login_attempt \
+                 ORDER BY created_at DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .expect("latest attempt status")
 }
 
 async fn l06_count(state: &AppState) -> i64 {
@@ -713,7 +771,10 @@ async fn session_swap_is_refused() {
             .is_none()
     );
 
-    // No session cookie at all.
+    // No session cookie at all. Review fix round F2: refused and audited
+    // the same way a wrong session is (RFC 154 §4's binding row), not
+    // left uncommitted-but-unaudited the way this used to be.
+    let before_l06 = l06_count(&state).await;
     let started = start_step_up(&state, session_a, &slot, "/me/security").await;
     let location = location_of(&started);
     let browser_binding =
@@ -721,6 +782,9 @@ async fn session_swap_is_refused() {
     let callback = callback_as(&state, &location, &browser_binding, None).await;
     assert!(callback.status.is_redirection(), "{}", callback.status);
     assert_eq!(location_of(&callback), "/admin/login");
+    assert_eq!(latest_attempt_status(&state).await, "failed");
+    assert_eq!(refused_reason(&state).await, Some("other_session".into()));
+    assert_eq!(l06_count(&state).await, before_l06, "L06 never runs here");
 }
 
 // ── Other identity / subject linked to another user ──────────────────
@@ -936,6 +1000,114 @@ async fn disabled_provider_is_refused_at_every_stage() {
     );
 }
 
+// ── F1 (review fix round): a pre-claim failure neither strands the
+//    person nor tells them something false ─────────────────────────────
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cancelled_sign_in_with_the_starting_session_says_not_completed() {
+    let (state, slot, _provider_id, _user_id, session) = setup(AuthTime::Now).await;
+    let started = start_step_up(&state, session, &slot, "/me/security/mfa").await;
+    assert!(started.status.is_redirection(), "{}", started.status);
+    let location = location_of(&started);
+    let state_param = location
+        .split(['?', '&'])
+        .find_map(|kv| kv.strip_prefix("state="))
+        .expect("state parameter")
+        .to_owned();
+    let browser_binding =
+        extract_set_cookie(&started.headers, "sui_id_fed_browser_binding").expect("binding cookie");
+
+    let before_l06 = l06_count(&state).await;
+    let callback = callback_error_as(&state, &state_param, &browser_binding, Some(session)).await;
+    assert!(callback.status.is_redirection(), "{}", callback.status);
+    assert_eq!(
+        location_of(&callback),
+        "/me/security/step-up?fed_step_up_error=not_completed&fed_step_up_provider=Up&return_to=%2Fme%2Fsecurity%2Fmfa"
+    );
+    assert_eq!(refused_reason(&state).await, Some("not_completed".into()));
+    assert_eq!(step_up_refused_count(&state).await, 1);
+    assert_eq!(l06_count(&state).await, before_l06, "L06 never runs here");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cancelled_sign_in_with_no_session_cookie_is_byte_for_byte_sign_ins_own_response() {
+    let (state, slot, _provider_id, _user_id, session) = setup(AuthTime::Now).await;
+    let started = start_step_up(&state, session, &slot, "/me/security").await;
+    let location = location_of(&started);
+    let state_param = location
+        .split(['?', '&'])
+        .find_map(|kv| kv.strip_prefix("state="))
+        .expect("state parameter")
+        .to_owned();
+    let browser_binding =
+        extract_set_cookie(&started.headers, "sui_id_fed_browser_binding").expect("binding cookie");
+
+    // No session cookie at all: a genuine step-up attempt still exists
+    // (found by `state` alone), but the response must be sign-in's own,
+    // unchanged -- the same shape a sign-in attempt's cancellation gets.
+    let callback = callback_error_as(&state, &state_param, &browser_binding, None).await;
+    assert!(callback.status.is_redirection(), "{}", callback.status);
+    assert_eq!(location_of(&callback), "/admin/login?fed_error=upstream");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_expired_attempt_with_the_starting_session_says_not_completed() {
+    let (state, slot, _provider_id, _user_id, session) = setup(AuthTime::Now).await;
+    let started = start_step_up(&state, session, &slot, "/me/security/mfa").await;
+    assert!(started.status.is_redirection(), "{}", started.status);
+    let location = location_of(&started);
+
+    // A wrong browser-binding cookie: `claim` refuses before any
+    // mutation -- the same "nothing to terminalize yet" shape an expired
+    // or already-used attempt gets (`federation_login_attempt::claim`'s
+    // own closed failure set; this is the one this test can force
+    // deterministically rather than waiting out a TTL).
+    let before = step_up_refused_count(&state).await;
+    let callback = callback_as(&state, &location, "wrong-browser-binding", Some(session)).await;
+    assert!(callback.status.is_redirection(), "{}", callback.status);
+    assert_eq!(
+        location_of(&callback),
+        "/me/security/step-up?fed_step_up_error=not_completed&fed_step_up_provider=Up&return_to=%2Fme%2Fsecurity%2Fmfa"
+    );
+    assert_eq!(
+        step_up_refused_count(&state).await,
+        before,
+        "the claim never mutated anything, so nothing is audited"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn disabled_provider_pre_claim_with_no_session_cookie_gets_sign_ins_own_response() {
+    let (state, slot, provider_id, _user_id, session) = setup(AuthTime::Now).await;
+    let started = start_step_up(&state, session, &slot, "/me/security").await;
+    let location = location_of(&started);
+    let browser_binding =
+        extract_set_cookie(&started.headers, "sui_id_fed_browser_binding").expect("binding cookie");
+    state
+        .db
+        .with_conn(move |c| {
+            c.execute(
+                "UPDATE federation_provider SET enabled = 0 WHERE id = ?1",
+                [provider_id.to_string()],
+            )?;
+            Ok(())
+        })
+        .await
+        .expect("disable provider");
+
+    // No session cookie at all: the real event is still audited (the
+    // attempt is dead regardless of who asks), but the response is
+    // sign-in's own generic one -- the provider's name and `return_to`
+    // are not handed to a caller who never proved they own this attempt.
+    let callback = callback_as(&state, &location, &browser_binding, None).await;
+    assert!(callback.status.is_redirection(), "{}", callback.status);
+    assert_eq!(location_of(&callback), "/admin/login?fed_error=disabled");
+    assert_eq!(
+        refused_reason(&state).await,
+        Some("provider_unavailable".into())
+    );
+}
+
 // ── L05's own guard: a race since checks 1-3 ─────────────────────────
 //
 // The link-removal half of this row lives in
@@ -1047,13 +1219,59 @@ async fn an_ordinary_federated_sign_in_leaves_the_session_not_stepped_up() {
         row.last_step_up_at.is_none() && row.last_step_up_method.is_none(),
         "an ordinary federated sign-in records no step-up proof at all"
     );
+
+    // Review fix round F3: the first round trip above provisions a new
+    // user and link (`federated_callback`'s `ProvisionEligible` branch).
+    // A *second* ordinary sign-in by the same, now-linked identity takes
+    // the other `SessionRow` construction entirely --
+    // `complete_federated_signin`'s own existing-link, no-MFA branch
+    // (`handlers/federation.rs`) -- which the first round trip never
+    // reaches. Prove that sibling call site the same way.
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/auth/federated/up/start")
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("second start");
+    let browser_binding =
+        extract_set_cookie(resp.headers(), "sui_id_fed_browser_binding").expect("binding cookie");
+    let location = resp
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .expect("upstream redirect")
+        .to_owned();
+    let nonce_param = location
+        .split(['?', '&'])
+        .find_map(|kv| kv.strip_prefix("nonce="))
+        .expect("nonce parameter");
+    let nonce_param = percent_encoding::percent_decode_str(nonce_param)
+        .decode_utf8()
+        .expect("nonce is valid UTF-8")
+        .into_owned();
+    *slot.lock().expect("lock") = Some(nonce_param);
+
+    let callback = callback_as(&state, &location, &browser_binding, None).await;
+    assert!(callback.status.is_redirection(), "{}", callback.status);
+    let session_cookie =
+        extract_set_cookie(&callback.headers, "sui_id_session").expect("a second session");
+    let session_id: SessionId = session_cookie.parse().expect("session id");
+    let row = session_row_of(&state, session_id).await;
+    assert!(
+        row.last_step_up_at.is_none() && row.last_step_up_method.is_none(),
+        "a returning federated account's ordinary sign-in records no step-up proof either"
+    );
 }
 
 // ── D5: the same proof adds a factor and changes the address ───────────
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn d5_after_the_walk_the_same_account_adds_totp_and_changes_its_address() {
-    let (state, slot, _provider_id, _user_id, session) = setup(AuthTime::Now).await;
+    let (state, slot, _provider_id, user_id, session) = setup(AuthTime::Now).await;
 
     // Both gated actions are challenged before any step-up.
     let r = post_me(&state, "/me/security/mfa/enroll/start", session, "").await;
@@ -1077,9 +1295,26 @@ async fn d5_after_the_walk_the_same_account_adds_totp_and_changes_its_address() 
 
     // Now both gated actions complete -- the same proof that lets a
     // federated account sign out other sessions also lets it add a
-    // first factor and change its address (RFC 154 D5).
+    // first factor and change its address (RFC 154 D5). Review fix
+    // round F4: assert the real effect each gate guards, not only that
+    // the response wasn't a step-up redirect -- a bare non-redirect HTML
+    // response (an error page, say) would also satisfy the weaker check.
     let r = post_me(&state, "/me/security/mfa/enroll/start", session, "").await;
     assert!(!redirected_to_step_up(&r), "{}", r.status);
+    assert!(
+        r.body.contains("otpauth://totp"),
+        "the enrollment page renders a real QR/secret: {}",
+        r.body
+    );
+    let totp = sui_id_store::repos::user_totp::get(&state.db, user_id)
+        .await
+        .expect("query user_totp")
+        .expect("a pending TOTP row was written");
+    assert!(
+        !totp.enabled,
+        "enrollment is pending, not confirmed, until the 6-digit code is verified"
+    );
+
     let r = post_me(
         &state,
         "/me/security/email/change",
@@ -1088,6 +1323,15 @@ async fn d5_after_the_walk_the_same_account_adds_totp_and_changes_its_address() 
     )
     .await;
     assert!(!redirected_to_step_up(&r), "{}", r.status);
+    let pending = sui_id_store::repos::email_change_requests::find_live_for_user(
+        &state.db,
+        user_id,
+        Utc::now(),
+    )
+    .await
+    .expect("query email_change_requests")
+    .expect("a pending email change was recorded");
+    assert_eq!(pending.user_id, user_id);
 }
 
 // ── The page ─────────────────────────────────────────────────────────

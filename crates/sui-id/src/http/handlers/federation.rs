@@ -384,15 +384,16 @@ async fn step_up_refused(
 
 /// RFC 154 stage 2 §3.2, check 1's own refusal: the callback's session
 /// does not match `step_up_session_id` (wrong, absent after a match was
-/// required, or no longer live/this user's). Audited the same way as
-/// [`step_up_refused`], but the redirect is the page's bare, ordinary
-/// view -- "its user sees nothing until they try again," and the session
-/// actually present here has no business with this attempt at all.
-async fn step_up_other_session_refused(
+/// required, or no longer live/this user's) -- just the audit half,
+/// shared by [`step_up_other_session_refused`] (a *wrong* session
+/// presented) and, review fix round F2, the no-session-at-all case in
+/// [`complete_federated_step_up`] (RFC 154 §4's binding row: "a callback
+/// carrying ... none, is refused and commits nothing; a refused callback
+/// is audited" -- the absent case had been refused without either).
+async fn terminalize_other_session(
     app: &crate::state::AppState,
-    jar: CookieJar,
     attempt: &sui_id_store::models::FederationLoginAttemptRow,
-) -> Terminal {
+) {
     terminalize_and_audit(
         &app.db,
         attempt.id,
@@ -402,7 +403,37 @@ async fn step_up_other_session_refused(
         attempt.step_up_user_id,
     )
     .await;
+}
+
+/// RFC 154 stage 2 §3.2, check 1's own refusal, continued: a *wrong*
+/// session presented. Audited the same way as [`step_up_refused`], but
+/// the redirect is the page's bare, ordinary view -- "its user sees
+/// nothing until they try again," and the session actually present here
+/// has no business with this attempt at all.
+async fn step_up_other_session_refused(
+    app: &crate::state::AppState,
+    jar: CookieJar,
+    attempt: &sui_id_store::models::FederationLoginAttemptRow,
+) -> Terminal {
+    terminalize_other_session(app, attempt).await;
     terminal(jar, Redirect::to("/me/security/step-up"))
+}
+
+/// Review fix round F1: whether the request presenting `attempt` (found
+/// by `state` alone, before any session match was required) actually
+/// owns it -- the one condition that gates giving a step-up-flavored
+/// response (naming the provider, carrying `return_to`) at any pre-claim
+/// site, rather than sign-in's own generic one. A caller holding both the
+/// `state` and this session already owns the attempt, so the richer
+/// response reveals nothing new to them; a caller holding `state` alone
+/// (the common case: an unauthenticated replay, or simply a different
+/// browser) sees exactly what a sign-in attempt's own failure would show.
+fn session_owns_step_up(
+    jar: &CookieJar,
+    attempt: &sui_id_store::models::FederationLoginAttemptRow,
+) -> bool {
+    attempt.purpose == sui_id_store::models::FederationLoginAttemptPurpose::StepUp
+        && crate::handlers::presented_session_id(jar) == attempt.step_up_session_id
 }
 
 /// RFC 154 stage 2 §3.2's callback, for a `purpose = step_up` attempt:
@@ -430,7 +461,11 @@ async fn complete_federated_step_up(
     // proves this browser started *some* attempt -- this is what stops a
     // thief's attempt being finished in the real person's browser.
     let Some(session_id) = crate::handlers::presented_session_id(&jar) else {
-        // No session at all: nothing to show a step-up page for.
+        // No session at all: nothing to show a step-up page for. Review
+        // fix round F2: still refused and audited like a wrong session
+        // would be (RFC 154 §4's binding row) -- this used to redirect
+        // without either.
+        terminalize_other_session(app, &claimed).await;
         return Ok(terminal(jar, Redirect::to("/admin/login")));
     };
     if Some(session_id) != claimed.step_up_session_id {
@@ -1053,19 +1088,57 @@ pub async fn federated_callback(
             if let Ok(attempt) =
                 federation_login_attempt::find_by_state_sha256(&app.db, state_hash).await
             {
-                terminalize_and_audit(
-                    &app.db,
-                    attempt.id,
-                    TerminalFailureReason::UpstreamFailure(
-                        UpstreamFailureDetail::UpstreamErrorResponse,
-                    ),
-                    app.clock.now(),
-                    attempt.provider_id,
-                    None,
-                )
-                .await;
+                // Review fix round F1: which event this is depends only on
+                // `purpose` -- the event kind is never visible in the
+                // response below, so branching on it here cannot become
+                // the oracle `:714-715` guards against. Whether the
+                // *response* gets to say so is the separate, session-gated
+                // decision after this block.
+                if attempt.purpose == sui_id_store::models::FederationLoginAttemptPurpose::StepUp {
+                    terminalize_and_audit(
+                        &app.db,
+                        attempt.id,
+                        TerminalFailureReason::StepUpRefused(StepUpRefusalDetail::NotCompleted),
+                        app.clock.now(),
+                        attempt.provider_id,
+                        attempt.step_up_user_id,
+                    )
+                    .await;
+                    if session_owns_step_up(&jar, &attempt) {
+                        let provider_name = sui_id_store::repos::federation_provider::get(
+                            &app.db,
+                            attempt.provider_id,
+                        )
+                        .await
+                        .map(|p| p.display_name)
+                        .unwrap_or_default();
+                        return Ok(terminal(
+                            jar,
+                            step_up_refused_redirect(
+                                attempt.next_path.as_deref(),
+                                StepUpRefusalDetail::NotCompleted.as_str(),
+                                &provider_name,
+                            ),
+                        ));
+                    }
+                } else {
+                    terminalize_and_audit(
+                        &app.db,
+                        attempt.id,
+                        TerminalFailureReason::UpstreamFailure(
+                            UpstreamFailureDetail::UpstreamErrorResponse,
+                        ),
+                        app.clock.now(),
+                        attempt.provider_id,
+                        None,
+                    )
+                    .await;
+                }
             }
         }
+        // Sign-in's own response, unchanged -- given whenever the caller
+        // does not hold the step-up attempt's own session (including
+        // every sign-in attempt, which has none to hold).
         return Ok(terminal(
             jar,
             Redirect::to("/admin/login?fed_error=upstream"),
@@ -1116,14 +1189,30 @@ pub async fn federated_callback(
     if !provider.enabled {
         if pre_claim_attempt.purpose == sui_id_store::models::FederationLoginAttemptPurpose::StepUp
         {
-            return Ok(step_up_refused(
-                &app,
-                jar,
-                &pre_claim_attempt,
-                &provider.display_name,
-                StepUpRefusalDetail::ProviderUnavailable,
+            // Review fix round F1: the real event is audited regardless
+            // of who is asking (the attempt is just as dead either way),
+            // but only the session that started it gets told so -- anyone
+            // else holding `state` alone sees sign-in's own generic
+            // response instead, unchanged from before this fix.
+            if session_owns_step_up(&jar, &pre_claim_attempt) {
+                return Ok(step_up_refused(
+                    &app,
+                    jar,
+                    &pre_claim_attempt,
+                    &provider.display_name,
+                    StepUpRefusalDetail::ProviderUnavailable,
+                )
+                .await);
+            }
+            terminalize_and_audit(
+                &app.db,
+                pre_claim_attempt.id,
+                TerminalFailureReason::StepUpRefused(StepUpRefusalDetail::ProviderUnavailable),
+                app.clock.now(),
+                pre_claim_attempt.provider_id,
+                pre_claim_attempt.step_up_user_id,
             )
-            .await);
+            .await;
         }
         return Ok(terminal(
             jar,
@@ -1183,20 +1272,20 @@ pub async fn federated_callback(
             // request lost (`Conflict`) may already be owned by a
             // concurrent winner this request must not disturb.
             tracing::warn!(slug = %provider.slug, error = ?e, "federation: attempt claim failed");
-            if pre_claim_attempt.purpose
-                == sui_id_store::models::FederationLoginAttemptPurpose::StepUp
-            {
-                // Same "nothing to terminalize" reasoning as the comment
-                // above, purpose-agnostic: no audit write, just a redirect
-                // to the step-up page instead of sign-in's own
-                // `/admin/login` (meaningless here -- the session this
-                // request's own cookie names, if any, is already signed
-                // in).
+            // Same "nothing to terminalize" reasoning as the comment
+            // above, unchanged by review fix round F1: the claim itself
+            // never mutated anything, so there is still nothing to
+            // audit. F1 only changes which *response* this gets, and
+            // only for the session that actually started this attempt --
+            // the claim was never reached, so "the provider can't be
+            // reached" (`ProviderUnavailable`) was never true either;
+            // `NotCompleted` says what actually happened instead.
+            if session_owns_step_up(&jar, &pre_claim_attempt) {
                 return Ok(terminal(
                     jar,
                     step_up_refused_redirect(
                         pre_claim_attempt.next_path.as_deref(),
-                        StepUpRefusalDetail::ProviderUnavailable.as_str(),
+                        StepUpRefusalDetail::NotCompleted.as_str(),
                         &provider.display_name,
                     ),
                 ));

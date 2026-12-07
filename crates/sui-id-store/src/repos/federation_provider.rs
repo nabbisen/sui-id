@@ -811,8 +811,9 @@ pub static AUDIT_SIGNIN_DENIED_DESCRIPTOR: MustAttemptDescriptor = MustAttemptDe
 
 /// RFC 154 stage 2 §3.2: a federated step-up re-authentication was
 /// refused -- another session's attempt, a different upstream identity, no
-/// confirmed fresh sign-in, or the provider unavailable/disabled between
-/// the start and the callback. Unlike the sign-in family above, the actor
+/// confirmed fresh sign-in, the provider unavailable/disabled between the
+/// start and the callback, or (review fix round F1) the exchange never
+/// completing at all. Unlike the sign-in family above, the actor
 /// is always known: a step-up only ever runs on an already-identified,
 /// signed-in session (`step_up_user_id`), so `actor`/`target` are
 /// `Required`, matching `L05_SUCCESS`'s own shape rather than the sign-in
@@ -836,7 +837,8 @@ pub static AUDIT_STEP_UP_FEDERATED_REFUSED_DESCRIPTOR: MustAttemptDescriptor =
             AttributeSpec {
                 name: "reason",
                 description: "bounded reason token: \"other_session\", \"other_identity\", \
-                               \"not_confirmed_fresh\", or \"provider_unavailable\"",
+                               \"not_confirmed_fresh\", \"provider_unavailable\", or \
+                               \"not_completed\"",
                 required: true,
             },
         ],

@@ -441,6 +441,12 @@ pub struct Strings {
     /// no sentence at all (dispatch §3.3: "it belongs to someone else's
     /// attempt"), so there is no field for it.
     pub step_up_federated_reason_provider_unavailable: fn(&str) -> String,
+    /// Stage 2 review fix round F1's `not_completed` reason sentence: the
+    /// provider returned an error response, or the callback's own attempt
+    /// could not be claimed (expired, already used, or the wrong
+    /// browser) -- neither is one of checks 1-3, only an exchange that
+    /// never completed. The argument is the provider's own display name.
+    pub step_up_federated_reason_not_completed: fn(&str) -> String,
 
     // ---- MFA challenge (login flow) ----
     pub mfa_challenge_title: &'static str,

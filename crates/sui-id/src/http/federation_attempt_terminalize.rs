@@ -204,6 +204,14 @@ pub enum StepUpRefusalDetail {
     /// The provider is disabled, or could not be reached, between the
     /// start and the callback (or at the start itself).
     ProviderUnavailable,
+    /// Stage 2 review F1: the callback arrived before the exchange could
+    /// even be attempted — the provider returned an error response (the
+    /// person cancelled, or refused consent), or the claimed attempt row
+    /// itself was unusable (expired, already used, or carried another
+    /// browser's binding). Neither is one of checks 1–3: there is no
+    /// resolved identity or confirmed sign-in time to have failed yet,
+    /// only an exchange that never completed.
+    NotCompleted,
 }
 
 impl StepUpRefusalDetail {
@@ -217,6 +225,7 @@ impl StepUpRefusalDetail {
             Self::OtherIdentity => "other_identity",
             Self::NotConfirmedFresh => "not_confirmed_fresh",
             Self::ProviderUnavailable => "provider_unavailable",
+            Self::NotCompleted => "not_completed",
         }
     }
 }

@@ -292,6 +292,9 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     step_up_federated_reason_provider_unavailable: |provider| {
         format!("目前无法连接到 {provider}。请稍后再试。")
     },
+    step_up_federated_reason_not_completed: |provider| {
+        format!("与 {provider} 的登录未完成，因此无法确认。请重试。")
+    },
 
     // MFA challenge (login flow)
     mfa_challenge_shell_title: "需要验证",

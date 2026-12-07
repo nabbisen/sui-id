@@ -89,9 +89,10 @@ pub struct ReturnToQuery {
     pub return_to: String,
     /// RFC 154 stage 2 §3.3: set by a refused federated step-up's own
     /// redirect (`handlers/federation.rs`'s `step_up_refused_redirect`).
-    /// One of `not_confirmed_fresh`/`other_identity`/`provider_unavailable`
-    /// -- `other_session`'s own refusal redirects to the bare page
-    /// instead, so that reason never reaches here.
+    /// One of `not_confirmed_fresh`/`other_identity`/`provider_unavailable`/
+    /// `not_completed` (review fix round F1) -- `other_session`'s own
+    /// refusal redirects to the bare page instead, so that reason never
+    /// reaches here.
     #[serde(default)]
     pub fed_step_up_error: Option<String>,
     #[serde(default)]
@@ -112,6 +113,7 @@ fn federated_refusal_flash(
         "not_confirmed_fresh" => (t.step_up_federated_reason_not_confirmed_fresh)(provider_name),
         "other_identity" => (t.step_up_federated_reason_other_identity)(provider_name),
         "provider_unavailable" => (t.step_up_federated_reason_provider_unavailable)(provider_name),
+        "not_completed" => (t.step_up_federated_reason_not_completed)(provider_name),
         _ => return None,
     };
     Some(sui_id_web::Flash {

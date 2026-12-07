@@ -63,21 +63,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a second factor skipped every step-up challenge entirely — a stolen
   session alone was enough to disable another user, delete a client,
   rotate the signing key, or any other step-up-gated action, with no
-  further proof asked. It now steps up with its first factor (the
-  password) instead, exactly as an account with a second factor steps
-  up with that. A password proof never satisfies an account that has
-  *since* gained a second factor, even within the five-minute
+  further proof asked. Every such account now proves itself before a
+  gated action goes through: a password, for a local account; a
+  directory rebind; or a sign-in at the provider, for a federated
+  account (one button per linked provider, on the same step-up page).
+  None of these proofs satisfies an account that has *since* gained a
+  second factor, or been unlinked, even within the five-minute
   freshness window, closing a downgrade path the naive fix would have
-  left open. (RFC 154 stage 1.)
-- **A federated account with no second factor no longer passes a
-  step-up gate for free either.** Stage 1 (above) closed this for local
-  and directory accounts only; a federated account still went through
-  unchallenged. It now proves itself at its upstream provider instead
-  (one button per linked provider, on the same step-up page), the
-  equivalent of a password proof for an account that cannot type one.
-  A `federated` proof never satisfies an account that has since gained
-  a second factor or been unlinked, the same downgrade guard as a
-  password proof. (RFC 154 stage 2, D4.)
+  left open. (RFC 154 D1–D4.)
 
 ## [0.97.1] — 2026-12-06
 

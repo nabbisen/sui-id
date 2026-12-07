@@ -293,6 +293,11 @@ pub static STRINGS_JA: Strings = Strings {
     step_up_federated_reason_provider_unavailable: |provider| {
         format!("{provider} に現在接続できません。しばらくしてからもう一度お試しください。")
     },
+    step_up_federated_reason_not_completed: |provider| {
+        format!(
+            "{provider} でのサインインが完了しなかったため、確認できません。もう一度お試しください。"
+        )
+    },
 
     // MFA challenge (login flow)
     mfa_challenge_shell_title: "確認が必要",

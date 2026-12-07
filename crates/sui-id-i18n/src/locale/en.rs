@@ -294,6 +294,11 @@ pub static STRINGS_EN: Strings = Strings {
     step_up_federated_reason_provider_unavailable: |provider| {
         format!("{provider} can't be reached right now. Try again later.")
     },
+    step_up_federated_reason_not_completed: |provider| {
+        format!(
+            "The sign-in with {provider} was not completed, so this can't be confirmed. Try again."
+        )
+    },
 
     // MFA challenge (login flow)
     mfa_challenge_shell_title: "Verification required",
