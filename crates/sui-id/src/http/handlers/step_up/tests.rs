@@ -1,4 +1,5 @@
 use super::{resolve_return_target, sanitise_return_to};
+use sui_id_shared::ids::{ClientId, FederationProviderId, SigningKeyId, UserId};
 
 // ── RFC 154 §3.6: the return-path table replaces RFC 089's flat
 // prefix allowlist with a per-action-shape match ─────────────────────
@@ -150,7 +151,67 @@ fn embedded_nul_collapses() {
     assert_eq!(sanitise_return_to("/admin/users/\0etc"), "/me/security");
 }
 
-// ── RFC 154 fix round F1: every target round-trips ─────────────────────
+// ── RFC 154 fix round F1 / stage 2 §3.0: every target round-trips,
+// from a list that cannot fall behind the enum ─────────────────────────
+
+// `every_step_up_target!` takes the sample list once and generates two
+// things from it: the function the round-trip test iterates
+// (`all_step_up_targets()`), and a `match` over that same list with no
+// wildcard arm. So the list cannot fall behind `StepUpTarget`: a variant
+// missing from it is a non-exhaustive match (E0004), a build failure --
+// not the silent runtime fallback stage 1's review found (a hand-kept
+// `Vec` a new variant could skip without anything noticing). Same
+// pattern as `every_action!`/`every_role!` in `sui-id-core`'s authz
+// tests (0.91.0 S3).
+
+macro_rules! __step_up_target_ignore_arg {
+    ($($tt:tt)*) => {
+        _
+    };
+}
+
+macro_rules! every_step_up_target {
+    ($($Variant:ident $(( $($arg:expr),+ ))?),+ $(,)?) => {
+        fn all_step_up_targets() -> Vec<crate::handlers::StepUpTarget> {
+            use crate::handlers::StepUpTarget::*;
+            vec![$($Variant $(( $($arg),+ ))?),+]
+        }
+
+        /// Compiled, never called: fails to build (E0004) if the list
+        /// above misses a variant of `StepUpTarget`.
+        #[allow(dead_code)]
+        fn every_step_up_target_is_listed(t: &crate::handlers::StepUpTarget) {
+            use crate::handlers::StepUpTarget::*;
+            match t {
+                $($Variant $(( $(__step_up_target_ignore_arg!($arg)),+ ))? => {})+
+            }
+        }
+    };
+}
+
+every_step_up_target! {
+    SignOutEverywhere,
+    ManageMfa,
+    ManagePasskeys,
+    ChangeOwnEmail,
+    DisableUser(UserId::new()),
+    DeleteUser(UserId::new()),
+    ResetUserMfa(UserId::new()),
+    IssueRecoveryLink(UserId::new()),
+    RenameUser(UserId::new()),
+    ChangeUserEmail(UserId::new()),
+    ReleaseUsername("jane_doe-99".to_owned()),
+    UnlinkFederation(UserId::new(), FederationProviderId::new()),
+    DeleteClient(ClientId::new()),
+    ManageClient,
+    DeleteSigningKey(SigningKeyId::new()),
+    RotateSigningKey,
+    EnableFederationProvider(FederationProviderId::new()),
+    DisableFederationProvider(FederationProviderId::new()),
+    DeleteFederationProvider(FederationProviderId::new()),
+    ChangeHibpMode(sui_id_store::models::HibpMode::Block),
+    ConfirmEmailSettings,
+}
 
 #[test]
 fn every_step_up_target_round_trips_through_its_own_path() {
@@ -162,39 +223,9 @@ fn every_step_up_target_round_trips_through_its_own_path() {
     // complementary proof that the *parse* direction covers every
     // variant too.
     use crate::handlers::StepUpTarget;
-    use sui_id_shared::ids::{ClientId, FederationProviderId, SigningKeyId, UserId};
-
-    let user = UserId::new();
-    let provider = FederationProviderId::new();
-    let client = ClientId::new();
-    let signing_key = SigningKeyId::new();
-
-    let targets: Vec<StepUpTarget> = vec![
-        StepUpTarget::SignOutEverywhere,
-        StepUpTarget::ManageMfa,
-        StepUpTarget::ManagePasskeys,
-        StepUpTarget::ChangeOwnEmail,
-        StepUpTarget::DisableUser(user),
-        StepUpTarget::DeleteUser(user),
-        StepUpTarget::ResetUserMfa(user),
-        StepUpTarget::IssueRecoveryLink(user),
-        StepUpTarget::RenameUser(user),
-        StepUpTarget::ChangeUserEmail(user),
-        StepUpTarget::ReleaseUsername("jane_doe-99".to_owned()),
-        StepUpTarget::UnlinkFederation(user, provider),
-        StepUpTarget::DeleteClient(client),
-        StepUpTarget::ManageClient,
-        StepUpTarget::DeleteSigningKey(signing_key),
-        StepUpTarget::RotateSigningKey,
-        StepUpTarget::EnableFederationProvider(provider),
-        StepUpTarget::DisableFederationProvider(provider),
-        StepUpTarget::DeleteFederationProvider(provider),
-        StepUpTarget::ChangeHibpMode(sui_id_store::models::HibpMode::Block),
-        StepUpTarget::ConfirmEmailSettings,
-    ];
 
     let t = sui_id_i18n::Locale::En.strings();
-    for target in &targets {
+    for target in &all_step_up_targets() {
         let path = target.path();
         let parsed = StepUpTarget::parse(&path);
         assert!(
