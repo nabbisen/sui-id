@@ -591,10 +591,10 @@ class = "A"
 status = "implemented"  # implemented | target-absent | target-legacy
 sealed = true
 owner = "Step-up success (RFC 102 B1)"
-rationale = "one `auth.step_up.success` (method, gate) with the session re-read, the consumed factor (guarded TOTP step advance, or guarded delete of the user's `StepUp` ceremony), `last_step_up_at`, `last_step_up_method` and the failure-count reset; replaces the raw step-up touch"
-mutation_surface = "`sessions::require_live_session_within_tx`, `user_totp::advance_last_used_step_within_tx`, `webauthn_pending::consume_step_up_within_tx`, `sessions::record_step_up_within_tx`"
-files = ["crates/sui-id-store/src/repos/sessions.rs", "crates/sui-id-store/src/repos/user_totp.rs", "crates/sui-id-store/src/repos/webauthn_pending.rs"]
-test_id = "`r102_l05_*`, `r102_bf5_*` (e2e)"
+rationale = "one `auth.step_up.success` (method, gate) with the session re-read, the consumed factor (guarded TOTP step advance, guarded delete of the user's `StepUp` ceremony, or, RFC 154 stage 2 §3.2, a guarded re-check of a federated step-up attempt -- no second factor since, still linked, this attempt still `completed` for this session/user), `last_step_up_at`, `last_step_up_method` and the failure-count reset; replaces the raw step-up touch"
+mutation_surface = "`sessions::require_live_session_within_tx`, `user_totp::advance_last_used_step_within_tx`, `webauthn_pending::consume_step_up_within_tx`, `federation_login_attempt::require_step_up_attempt_within_tx`, `sessions::record_step_up_within_tx`"
+files = ["crates/sui-id-store/src/repos/sessions.rs", "crates/sui-id-store/src/repos/user_totp.rs", "crates/sui-id-store/src/repos/webauthn_pending.rs", "crates/sui-id-store/src/repos/federation_login_attempt.rs"]
+test_id = "`r102_l05_*`, `r102_bf5_*` (e2e); `commands::tests::runner::login::l05_federated_proof_rolls_back_once_a_second_factor_has_appeared`, `::l05_federated_proof_rolls_back_once_the_link_has_been_removed` (RFC 154 stage 2)"
 event = ["auth.step_up.success"]
 descriptor = ["L05_SUCCESS"]
 
@@ -1046,9 +1046,9 @@ id = "F05"
 class = "P"
 status = "implemented"  # implemented | target-absent | target-legacy
 sealed = false
-owner = "Terminal federation attempt failure/denial / RFC 096 federation login"
-rationale = "one-time terminalization; exact Class-B sum: `auth.federation.signin.upstream_failure`, `takeover_blocked`, `link_required`, or `signin.denied` with closed reason enum"
-mutation_surface = "`federation_login_attempt::terminalize_failed` (guarded pending/exchanging attempt to failed; no link/user/session/last-seen mutation), called alongside `emit_must_attempt` by `federation_attempt_terminalize::terminalize_and_audit`, which the closed `TerminalFailureReason` enum selects the one of four registry-declared descriptors for"
+owner = "Terminal federation attempt failure/denial / RFC 096 federation login; RFC 154 stage 2's federated step-up refusal"
+rationale = "one-time terminalization; exact Class-B sum, over the closed `TerminalFailureReason` enum: the four sign-in reasons `auth.federation.signin.upstream_failure`, `takeover_blocked`, `link_required`, or `signin.denied` (actor/target `None`/`Optional`, no identified session yet), plus, RFC 154 stage 2 §3.2, `auth.step_up.federated_refused` (actor/target `Required`, matching `L05_SUCCESS`'s own shape -- a step-up only ever runs on an already-identified, signed-in session). Never runs L06: nothing a step-up refusal checks bounds guessing at a secret sui-id itself checks"
+mutation_surface = "`federation_login_attempt::terminalize_failed` (guarded pending/exchanging attempt to failed; no link/user/session/last-seen mutation), called alongside `emit_must_attempt` by `federation_attempt_terminalize::terminalize_and_audit`, which the closed `TerminalFailureReason` enum selects the one of five registry-declared descriptors for"
 files = [
   "crates/sui-id-store/src/repos/federation_login_attempt.rs",
   "crates/sui-id/src/http/federation_attempt_terminalize.rs",

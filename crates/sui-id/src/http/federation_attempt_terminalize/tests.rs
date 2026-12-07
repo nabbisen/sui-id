@@ -1,5 +1,6 @@
 use super::*;
 use chrono::Duration;
+use sui_id_shared::ids::UserId;
 use sui_id_store::crypto::MasterKey;
 use sui_id_store::models::{FederationProviderRow, ProvisionMode, ValidationStatus};
 use sui_id_store::repos::{audit, federation_login_attempt, federation_provider};
@@ -83,41 +84,55 @@ async fn status_of(db: &Database, id: FederationLoginAttemptId) -> String {
     .unwrap()
 }
 
-/// Each of the four reasons terminalizes the attempt and records the
+/// Each of the five reasons terminalizes the attempt and records the
 /// matching event name -- the "exact Class-B sum" the dispatch names, each
 /// one checked by name rather than assumed from the enum alone -- and the
 /// bounded `reason` token lands exactly as `reason_token()` would produce
-/// it, not merely "some string".
+/// it, not merely "some string". The fifth, `StepUpRefused` (RFC 154 stage
+/// 2 §3.2), is the one case run with `actor: Some(..)`, matching its own
+/// `target_is_actor() == true` -- the other four always run with `actor:
+/// None`, the real call sites' own shape before a local user is resolved.
 #[tokio::test]
 async fn each_reason_terminalizes_and_records_its_own_event_name() {
+    let step_up_user = UserId::new();
     let cases = [
         (
             TerminalFailureReason::UpstreamFailure(UpstreamFailureDetail::TokenExchangeFailed),
             "auth.federation.signin.upstream_failure",
             "token_exchange_failed",
+            None,
         ),
         (
             TerminalFailureReason::TakeoverBlocked,
             "auth.federation.takeover_blocked",
             "email_collision",
+            None,
         ),
         (
             TerminalFailureReason::LinkRequired,
             "auth.federation.link_required",
             "unlinked_identity",
+            None,
         ),
         (
             TerminalFailureReason::Denied(DeniedDetail::SigninCommitFailed),
             "auth.federation.signin.denied",
             "signin_commit_failed",
+            None,
+        ),
+        (
+            TerminalFailureReason::StepUpRefused(StepUpRefusalDetail::OtherIdentity),
+            "auth.step_up.federated_refused",
+            "other_identity",
+            Some(step_up_user),
         ),
     ];
-    for (reason, event_name, reason_token) in cases {
+    for (reason, event_name, reason_token, actor) in cases {
         let db = open_test_db();
         let provider_id = seed_provider(&db).await;
         let attempt_id = insert_attempt(&db, provider_id).await;
 
-        terminalize_and_audit(&db, attempt_id, reason, fixed_now(), provider_id, None).await;
+        terminalize_and_audit(&db, attempt_id, reason, fixed_now(), provider_id, actor).await;
 
         assert_eq!(status_of(&db, attempt_id).await, "failed", "{reason:?}");
         let rows = audit::recent(&db, 10).await.unwrap();
@@ -130,6 +145,8 @@ async fn each_reason_terminalizes_and_records_its_own_event_name() {
             row.note.as_deref(),
             Some(format!("provider_id={provider_id} reason={reason_token}").as_str())
         );
+        assert_eq!(row.actor, actor);
+        assert_eq!(row.target, actor.map(|a| a.to_string()));
     }
 }
 

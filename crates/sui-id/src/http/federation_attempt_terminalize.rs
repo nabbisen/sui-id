@@ -16,17 +16,18 @@
 //!    manifest row, and this module's `terminalize_and_audit` touches
 //!    nothing else.
 //! 2. The matching Class-B emission, through 6b's `emit_must_attempt`,
-//!    using one of exactly four registry-declared descriptors — the
-//!    manifest's own *"exact Class-B sum"* — selected by
-//!    [`TerminalFailureReason`], a closed enum. Closed means a caller
-//!    cannot invent a fifth event name; only this module's own
-//!    `descriptor()` method decides which of the four fires.
+//!    using one of exactly five registry-declared descriptors (four for a
+//!    sign-in attempt, plus RFC 154 stage 2 §3.2's `StepUpRefused` for a
+//!    step-up attempt) — the manifest's own *"exact Class-B sum"* —
+//!    selected by [`TerminalFailureReason`], a closed enum. Closed means a
+//!    caller cannot invent a sixth event name; only this module's own
+//!    `descriptor()` method decides which of the five fires.
 //!
 //! **Every caller discards this function's own return value** (there is
 //! none to discard — it returns `()`): A6 (RFC 094 `:120`) requires the
 //! caller's own redirect to proceed whether or not either internal step
 //! succeeded, the same requirement 6b's P2 site already had to satisfy for
-//! its one emission; this module generalizes that to all four events and
+//! its one emission; this module generalizes that to all five events and
 //! adds the state transition alongside it.
 //!
 //! ## The `reason` attribute's own closed set (stage 6c's fix round, R1)
