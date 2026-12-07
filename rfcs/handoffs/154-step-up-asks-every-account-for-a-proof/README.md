@@ -7,7 +7,18 @@
   reviewed one by one (D7). Stage 1 is dispatched.
 - Proposed the same day, and revised before the decision, after a second review against the project's principles.
 
-**Whose turn it is:** the implementation role's, on stage 1's fix round. It can start now.
+**Whose turn it is:** the architect's, to write stage 2's dispatch.
+
+**Stage 1 landed 2026-12-07** (`03693a2`), after one fix round. It was replayed onto `main` from `stage/0.98.0-stage-1`
+at `e3efcd8` (branch CI `47722261251`, 29 of 29). The gates take a typed `StepUpTarget`. The step-up page:
+- names the action and the reason;
+- shows only the proofs the account holds;
+- returns to the page it came from, for all seven paths that used to fall back.
+
+**Carried into stage 2, as its first item.** `StepUpTarget::parse` and the round-trip test's list of variants are
+both written by hand. A new variant that has its `path()` and `action()` arms, but is missing from `parse()` and from
+the list, compiles, passes, and falls back at runtime. That is the defect class stage 1 fixed. Stage 2 adds targets,
+so the guard comes first.
 
 **Stage 1 returned 2026-12-07** (`stage/0.98.0-stage-1` at `fad06d8`, CI `47666822345`, 29 of 29). The architect's
 review asks for one fix round, eight items:
