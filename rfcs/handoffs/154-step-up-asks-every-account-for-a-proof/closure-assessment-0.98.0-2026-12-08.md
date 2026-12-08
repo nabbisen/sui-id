@@ -57,9 +57,9 @@ means recorded. No decision is changed.
 
 - **A second factor required for administrators.** RFC 154 §8 recommends it as the next RFC (ROADMAP's follow-up
   table). It is the architect's next proposal.
-- **`clients_delete` (C06) and sign-out-everywhere (U19) have no in-transaction re-check.** *(Corrected 2026-12-08: thirteen
-  gated writes have neither the re-check nor B4's `step_up` attribute, not two. [`0.99.0`'s scope](cycle-and-0.99.0-scope-2026-12-08.md),
-  F1, lists them; stage 1 closes them.)* The HTTP gate is their
+- **`clients_delete` (C06) and sign-out-everywhere (U19) have no in-transaction re-check.** *(Corrected 2026-12-08: fourteen
+  gated handlers, over thirteen commands, have neither the re-check nor B4's `step_up` attribute, not two. [`0.99.0`'s scope](cycle-and-0.99.0-scope-2026-12-08.md),
+  F1 and §8, list them; stage 1 closes them.)* The HTTP gate is their
   only enforcement, and the D1 end-to-end test is what fails if it is dropped. RFC 102 B-F8 records the same gap. It
   is not a regression; it should be closed with the administrator-factor RFC, or before it.
 - **Release preparation carries two nits** from the stage 2 fix round's review:

@@ -1,6 +1,8 @@
 # `0.99.0`: the scope, measured
 
-> **Whose turn it is: `@nabbisen`'s**, on §4's four questions. Then the architect's: stage 1's dispatch, and RFC 155.
+> **Whose turn it is: `@nabbisen`'s**, on §8's three questions. §4's four were answered on 2026-12-08, each as recommended.
+> Checking the answers against the philosophy then found three of this record's statements wrong, and one new decision (§8).
+> Then the architect's: stage 1's dispatch, and RFC 155.
 
 **Written.** 2026-12-08, by the architect, at `@nabbisen`'s request: *"Is it time for you to scope 0.99 carefully with my
 fundamental philosophy ?"* The architect had started drafting the next RFC as if it were the whole release. This record
@@ -14,7 +16,7 @@ puts the scope first.
 2. **Stage 2: an administrator holds a second factor** (RFC 155, to be written). §2, F2.
 3. **Stage 3: a browser smoke job in CI** (RFC 153 §8's follow-up). §2, F4.
 
-Beside the release: M5's stage 2 for the nine boundaries this release does not touch (§6).
+Beside the release: M5's stage 2 for the boundaries this release does not touch (§6; seven, not nine, §8).
 
 ## §2: what measurement found
 
@@ -46,6 +48,7 @@ Beside the release: M5's stage 2 for the nine boundaries this release does not t
   | `me_security/passkey.rs:150` `passkey_register_complete` | `sui_id_core::webauthn::finish_registration` | no: an RFC 102 B7 site |
   | `me_security/overview.rs:303` `email_change_post` | `sui_id_core::email_change::request_change` → `request_email_change` | no: an RFC 101 D4 site (`0.97.1`) |
   | `settings.rs:494` `hibp_mode_confirm_post` | `change_hibp_mode` | no |
+  | `admin/users.rs` `users_email_change` | `sui_id_core::email_change::request_change` → `request_email_change` | no: RFC 150's admin path *(added by §8)* |
 
 - **What was measured, and what was not.** The handlers (`file:line`, all under `crates/sui-id/src/http/handlers/`) were
   traced by reading their calls. For each named store function, the architect checked its body for
@@ -72,9 +75,11 @@ Beside the release: M5's stage 2 for the nine boundaries this release does not t
       passkey, 40 seconds"*, and for a client deletion, nothing.
   - **Half 2.** Two kinds of record for the same kind of act is what a reader of the log cannot be expected to
     understand.
+- *(§8: fourteen handlers over thirteen commands; every row is now opened, and the HIBP and passkey rows need more than
+  the precedent.)*
 - **The closure record understated it.** RFC 154's closure assessment named only C06 and U19. That was the architect's
   measurement, by the D1 test's sites, and it was too narrow. Corrected with this record.
-- **Proposed: stage 1 gives all thirteen B4.** Each takes the session, re-checks inside its transaction, and records
+- **Proposed: stage 1 gives all thirteen commands (fourteen handlers, §8) B4.** Each takes the session, re-checks inside its transaction, and records
   `step_up`. The pattern exists twelve times already, so stage 1 brings no new design. It executes an accepted RFC, so no
   new RFC is needed. Each row needs a test that fails when the re-check is removed (mutation evidence, as in RFC 154's
   closure).
@@ -119,7 +124,8 @@ Beside the release: M5's stage 2 for the nine boundaries this release does not t
   properties a browser enforces (SameSite, CSP, a refresh) have broken before where no oneshot test could see them.
 - **What it is.** One headless-Chromium sign-in from a second origin, in CI. It is a CI change, so it adds no heat on
   this machine.
-- **It also covers stage 2.** It is the only test that would see stage 2's enrolment redirect the way a browser does.
+- ~~**It also covers stage 2.** It is the only test that would see stage 2's enrolment redirect the way a browser does.~~
+  **Withdrawn (§8):** that redirect is a same-origin 303, which the one-shot tests already see in full.
 
 ### F5. Seven records disagree with the code or with each other (half 1's *"finally clean"*). Corrected in this commit
 
@@ -142,7 +148,7 @@ Three stages. Under the 2026-11-30 rule, stages that build on unreviewed securit
 
 | Stage | What | Dispatch | Review |
 |---|---|---|---|
-| 1 | B4 on the thirteen (F1) | **as soon as Q1 is answered.** The dev team can start then. | its own |
+| 1 | B4 on the fourteen handlers (F1, §8) | **as soon as Q1 is answered.** The dev team can start then. | its own |
 | 2 | RFC 155 (F2) | after RFC 155 is Accepted; the architect writes it while stage 1 is built | its own |
 | 3 | the browser smoke job (F4) | with stage 2's dispatch, since it tests stage 2's redirect too | with stage 2 |
 
@@ -185,13 +191,13 @@ takes the next release. Q1 asks which you prefer.
 - **M5, stage 2** (the dev team, if Q2 is yes). Stage 1, the inventory and its gate G24, shipped in `0.94.0`. The method
   (`rfcs/handoffs/097-threat-model/method-2026-11-23.md` §6) sequences stages *"so that no stage rests on a boundary
   still changing"*. This release changes three of the twelve:
-  - `browser-application` (B4's thirteen and RFC 155);
+  - `browser-application` (B4's fourteen and RFC 155);
   - `database-writer` (B4 inside the sealed commands);
   - `operator-cli` (the reset path, if RFC 155 makes it the recovery).
 
   The other nine are unchanged by `0.99.0`: `oauth-token-endpoint`, `dynamic-registration`, `federation-upstream`,
-  `ldap`, `smtp`, `hibp`, `metrics`, `filesystem-environment` and `master-key`. **M5 is the main line to 1.0, and it has
-  not moved since `0.94.0`.**
+  `ldap`, `smtp`, `hibp`, `metrics`, `filesystem-environment` and `master-key`. **M5 is the main line to 1.0, and no stage of it
+  has moved since stage 1 shipped in `0.94.0`.** *(§8: `smtp` and `hibp` are touched by stage 1 too; seven are unchanged.)*
 
 ## §7: the scope checked against the philosophy
 
@@ -210,3 +216,96 @@ takes the next release. Q1 asks which you prefer.
   - It does not start any build that lacks an accepted RFC: stage 2 waits for RFC 155's acceptance.
   - It does not move cycle S.
   - It does not park a contradiction: F1 and F5 are scheduled first.
+
+## §8: the answers, checked against the philosophy
+
+**Answered 2026-12-08**, by `@nabbisen`, each as recommended: *"All three stages (Recommended)"*, *"Yes, as a second series
+(Recommended)"*, *"Yes, in 0.99.0 (Recommended)"*, *"0.100.0, plus a note (Recommended)"*. Then: *"Wait. Verify carefully
+each of them matches my fundamental philosophy."* The check measured every claim the answers rested on. **Three were wrong,
+and one decision is new.**
+
+### Q1, the release: stands. Stage 1 is larger than written
+
+- **The count.** Fourteen handlers over thirteen commands, not thirteen handlers. The administrator's change of a user's
+  address (`admin/users.rs` `users_email_change`) reaches the same `request_email_change` and was missed. Every row's
+  store function is now opened, the three unopened ones included:
+  - `regenerate_recovery_codes`;
+  - `register_passkey`;
+  - `apply_pending_settings_change`, whose session only binds the pending change.
+
+  None of them has the re-check or `step_up`.
+- **The precedent holds for twelve rows.**
+  - A lapse found inside the transaction already has a defined answer: `gated_command_error`
+    (`crates/sui-id/src/http/handlers.rs`, RFC 102 N11) sends the person to step up and back.
+  - No row has a CLI caller, so none needs RFC 102 N3's `not_applicable:system_principal`.
+  - On the administrator's rows, the evidence is the actor's session, not the subject's. The dispatch says so.
+- **It does not hold for two rows.**
+  - **Passkey registration (half 2, a defect already shipped).** `crates/sui-id/static/webauthn.js` ignores the
+    completion's response, and goes to `/me/security/passkeys` on success, on a step-up redirect and on an error
+    alike.
+    - A refusal at completion leaves a person on their list with no new passkey, no message, and a credential on
+      their authenticator that does not work.
+    - Its comment, *"A user who already has a factor is redirected to step-up"*, is false since RFC 154.
+    - Stage 1 would add one more silent path, so stage 1 fixes the page: success, step-up and refusal each say what
+      happened and what to do next. A refusal also says the authenticator may now hold a passkey to remove.
+  - **The breach-check mode (S02).**
+    - The direction is already decided inside the transaction (`HibpModeAuthority`, RFC 058, Q3b's review).
+    - Strengthening is deliberately not gated: Q3b's test 1 requires it is not.
+    - The setup wizard's first choice passes `MayWeaken` without a step-up.
+    - So S02 cannot carry `step_up` in either of B4's two forms. **Q5 below.**
+- **What was checked and is not a gap.** The other settings writes are ungated by decision. RFC 151 forbids a minimum
+  below 12, so the minimum can only be raised. Q3b gates only weakening.
+
+### Q2, M5 beside the release: stands, on seven boundaries, not nine
+
+- `smtp` lists `smtp_config` among its stores. S08 writes it, and stage 1 changes how that write is authorized.
+- `hibp`'s mode is S02, the row above.
+- Both join the three that wait. **Seven** go now:
+  - `oauth-token-endpoint`;
+  - `dynamic-registration`;
+  - `federation-upstream`;
+  - `ldap`;
+  - `metrics`;
+  - `filesystem-environment`;
+  - `master-key`.
+- **One caveat.** If RFC 155 has dev mode write its administrator's TOTP secret to a file, `filesystem-environment`
+  changes too. RFC 155 will say so if it does, and that worksheet would then be redone.
+- Per-stage reviews are the architect's, as stage 1's was. Stage 4's residuals, put one decision at a time, and the closure
+  come later.
+- **Stage 1 has priority** over this series when the two compete.
+- **Q6 below** confirms the narrower set.
+
+### Q3, the smoke job: stands on its own value, not on the one written
+
+- **Withdrawn.** F4 said the job is the only test that sees stage 2's enrolment redirect. It is not: that redirect is a
+  same-origin 303, which one-shot tests see in full. A headless run cannot complete WebAuthn without a virtual
+  authenticator either.
+- **Its value is RFC 153's.** A sign-in returning to an application on a second origin, which every release depends on
+  and no other test sees.
+- **So it is independent of RFC 155.** It is dispatched on its own after stage 1 returns, instead of with stage 2.
+- **Robust by construction.** It waits on the server's readiness and on the browser's final address, never on a fixed
+  sleep. It is a required job: an advisory check gets ignored, and a flake is a defect to fix, not to retry.
+- **Q7 below.**
+
+### Q4, `0.100.0`: stands
+
+- `scripts/check-published-versions.py` orders by `semver_key`, which is numeric. Run on `0.98.0`, `0.99.0` and `0.100.0`,
+  it returns `0.100.0`. Cargo and crates.io order by semver.
+- Only a plain `git tag | sort` would put `0.100.0` before `0.11.0`, and no release step does that.
+- **Half 2 adds one sentence.** A reader may take `0.100` as smaller than `0.99`, reading it as a decimal. `0.99.0`'s note
+  therefore also says that the next release is `0.100.0`, and that it comes after `0.99.0`.
+
+### The questions this check raises
+
+5. **Q5, S02's `step_up`.** Amend RFC 102 B4's list of forms with two values, each constructible by one path only:
+   - `not_required:strengthening`, which the command writes when its own in-transaction comparison finds no weakening;
+   - `not_applicable:first_run`, for the setup wizard's first choice. A test proves it cannot be produced once setup is
+     complete.
+
+   A weakening from the console then takes the session, re-checks it inside the transaction, and records
+   `fresh:<method>:<seconds>`.
+   - **Recommended.**
+   - **The alternative:** setup passes its own session and records `fresh:password`. An operator who pauses during
+     the first run is then sent to step up in the middle of setup.
+6. **Q6.** M5 stage 2 on the seven boundaries above, instead of nine.
+7. **Q7.** The smoke job in `0.99.0` as an independent item, for RFC 153's reason.
