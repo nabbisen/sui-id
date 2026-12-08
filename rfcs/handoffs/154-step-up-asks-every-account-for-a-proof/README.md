@@ -1,13 +1,19 @@
 # RFC 154 — handoff
 
-**RFC.** [`../../accepted/154-step-up-asks-every-account-for-a-proof.md`](../../accepted/154-step-up-asks-every-account-for-a-proof.md)
+**RFC.** [`../../done/154-step-up-asks-every-account-for-a-proof.md`](../../done/154-step-up-asks-every-account-for-a-proof.md)
 
 **Status.**
-- **Accepted 2026-12-06**, every recommendation as written (the RFC's *Approved by*). Built as `0.98.0`, in two stages
-  reviewed one by one (D7). Both stages have landed.
+- **Implemented (v0.98.0), released and published 2026-12-08.** The signed tag `0.98.0` is at `d9cc7c4`. Publish run
+  `48021525524` passed; the six crates are on crates.io, and the GitHub Release has its three assets.
+- **Accepted 2026-12-06**, every recommendation as written (the RFC's *Approved by*). Built in two stages, reviewed one
+  by one (D7).
 - Proposed the same day, and revised before the decision, after a second review against the project's principles.
 
-**Whose turn it is:** the implementation role's, on `0.98.0`'s release preparation. It can start now, on `main`.
+**Whose turn it is:** nobody's, on this RFC: it is closed. The next RFC, a second factor required for administrators
+(§8), is the architect's to propose.
+
+**Release preparation returned and accepted 2026-12-08** (`d9cc7c4`). Level B on that commit: `CI` `48014824048`, 29 of
+29, and `Security audit` `48014829227`, 2 of 2.
 
 **Release preparation dispatched 2026-12-08:**
 [`release-0.98.0-preparation-2026-12-08.md`](release-0.98.0-preparation-2026-12-08.md). Besides the version bump, the
@@ -16,7 +22,7 @@ commit. The release also carries `serde_json` 1.0.157 (`c554751`), for RUSTSEC-2
 on `main`.
 
 **Closure checked 2026-12-08:** [`closure-assessment-0.98.0-2026-12-08.md`](closure-assessment-0.98.0-2026-12-08.md).
-Every §6 condition is held by a test that a named mutation fails. RFC 154 moves to `done/` with the release records.
+Every §6 condition is held by a test that a named mutation fails. RFC 154 is in `done/`.
 
 **Stage 2 landed 2026-12-08** (`8aaac72`, CI `47841883268`, 29 of 29), after one fix round. A step-up that fails
 before the claim now returns the person to the step-up page with a true sentence (`not_completed`), but only when the

@@ -1,6 +1,11 @@
 # RFC 154 — Step-up asks every account for a proof
 
-**Status.** Accepted
+**Status.** Implemented (v0.98.0)
+**Closure reviewed on.** 2026-12-08, on the architect's [closure assessment](../handoffs/154-step-up-asks-every-account-for-a-proof/closure-assessment-0.98.0-2026-12-08.md).
+**Closure approved by.** `@nabbisen`, 2026-12-06, accepting this RFC with its closure prerequisites, each recommendation as
+written (*Approved by*, below).
+**Closure evidence.** The [closure assessment](../handoffs/154-step-up-asks-every-account-for-a-proof/closure-assessment-0.98.0-2026-12-08.md), condition by condition, each with the tests that hold it
+and a mutation that makes them fail. Landed in stage 1 (`03693a2`) and stage 2 (`8aaac72`); released in `0.98.0`.
 **Accepted on.** 2026-12-06
 **Approved by.** `@nabbisen`, 2026-12-06, on the revised RFC (`194a5b0`), each recommendation as written:
 - D1 to D3: *"Accept (Recommended)"*;

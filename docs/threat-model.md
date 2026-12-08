@@ -97,7 +97,7 @@ The properties it establishes:
   causes of an audit-write failure also break the other writes; what remains
   is a fault specific to the audit log or its hash chain, which the server
   reports at error level.
-- **Closed by [RFC 154](../rfcs/accepted/154-step-up-asks-every-account-for-a-proof.md).**
+- **Closed by [RFC 154](../rfcs/done/154-step-up-asks-every-account-for-a-proof.md).**
   Every account proves something at a step-up gate, whatever its strength. An
   account with a second factor proves it (TOTP or WebAuthn, within the
   5-minute freshness window). An account with no second factor proves a
