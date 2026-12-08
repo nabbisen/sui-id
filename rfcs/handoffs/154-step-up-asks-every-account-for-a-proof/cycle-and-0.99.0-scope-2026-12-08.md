@@ -1,8 +1,12 @@
 # `0.99.0`: the scope, measured
 
-> **Whose turn it is: `@nabbisen`'s**, on §8's three questions. §4's four were answered on 2026-12-08, each as recommended.
-> Checking the answers against the philosophy then found three of this record's statements wrong, and one new decision (§8).
-> Then the architect's: stage 1's dispatch, and RFC 155.
+> **Whose turn it is: the architect's**, on four pieces of work:
+> - stage 1's dispatch, which carries RFC 102 B4's amendment (Q5);
+> - M5 stage 2's dispatch, for seven boundaries (Q6);
+> - RFC 155;
+> - the smoke job's dispatch, after stage 1 returns (Q7).
+>
+> Every question is answered (§4 and §8). The dev team starts when stage 1's dispatch is pushed.
 
 **Written.** 2026-12-08, by the architect, at `@nabbisen`'s request: *"Is it time for you to scope 0.99 carefully with my
 fundamental philosophy ?"* The architect had started drafting the next RFC as if it were the whole release. This record
@@ -309,3 +313,6 @@ and one decision is new.**
      the first run is then sent to step up in the middle of setup.
 6. **Q6.** M5 stage 2 on the seven boundaries above, instead of nine.
 7. **Q7.** The smoke job in `0.99.0` as an independent item, for RFC 153's reason.
+
+**Answered 2026-12-08**, by `@nabbisen`, each as recommended: *"Amend B4 with both (Recommended)"*, *"Seven now
+(Recommended)"*, *"Keep it in 0.99.0 (Recommended)"*.
