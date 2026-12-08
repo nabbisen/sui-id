@@ -12,6 +12,10 @@
 **Whose turn it is:** nobody's, on this RFC: it is closed. The next RFC, a second factor required for administrators
 (§8), is the architect's to propose.
 
+**`serde_json` exposure, published 2026-12-08:**
+[`serde-json-rustsec-2026-0650-exposure-2026-12-08.md`](serde-json-rustsec-2026-0650-exposure-2026-12-08.md).
+`0.98.0`'s Step 0 audit found RUSTSEC-2026-0650 on `main`; `0.97.1` and earlier are affected, and `0.98.0` fixes it.
+
 **Release preparation returned and accepted 2026-12-08** (`d9cc7c4`). Level B on that commit: `CI` `48014824048`, 29 of
 29, and `Security audit` `48014829227`, 2 of 2.
 
