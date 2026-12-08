@@ -9,8 +9,9 @@
   by one (D7).
 - Proposed the same day, and revised before the decision, after a second review against the project's principles.
 
-**Whose turn it is:** nobody's, on this RFC: it is closed. The next RFC, a second factor required for administrators
-(§8), is the architect's to propose.
+**Whose turn it is:** `@nabbisen`'s, on [`0.99.0`'s scope](cycle-and-0.99.0-scope-2026-12-08.md) (§4, four questions).
+This RFC is closed. The scope puts the gap its closure named (F1, wider than recorded) first, and the next RFC, a second
+factor required for administrators (§8), after it.
 
 **`serde_json` exposure, published 2026-12-08:**
 [`serde-json-rustsec-2026-0650-exposure-2026-12-08.md`](serde-json-rustsec-2026-0650-exposure-2026-12-08.md).

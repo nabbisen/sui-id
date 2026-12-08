@@ -25,7 +25,6 @@ ROADMAP.md	106238f07290a4e74a67d04bb82989a90586c20b7ed932e1cf842ac134cfaf0c	1	A 
 ROADMAP.md	143ef4c8c8f193cfee8632e0b6ab9051b75abcf8cdd29bc9337f068598eb529c	1	### Dated windows are withdrawn — ruled by @nabbisen , 2026-10-02
 ROADMAP.md	1b3a96873972f91e93b530c12e0abaf27e126513785c3b8b0aad49c13972d401	1	Under this ruling the second half is not what the project does, so that sentence is a promise the project does not keep — the architect's pr
 ROADMAP.md	1c0bbcc766c630250dfcd81e20264696168b038038db8eeac65a406c57de59e7	1	Accepted 2026-12-06 ( @nabbisen : "0.98.0, two stages (Recommended)" ).
-ROADMAP.md	1c6076ce0421d611243c3287d00b253177fdbdbea4fa693de87073bf25430b18	1	A second factor required for administrators [RFC 154](rfcs/done/154-step-up-asks-every-account-for-a-proof.md) §8, 2026-12-06 ( @nabbisen : 
 ROADMAP.md	25a346cb68d8409c2ad9772051dda7bda7bd1fe3099479b3c1ac26c4d1b32088	1	#### S1d — Disclosure for the 0.79.0 flaw classes, ruled by @nabbisen on 2026-10-01
 ROADMAP.md	2636ad08eb9e597ede73bccdc24e0b3cd3011bd3659d1b66c1144846611b195a	1	R4 MSRV 1.95 leaves four releases of headroom below current stable ( 1.99.0, re-measured 2026-10-01 ; was three against 1.98.1 on 2026-09-16
 ROADMAP.md	26de88e14f6fa11f02c4846c6a1a577eaf8cb96761082e7c37663009ee51ade0	1	The owner and independent reviewer decide whether a narrower change resets a targeted exercise or the complete four-week window.
@@ -59,6 +58,7 @@ ROADMAP.md	658706ddbed319e228edf698df963a221a9dca6e3ba4b7ca9a9a2ec92e2d7ac6	1	Cl
 ROADMAP.md	66cebadbafa4da26caab4cd9e8f630bba442002ad34dd60ac6e4e9c09a766195	1	23 RFCs sit in accepted/ and not one has ever moved to done/ . The RFC-completion stage @nabbisen identified on 2026-10-01 (RFC 131's owner 
 ROADMAP.md	68a3e3ed97de6ca9d6583624727828adfc39a44555bbbb185c9180166cba96e7	1	Where no role other than the author can perform a review, the gap is recorded as unreviewed design judgment and the owner rules on it with t
 ROADMAP.md	68f7f61d1d322987878c8ea251c35a35b403b80d9d47c1a6b47224c1985e1328	1	Decided 2026-11-14 ( @nabbisen : "Authorized." ): write the RFC now and build after the soak, with no freeze exception.
+ROADMAP.md	6c6a01d8f8e5380fd04c80b80e6ed1b8eb198b734de5ba81454ab97575b04f82	1	A second factor required for administrators [RFC 154](rfcs/done/154-step-up-asks-every-account-for-a-proof.md) §8, 2026-12-06 ( @nabbisen : 
 ROADMAP.md	6e364cabaa11522c5c854bd5ae883cd048fd57c65b877741fc33ee0d474451fd	1	Cycle D proposed by the architect and authorized by @nabbisen on 2026-10-15, in his words: "Your recommendation is accepted." He also restat
 ROADMAP.md	766450b57c4bb79e356dfd9ac065f79cbec7c49ef087e3ca6fa8ba0c5afad2b6	1	#### S1a — The workflow, ruled by @nabbisen on 2026-10-01
 ROADMAP.md	7ad76e9c59033d37b81b763b1549dd4d58140478893bcafa484220ece91b1f9e	1	M2b — Remaining conversion and authority switch — CLOSED 2026-11-08 — Convert settings, pending settings, federation configuration, client m

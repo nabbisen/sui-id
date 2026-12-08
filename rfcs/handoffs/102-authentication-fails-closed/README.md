@@ -152,6 +152,15 @@ the eight unconverted ones are named in the closure metadata and belong to
 RFC 094) and approved closure. RFC 102 is in `rfcs/done/` with its closure
 metadata pointing here.
 
+**2026-12-08: the conversion did not bring B4.** RFC 094 M2b sealed seven of the
+eight (C05, C06, C07, U13, U16, U19, S08) and closed on 2026-11-08, but none of
+them re-checks step-up in its transaction or records `step_up`, and neither does
+signing-key deletion. Five other gated writes have the same gap: this RFC's own
+three B7 sites (TOTP enrolment, recovery-code regeneration, passkey
+registration), the address change (RFC 101 D4) and the HIBP mode.
+[`0.99.0`'s scope](../154-step-up-asks-every-account-for-a-proof/cycle-and-0.99.0-scope-2026-12-08.md),
+F1, lists all thirteen and schedules them as its stage 1.
+
 ## Closure assessment — 2026-09-22: met, on one owner ruling
 
 Measured against RFC 102's closure prerequisites, after stages 1–9.

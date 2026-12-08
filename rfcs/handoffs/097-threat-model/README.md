@@ -10,7 +10,9 @@ inventory) is **dispatched 2026-11-25** as `0.94.0` P6:
 
 **Stage 1 is built.** Returned to
 `.git-exclude/review-requests/0.94.0-p6-the-inventory-and-its-gate-2026-11-26.md`
-(gitignored; review pending). The contract is `contracts/threat-model.toml`
+(gitignored), and **reviewed 2026-11-26: accepted, with two fold-ins**. Stages 2–5
+are not dispatched; [`0.99.0`'s scope](../154-step-up-asks-every-account-for-a-proof/cycle-and-0.99.0-scope-2026-12-08.md)
+§6 proposes stage 2 for the nine boundaries that release leaves unchanged. The contract is `contracts/threat-model.toml`
 (12 boundaries, all `status = "inventoried"`); the gate is **G24**
 (`scripts/check-threat-model.py`). Stages 2–5 remain.
 
