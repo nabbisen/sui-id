@@ -314,6 +314,9 @@ async fn weakening_after_confirmation_and_fresh_step_up_saves_with_the_record() 
         .expect("note is populated");
     assert!(old_new.contains("old=block"), "{old_new}");
     assert!(old_new.contains("new=off"), "{old_new}");
+    // RFC 156 §6 row 5: a fresh, confirmed weakening records `fresh:…`,
+    // not `not_required` or `not_applicable`.
+    assert!(old_new.contains("step_up=fresh:"), "{old_new}");
 }
 
 // ---------- test 4: the direction is the server's ----------

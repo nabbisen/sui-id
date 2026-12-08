@@ -63,11 +63,12 @@ async fn client_edit_updates_name_and_scopes() {
         "expected redirect, got {}",
         resp.status()
     );
+    // RFC 156 D5: saving lands on the view, not the list.
     assert_eq!(
         resp.headers()
             .get(header::LOCATION)
             .and_then(|v| v.to_str().ok()),
-        Some("/admin/clients")
+        Some(format!("/admin/clients/{client_id}").as_str())
     );
 
     // Verify the row was actually updated.
@@ -102,7 +103,8 @@ async fn client_edit_then_authorize_uses_new_scope_policy() {
     let created = sui_id_core::admin::create_client(
         &state.db,
         &state.clock,
-        &admin_actor_for(admin_id),
+        &admin_actor_on_session(admin_id, &session),
+        session.parse().expect("session id"),
         CreateClientSpec {
             name: "rp",
             redirect_uris: &["https://rp.test/cb".into()],

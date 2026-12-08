@@ -85,6 +85,10 @@ G24 = "097"
 # verbatim; scripts/check-gate-inputs.sh (A3.4) verifies this table matches
 # the table in each lane's owning RFC ([gate_owners] above) exactly. Do not
 # paraphrase, wrap, or reorder a command here without amending that RFC first.
+#
+# G02, G04, G05 and G06 are the workspace test lanes, and so are what reads
+# contracts/step-up-routes.toml (RFC 156 D6), via its structural check in
+# crates/sui-id/tests/e2e/r156_routes.rs.
 [gates]
 G01 = "cargo +1.95 build --workspace --all-targets --locked"
 G02 = "cargo +1.95 test --workspace --locked"

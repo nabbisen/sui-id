@@ -126,7 +126,7 @@ async fn web_wizard_setup_records_that_a_setup_token_authorized_it() {
     let db = fresh_db();
     let clock = crate::time::system_clock();
 
-    let created = create_initial_admin(
+    let (created, _proof) = create_initial_admin(
         &db,
         &clock,
         "expected-token",
@@ -233,7 +233,7 @@ async fn web_wizard_path_still_requires_matching_token() {
     )
     .await;
     assert!(ok.is_ok());
-    credentials::get(&db, ok.unwrap().user_id)
+    credentials::get(&db, ok.unwrap().0.user_id)
         .await
         .expect("cred");
 }

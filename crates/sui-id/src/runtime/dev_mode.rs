@@ -34,7 +34,8 @@ use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
 use sui_id_core::admin::{
-    CreateClientSpec, CreateUserSpec, create_client, create_user, set_dev_client_secret,
+    CreateClientSpec, CreateUserSpec, create_client_as_system_principal, create_user,
+    set_dev_client_secret,
 };
 use sui_id_core::setup::create_initial_admin;
 use sui_id_core::time::SharedClock;
@@ -408,7 +409,10 @@ pub async fn apply_seed(
     setup_token: &str,
     seed: &DevSeed,
 ) -> Result<SeedOutcome> {
-    let created = create_initial_admin(
+    // Dev mode seeds the first admin directly, with no HTTP session for
+    // RFC 156's first-run window to attach to, so the proof
+    // `create_initial_admin` returns is dropped here, same as the CLI path.
+    let (created, _proof) = create_initial_admin(
         db,
         clock,
         setup_token,
@@ -500,17 +504,13 @@ pub async fn apply_seed(
         // dev_mode seeds always rebuild after; pass a throwaway cache since
         // dev_mode runs before the main AppState is wired up.
         let _dev_caches = sui_id_core::cache::Caches::new();
-        let dev_admin_actor = sui_id_core::actor::Actor::from_session(
-            admin_id,
-            sui_id_store::models::Role::Admin,
-            sui_id_shared::ids::SessionId::new(),
-        )
-        .into_admin()
-        .unwrap_or_else(|_| unreachable!("dev-mode initial admin must be admin"));
-        let created_client = create_client(
+        // RFC 156 D4: seed clients have no administrator session to step
+        // up, so they are created as the system principal, not through a
+        // fabricated `AdminActor`/session that `create_client`'s own
+        // step-up re-check would (correctly) refuse.
+        let created_client = create_client_as_system_principal(
             db,
             clock,
-            &dev_admin_actor,
             CreateClientSpec {
                 name: &c.name,
                 redirect_uris: &c.redirect_uris,
@@ -538,6 +538,17 @@ pub async fn apply_seed(
                     let hash = sui_id_core::password::hash_password(custom)
                         .await
                         .context("hashing dev-mode client_secret")?;
+                    // `set_dev_client_secret` (C08) is not a step-up-gated
+                    // command -- unlike `create_client`, it still takes an
+                    // `AdminActor`, so a throwaway one is built for this
+                    // call only.
+                    let dev_admin_actor = sui_id_core::actor::Actor::from_session(
+                        admin_id,
+                        sui_id_store::models::Role::Admin,
+                        sui_id_shared::ids::SessionId::new(),
+                    )
+                    .into_admin()
+                    .unwrap_or_else(|_| unreachable!("dev-mode initial admin must be admin"));
                     set_dev_client_secret(db, &dev_admin_actor, created_client.row.id, &hash)
                         .await
                         .context("patching dev-mode client_secret_hash")?;

@@ -27,13 +27,14 @@ async fn last_event(db: &Database) -> crate::models::AuditLogRow {
 #[tokio::test]
 async fn a_c10_app_identity_change() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let client_id = seed_client_with_logo(&db, "https://logo.example/l.png").await;
     let before = audit_rows(&db).await;
 
     let audited = crate::commands::update_client_app_identity(
         &db,
         admin,
+        session,
         client_id,
         Some("https://home.example".into()),
         Some("https://privacy.example".into()),
@@ -95,12 +96,13 @@ async fn a_c10_app_identity_change() {
 #[tokio::test]
 async fn a_c10_app_identity_change_reports_false_for_an_unchanged_field() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let client_id = seed_client_with_logo(&db, "https://logo.example/l.png").await;
 
     crate::commands::update_client_app_identity(
         &db,
         admin,
+        session,
         client_id,
         Some("https://home.example".into()),
         None,
@@ -113,6 +115,7 @@ async fn a_c10_app_identity_change_reports_false_for_an_unchanged_field() {
     let audited = crate::commands::update_client_app_identity(
         &db,
         admin,
+        session,
         client_id,
         Some("https://home.example".into()), // same value resubmitted
         Some("https://privacy.example".into()), // genuinely new
@@ -135,10 +138,53 @@ async fn a_c10_app_identity_change_reports_false_for_an_unchanged_field() {
     );
 }
 
+/// RFC 156 §6 row 9: C10's own re-check, inside its transaction, is
+/// what actually refuses a lapsed session.
+#[tokio::test]
+async fn c10_refuses_a_stale_session_and_makes_no_change() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    let client_id = seed_client_with_logo(&db, "https://logo.example/l.png").await;
+    db.with_conn(move |c| {
+        c.execute(
+            "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
+            rusqlite::params![
+                Utc::now() - TimeDelta::seconds(crate::commands::STEP_UP_FRESHNESS_SECS + 60),
+                session.to_string()
+            ],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("backdate step-up");
+    let before = audit_rows(&db).await;
+
+    let result = crate::commands::update_client_app_identity(
+        &db,
+        admin,
+        session,
+        client_id,
+        Some("https://home.example".into()),
+        Some("https://privacy.example".into()),
+        Some("https://tos.example".into()),
+        Utc::now(),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(StoreError::StepUpRequired)),
+        "a stale session must refuse the update"
+    );
+    let client = repos::clients::get(&db, client_id)
+        .await
+        .expect("get client");
+    assert_eq!(client.homepage_uri, None, "nothing changed");
+    assert_eq!(audit_rows(&db).await, before, "nothing recorded");
+}
+
 #[tokio::test]
 async fn c10_injected_failure_before_append_rolls_back_the_change() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let client_id = seed_client_with_logo(&db, "https://logo.example/l.png").await;
     let before_audit = latest_audit_action(&db).await;
 
@@ -146,6 +192,7 @@ async fn c10_injected_failure_before_append_rolls_back_the_change() {
     let result = crate::commands::update_client_app_identity(
         &db,
         admin,
+        session,
         client_id,
         Some("https://home.example".into()),
         None,
@@ -169,13 +216,14 @@ async fn c10_injected_failure_before_append_rolls_back_the_change() {
 #[tokio::test]
 async fn c10_against_a_nonexistent_client_is_notfound_and_writes_no_record() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let ghost = ClientId::new();
     let before = audit_rows(&db).await;
 
     let result = crate::commands::update_client_app_identity(
         &db,
         admin,
+        session,
         ghost,
         Some("https://home.example".into()),
         None,

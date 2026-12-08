@@ -688,6 +688,10 @@ pub enum StepUpTarget {
     ChangeOwnEmail,
     DisableUser(UserId),
     DeleteUser(UserId),
+    /// RFC 156 D3: the role-change confirmation screen. Carries the role
+    /// the form submitted, so the return trip lands back on the same
+    /// confirmation rather than a generic one.
+    ChangeUserRole(UserId, sui_id_store::models::Role),
     ResetUserMfa(UserId),
     IssueRecoveryLink(UserId),
     RenameUser(UserId),
@@ -699,6 +703,10 @@ pub enum StepUpTarget {
     ReleaseUsername(String),
     UnlinkFederation(UserId, FederationProviderId),
     DeleteClient(ClientId),
+    /// RFC 156 D5: the client-edit page itself. Unlike every other
+    /// gated target, a lapsed step-up here returns to this same edit
+    /// page, not to the list — the person was already mid-edit.
+    EditClient(ClientId),
     ManageClient,
     DeleteSigningKey(SigningKeyId),
     RotateSigningKey,
@@ -719,6 +727,9 @@ impl StepUpTarget {
             Self::ChangeOwnEmail => "/me/security/email/change".to_owned(),
             Self::DisableUser(id) => format!("/admin/users/{id}/disable-confirm"),
             Self::DeleteUser(id) => format!("/admin/users/{id}/delete-confirm"),
+            Self::ChangeUserRole(id, role) => {
+                format!("/admin/users/{id}/role-confirm?role={}", role.as_str())
+            }
             Self::ResetUserMfa(id) => format!("/admin/users/{id}/mfa-reset-confirm"),
             Self::IssueRecoveryLink(id) => format!("/admin/users/{id}/recovery-link-confirm"),
             Self::RenameUser(id) => format!("/admin/users/{id}/rename"),
@@ -730,6 +741,7 @@ impl StepUpTarget {
                 format!("/admin/users/{uid}/federation/{pid}/unlink-confirm")
             }
             Self::DeleteClient(id) => format!("/admin/clients/{id}/delete-confirm"),
+            Self::EditClient(id) => format!("/admin/clients/{id}/edit"),
             Self::ManageClient => "/admin/clients".to_owned(),
             Self::DeleteSigningKey(id) => format!("/admin/signing-keys/{id}/delete-confirm"),
             Self::RotateSigningKey => "/admin/signing-keys/rotate-confirm".to_owned(),
@@ -759,6 +771,7 @@ impl StepUpTarget {
             Self::ChangeOwnEmail => t.step_up_action_change_own_email,
             Self::DisableUser(_) => t.step_up_action_disable_user,
             Self::DeleteUser(_) => t.step_up_action_delete_user,
+            Self::ChangeUserRole(_, _) => t.step_up_action_change_user_role,
             Self::ResetUserMfa(_) => t.step_up_action_reset_user_mfa,
             Self::IssueRecoveryLink(_) => t.step_up_action_issue_recovery_link,
             Self::RenameUser(_) => t.step_up_action_rename_user,
@@ -766,6 +779,7 @@ impl StepUpTarget {
             Self::ReleaseUsername(_) => t.step_up_action_release_username,
             Self::UnlinkFederation(_, _) => t.step_up_action_unlink_federation,
             Self::DeleteClient(_) => t.step_up_action_delete_client,
+            Self::EditClient(_) => t.step_up_action_manage_client,
             Self::ManageClient => t.step_up_action_manage_client,
             Self::DeleteSigningKey(_) => t.step_up_action_delete_signing_key,
             Self::RotateSigningKey => t.step_up_action_rotate_signing_key,
@@ -812,6 +826,14 @@ impl StepUpTarget {
             if let Some(seg) = rest.strip_suffix("/delete-confirm") {
                 return Some(Self::DeleteUser(seg.parse().ok()?));
             }
+            if let Some(i) = rest.find("/role-confirm?role=") {
+                let seg = &rest[..i];
+                let role_str = &rest[i + "/role-confirm?role=".len()..];
+                return Some(Self::ChangeUserRole(
+                    seg.parse().ok()?,
+                    sui_id_store::models::Role::from_db_str(role_str)?,
+                ));
+            }
             if let Some(seg) = rest.strip_suffix("/mfa-reset-confirm") {
                 return Some(Self::ResetUserMfa(seg.parse().ok()?));
             }
@@ -841,6 +863,12 @@ impl StepUpTarget {
             .and_then(|s| s.strip_suffix("/delete-confirm"))
         {
             return Some(Self::DeleteClient(seg.parse().ok()?));
+        }
+        if let Some(seg) = raw
+            .strip_prefix("/admin/clients/")
+            .and_then(|s| s.strip_suffix("/edit"))
+        {
+            return Some(Self::EditClient(seg.parse().ok()?));
         }
         if let Some(seg) = raw
             .strip_prefix("/admin/signing-keys/")
@@ -938,12 +966,16 @@ pub async fn require_fresh_step_up(
     }
 }
 
-/// The redirect to the step-up page, back to `target` afterwards.
-pub fn step_up_redirect(target: &StepUpTarget) -> axum::response::Response {
+/// The step-up page's URL, back to `target` afterwards.
+pub fn step_up_confirm_url(target: &StepUpTarget) -> String {
     let path = target.path();
     let encoded: String = url::form_urlencoded::byte_serialize(path.as_bytes()).collect();
-    axum::response::Redirect::to(&format!("/me/security/step-up?return_to={encoded}"))
-        .into_response()
+    format!("/me/security/step-up?return_to={encoded}")
+}
+
+/// The redirect to the step-up page, back to `target` afterwards.
+pub fn step_up_redirect(target: &StepUpTarget) -> axum::response::Response {
+    axum::response::Redirect::to(&step_up_confirm_url(target)).into_response()
 }
 
 /// Map a gated command's error to a response (RFC 102 B4, N11): a command

@@ -325,6 +325,85 @@ pub fn render_confirm_delete_user(
     })
 }
 
+/// RFC 156 D3: the role-change confirmation screen. Shown before any
+/// proof is asked when RFC 071's last-administrator safeguard would
+/// refuse the change (the handler checks that first); otherwise it asks
+/// for a fresh step-up, then this page.
+pub struct ConfirmRoleChangeData {
+    pub user_id: String,
+    pub username: String,
+    pub current_role: sui_id_store::models::Role,
+    pub new_role: sui_id_store::models::Role,
+    pub csrf_token: String,
+    /// RFC 144 (Refresh, §4): the signed-in administrator's own name,
+    /// for the account menu — distinct from `username` above.
+    pub admin_username: String,
+}
+
+/// What `new_role` will let the account do, shown so the administrator
+/// knows what they are granting or taking away before confirming.
+fn role_change_impact(
+    new_role: sui_id_store::models::Role,
+    t: &'static sui_id_i18n::Strings,
+) -> &'static str {
+    match new_role {
+        sui_id_store::models::Role::Admin => t.confirm_role_change_impact_to_admin,
+        sui_id_store::models::Role::Auditor => t.confirm_role_change_impact_to_auditor,
+        sui_id_store::models::Role::User => t.confirm_role_change_impact_to_user,
+    }
+}
+
+pub fn render_confirm_role_change(
+    data: ConfirmRoleChangeData,
+    dev_mode: bool,
+    lang: sui_id_i18n::Locale,
+) -> String {
+    render(move || {
+        let t = lang.strings();
+        let admin_username = data.admin_username.clone();
+        let identity = format!(
+            "{} ({} → {})",
+            data.username,
+            role_label(data.current_role, t),
+            role_label(data.new_role, t),
+        );
+        let body = confirm_screen(
+            ConfirmScreenData {
+                title: t.confirm_role_change_title.into(),
+                identity,
+                impact: Some(role_change_impact(data.new_role, t).into()),
+                impact_count: None,
+                impact_link: None,
+                badge: None,
+                reversibility_text: None,
+                action_url: format!("/admin/users/{}/role", data.user_id),
+                csrf_token: data.csrf_token.clone(),
+                extra_hidden: vec![("role".into(), data.new_role.as_str().into())],
+                include_reason_field: false,
+                reason_required: false,
+                notice: None,
+                button_label: t.confirm_role_change_button.into(),
+                button_danger: data.new_role != sui_id_store::models::Role::Admin,
+                cancel_url: format!("/admin/users/{}", data.user_id),
+            },
+            lang,
+        );
+        view! {
+            <Shell title=t.confirm_role_change_title.to_string() nav=Chrome::Console{username: admin_username, item: NavItem::Users} dev_mode=dev_mode lang=lang csrf_token=data.csrf_token.clone()>
+                {body}
+            </Shell>
+        }
+    })
+}
+
+fn role_label(role: sui_id_store::models::Role, t: &'static sui_id_i18n::Strings) -> &'static str {
+    match role {
+        sui_id_store::models::Role::Admin => t.role_admin,
+        sui_id_store::models::Role::Auditor => t.role_auditor,
+        sui_id_store::models::Role::User => t.role_user,
+    }
+}
+
 pub struct ConfirmResetMfaData {
     pub user_id: String,
     pub username: String,

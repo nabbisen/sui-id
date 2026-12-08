@@ -50,7 +50,7 @@ pub const STEP_UP_FRESHNESS_SECS: i64 = 300;
 /// The `step_up` attribute every gated command's descriptor requires.
 const STEP_UP_ATTRIBUTE: AttributeSpec = AttributeSpec {
     name: "step_up",
-    description: "what authorized the action: \"fresh:<method>:<seconds>\" (method totp, webauthn, or -- RFC 154 D1/D2, an account with no second factor -- password or federated), or \"not_applicable:system_principal\" (the CLI only). A row written before RFC 154 stage 2 may instead read \"not_required:no_second_factor\" (stage 1's federated interim); that value no longer occurs for any administrator",
+    description: "what authorized the action: \"fresh:<method>:<seconds>\" (method totp, webauthn, or -- RFC 154 D1/D2, an account with no second factor -- password or federated), written by a session-bound caller, or \"not_applicable:system_principal\", written by a caller that took no session at all -- the CLI, or dev mode's own seeding (RFC 156 fix round F5). A row written before RFC 154 stage 2 may instead read \"not_required:no_second_factor\" (stage 1's federated interim); that value no longer occurs for any administrator",
     required: true,
 };
 
@@ -835,6 +835,7 @@ static U05_ROLE_CHANGE: EventDescriptor = EventDescriptor {
             description: "the user's role after the change",
             required: false,
         },
+        STEP_UP_ATTRIBUTE,
     ],
 };
 
@@ -847,6 +848,7 @@ crate::declare_write_command! {
                 user_id: UserId,
                 old_role: crate::models::Role,
                 new_role: crate::models::Role,
+                step_up: SessionStepUpEvidence,
             } => &U05_ROLE_CHANGE,
         }
     }
@@ -864,11 +866,15 @@ impl SealedCommandEvent<U05> for U05Event {
 
     fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
         let Self::RoleChanged {
-            old_role, new_role, ..
+            old_role,
+            new_role,
+            step_up,
+            ..
         } = self;
         AuditAttributes::builder()
             .attribute("old_role", old_role.as_str())
             .attribute("new_role", new_role.as_str())
+            .attribute("step_up", step_up.as_attribute())
             .build()
     }
 }
@@ -891,14 +897,25 @@ impl SealedCommandEvent<U05> for U05Event {
 /// intentionally generic — the friendly, localized error message is
 /// still produced by the pre-check in `sui-id-core`; this is the rare
 /// race the pre-check cannot close.
+///
+/// RFC 156 D3: `session_id` is re-checked for freshness inside this same
+/// transaction, before the last-admin guard or the write — a stale
+/// session rolls back with [`StoreError::StepUpRequired`]. The ordering
+/// still has the last-admin refusal happen first, in `sui-id-core`,
+/// before this is even called, so a demotion that would leave zero
+/// admins is refused on its own terms, not folded into a step-up
+/// redirect.
 pub async fn change_user_role(
     db: &crate::Database,
     admin: UserId,
+    session_id: sui_id_shared::ids::SessionId,
     target: UserId,
     new_role: crate::models::Role,
+    now: DateTime<Utc>,
 ) -> StoreResult<crate::registry::Audited<()>> {
     let context = AuthorizedCommandContext::<U05>::for_authorized_actor(admin, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, U05>| {
+        let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, admin, now)?;
         let old_role = crate::repos::users::get_role_within_tx(tx.tx(), target)?;
         if old_role.is_admin() && !new_role.is_admin() {
             let admins = crate::repos::users::count_admins_within_tx(tx.tx())?;
@@ -913,6 +930,7 @@ pub async fn change_user_role(
                 user_id: target,
                 old_role,
                 new_role,
+                step_up,
             },
         ))
     })
@@ -6775,19 +6793,29 @@ static S02_CHANGED: EventDescriptor = EventDescriptor {
             description: "the new HIBP mode",
             required: true,
         },
+        AttributeSpec {
+            name: "step_up",
+            description: "what authorized the change: \"not_required:strengthening\" \
+                (StrengthenOnly, never a weakening), \"fresh:<method>:<seconds>\" (the \
+                console's confirmed, stepped-up save), or \"not_applicable:first_run\" (the \
+                setup wizard's first-run exception, RFC 156 D1/D2)",
+            required: true,
+        },
     ],
 };
 
 crate::declare_write_command! {
-    /// S02 — change the server-wide HIBP check mode. Only the setup
-    /// wizard calls this today; the admin settings page has no control
-    /// for it.
+    /// S02 — change the server-wide HIBP check mode. Callers: the setup
+    /// wizard's first-run choice (`FirstRun`), the admin settings page's
+    /// direct save (`StrengthenOnly`) and its confirmation (`Confirmed`)
+    /// (RFC 156 D2).
     command S02 = "S02" {
         system_principal: forbidden;
         enum S02Event {
             Changed {
                 old: crate::models::HibpMode,
                 new: crate::models::HibpMode,
+                step_up: String,
             } => &S02_CHANGED,
         }
     }
@@ -6803,52 +6831,143 @@ impl SealedCommandEvent<S02> for S02Event {
     }
 
     fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
-        let Self::Changed { old, new } = self;
+        let Self::Changed { old, new, step_up } = self;
         AuditAttributes::builder()
             .attribute("old", old.as_str())
             .attribute("new", new.as_str())
+            .attribute("step_up", step_up.clone())
             .build()
     }
 }
 
-/// What a caller of [`change_hibp_mode`] has established before asking.
-///
-/// RFC 058 makes lowering the breach check a dangerous action: a
-/// confirmation and a fresh step-up come first. Which way a change goes
-/// is decided **inside the command's transaction**, against the mode it
-/// is about to replace, never against a value a caller read earlier: a
-/// second administrator's change in between could otherwise turn a
-/// "strengthening" save into an unconfirmed weakening (Q3b's review).
+/// What a caller of [`change_hibp_mode`] has established before asking
+/// (RFC 156 D2, replacing the earlier `MayWeaken`). Which way a change
+/// goes, and whether it is actually authorized, is decided **inside the
+/// command's transaction**, never against a value a caller read earlier:
+/// a second administrator's change in between could otherwise turn a
+/// "strengthening" save into an unconfirmed weakening (Q3b's review), and
+/// a session's freshness or the first-run window could otherwise lapse
+/// between the HTTP gate and the commit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HibpModeAuthority {
     /// The caller did not confirm or step up: a change that would weaken
     /// the stored mode is refused with [`StoreError::Conflict`], and
-    /// nothing is written or recorded.
+    /// nothing is written or recorded. An unchanged mode writes and
+    /// records nothing either ([`HibpModeOutcome::Unchanged`]).
     StrengthenOnly,
-    /// The caller completed RFC 058's confirmation and step-up, or is the
-    /// setup wizard making the first choice.
-    MayWeaken,
+    /// The console's confirmation screen: re-checked against `session_id`
+    /// inside the transaction. A lapsed step-up refuses with
+    /// [`StoreError::StepUpRequired`] and writes nothing. An unchanged
+    /// mode writes and records nothing, like `StrengthenOnly`.
+    Confirmed {
+        session_id: sui_id_shared::ids::SessionId,
+    },
+    /// `/setup/hibp` only, during the first-run window (RFC 156 D1):
+    /// re-checked against `server_settings.first_run_session_id` inside
+    /// the transaction. A mismatch (closed window, wrong session, or the
+    /// session no longer live and the actor's) refuses with
+    /// [`StoreError::Conflict`] and writes nothing. Unlike the other two
+    /// authorities, this one **always** records, even when the mode is
+    /// unchanged — it is the deployment's first recorded choice — and it
+    /// closes the window on success.
+    FirstRun {
+        session_id: sui_id_shared::ids::SessionId,
+    },
 }
 
-/// Run S02 (change HIBP mode) through the Class-A runner.
+/// What [`change_hibp_mode`] actually did. The "writes and records
+/// nothing" outcome (RFC 156 D2) is not an error, so it cannot be folded
+/// into `StoreResult<Audited<_>>` alone: only [`crate::Database::class_a`]'s
+/// sealed-append path can ever construct an `Audited<_>`, and that path
+/// is exactly what a no-op skips.
+pub enum HibpModeOutcome {
+    /// The requested mode already matched the stored one, under an
+    /// authority that records nothing for that case. Nothing was
+    /// written, nothing was recorded.
+    Unchanged(crate::models::HibpMode),
+    /// A real change (or `FirstRun`'s always-recorded first choice),
+    /// written and audited together.
+    Written(crate::registry::Audited<(crate::models::HibpMode, crate::models::HibpMode)>),
+}
+
+/// Run S02 (change HIBP mode). Not [`crate::Database::class_a`] directly:
+/// the "unchanged, records nothing" branches need the write (a no-op
+/// update, skipped entirely rather than run redundantly) and the audit
+/// append to both be skippable, which only a plain transaction plus
+/// [`crate::registry::run_sealed_command_in_tx`] — called conditionally —
+/// can do; `class_a` always appends on every `Ok` return. The transaction
+/// is still exactly one, so every security property (`StrengthenOnly`'s
+/// refusal, `Confirmed`'s freshness re-check, `FirstRun`'s window match)
+/// is decided and acted on atomically, same as `class_a` would give.
 pub async fn change_hibp_mode(
     db: &crate::Database,
     admin: UserId,
     mode: crate::models::HibpMode,
     authority: HibpModeAuthority,
     now: DateTime<Utc>,
-) -> StoreResult<crate::registry::Audited<(crate::models::HibpMode, crate::models::HibpMode)>> {
+) -> StoreResult<HibpModeOutcome> {
     let context = AuthorizedCommandContext::<S02>::for_authorized_actor(admin, None);
-    db.class_a(context, move |tx: &mut ClassATx<'_, S02>| {
-        let current = crate::repos::server_settings::get_within_tx(tx.tx())?.hibp_mode;
-        if authority == HibpModeAuthority::StrengthenOnly
-            && crate::models::classify_hibp_mode_change(current, mode)
-                == crate::models::HibpModeChange::Weakened
-        {
-            return Err(StoreError::Conflict);
-        }
-        let old = crate::repos::server_settings::update_hibp_mode_within_tx(tx.tx(), mode, now)?;
-        Ok(((old, mode), S02Event::Changed { old, new: mode }))
+    #[cfg(test)]
+    let fault_injector = db.fault_injector();
+    db.with_tx(move |tx| {
+        let current = crate::repos::server_settings::get_within_tx(tx)?.hibp_mode;
+        let step_up: String = match authority {
+            HibpModeAuthority::StrengthenOnly => {
+                if crate::models::classify_hibp_mode_change(current, mode)
+                    == crate::models::HibpModeChange::Weakened
+                {
+                    return Err(StoreError::Conflict);
+                }
+                if current == mode {
+                    return Ok(HibpModeOutcome::Unchanged(current));
+                }
+                "not_required:strengthening".to_owned()
+            }
+            HibpModeAuthority::Confirmed { session_id } => {
+                let evidence = session_step_up_evidence_within_tx(tx, session_id, admin, now)?;
+                if current == mode {
+                    return Ok(HibpModeOutcome::Unchanged(current));
+                }
+                evidence.as_attribute()
+            }
+            HibpModeAuthority::FirstRun { session_id } => {
+                let window = crate::repos::server_settings::get_within_tx(tx)?.first_run_session_id;
+                if window != Some(session_id) {
+                    return Err(StoreError::Conflict);
+                }
+                crate::repos::sessions::require_live_session_within_tx(tx, session_id, admin, now)
+                    .map_err(|e| match e {
+                        StoreError::NotFound => StoreError::Conflict,
+                        other => other,
+                    })?;
+                "not_applicable:first_run".to_owned()
+            }
+        };
+        let audited = crate::registry::run_sealed_command_in_tx_with_fault_injector(
+            tx,
+            &context,
+            move |tx: &mut ClassATx<'_, S02>| -> StoreResult<_> {
+                let old =
+                    crate::repos::server_settings::update_hibp_mode_within_tx(tx.tx(), mode, now)?;
+                if matches!(authority, HibpModeAuthority::FirstRun { .. }) {
+                    crate::repos::server_settings::clear_first_run_session_id_within_tx(
+                        tx.tx(),
+                        now,
+                    )?;
+                }
+                Ok((
+                    (old, mode),
+                    S02Event::Changed {
+                        old,
+                        new: mode,
+                        step_up,
+                    },
+                ))
+            },
+            #[cfg(test)]
+            Some(&fault_injector),
+        )?;
+        Ok(HibpModeOutcome::Written(audited))
     })
     .await
 }
@@ -7260,6 +7379,22 @@ pub struct InitialSigningKeyMaterial {
     pub public_key: Vec<u8>,
 }
 
+/// RFC 156 D1: proof that a real first run just completed. The only
+/// constructor is `pub(crate)`, called once, inside
+/// [`complete_initial_setup`]'s own transaction — so a value of this type
+/// cannot be fabricated by `sui-id-core`, by the HTTP layer, or by a test
+/// that constructs `UserRow`/`CreatedInitialAdmin` by hand. S12 (`open_
+/// first_run_window`) takes one; see `tests/compile_fail/initial_admin_
+/// created_is_private.rs`, which shows that nothing outside this crate
+/// can construct it.
+pub struct InitialAdminCreated(());
+
+impl InitialAdminCreated {
+    pub(crate) fn new() -> Self {
+        Self(())
+    }
+}
+
 /// Run S10: user, credential, the conditional signing-key bootstrap, the
 /// initialized flag, and the event, all in one transaction.
 ///
@@ -7277,6 +7412,12 @@ pub struct InitialSigningKeyMaterial {
 /// Returns `StoreError::AlreadyInitialized` (nothing written) if the
 /// check loses; `StoreError::Conflict` (from `users::create_within_tx`,
 /// unchanged) if the username collides instead.
+///
+/// Returns [`InitialAdminCreated`] on success — every caller gets one
+/// (both the web wizard and the CLI call this same function), but only
+/// `setup::create_initial_admin`, the web-wizard path, threads it any
+/// further: the CLI path has no HTTP session to open a first-run window
+/// for, and simply drops it.
 pub async fn complete_initial_setup(
     db: &crate::Database,
     user: crate::models::UserRow,
@@ -7284,7 +7425,7 @@ pub async fn complete_initial_setup(
     signing_key: InitialSigningKeyMaterial,
     authorized_by: SetupAuthorizedBy,
     now: DateTime<Utc>,
-) -> StoreResult<crate::registry::Audited<()>> {
+) -> StoreResult<crate::registry::Audited<InitialAdminCreated>> {
     let user_id = user.id;
     let context = AuthorizedCommandContext::<S10>::for_system_actor(None);
     db.class_a(context, move |tx: &mut ClassATx<'_, S10>| {
@@ -7305,12 +7446,75 @@ pub async fn complete_initial_setup(
         }
         crate::repos::state::mark_initialized_within_tx(tx.tx())?;
         Ok((
-            (),
+            InitialAdminCreated::new(),
             S10Event::Completed {
                 user_id,
                 authorized_by,
             },
         ))
+    })
+    .await
+}
+
+// ── S12 — open the first-run window ──────────────────────────────────────
+//
+// RFC 156 D1. The setup wizard's `/setup/lang` and `/setup/hibp` accept a
+// request only while this window is open, so that an administrator
+// session cannot reach `S02`'s `FirstRun` authority outside the operator's
+// own first run (RFC 120 D5's accepted "narrow first-run exception").
+
+static S12_OPENED: EventDescriptor = EventDescriptor {
+    kind: AuditEventKind::SettingsFirstRunOpened,
+    name: "settings.first_run.opened",
+    class: AuditClass::Atomic,
+    actor: ActorRequirement::Required,
+    target: TargetRequirement::None,
+    attributes: &[],
+};
+
+crate::declare_write_command! {
+    /// S12 — open the first-run window (RFC 156 D1).
+    command S12 = "S12" {
+        system_principal: forbidden;
+        enum S12Event {
+            Opened {} => &S12_OPENED,
+        }
+    }
+}
+
+impl SealedCommandEvent<S12> for S12Event {
+    fn target(&self) -> Option<AuditTarget> {
+        None
+    }
+
+    fn result(&self) -> AuditResult {
+        AuditResult::Ok
+    }
+
+    fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
+        AuditAttributes::builder().build()
+    }
+}
+
+/// Run S12 (open the first-run window) through the Class-A runner.
+///
+/// `_proof` is consumed only for the type it carries, never read: holding
+/// an [`InitialAdminCreated`] is what proves this call follows a genuine
+/// first run, since nothing outside this crate can construct one. The
+/// repo write (`open_first_run_window_within_tx`) is itself the "once per
+/// deployment" guard — `StoreError::Conflict` if the column is already
+/// set, which a concurrent or repeated call to this command would hit.
+pub async fn open_first_run_window(
+    db: &crate::Database,
+    admin: UserId,
+    session_id: sui_id_shared::ids::SessionId,
+    _proof: InitialAdminCreated,
+    now: DateTime<Utc>,
+) -> StoreResult<crate::registry::Audited<()>> {
+    let context = AuthorizedCommandContext::<S12>::for_authorized_actor(admin, None);
+    db.class_a(context, move |tx: &mut ClassATx<'_, S12>| {
+        crate::repos::server_settings::open_first_run_window_within_tx(tx.tx(), session_id, now)?;
+        Ok(((), S12Event::Opened {}))
     })
     .await
 }
@@ -7697,15 +7901,16 @@ static C03_FORM_UPDATED: EventDescriptor = EventDescriptor {
             description: "the new consent policy value",
             required: true,
         },
+        STEP_UP_ATTRIBUTE,
     ],
 };
 
 crate::declare_write_command! {
     /// C03 — the client-update form's three coordinated fields.
-    /// Administrator action through `&AdminActor`. C04 and C09 are this
-    /// command's sibling inventory rows (see the module-level comment
-    /// above this block), not separate `declare_write_command!`
-    /// invocations.
+    /// Administrator action through `&AdminActor`. RFC 156 D5: now
+    /// re-checks step-up freshness. C04 and C09 are this command's
+    /// sibling inventory rows (see the module-level comment above this
+    /// block), not separate `declare_write_command!` invocations.
     command C03 = "C03" {
         system_principal: forbidden;
         enum C03Event {
@@ -7714,6 +7919,7 @@ crate::declare_write_command! {
                 allowed_scopes_count: usize,
                 post_logout_redirect_uris_count: usize,
                 consent_policy: crate::models::ConsentPolicy,
+                step_up: SessionStepUpEvidence,
             } => &C03_FORM_UPDATED,
         }
     }
@@ -7734,6 +7940,7 @@ impl SealedCommandEvent<C03> for C03Event {
             allowed_scopes_count,
             post_logout_redirect_uris_count,
             consent_policy,
+            step_up,
             ..
         } = self;
         AuditAttributes::builder()
@@ -7743,19 +7950,24 @@ impl SealedCommandEvent<C03> for C03Event {
                 post_logout_redirect_uris_count.to_string(),
             )
             .attribute("consent_policy", consent_policy.as_str())
+            .attribute("step_up", step_up.as_attribute())
             .build()
     }
 }
 
 /// Run C03 (the client-update form) through the Class-A runner: the
-/// three field writes and the audit event now commit together.
-/// `allowed_scopes` and `post_logout_redirect_uris` are validated by the
-/// caller (`sui-id-core`'s `update_client_form`) before this runs --
-/// this function trusts its input, the same division stage 2's S08
+/// three field writes and the audit event now commit together, after
+/// re-checking `session_id`'s step-up freshness inside this same
+/// transaction (RFC 156 D5). `allowed_scopes` and
+/// `post_logout_redirect_uris` are validated by the caller
+/// (`sui-id-core`'s `update_client_form`) before this runs -- this
+/// function trusts its input, the same division stage 2's S08
 /// established for a sealed command's own validation boundary.
+#[allow(clippy::too_many_arguments)]
 pub async fn update_client_form(
     db: &crate::Database,
     admin: UserId,
+    session_id: sui_id_shared::ids::SessionId,
     target: ClientId,
     allowed_scopes: String,
     post_logout_redirect_uris: Vec<String>,
@@ -7766,6 +7978,7 @@ pub async fn update_client_form(
     let post_logout_redirect_uris_count = post_logout_redirect_uris.len();
     let context = AuthorizedCommandContext::<C03>::for_authorized_actor(admin, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, C03>| {
+        let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, admin, now)?;
         crate::repos::clients::set_allowed_scopes_within_tx(tx.tx(), target, &allowed_scopes, now)?;
         crate::repos::clients::set_post_logout_redirect_uris_within_tx(
             tx.tx(),
@@ -7786,6 +7999,7 @@ pub async fn update_client_form(
                 allowed_scopes_count,
                 post_logout_redirect_uris_count,
                 consent_policy,
+                step_up,
             },
         ))
     })
@@ -7824,12 +8038,14 @@ static C10_APP_IDENTITY_CHANGED: EventDescriptor = EventDescriptor {
             description: "whether tos_uri differs from its prior stored value",
             required: true,
         },
+        STEP_UP_ATTRIBUTE,
     ],
 };
 
 crate::declare_write_command! {
     /// C10 — update a client's application-identity links. Administrator
-    /// action through `&AdminActor`.
+    /// action through `&AdminActor`. RFC 156 D5: now re-checks step-up
+    /// freshness.
     command C10 = "C10" {
         system_principal: forbidden;
         enum C10Event {
@@ -7838,6 +8054,7 @@ crate::declare_write_command! {
                 homepage_uri_changed: bool,
                 privacy_policy_uri_changed: bool,
                 tos_uri_changed: bool,
+                step_up: SessionStepUpEvidence,
             } => &C10_APP_IDENTITY_CHANGED,
         }
     }
@@ -7858,6 +8075,7 @@ impl SealedCommandEvent<C10> for C10Event {
             homepage_uri_changed,
             privacy_policy_uri_changed,
             tos_uri_changed,
+            step_up,
             ..
         } = self;
         AuditAttributes::builder()
@@ -7867,20 +8085,25 @@ impl SealedCommandEvent<C10> for C10Event {
                 privacy_policy_uri_changed.to_string(),
             )
             .attribute("tos_uri_changed", tos_uri_changed.to_string())
+            .attribute("step_up", step_up.as_attribute())
             .build()
     }
 }
 
 /// Run C10 (update a client's application-identity links) through the
-/// Class-A runner. Reads the client's current `logo_uri` and the three
-/// managed fields inside this same transaction — never from a value the
-/// caller fetched earlier — both to preserve `logo_uri` unchanged (stage
-/// 1 does not manage it) and to compute which of the three managed
-/// fields actually changed, the same freshness discipline RFC 140
-/// stage 1 §1 just applied to wave 3's `origins_before`.
+/// Class-A runner, after re-checking `session_id`'s step-up freshness
+/// inside this same transaction (RFC 156 D5). Reads the client's current
+/// `logo_uri` and the three managed fields inside this same transaction
+/// — never from a value the caller fetched earlier — both to preserve
+/// `logo_uri` unchanged (stage 1 does not manage it) and to compute
+/// which of the three managed fields actually changed, the same
+/// freshness discipline RFC 140 stage 1 §1 just applied to wave 3's
+/// `origins_before`.
+#[allow(clippy::too_many_arguments)]
 pub async fn update_client_app_identity(
     db: &crate::Database,
     admin: UserId,
+    session_id: sui_id_shared::ids::SessionId,
     target: ClientId,
     homepage_uri: Option<String>,
     privacy_policy_uri: Option<String>,
@@ -7889,6 +8112,7 @@ pub async fn update_client_app_identity(
 ) -> StoreResult<crate::registry::Audited<()>> {
     let context = AuthorizedCommandContext::<C10>::for_authorized_actor(admin, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, C10>| {
+        let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, admin, now)?;
         let existing = crate::repos::clients::get_app_identity_within_tx(tx.tx(), target)?;
         let homepage_uri_changed = homepage_uri != existing.homepage_uri;
         let privacy_policy_uri_changed = privacy_policy_uri != existing.privacy_policy_uri;
@@ -7909,6 +8133,7 @@ pub async fn update_client_app_identity(
                 homepage_uri_changed,
                 privacy_policy_uri_changed,
                 tos_uri_changed,
+                step_up,
             },
         ))
     })
@@ -7926,22 +8151,38 @@ static C01_CREATED: EventDescriptor = EventDescriptor {
     kind: AuditEventKind::ClientCreate,
     name: "client.create",
     class: AuditClass::Atomic,
-    actor: ActorRequirement::Required,
+    // RFC 156 D4: dev-mode's own seed data creates clients too, with no
+    // administrator session to step up — the same `Optional`/system-
+    // principal shape U07's `OperatorReset` already established.
+    actor: ActorRequirement::Optional,
     target: TargetRequirement::Required,
-    attributes: &[AttributeSpec {
-        name: "consent_policy",
-        description: "the consent policy chosen at creation",
-        required: true,
-    }],
+    attributes: &[
+        AttributeSpec {
+            name: "consent_policy",
+            description: "the consent policy chosen at creation",
+            required: true,
+        },
+        STEP_UP_ATTRIBUTE,
+    ],
 };
 
 crate::declare_write_command! {
-    /// C01 — create a client. Administrator action through
-    /// `&AdminActor`.
+    /// C01 — create a client. The web path runs as the signed-in
+    /// administrator (`create_client`, RFC 156 D5: now re-checks
+    /// step-up freshness). RFC 156 D4 adds the seed path
+    /// (`create_client_as_system_principal`), whose authority is the
+    /// operator's own seed configuration, not a session.
     command C01 = "C01" {
-        system_principal: forbidden;
+        system_principal: permitted;
         enum C01Event {
             Created {
+                client_id: ClientId,
+                consent_policy: crate::models::ConsentPolicy,
+                step_up: SessionStepUpEvidence,
+            } => &C01_CREATED,
+            /// Seed data (dev mode / `sui-id seed`): no session, the
+            /// system principal.
+            CreatedBySystem {
                 client_id: ClientId,
                 consent_policy: crate::models::ConsentPolicy,
             } => &C01_CREATED,
@@ -7951,7 +8192,7 @@ crate::declare_write_command! {
 
 impl SealedCommandEvent<C01> for C01Event {
     fn target(&self) -> Option<AuditTarget> {
-        let Self::Created { client_id, .. } = self;
+        let (Self::Created { client_id, .. } | Self::CreatedBySystem { client_id, .. }) = self;
         Some(AuditTarget(client_id.to_string()))
     }
 
@@ -7960,31 +8201,70 @@ impl SealedCommandEvent<C01> for C01Event {
     }
 
     fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
-        let Self::Created { consent_policy, .. } = self;
-        AuditAttributes::builder()
-            .attribute("consent_policy", consent_policy.as_str())
-            .build()
+        match self {
+            Self::Created {
+                consent_policy,
+                step_up,
+                ..
+            } => AuditAttributes::builder()
+                .attribute("consent_policy", consent_policy.as_str())
+                .attribute("step_up", step_up.as_attribute())
+                .build(),
+            Self::CreatedBySystem { consent_policy, .. } => AuditAttributes::builder()
+                .attribute("consent_policy", consent_policy.as_str())
+                .attribute("step_up", STEP_UP_NOT_APPLICABLE)
+                .build(),
+        }
     }
 }
 
-/// Run C01 (create a client) through the Class-A runner. `row` is
-/// already fully built by the caller (`sui-id-core`'s `create_client`,
-/// which also generates and hashes the secret before this runs — the
-/// same validate/hash-outside-the-transaction boundary stage 2's S08
-/// established).
+/// Run C01 (create a client) through the Class-A runner, as the signed-in
+/// administrator whose session is re-checked for step-up freshness inside
+/// this same transaction. `row` is already fully built by the caller
+/// (`sui-id-core`'s `create_client`, which also generates and hashes the
+/// secret before this runs — the same validate/hash-outside-the-
+/// transaction boundary stage 2's S08 established).
 pub async fn create_client(
     db: &crate::Database,
     admin: UserId,
+    session_id: sui_id_shared::ids::SessionId,
     row: crate::models::ClientRow,
+    now: DateTime<Utc>,
 ) -> StoreResult<crate::registry::Audited<()>> {
     let client_id = row.id;
     let consent_policy = row.consent_policy.clone();
     let context = AuthorizedCommandContext::<C01>::for_authorized_actor(admin, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, C01>| {
+        let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, admin, now)?;
         crate::repos::clients::create_within_tx(tx.tx(), &row)?;
         Ok((
             (),
             C01Event::Created {
+                client_id,
+                consent_policy,
+                step_up,
+            },
+        ))
+    })
+    .await
+}
+
+/// Run C01 (create a client) through the Class-A runner, as the system
+/// principal (RFC 156 D4): seed data (dev mode, `sui-id seed`) has no
+/// session to step up, the same footing `operator_reset_mfa` already has.
+/// The web path must never reach this entry.
+pub async fn create_client_as_system_principal(
+    db: &crate::Database,
+    row: crate::models::ClientRow,
+) -> StoreResult<crate::registry::Audited<()>> {
+    let client_id = row.id;
+    let consent_policy = row.consent_policy.clone();
+    let context = AuthorizedCommandContext::<C01>::for_system_actor(None);
+    db.class_a(context, move |tx: &mut ClassATx<'_, C01>| {
+        crate::repos::clients::create_within_tx(tx.tx(), &row)?;
+        Ok((
+            (),
+            C01Event::CreatedBySystem {
                 client_id,
                 consent_policy,
             },
@@ -8004,23 +8284,27 @@ static C02_UPDATED: EventDescriptor = EventDescriptor {
     class: AuditClass::Atomic,
     actor: ActorRequirement::Required,
     target: TargetRequirement::Required,
-    attributes: &[],
+    attributes: &[STEP_UP_ATTRIBUTE],
 };
 
 crate::declare_write_command! {
     /// C02 — update a client's name and redirect URIs. Administrator
-    /// action through `&AdminActor`.
+    /// action through `&AdminActor`. RFC 156 D5: now re-checks step-up
+    /// freshness.
     command C02 = "C02" {
         system_principal: forbidden;
         enum C02Event {
-            Updated { client_id: ClientId } => &C02_UPDATED,
+            Updated {
+                client_id: ClientId,
+                step_up: SessionStepUpEvidence,
+            } => &C02_UPDATED,
         }
     }
 }
 
 impl SealedCommandEvent<C02> for C02Event {
     fn target(&self) -> Option<AuditTarget> {
-        let Self::Updated { client_id } = self;
+        let Self::Updated { client_id, .. } = self;
         Some(AuditTarget(client_id.to_string()))
     }
 
@@ -8029,14 +8313,20 @@ impl SealedCommandEvent<C02> for C02Event {
     }
 
     fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
-        AuditAttributes::builder().build()
+        let Self::Updated { step_up, .. } = self;
+        AuditAttributes::builder()
+            .attribute("step_up", step_up.as_attribute())
+            .build()
     }
 }
 
-/// Run C02 (update a client's basic info) through the Class-A runner.
+/// Run C02 (update a client's basic info) through the Class-A runner,
+/// re-checking `session_id`'s step-up freshness inside this same
+/// transaction (RFC 156 D5).
 pub async fn update_client_basic(
     db: &crate::Database,
     admin: UserId,
+    session_id: sui_id_shared::ids::SessionId,
     target: ClientId,
     name: String,
     redirect_uris: Vec<String>,
@@ -8044,6 +8334,7 @@ pub async fn update_client_basic(
 ) -> StoreResult<crate::registry::Audited<()>> {
     let context = AuthorizedCommandContext::<C02>::for_authorized_actor(admin, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, C02>| {
+        let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, admin, now)?;
         crate::repos::clients::update_basic_within_tx(
             tx.tx(),
             target,
@@ -8051,7 +8342,13 @@ pub async fn update_client_basic(
             Some(&redirect_uris),
             now,
         )?;
-        Ok(((), C02Event::Updated { client_id: target }))
+        Ok((
+            (),
+            C02Event::Updated {
+                client_id: target,
+                step_up,
+            },
+        ))
     })
     .await
 }

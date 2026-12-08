@@ -1,0 +1,10 @@
+error[E0624]: associated function `new` is private
+  --> tests/compile_fail/initial_admin_created_is_private.rs:12:26
+   |
+12 |     InitialAdminCreated::new()
+   |                          ^^^ private associated function
+   |
+  ::: src/commands.rs
+   |
+   |     pub(crate) fn new() -> Self {
+   |     --------------------------- private associated function defined here

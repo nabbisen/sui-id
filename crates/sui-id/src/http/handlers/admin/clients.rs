@@ -20,6 +20,7 @@ use sui_id_shared::ids::ClientId;
 use sui_id_store::models::TokenEndpointAuthMethod;
 use sui_id_store::repos::clients;
 use sui_id_web::{
+    ClientFormNotice,
     pages::{AppFormData, ClientEditData, ConfirmDeleteClientData},
     render_client_edit, render_clients, render_clients_new, render_confirm_delete_client,
 };
@@ -176,17 +177,28 @@ fn form_data_from_parsed(
     }
 }
 
-/// `GET /admin/clients/new` — isolated register-client form.
+/// `GET /admin/clients/new` — isolated register-client form (RFC 156
+/// D5: now gated).
 pub async fn clients_new_get(
     state_ext: AppStateExt,
     CurrentAdminOrAuditor(_admin_id, _role, ref actor, username): CurrentAdminOrAuditor,
     crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
+    ctx: crate::handlers::SessionContext,
     jar: CookieJar,
 ) -> Result<Response, HttpError> {
     if !actor.can_write() {
         return Err(crate::errors::HttpError::html_403_auditor());
     }
     let State(app) = state_ext;
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(
+        &app,
+        &ctx,
+        &crate::handlers::StepUpTarget::ManageClient,
+    )
+    .await
+    {
+        return Ok(redirect);
+    }
     let token = crate::csrf::ensure_token(&jar);
     let t = lang.strings();
     let form = AppFormData {
@@ -214,7 +226,7 @@ pub async fn clients_new_get(
     };
     let resp = Html(render_clients_new(
         form,
-        None,
+        ClientFormNotice::None,
         app.is_dev_mode,
         lang,
         username,
@@ -223,10 +235,15 @@ pub async fn clients_new_get(
     Ok(with_csrf_cookie(resp, &app, &token))
 }
 
+/// `POST /admin/clients` (RFC 156 D5 fix round F2: no door gate -- C01's
+/// own in-transaction re-check is the only check, so a lapse re-renders
+/// the new-client form with the typed values instead of a redirect that
+/// would lose them).
 pub async fn clients_create(
     state_ext: AppStateExt,
     CurrentAdmin(_admin_id, ref admin_actor, username): CurrentAdmin,
     crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
+    ctx: crate::handlers::SessionContext,
     jar: CookieJar,
     body: Bytes,
 ) -> Result<Response, HttpError> {
@@ -259,7 +276,7 @@ pub async fn clients_create(
         );
         let resp = Html(render_clients_new(
             form,
-            None,
+            ClientFormNotice::None,
             app.is_dev_mode,
             lang,
             username,
@@ -282,7 +299,13 @@ pub async fn clients_create(
                 t.clients_button_register,
                 "/admin/clients".into(),
             );
-            let html = render_clients_new(form, None, app.is_dev_mode, lang, username);
+            let html = render_clients_new(
+                form,
+                ClientFormNotice::None,
+                app.is_dev_mode,
+                lang,
+                username,
+            );
             return Ok(with_csrf_cookie(
                 (axum::http::StatusCode::BAD_REQUEST, Html(html)).into_response(),
                 &app,
@@ -291,10 +314,15 @@ pub async fn clients_create(
         }
     };
 
-    let created = admin_uc::create_client(
+    // RFC 156 D5 fix round F2: no door gate here -- C01's own
+    // in-transaction re-check is the only check. A lapse re-renders
+    // this same form with the typed values, exactly as a lapse during
+    // an edit does, rather than a redirect that would lose them.
+    let created = match admin_uc::create_client(
         &app.db,
         &app.clock,
         admin_actor,
+        ctx.session_id,
         sui_id_core::admin::CreateClientSpec {
             name: &validated.name,
             redirect_uris: &validated.redirect_uris,
@@ -309,7 +337,35 @@ pub async fn clients_create(
         &app.caches,
     )
     .await
-    .map_err(HttpError::html)?;
+    {
+        Ok(created) => created,
+        Err(CoreError::Store(sui_id_store::StoreError::StepUpRequired)) => {
+            let token = crate::csrf::ensure_token(&jar);
+            let form = form_data_from_parsed(
+                &parsed,
+                None,
+                "/admin/clients".into(),
+                Some(confidential),
+                token.clone(),
+                t.clients_button_register,
+                "/admin/clients".into(),
+            );
+            let notice = ClientFormNotice::StepUpLapse(sui_id_web::StepUpLapseNotice {
+                body: t.client_create_lapsed_notice.into(),
+                confirm_href: crate::handlers::step_up_confirm_url(
+                    &crate::handlers::StepUpTarget::ManageClient,
+                ),
+                button_label: t.clients_button_register,
+            });
+            let html = render_clients_new(form, notice, app.is_dev_mode, lang, username);
+            return Ok(with_csrf_cookie(
+                (axum::http::StatusCode::CONFLICT, Html(html)).into_response(),
+                &app,
+                &token,
+            ));
+        }
+        Err(e) => return Err(HttpError::html(e)),
+    };
 
     // Re-list and pass the secret through to the page so it is shown once.
     // `created_at ASC` puts the just-created client last, so the page
@@ -574,7 +630,11 @@ fn row_to_edit_data(
     }
 }
 
-pub async fn clients_edit_get(
+/// `GET /admin/clients/{id}` — the read-only client view (RFC 156 D5).
+/// Never gated: viewing never asks for a proof. Always rendered with
+/// `can_write: false`, even for an administrator — the edit affordance
+/// lives only at the gated `/edit` route below.
+pub async fn clients_view_get(
     state_ext: AppStateExt,
     CurrentAdminOrAuditor(_admin_id, _role, ref read_actor, username): CurrentAdminOrAuditor,
     crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
@@ -588,16 +648,53 @@ pub async fn clients_edit_get(
         .await
         .map_err(HttpError::html)?;
     let token = crate::csrf::ensure_token(&jar);
-    let mut data = row_to_edit_data(row, read_actor.can_write(), username, lang.strings(), None);
+    let mut data = row_to_edit_data(row, false, username, lang.strings(), None);
     data.form.csrf_token = token.clone();
-    let resp = Html(render_client_edit(data, None, lang)).into_response();
+    let resp = Html(render_client_edit(data, ClientFormNotice::None, lang)).into_response();
     Ok(with_csrf_cookie(resp, &app, &token))
 }
 
+/// `GET /admin/clients/{id}/edit` — the gated edit form (RFC 156 D5).
+/// Administrator-only; a lapsed step-up returns here, not to the list,
+/// since the person was already mid-edit.
+pub async fn clients_edit_get(
+    state_ext: AppStateExt,
+    CurrentAdminOrAuditor(_admin_id, _role, ref read_actor, username): CurrentAdminOrAuditor,
+    crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
+    ctx: crate::handlers::SessionContext,
+    jar: CookieJar,
+    Path(id): Path<String>,
+) -> Result<Response, HttpError> {
+    let State(app) = state_ext;
+    // RFC 156 D5: an auditor who opens the edit page is sent to the
+    // read-only view, not a 403 -- the edit page is administrator-only,
+    // but looking at a client is something every auditor may do.
+    if !read_actor.can_write() {
+        return Ok(Redirect::to(&format!("/admin/clients/{id}")).into_response());
+    }
+    let target = ClientId::from_str(&id)
+        .map_err(|_| HttpError::html(CoreError::BadRequest("invalid client id".into())))?;
+    let step_up_target = crate::handlers::StepUpTarget::EditClient(target);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
+        return Ok(redirect);
+    }
+    let row = admin_uc::get_client(&app.db, read_actor, target)
+        .await
+        .map_err(HttpError::html)?;
+    let token = crate::csrf::ensure_token(&jar);
+    let mut data = row_to_edit_data(row, true, username, lang.strings(), None);
+    data.form.csrf_token = token.clone();
+    let resp = Html(render_client_edit(data, ClientFormNotice::None, lang)).into_response();
+    Ok(with_csrf_cookie(resp, &app, &token))
+}
+
+/// `POST /admin/clients/{id}/edit` (RFC 156 D5: now gated).
 pub async fn clients_edit_post(
     state_ext: AppStateExt,
     CurrentAdmin(_, ref admin_actor, username): CurrentAdmin,
     crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
+    ctx: crate::handlers::SessionContext,
     jar: CookieJar,
     Path(id): Path<String>,
     body: Bytes,
@@ -630,7 +727,7 @@ pub async fn clients_edit_post(
             t.button_save,
             "/admin/clients".into(),
         );
-        let resp = Html(render_client_edit(data, None, lang)).into_response();
+        let resp = Html(render_client_edit(data, ClientFormNotice::None, lang)).into_response();
         return Ok(with_csrf_cookie(resp, &app, &token));
     }
 
@@ -651,7 +748,7 @@ pub async fn clients_edit_post(
                 t.button_save,
                 "/admin/clients".into(),
             );
-            let html = render_client_edit(data, None, lang);
+            let html = render_client_edit(data, ClientFormNotice::None, lang);
             return Ok(with_csrf_cookie(
                 (axum::http::StatusCode::BAD_REQUEST, Html(html)).into_response(),
                 &app,
@@ -661,48 +758,164 @@ pub async fn clients_edit_post(
     };
 
     // Basic metadata (name, redirect_uris, C02) stays its own update,
-    // separate from the three-field form (C03/C04/C09, stage 2).
-    admin_uc::update_client_basic(
+    // separate from the three-field form (C03/C04/C09, stage 2). RFC
+    // 156 D5: this route carries no HTTP-layer step-up check of its
+    // own -- C02, C03 and C10 each re-check freshness inside their own
+    // transaction, and a lapse at any of the three re-renders the form
+    // with the typed values rather than a redirect that would lose
+    // them. A lapse between two of the three commits is the partial
+    // state `partial_save_response` names below.
+    if let Err(e) = admin_uc::update_client_basic(
         &app.db,
         &app.clock,
         admin_actor,
+        ctx.session_id,
         target,
         &validated.name,
         &validated.redirect_uris,
         &app.caches,
     )
     .await
-    .map_err(HttpError::html)?;
+    {
+        return partial_save_response(
+            &app,
+            admin_actor,
+            target,
+            &parsed,
+            action_url,
+            username,
+            lang,
+            &jar,
+            e,
+            t.client_edit_lapsed_notice.into(),
+        )
+        .await;
+    }
     // Allowed scopes, post-logout redirect URIs and consent policy
     // (RFC 038) commit together, in one transaction, as one audit
     // record (RFC 094 M2b wave 4 stage 2, C03/C04/C09) — a failure
     // partway through no longer leaves one field changed and another
     // not.
-    admin_uc::update_client_form(
+    if let Err(e) = admin_uc::update_client_form(
         &app.db,
         &app.clock,
         admin_actor,
+        ctx.session_id,
         target,
         &validated.allowed_scopes,
         &validated.post_logout_uris,
         validated.consent_policy,
     )
     .await
-    .map_err(HttpError::html)?;
+    {
+        return partial_save_response(
+            &app,
+            admin_actor,
+            target,
+            &parsed,
+            action_url,
+            username,
+            lang,
+            &jar,
+            e,
+            (t.client_edit_partial_save_c03_failed_notice)(
+                t.clients_label_app_name,
+                t.clients_section_redirect_uris,
+                t.clients_section_scopes,
+                t.clients_label_post_logout_uris,
+                t.consent_policy_label,
+                t.clients_app_identity_links_collective_label,
+            ),
+        )
+        .await;
+    }
     // RFC 140 stage 1 (C10): homepage, privacy policy and terms links,
     // already validated above.
-    admin_uc::update_client_app_identity(
+    if let Err(e) = admin_uc::update_client_app_identity(
         &app.db,
         &app.clock,
         admin_actor,
+        ctx.session_id,
         target,
         validated.homepage_uri,
         validated.privacy_policy_uri,
         validated.tos_uri,
     )
     .await
-    .map_err(HttpError::html)?;
-    Ok(Redirect::to("/admin/clients").into_response())
+    {
+        return partial_save_response(
+            &app,
+            admin_actor,
+            target,
+            &parsed,
+            action_url,
+            username,
+            lang,
+            &jar,
+            e,
+            (t.client_edit_partial_save_c10_failed_notice)(
+                t.clients_label_homepage_uri,
+                t.clients_label_privacy_policy_uri,
+                t.clients_label_tos_uri,
+            ),
+        )
+        .await;
+    }
+    // RFC 156 D5: saving lands on the view, not the list.
+    Ok(Redirect::to(&format!("/admin/clients/{id}")).into_response())
+}
+
+/// RFC 156 D5: C02, C03 or C10 found the session's step-up had lapsed --
+/// `notice` distinguishes nothing-saved-yet (C02) from a save already
+/// partway committed (C03 or, for C10's case, C03 too), naming what did
+/// and did not commit (fix round F4). Re-renders the edit page with the
+/// typed values rather than a redirect that would lose them, and the
+/// notice carries a link to confirm identity in a new tab (fix round
+/// F3) so the typed values are never lost even to confirm.
+#[allow(clippy::too_many_arguments)]
+async fn partial_save_response(
+    app: &crate::AppState,
+    admin_actor: &sui_id_core::actor::AdminActor,
+    target: ClientId,
+    parsed: &app_form::ParsedAppForm,
+    action_url: String,
+    username: String,
+    lang: sui_id_i18n::Locale,
+    jar: &CookieJar,
+    e: CoreError,
+    notice: String,
+) -> Result<Response, HttpError> {
+    let CoreError::Store(sui_id_store::StoreError::StepUpRequired) = e else {
+        return Err(HttpError::html(e));
+    };
+    let t = lang.strings();
+    let row = admin_uc::get_client(&app.db, &admin_actor.as_read_only(), target)
+        .await
+        .map_err(HttpError::html)?;
+    let mut data = row_to_edit_data(row, true, username, t, None);
+    let token = crate::csrf::ensure_token(jar);
+    data.form = form_data_from_parsed(
+        parsed,
+        None,
+        action_url,
+        None,
+        token.clone(),
+        t.button_save,
+        "/admin/clients".into(),
+    );
+    let step_up_notice = ClientFormNotice::StepUpLapse(sui_id_web::StepUpLapseNotice {
+        body: notice,
+        confirm_href: crate::handlers::step_up_confirm_url(
+            &crate::handlers::StepUpTarget::ManageClient,
+        ),
+        button_label: t.button_save,
+    });
+    let html = render_client_edit(data, step_up_notice, lang);
+    Ok(with_csrf_cookie(
+        (axum::http::StatusCode::CONFLICT, Html(html)).into_response(),
+        app,
+        &token,
+    ))
 }
 
 // ---------- audit ----------
@@ -752,6 +965,6 @@ pub async fn clients_rotate_secret_post(
         Some(new_secret),
     );
     data.form.csrf_token = token.clone();
-    let resp = Html(render_client_edit(data, None, lang)).into_response();
+    let resp = Html(render_client_edit(data, ClientFormNotice::None, lang)).into_response();
     Ok(with_csrf_cookie(resp, &app, &token))
 }

@@ -593,14 +593,18 @@ pub fn render_user_detail(
                     // flow is: identity → security → access → danger).
                     let current_role = data.role;
                     let uid_for_role = uid.clone();
-                    let csrf_for_role = data.csrf_token.clone();
                     view! {
                         <section class="form-section">
                             <h2 class="form-section__title">{t.user_detail_role_section}</h2>
-                            <form method="post"
-                                  action=format!("/admin/users/{}/role", uid_for_role)
+                            // RFC 156 D3: the role form is a `GET` to the
+                            // confirmation screen (`?role=<selected>`), not a
+                            // direct `POST` — the proof comes before any
+                            // mutation, and `users_role_confirm_get` checks
+                            // RFC 071's last-admin safeguard before ever
+                            // asking for one.
+                            <form method="get"
+                                  action=format!("/admin/users/{}/role-confirm", uid_for_role)
                                   class="form-actions">
-                                <input type="hidden" name="_csrf" value=csrf_for_role />
                                 <select name="role" aria-label=t.user_detail_role_section>
                                     <option value="admin"
                                         selected=move || current_role == sui_id_store::models::Role::Admin>

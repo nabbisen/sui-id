@@ -259,6 +259,7 @@ pub static STRINGS_JA: Strings = Strings {
     step_up_action_manage_passkeys: "パスキーの管理",
     step_up_action_change_own_email: "回復用メールアドレスの変更",
     step_up_action_disable_user: "このユーザーのアカウントを無効化",
+    step_up_action_change_user_role: "このユーザーのロールを変更",
     step_up_action_delete_user: "このユーザーのアカウントを削除",
     step_up_action_reset_user_mfa: "このユーザーの二段階認証をリセット",
     step_up_action_issue_recovery_link: "このユーザーにリカバリーリンクを発行",
@@ -751,6 +752,22 @@ pub static STRINGS_JA: Strings = Strings {
     client_edit_title: "アプリを編集",
     client_edit_basic_section: "基本情報",
     client_edit_basic_note: "Client ID・種別（confidential/public）・client secret は作成時に固定されます。これらを変更したい場合は削除して登録し直してください。",
+    client_edit_lapsed_notice: "保存前に本人確認が失効しました。",
+    client_create_lapsed_notice: "このクライアントを作成する前に本人確認が失効しました。",
+    client_edit_partial_save_c03_failed_notice:
+        |name, redirect_uris, scopes, post_logout_uris, consent, links| {
+            format!(
+                "{name}と{redirect_uris}は保存されました。{scopes}、{post_logout_uris}、{consent}、および{links}は保存されていません。"
+            )
+        },
+    client_edit_partial_save_c10_failed_notice: |homepage, privacy, tos| {
+        format!("{homepage}、{privacy}、{tos}を除くすべてが保存されました。")
+    },
+    clients_app_identity_links_collective_label: "リンク",
+    step_up_confirm_link_label: "本人確認を行う",
+    step_up_confirm_link_suffix: |button| {
+        format!("を新しいタブで行い、このページに戻って「{button}」を押してください。")
+    },
     client_edit_new_secret_label: "新しい client secret（このページでのみ表示）：",
     client_edit_label_client_id: "Client ID",
     client_edit_label_kind: "種別",
@@ -873,6 +890,11 @@ pub static STRINGS_JA: Strings = Strings {
     confirm_delete_user_impact: "このユーザーはユーザー一覧から完全に削除されます。監査履歴は保持されます。",
     confirm_delete_user_reversibility: "管理パネルからは元に戻せません。",
     confirm_delete_user_button: "ユーザーを削除",
+    confirm_role_change_title: "このユーザーのロールを変更しますか？",
+    confirm_role_change_impact_to_admin: "完全な管理権限を持ちます。他のアカウントのロールを含め、すべての管理機能を読み取り・変更できます。",
+    confirm_role_change_impact_to_auditor: "すべての管理機能(監査ログを含む)への読み取り専用アクセスになります。何も変更できません。",
+    confirm_role_change_impact_to_user: "セルフサービスのみのアクセスになります。監査ログを含め、すべての管理機能を失います。",
+    confirm_role_change_button: "ロールを変更",
     confirm_reset_mfa_title: "2 段階認証をリセットしますか？",
     confirm_reset_mfa_impact: "ユーザーの TOTP 認証アプリとすべてのパスキーが削除されます。次回サインイン時に再登録が必要になります。",
     confirm_reset_mfa_reversibility: "この操作後、ユーザーは再登録できます。",
@@ -1008,6 +1030,7 @@ pub static STRINGS_JA: Strings = Strings {
 
     // 設定セクションキー
     settings_page_title_template: "設定",
+    settings_setup_moved_notice: "セットアップは完了しています。この設定はここで変更します。",
     settings_basic_description: "現在の有効な設定を確認します。値を変更するには sui-id.toml を編集して再起動してください。",
     // Settings: Basic extensions (RFC 051)
     settings_basic_default_lang_hint: "ユーザーごとの設定がなく、言語クッキーもなく、ブラウザの Accept-Language がサポート対象の言語と一致しない場合のフォールバックとして使用されます。このコンソールを含む、すべてのページに適用されます。",

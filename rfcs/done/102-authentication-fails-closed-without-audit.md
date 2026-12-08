@@ -335,6 +335,18 @@ Freshness is `sessions.last_step_up_at` within `STEP_UP_FRESHNESS_SECS` (300).
   between the gate's check and the commit is closed. The session ID is an input
   only; it never enters the event.
 
+  **Amended 2026-12-09 by RFC 156 D4** (`0.99.0`'s Q5; `@nabbisen`, 2026-12-08:
+  *"Amend B4 with both (Recommended)"*). Two more forms, each written by one command only:
+  - `not_required:strengthening`: S02 under `StrengthenOnly`, a change that only
+    strengthens the breach-password check;
+  - `not_applicable:first_run`: S02 under `FirstRun`, the setup wizard's choice
+    in the first-run session that created the first administrator.
+
+  `not_applicable:system_principal` also covers dev mode's startup seeding of a
+  client (C01), still constructible only through `for_system_actor`. The
+  current list of every form, and of the events that carry one, is the audit
+  event reference's `step_up` section.
+
   **B4 applies only to sealed commands.** Each of the eight actions in B-F8 gains
   the attribute when RFC 094 converts it. Until then its row stays best-effort,
   and this RFC says so; it does not claim otherwise.

@@ -622,6 +622,10 @@ pub enum AuditEventKind {
     AuthEmailChangeCancelled,
     /// `user.email_change_cancelled` — `U45`, an administrator's cancel.
     UserEmailChangeCancelled,
+    /// `settings.first_run.opened` — S12 (RFC 156 D1). The first-run
+    /// window, opened once per deployment, immediately after the first
+    /// administrator's session signs in.
+    SettingsFirstRunOpened,
 }
 
 /// The registry entry for one [`AuditEventKind`]. `descriptor()` on a
@@ -1384,10 +1388,43 @@ where
 /// The step and the migration's SQL share one transaction: a failure here
 /// rolls both back, the same atomicity [`Database::class_a`] gives every
 /// other sealed command.
+///
+/// No fault-injector coverage: see
+/// [`run_sealed_command_in_tx_with_fault_injector`] for the one caller
+/// ([`crate::commands::change_hibp_mode`], RFC 156 D2) that has a
+/// [`Database`] in scope and needs it.
 pub(crate) fn run_sealed_command_in_tx<C, T, E, F>(
     tx: &rusqlite::Transaction<'_>,
     context: &AuthorizedCommandContext<C>,
     build: F,
+) -> Result<Audited<T>, E>
+where
+    C: CommandSpec,
+    E: From<StoreError>,
+    F: FnOnce(&mut ClassATx<'_, C>) -> Result<(T, C::Event), E>,
+{
+    run_sealed_command_in_tx_with_fault_injector(
+        tx,
+        context,
+        build,
+        #[cfg(test)]
+        None,
+    )
+}
+
+/// [`run_sealed_command_in_tx`], with `#[cfg(test)]` fault-injector
+/// coverage over this append — for a caller that runs inside
+/// [`crate::Database::with_tx`] rather than a migration step, and so has
+/// a real [`Database`] (and its [`crate::backend::FaultInjector`]) in
+/// scope. RFC 156 D2: [`crate::commands::change_hibp_mode`] is the first
+/// such caller — its no-op branches skip this call entirely, so only the
+/// branch that actually writes is covered, same as every `class_a`
+/// command's own exactly-once/rollback pair.
+pub(crate) fn run_sealed_command_in_tx_with_fault_injector<C, T, E, F>(
+    tx: &rusqlite::Transaction<'_>,
+    context: &AuthorizedCommandContext<C>,
+    build: F,
+    #[cfg(test)] fault_injector: Option<&crate::backend::FaultInjector>,
 ) -> Result<Audited<T>, E>
 where
     C: CommandSpec,
@@ -1401,7 +1438,7 @@ where
         build,
         &domain_error,
         #[cfg(test)]
-        None,
+        fault_injector,
     );
     match result {
         Ok(value) => Ok(Audited {

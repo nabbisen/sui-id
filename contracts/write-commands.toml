@@ -114,7 +114,7 @@ owner = "Admin role change"
 rationale = "`user.role_change`"
 mutation_surface = "`users::set_role_within_tx` (via `commands::change_role`)"
 files = ["crates/sui-id-store/src/repos/users.rs"]
-test_id = "`u05_role_change_updates_role_and_records_old_and_new_role`, `u05_injected_failure_before_append_rolls_back_the_role_change`"
+test_id = "`u05_role_change_updates_role_and_records_old_and_new_role`, `u05_injected_failure_before_append_rolls_back_the_role_change`, `u05_refuses_a_stale_session_and_makes_no_change`, `u05_last_admin_guard_blocks_demotion_and_makes_no_change`"
 event = ["user.role_change"]
 descriptor = ["U05_ROLE_CHANGE"]
 
@@ -706,10 +706,10 @@ class = "A"
 status = "implemented"  # implemented | target-absent | target-legacy
 sealed = true
 owner = "Admin create client"
-rationale = "`client.create`, with `consent_policy` (the choice made at creation, RFC 149 Q4 §4); target is the new client's id. RFC 094 M2b wave 4 stage 3."
-mutation_surface = "`clients::create_within_tx` (via `commands::create_client`)"
+rationale = "`client.create`, with `consent_policy` (the choice made at creation, RFC 149 Q4 §4) and `step_up` (RFC 156 D5: the acting session's step-up freshness, re-checked inside this transaction; `not_applicable:system_principal` for dev-mode's system-principal seeding path, `Created`/`CreatedBySystem` -- the same dual-mode shape U07 established); target is the new client's id. RFC 094 M2b wave 4 stage 3."
+mutation_surface = "`clients::create_within_tx` (via `commands::create_client`/`commands::create_client_as_system_principal`)"
 files = ["crates/sui-id-store/src/repos/clients.rs"]
-test_id = "`a_c01_create`"
+test_id = "`a_c01_create`, `c01_seeded_by_the_system_principal_records_not_applicable`, `c01_refuses_a_stale_session_and_makes_no_change`"
 event = ["client.create"]
 descriptor = ["C01_CREATED"]
 
@@ -719,10 +719,10 @@ class = "A"
 status = "implemented"  # implemented | target-absent | target-legacy
 sealed = true
 owner = "Update client basic metadata"
-rationale = "`client.update`, no attributes -- name and redirect URIs only; the client-update form's other three fields are C03 (stage 2). RFC 094 M2b wave 4 stage 3. The bare `clients::update_basic` and the second, uncalled core-layer caller `update_client` (the `Option`-argument form) are both removed -- confirmed by a full-workspace grep before deleting either."
+rationale = "`client.update`, attribute `step_up` only (RFC 156 D5: the acting session's step-up freshness, re-checked inside this transaction) -- name and redirect URIs only; the client-update form's other three fields are C03 (stage 2). RFC 094 M2b wave 4 stage 3. The bare `clients::update_basic` and the second, uncalled core-layer caller `update_client` (the `Option`-argument form) are both removed -- confirmed by a full-workspace grep before deleting either."
 mutation_surface = "`clients::update_basic_within_tx` (via `commands::update_client_basic`)"
 files = ["crates/sui-id-store/src/repos/clients.rs"]
-test_id = "`a_c02_basic`"
+test_id = "`a_c02_basic`, `c02_refuses_a_stale_session_and_makes_no_change`"
 event = ["client.update"]
 descriptor = ["C02_UPDATED"]
 
@@ -732,10 +732,10 @@ class = "A"
 status = "implemented"  # implemented | target-absent | target-legacy
 sealed = true
 owner = "The client-update form: allowed scopes, post-logout URIs, consent policy"
-rationale = "`client.update_form` -- RFC 094 M2b wave 4 stage 2. `Database::class_a` is generic over exactly one `CommandSpec` and appends exactly one event per call (measured against `registry.rs`'s body, one `append_within_tx` site), so C03, C04 and C09 -- one admin form, three fields that must commit together -- cannot be three separate sealed commands sharing a transaction; each `class_a` call opens and commits its own. This row is the one sealed command the three collapse into; C04 and C09 (below) are its sibling rows, not separate commands, and stay `sealed = false` because `check-write-commands.py` requires a `sealed = true` row's id to name a declared `command ID = \"ID\"`, which only C03 has."
+rationale = "`client.update_form` -- RFC 094 M2b wave 4 stage 2, plus attribute `step_up` (RFC 156 D5: the acting session's step-up freshness, re-checked inside this transaction). `Database::class_a` is generic over exactly one `CommandSpec` and appends exactly one event per call (measured against `registry.rs`'s body, one `append_within_tx` site), so C03, C04 and C09 -- one admin form, three fields that must commit together -- cannot be three separate sealed commands sharing a transaction; each `class_a` call opens and commits its own. This row is the one sealed command the three collapse into; C04 and C09 (below) are its sibling rows, not separate commands, and stay `sealed = false` because `check-write-commands.py` requires a `sealed = true` row's id to name a declared `command ID = \"ID\"`, which only C03 has."
 mutation_surface = "`clients::set_allowed_scopes_within_tx`, `set_post_logout_redirect_uris_within_tx`, `update_consent_policy_within_tx` (via `commands::update_client_form`)"
 files = ["crates/sui-id-store/src/repos/clients.rs"]
-test_id = "`a_c03_scopes`"
+test_id = "`a_c03_scopes`, `c03_refuses_a_stale_session_and_makes_no_change`"
 event = ["client.update_form"]
 descriptor = ["C03_FORM_UPDATED"]
 
@@ -821,10 +821,10 @@ class = "A"
 status = "implemented"  # implemented | target-absent | target-legacy
 sealed = true
 owner = "Change app identity/URIs"
-rationale = "`client.app_identity_changed`, attributes are three booleans -- which of `homepage_uri`, `privacy_policy_uri` and `tos_uri` changed -- never the URLs themselves, same rule as `client.update_form`'s counts and `federation.provider.allowed_origins_changed`'s counts. RFC 140 stage 1: administrator-settable application-identity links, rendered on the consent screen for administrator-registered clients only. A wave-1 shape before this round -- the inventory declared this event and nothing emitted it, `update_app_identity` had no caller anywhere in `crates/`. `logo_uri` is not a parameter of the sealed command: stage 2, RFC 140 §5 still undecided, and the command reads the client's existing stored `logo_uri` fresh inside its own transaction and passes it through unchanged."
+rationale = "`client.app_identity_changed`, attributes are three booleans -- which of `homepage_uri`, `privacy_policy_uri` and `tos_uri` changed -- never the URLs themselves, same rule as `client.update_form`'s counts and `federation.provider.allowed_origins_changed`'s counts -- plus `step_up` (RFC 156 D5: the acting session's step-up freshness, re-checked inside this transaction). RFC 140 stage 1: administrator-settable application-identity links, rendered on the consent screen for administrator-registered clients only. A wave-1 shape before this round -- the inventory declared this event and nothing emitted it, `update_app_identity` had no caller anywhere in `crates/`. `logo_uri` is not a parameter of the sealed command: stage 2, RFC 140 §5 still undecided, and the command reads the client's existing stored `logo_uri` fresh inside its own transaction and passes it through unchanged."
 mutation_surface = "`clients::update_app_identity_within_tx` (via `commands::update_client_app_identity`)"
 files = ["crates/sui-id-store/src/repos/clients.rs", "crates/sui-id-store/src/commands.rs", "crates/sui-id-core/src/identity/admin/clients.rs", "crates/sui-id/src/http/handlers/admin/clients.rs"]
-test_id = "`a_c10_app_identity_change`, `c10_injected_failure_before_append_rolls_back_the_change`, `c10_against_a_nonexistent_client_is_notfound_and_writes_no_record`, `clients_edit_post_updates_app_identity_and_is_audited`"
+test_id = "`a_c10_app_identity_change`, `c10_injected_failure_before_append_rolls_back_the_change`, `c10_against_a_nonexistent_client_is_notfound_and_writes_no_record`, `clients_edit_post_updates_app_identity_and_is_audited`, `c10_refuses_a_stale_session_and_makes_no_change`"
 event = ["client.app_identity_changed"]
 descriptor = ["C10_APP_IDENTITY_CHANGED"]
 
@@ -1212,10 +1212,10 @@ class = "A"
 status = "implemented"  # implemented | target-absent | target-legacy
 sealed = true
 owner = "Change HIBP mode"
-rationale = "`settings.hibp_mode.changed` with required `old`/`new`; the setup wizard and Sign-in settings' weakening/strengthening form both call it (RFC 149 Q3b widened the second caller; converted RFC 094 M2b stage 3 -- no defect closed, already atomic before sealing), `system_principal: forbidden`, actor required"
-mutation_surface = "`server_settings::update_hibp_mode_within_tx` (via `commands::change_hibp_mode`)"
+rationale = "`settings.hibp_mode.changed` with required `old`/`new` plus `step_up` (RFC 156 D5: the acting session's step-up freshness, re-checked inside this transaction via a fault-injector-aware sibling of the plain-transaction runner, `run_sealed_command_in_tx_with_fault_injector`, since this command's own append does not go through `class_a`). RFC 156 D1/D2 replaced the single `MayWeaken` authority with three (`StrengthenOnly`, `Confirmed { session_id }`, `FirstRun { session_id }`) so the setup wizard's one-shot first-run weakening, an ordinary confirmed step-up weakening, and the settings page's strengthen-only path are each their own, narrower authority rather than one caller-trusted boolean; the setup wizard and Sign-in settings' form both call it (RFC 149 Q3b widened the second caller; converted RFC 094 M2b stage 3 -- no defect closed, already atomic before sealing), `system_principal: forbidden`, actor required"
+mutation_surface = "`server_settings::update_hibp_mode_within_tx`, plus `server_settings::clear_first_run_session_id_within_tx` on the `FirstRun` authority's success path (via `commands::change_hibp_mode`)"
 files = ["crates/sui-id-store/src/repos/server_settings.rs"]
-test_id = "`s02_change_hibp_mode_appends_exactly_one_audit_row`"
+test_id = "`s02_change_hibp_mode_appends_exactly_one_audit_row`, `s02_injected_failure_before_append_rolls_back_the_change`, `s02_strengthen_only_refuses_a_weakening_of_the_stored_mode`, `s02_strengthen_only_records_not_required_and_an_unchanged_mode_writes_nothing`, `s02_first_run_authority_refuses_a_different_session_for_the_same_admin`, `s02_first_run_authority_refuses_once_the_session_has_signed_out`, `s02_confirmed_refuses_a_stale_session_and_makes_no_change`"
 event = ["settings.hibp_mode.changed"]
 descriptor = ["S02_CHANGED"]
 
@@ -1335,6 +1335,19 @@ files = ["crates/sui-id-store/src/repos/server_settings.rs"]
 test_id = "`s11_change_password_min_len_appends_exactly_one_audit_row`, `s11_refuses_11_and_129_and_accepts_12_and_128`"
 event = ["settings.password_min_len.changed"]
 descriptor = ["S11_CHANGED"]
+
+[[command]]
+id = "S12"
+class = "A"
+status = "implemented"  # implemented | target-absent | target-legacy
+sealed = true
+owner = "Open the first-run window"
+rationale = "`settings.first_run.opened`, no attributes, no target; called once, immediately after S10 creates the initial admin, from the web wizard's own session (`setup::create_initial_admin`'s caller threads the `InitialAdminCreated` proof through). RFC 156 D1: closes RFC 120 D5/D6's first-run exemption down to the one session that just created the admin, for the duration of the setup wizard only -- `/setup/lang` and `/setup/hibp` refuse any other session, and any request once the window closes (`/setup/hibp`'s own success, via S02's `FirstRun` authority, is what closes it; `/setup/lang` never does). `system_principal: forbidden`, actor required. The repo write's own `WHERE first_run_session_id IS NULL` is the \"once per deployment\" guard; a second open affects zero rows and refuses as `StoreError::Conflict`, not silently overwriting a running window."
+mutation_surface = "`server_settings::open_first_run_window_within_tx` (via `commands::open_first_run_window`)"
+files = ["crates/sui-id-store/src/repos/server_settings.rs"]
+test_id = "`s12_opens_the_window_appends_exactly_one_audit_row`, `s12_injected_failure_before_append_rolls_back_the_open`, `s12_a_second_open_is_refused_and_writes_no_record`"
+event = ["settings.first_run.opened"]
+descriptor = ["S12_OPENED"]
 
 [[command]]
 id = "K01"

@@ -150,7 +150,7 @@ fn render_clients_does_not_mark_an_admin_created_client() {
 fn render_client_edit_marks_a_dynamically_registered_client() {
     let html = render_client_edit(
         client_edit_data("dynamic", Some("client_secret_basic")),
-        None,
+        ClientFormNotice::None,
         LANG,
     );
     assert!(
@@ -163,7 +163,7 @@ fn render_client_edit_marks_a_dynamically_registered_client() {
 fn render_client_edit_does_not_mark_an_admin_created_client() {
     let html = render_client_edit(
         client_edit_data("admin", Some("client_secret_basic")),
-        None,
+        ClientFormNotice::None,
         LANG,
     );
     assert!(
@@ -224,7 +224,11 @@ fn render_clients_does_not_mark_a_client_with_a_recorded_auth_method() {
 
 #[test]
 fn render_client_edit_marks_a_client_with_no_recorded_auth_method() {
-    let html = render_client_edit(client_edit_data("admin", None), None, LANG);
+    let html = render_client_edit(
+        client_edit_data("admin", None),
+        ClientFormNotice::None,
+        LANG,
+    );
     assert!(
         html.contains(unrecorded_marker()),
         "the edit view must carry the unrecorded marker when the auth method \
@@ -236,7 +240,7 @@ fn render_client_edit_marks_a_client_with_no_recorded_auth_method() {
 fn render_client_edit_does_not_mark_a_client_with_a_recorded_auth_method() {
     let html = render_client_edit(
         client_edit_data("admin", Some("client_secret_basic")),
-        None,
+        ClientFormNotice::None,
         LANG,
     );
     assert!(
@@ -286,7 +290,7 @@ fn render_clients_marks_a_client_with_an_unrecognized_auth_method() {
 fn render_client_edit_marks_a_client_with_an_unrecognized_auth_method() {
     let mut data = client_edit_data("admin", Some("CLIENT_SECRET_BASIC"));
     data.auth_method_unrecognized = true;
-    let html = render_client_edit(data, None, LANG);
+    let html = render_client_edit(data, ClientFormNotice::None, LANG);
     assert!(
         html.contains(unrecognized_marker()),
         "the edit view must carry the unrecognized marker when the stored \
@@ -319,12 +323,16 @@ fn form_field_names(html: &str) -> std::collections::BTreeSet<String> {
 fn create_and_edit_offer_the_same_fields_except_the_named_exceptions() {
     let create_html = render_clients_new(
         default_form("/admin/clients", "Register", "/admin/clients"),
-        None,
+        ClientFormNotice::None,
         false,
         LANG,
         "admin".into(),
     );
-    let edit_html = render_client_edit(client_edit_data("admin", None), None, LANG);
+    let edit_html = render_client_edit(
+        client_edit_data("admin", None),
+        ClientFormNotice::None,
+        LANG,
+    );
 
     let create_fields = form_field_names(&create_html);
     let edit_fields = form_field_names(&edit_html);
@@ -360,7 +368,11 @@ fn create_and_edit_offer_the_same_fields_except_the_named_exceptions() {
 /// validation is unchanged and remains the authority.
 #[test]
 fn url_fields_use_the_url_input_type() {
-    let html = render_client_edit(client_edit_data("admin", None), None, LANG);
+    let html = render_client_edit(
+        client_edit_data("admin", None),
+        ClientFormNotice::None,
+        LANG,
+    );
     for field in ["homepage_uri", "privacy_policy_uri", "tos_uri"] {
         assert!(
             html.contains(&format!("name=\"{field}\" type=\"url\"")),
@@ -382,7 +394,7 @@ fn the_row_buttons_skip_browser_validation_and_save_does_not() {
     data.form.redirect_uri_errors = vec![None, None];
     data.form.post_logout_uris = vec!["https://a.example/out".into()];
     data.form.post_logout_uri_errors = vec![None];
-    let html = render_client_edit(data, None, LANG);
+    let html = render_client_edit(data, ClientFormNotice::None, LANG);
     let mut row_buttons = 0;
     let mut from = 0;
     while let Some(rel) = html[from..].find("<button") {
@@ -484,7 +496,7 @@ fn mentions_client_outside_the_protocol_terms(text: &str) -> bool {
 fn no_app_page_says_client_outside_the_protocol_terms() {
     let create_html = render_clients_new(
         default_form("/admin/clients", "Register", "/admin/clients"),
-        None,
+        ClientFormNotice::None,
         false,
         LANG,
         "admin".into(),
@@ -495,7 +507,7 @@ fn no_app_page_says_client_outside_the_protocol_terms() {
     // name an app that, and this stage has no reason to forbid it.
     let mut edit_data = client_edit_data("admin", None);
     edit_data.form.name = "my-app".into();
-    let edit_html = render_client_edit(edit_data, None, LANG);
+    let edit_html = render_client_edit(edit_data, ClientFormNotice::None, LANG);
     let mut list_summary = client_summary("admin", Some("client_secret_basic"));
     list_summary.name = "my-app".into(); // same reason as `edit_data.form.name` above
     let list_html = render_clients(

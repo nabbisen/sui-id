@@ -291,7 +291,7 @@ pub(crate) fn routes() -> Vec<(String, String, String)> {
     found
 }
 
-fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+pub(crate) fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for e in std::fs::read_dir(dir).expect("read dir") {
         let p = e.expect("entry").path();
         if p.is_dir() {
@@ -304,7 +304,7 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 
 /// The parameter list of the handler named by `path` (`admin::login_get`,
 /// `crate::handlers::step_up::get`, ...).
-fn signature(handler_path: &str, files: &BTreeMap<PathBuf, String>) -> String {
+pub(crate) fn signature(handler_path: &str, files: &BTreeMap<PathBuf, String>) -> String {
     let segs: Vec<&str> = handler_path.split("::").collect();
     let name = *segs.last().expect("handler name");
     let hint = if segs.len() >= 2 {

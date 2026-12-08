@@ -87,9 +87,6 @@ async fn audit_count(state: &AppState, action: &str) -> i64 {
 /// such check) -- the shape §5 test 6 asks for, and the only way to
 /// reach it now that the form itself refuses one.
 async fn seed_client_with_scopes(state: &AppState, name: &str, allowed_scopes: &str) -> String {
-    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
-        .await
-        .expect("admin");
     // `create_client` would itself refuse/reshape this; write the row
     // directly, the same way a pre-this-release stored value would
     // have arrived.
@@ -116,7 +113,7 @@ async fn seed_client_with_scopes(state: &AppState, name: &str, allowed_scopes: &
         updated_at: chrono::Utc::now(),
     };
     let id = row.id;
-    sui_id_store::commands::create_client(&state.db, admin.id, row)
+    sui_id_store::commands::create_client_as_system_principal(&state.db, row)
         .await
         .expect("seed client");
     id.to_string()

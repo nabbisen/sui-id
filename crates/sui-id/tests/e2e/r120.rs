@@ -588,6 +588,10 @@ async fn setup_steps_refuse_a_caller_with_no_session_once_initialized() {
     let state = test_app();
     let _ = complete_setup_and_login(&state).await;
     let before = settings(&state).await;
+    // RFC 156 D1: admin creation itself opens the first-run window and
+    // audits that (`settings.first_run.opened`) -- the baseline this
+    // test's own loop must leave untouched, not an empty log.
+    let before_audit = settings_audit(&state).await;
     for (path, field, value) in STEPS {
         let resp = post_step(&state, path, field, value, None, None).await;
         assert!(
@@ -606,7 +610,7 @@ async fn setup_steps_refuse_a_caller_with_no_session_once_initialized() {
         );
     }
     assert!(unchanged(&before, &settings(&state).await));
-    assert!(settings_audit(&state).await.is_empty());
+    assert_eq!(settings_audit(&state).await, before_audit);
 }
 
 #[tokio::test]
@@ -614,6 +618,7 @@ async fn setup_steps_refuse_a_user_who_is_not_an_administrator() {
     // fails before
     let w = world().await;
     let before = settings(&w.state).await;
+    let before_audit = settings_audit(&w.state).await;
     for (path, field, value) in STEPS {
         let resp = post_step(
             &w.state,
@@ -627,7 +632,7 @@ async fn setup_steps_refuse_a_user_who_is_not_an_administrator() {
         assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{path}");
     }
     assert!(unchanged(&before, &settings(&w.state).await));
-    assert!(settings_audit(&w.state).await.is_empty());
+    assert_eq!(settings_audit(&w.state).await, before_audit);
 }
 
 #[tokio::test]
@@ -636,12 +641,13 @@ async fn setup_steps_require_csrf_from_an_administrator() {
     let state = test_app();
     let session = complete_setup_and_login(&state).await;
     let before = settings(&state).await;
+    let before_audit = settings_audit(&state).await;
     for (path, field, value) in STEPS {
         let resp = post_step(&state, path, field, value, Some(&session), None).await;
         assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{path}");
     }
     assert!(unchanged(&before, &settings(&state).await));
-    assert!(settings_audit(&state).await.is_empty());
+    assert_eq!(settings_audit(&state).await, before_audit);
 }
 
 #[tokio::test]
@@ -659,17 +665,12 @@ async fn setup_steps_by_an_administrator_apply_and_audit_the_old_and_new_value()
     assert_eq!(before.default_lang, "ja");
     let csrf = fetch_csrf(&state, &session).await;
 
-    let resp = post_step(
-        &state,
-        "/setup/hibp",
-        "hibp_mode",
-        "off",
-        Some(&session),
-        Some(&csrf),
-    )
-    .await;
-    assert!(resp.status().is_redirection(), "{}", resp.status());
-    assert_eq!(location(&resp), "/setup/done");
+    // RFC 156 D1: both steps are only reachable inside the first-run
+    // window the admin's own creation opened, and `/setup/hibp`'s
+    // success closes it — so the wizard's own order (lang, then hibp)
+    // is the only one that still works; the reverse order is covered by
+    // `setup_steps_once_the_window_closes_setup_hibp_moves_to_settings`
+    // below.
     let resp = post_step(
         &state,
         "/setup/lang",
@@ -681,6 +682,17 @@ async fn setup_steps_by_an_administrator_apply_and_audit_the_old_and_new_value()
     .await;
     assert!(resp.status().is_redirection(), "{}", resp.status());
     assert_eq!(location(&resp), "/setup/hibp");
+    let resp = post_step(
+        &state,
+        "/setup/hibp",
+        "hibp_mode",
+        "off",
+        Some(&session),
+        Some(&csrf),
+    )
+    .await;
+    assert!(resp.status().is_redirection(), "{}", resp.status());
+    assert_eq!(location(&resp), "/setup/done");
 
     let after = settings(&state).await;
     assert_eq!(after.hibp_mode, HibpMode::Off);
@@ -692,7 +704,10 @@ async fn setup_steps_by_an_administrator_apply_and_audit_the_old_and_new_value()
         .find(|(a, _, _)| a == "settings.hibp_mode.changed")
         .expect("hibp change is audited");
     assert_eq!(hibp.1.as_deref(), Some(admin.as_str()));
-    assert_eq!(hibp.2.as_deref(), Some("old=warn new=off"));
+    assert_eq!(
+        hibp.2.as_deref(),
+        Some("old=warn new=off step_up=not_applicable:first_run")
+    );
     let lang = audit
         .iter()
         .find(|(a, _, _)| a == "settings.default_language.changed")
@@ -701,11 +716,61 @@ async fn setup_steps_by_an_administrator_apply_and_audit_the_old_and_new_value()
     assert_eq!(lang.2.as_deref(), Some("old=ja new=en"));
 }
 
+/// RFC 156 D1: `/setup/hibp`'s own success closes the first-run window,
+/// so a second visit — even the wizard's own redirect target, `/setup/
+/// done`, has nothing past it to loop back to — moves to the admin
+/// settings page instead of reapplying. Complements the test above,
+/// which only ever visits `/setup/hibp` once.
+#[tokio::test]
+async fn setup_steps_once_the_window_closes_setup_hibp_moves_to_settings() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let csrf = fetch_csrf(&state, &session).await;
+
+    let resp = post_step(
+        &state,
+        "/setup/hibp",
+        "hibp_mode",
+        "off",
+        Some(&session),
+        Some(&csrf),
+    )
+    .await;
+    assert!(resp.status().is_redirection(), "{}", resp.status());
+    assert_eq!(location(&resp), "/setup/done");
+    let before = settings(&state).await;
+    let before_audit = settings_audit(&state).await;
+
+    let resp = post_step(
+        &state,
+        "/setup/hibp",
+        "hibp_mode",
+        "block",
+        Some(&session),
+        Some(&csrf),
+    )
+    .await;
+    assert!(resp.status().is_redirection(), "{}", resp.status());
+    assert_eq!(
+        location(&resp),
+        "/admin/settings/authentication?setup_moved=1"
+    );
+    assert!(unchanged(&before, &settings(&state).await));
+    assert_eq!(settings_audit(&state).await, before_audit);
+}
+
 #[tokio::test]
 async fn setup_steps_are_rate_limited() {
     // fails before
-    for (path, field, value) in STEPS {
-        // A fresh instance per step, so one step's budget is not spent by the other.
+    //
+    // RFC 156 D1: `/setup/hibp` only covers one path here — its own
+    // success closes the first-run window, so a repeat visit never
+    // reaches the rate limiter at all; it is redirected to the admin
+    // settings page first (`setup_steps_once_the_window_closes_setup_
+    // hibp_moves_to_settings`). `/setup/lang` never closes the window,
+    // so it is the one path that can still be hit repeatedly and must
+    // still trip the limiter.
+    for (path, field, value) in [("/setup/lang", "lang", "en")] {
         let state = test_app();
         let session = complete_setup_and_login(&state).await;
         let csrf = fetch_csrf(&state, &session).await;

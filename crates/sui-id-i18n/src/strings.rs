@@ -402,6 +402,8 @@ pub struct Strings {
     pub step_up_action_change_own_email: &'static str,
     pub step_up_action_disable_user: &'static str,
     pub step_up_action_delete_user: &'static str,
+    /// RFC 156 D3.
+    pub step_up_action_change_user_role: &'static str,
     pub step_up_action_reset_user_mfa: &'static str,
     pub step_up_action_issue_recovery_link: &'static str,
     pub step_up_action_rename_user: &'static str,
@@ -1105,6 +1107,9 @@ pub struct Strings {
     pub release_confirm_button: &'static str,
     // ---- Settings: common sections (RFC 029 second pass) ----
     pub settings_page_title_template: &'static str, // "{tab} — Settings"
+    /// RFC 156 D1: shown on the Basic/Authentication tab when a setup-step
+    /// request lands here because the first-run window has closed.
+    pub settings_setup_moved_notice: &'static str,
     // Basic tab sections
     pub settings_basic_description: &'static str,
     // Settings: Basic extensions (RFC 051)
@@ -1397,6 +1402,40 @@ pub struct Strings {
     pub client_edit_title: &'static str,
     pub client_edit_basic_section: &'static str,
     pub client_edit_basic_note: &'static str,
+    /// RFC 156 D5: shown when C02, the first of the save's three
+    /// transactions, finds the session's step-up already lapsed --
+    /// nothing has been saved yet.
+    pub client_edit_lapsed_notice: &'static str,
+    /// RFC 156 D5 fix round F2: shown when creating a client's step-up
+    /// lapses before C01 runs -- nothing was created.
+    pub client_create_lapsed_notice: &'static str,
+    /// RFC 156 D5 fix round F4: C03 refused after C02 already
+    /// committed. Call site passes the form's own field labels for
+    /// `name`, `redirect_uris`, `allowed_scopes`, `post_logout_uris`,
+    /// `consent_policy` and `clients_app_identity_links_collective_label`
+    /// (C10's links, which never ran), in that order -- never
+    /// hard-coded names, so the sentence tracks whatever a locale
+    /// calls each field.
+    pub client_edit_partial_save_c03_failed_notice:
+        fn(&str, &str, &str, &str, &str, &str) -> String,
+    /// RFC 156 D5 fix round F4: C10 refused after C02 and C03 already
+    /// committed. Call site passes the form's own field labels for
+    /// `homepage_uri`, `privacy_policy_uri` and `tos_uri`.
+    pub client_edit_partial_save_c10_failed_notice: fn(&str, &str, &str) -> String,
+    /// A collective name for C10's three application-identity links
+    /// (`homepage_uri`, `privacy_policy_uri`, `tos_uri`), passed into
+    /// `client_edit_partial_save_c03_failed_notice`'s sentence instead
+    /// of naming each of the three individually.
+    pub clients_app_identity_links_collective_label: &'static str,
+    /// RFC 156 D5 fix round F3: the clickable text in a step-up lapse
+    /// notice (editing or creating a client) linking to the step-up
+    /// confirmation page, opened in a new tab so the typed form is
+    /// never lost.
+    pub step_up_confirm_link_label: &'static str,
+    /// Format string fragment following `step_up_confirm_link_label`;
+    /// the call site interpolates the form's own submit-button label
+    /// (`button_save` or `clients_button_register`).
+    pub step_up_confirm_link_suffix: fn(&str) -> String,
     pub client_edit_new_secret_label: &'static str,
     pub client_edit_label_client_id: &'static str,
     pub client_edit_label_kind: &'static str,
@@ -1525,6 +1564,12 @@ pub struct Strings {
     pub confirm_delete_user_impact: &'static str,
     pub confirm_delete_user_reversibility: &'static str,
     pub confirm_delete_user_button: &'static str,
+    // role change (RFC 156 D3)
+    pub confirm_role_change_title: &'static str,
+    pub confirm_role_change_impact_to_admin: &'static str,
+    pub confirm_role_change_impact_to_auditor: &'static str,
+    pub confirm_role_change_impact_to_user: &'static str,
+    pub confirm_role_change_button: &'static str,
     // reset MFA
     pub confirm_reset_mfa_title: &'static str,
     pub confirm_reset_mfa_impact: &'static str,

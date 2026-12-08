@@ -70,18 +70,23 @@ async fn s01_injected_failure_before_append_rolls_back_the_change() {
 #[tokio::test]
 async fn s02_change_hibp_mode_appends_exactly_one_audit_row() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let before = audit_rows(&db).await;
 
-    let audited = crate::commands::change_hibp_mode(
+    let outcome = crate::commands::change_hibp_mode(
         &db,
         admin,
         crate::models::HibpMode::Block,
-        crate::commands::HibpModeAuthority::MayWeaken,
+        crate::commands::HibpModeAuthority::Confirmed {
+            session_id: session,
+        },
         Utc::now(),
     )
     .await
     .expect("change hibp mode");
+    let crate::commands::HibpModeOutcome::Written(audited) = outcome else {
+        panic!("a real change (warn -> block) must be Written, not Unchanged");
+    };
     assert_eq!(
         audited.into_inner(),
         (
@@ -103,10 +108,54 @@ async fn s02_change_hibp_mode_appends_exactly_one_audit_row() {
     record_exactly_once_coverage("S02");
 }
 
+/// RFC 156 §6 row 5: `Confirmed`'s own re-check, inside its
+/// transaction, is what actually refuses a lapsed session -- not
+/// merely the HTTP handler's gate, which this store-layer test never
+/// goes through.
+#[tokio::test]
+async fn s02_confirmed_refuses_a_stale_session_and_makes_no_change() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    db.with_conn(move |c| {
+        c.execute(
+            "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
+            rusqlite::params![
+                Utc::now() - TimeDelta::seconds(crate::commands::STEP_UP_FRESHNESS_SECS + 60),
+                session.to_string()
+            ],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("backdate step-up");
+    let before = audit_rows(&db).await;
+
+    let result = crate::commands::change_hibp_mode(
+        &db,
+        admin,
+        crate::models::HibpMode::Block,
+        crate::commands::HibpModeAuthority::Confirmed {
+            session_id: session,
+        },
+        Utc::now(),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(StoreError::StepUpRequired)),
+        "a stale session must refuse the weakening"
+    );
+    let after = crate::repos::server_settings::get(&db)
+        .await
+        .expect("get settings")
+        .hibp_mode;
+    assert_eq!(after, crate::models::HibpMode::Warn, "nothing written");
+    assert_eq!(audit_rows(&db).await, before, "nothing recorded");
+}
+
 #[tokio::test]
 async fn s02_injected_failure_before_append_rolls_back_the_change() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let before_mode = crate::repos::server_settings::get(&db)
         .await
         .expect("get settings")
@@ -118,7 +167,9 @@ async fn s02_injected_failure_before_append_rolls_back_the_change() {
         &db,
         admin,
         crate::models::HibpMode::Block,
-        crate::commands::HibpModeAuthority::MayWeaken,
+        crate::commands::HibpModeAuthority::Confirmed {
+            session_id: session,
+        },
         Utc::now(),
     )
     .await;
@@ -140,12 +191,12 @@ async fn s02_injected_failure_before_append_rolls_back_the_change() {
 #[tokio::test]
 async fn s02_strengthen_only_refuses_a_weakening_of_the_stored_mode() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     crate::commands::change_hibp_mode(
         &db,
         admin,
         crate::models::HibpMode::Block,
-        crate::commands::HibpModeAuthority::MayWeaken,
+        crate::commands::HibpModeAuthority::StrengthenOnly,
         Utc::now(),
     )
     .await
@@ -162,7 +213,7 @@ async fn s02_strengthen_only_refuses_a_weakening_of_the_stored_mode() {
     .await;
     assert!(
         matches!(result, Err(StoreError::Conflict)),
-        "a weakening must be refused without MayWeaken"
+        "a weakening must be refused without a confirmed proof"
     );
     let after = crate::repos::server_settings::get(&db)
         .await
@@ -171,16 +222,18 @@ async fn s02_strengthen_only_refuses_a_weakening_of_the_stored_mode() {
     assert_eq!(after, crate::models::HibpMode::Block, "nothing written");
     assert_eq!(audit_rows(&db).await, before, "nothing recorded");
 
-    // A strengthening with the same authority still goes through.
+    // A weakening with a confirmed proof still goes through.
     crate::commands::change_hibp_mode(
         &db,
         admin,
         crate::models::HibpMode::Warn,
-        crate::commands::HibpModeAuthority::MayWeaken,
+        crate::commands::HibpModeAuthority::Confirmed {
+            session_id: session,
+        },
         Utc::now(),
     )
     .await
-    .expect("weaken with authority");
+    .expect("weaken with a confirmed proof");
     crate::commands::change_hibp_mode(
         &db,
         admin,
@@ -190,6 +243,157 @@ async fn s02_strengthen_only_refuses_a_weakening_of_the_stored_mode() {
     )
     .await
     .expect("strengthen without it");
+}
+
+/// RFC 156 §6 row 6: a real strengthening under `StrengthenOnly` records
+/// `not_required:strengthening`; resaving the mode already stored
+/// writes and records nothing, rather than an audit row with no change
+/// behind it.
+#[tokio::test]
+async fn s02_strengthen_only_records_not_required_and_an_unchanged_mode_writes_nothing() {
+    let db = fresh_db();
+    let (admin, _session) = an_admin_session(&db).await;
+    let before = audit_rows(&db).await;
+
+    let outcome = crate::commands::change_hibp_mode(
+        &db,
+        admin,
+        crate::models::HibpMode::Block,
+        crate::commands::HibpModeAuthority::StrengthenOnly,
+        Utc::now(),
+    )
+    .await
+    .expect("strengthen warn -> block");
+    assert!(
+        matches!(outcome, crate::commands::HibpModeOutcome::Written(_)),
+        "a real strengthening must be Written"
+    );
+    let tail = crate::repos::audit::recent(&db, 1)
+        .await
+        .expect("audit tail")
+        .into_iter()
+        .next()
+        .expect("row");
+    assert_eq!(tail.action, "settings.hibp_mode.changed");
+    assert_eq!(
+        tail.note.as_deref(),
+        Some("old=warn new=block step_up=not_required:strengthening")
+    );
+    assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
+
+    let outcome = crate::commands::change_hibp_mode(
+        &db,
+        admin,
+        crate::models::HibpMode::Block,
+        crate::commands::HibpModeAuthority::StrengthenOnly,
+        Utc::now(),
+    )
+    .await
+    .expect("resaving the stored mode");
+    assert!(
+        matches!(outcome, crate::commands::HibpModeOutcome::Unchanged(_)),
+        "resaving the stored mode must be Unchanged"
+    );
+    assert_eq!(audit_rows(&db).await, before + 1, "nothing new recorded");
+}
+
+/// RFC 156 §6 row 1 (second mutation) and row 2: `FirstRun`'s authority
+/// is the exact session S12 opened the window for, not merely the same
+/// admin acting again. Guards both dropping the column comparison
+/// entirely and narrowing it to the actor instead of the session.
+#[tokio::test]
+async fn s02_first_run_authority_refuses_a_different_session_for_the_same_admin() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    crate::commands::open_first_run_window(
+        &db,
+        admin,
+        session,
+        crate::commands::InitialAdminCreated::new(),
+        Utc::now(),
+    )
+    .await
+    .expect("open first-run window");
+    let other_session = seed_active_session(&db, admin).await;
+    let before = audit_rows(&db).await;
+
+    let result = crate::commands::change_hibp_mode(
+        &db,
+        admin,
+        crate::models::HibpMode::Off,
+        crate::commands::HibpModeAuthority::FirstRun {
+            session_id: other_session,
+        },
+        Utc::now(),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(StoreError::Conflict)),
+        "a different session for the same admin must not satisfy FirstRun"
+    );
+    let after = crate::repos::server_settings::get(&db)
+        .await
+        .expect("get settings")
+        .hibp_mode;
+    assert_eq!(after, crate::models::HibpMode::Warn, "nothing written");
+    assert_eq!(audit_rows(&db).await, before, "nothing recorded");
+
+    // The session S12 actually opened the window for still works.
+    crate::commands::change_hibp_mode(
+        &db,
+        admin,
+        crate::models::HibpMode::Off,
+        crate::commands::HibpModeAuthority::FirstRun {
+            session_id: session,
+        },
+        Utc::now(),
+    )
+    .await
+    .expect("the opening session satisfies FirstRun");
+}
+
+/// RFC 156 §6 row 3: the window closes with the session that opened it,
+/// not with the admin account in general -- a sign-out before `/setup/
+/// hibp` leaves `first_run_session_id` pointing at a session that no
+/// longer exists to be live.
+#[tokio::test]
+async fn s02_first_run_authority_refuses_once_the_session_has_signed_out() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    crate::commands::open_first_run_window(
+        &db,
+        admin,
+        session,
+        crate::commands::InitialAdminCreated::new(),
+        Utc::now(),
+    )
+    .await
+    .expect("open first-run window");
+    crate::repos::sessions::revoke(&db, session)
+        .await
+        .expect("sign out");
+    let before = audit_rows(&db).await;
+
+    let result = crate::commands::change_hibp_mode(
+        &db,
+        admin,
+        crate::models::HibpMode::Off,
+        crate::commands::HibpModeAuthority::FirstRun {
+            session_id: session,
+        },
+        Utc::now(),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(StoreError::Conflict)),
+        "a signed-out setup session must not satisfy FirstRun"
+    );
+    let after = crate::repos::server_settings::get(&db)
+        .await
+        .expect("get settings")
+        .hibp_mode;
+    assert_eq!(after, crate::models::HibpMode::Warn, "nothing written");
+    assert_eq!(audit_rows(&db).await, before, "nothing recorded");
 }
 
 // ── S03 — change idle session timeout ────────────────────────────────────
@@ -500,4 +704,94 @@ async fn s06_injected_failure_before_append_rolls_back_the_write() {
     );
     assert_eq!(latest_audit_action(&db).await, before_audit);
     record_rollback_coverage("S06");
+}
+
+// ── S12 — open the first-run window (RFC 156 D1) ─────────────────────────
+
+#[tokio::test]
+async fn s12_opens_the_window_appends_exactly_one_audit_row() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    let before = audit_rows(&db).await;
+
+    let audited = crate::commands::open_first_run_window(
+        &db,
+        admin,
+        session,
+        crate::commands::InitialAdminCreated::new(),
+        Utc::now(),
+    )
+    .await
+    .expect("open first-run window");
+    audited.into_inner();
+
+    let settings = crate::repos::server_settings::get(&db)
+        .await
+        .expect("get settings");
+    assert_eq!(settings.first_run_session_id, Some(session));
+
+    assert_eq!(
+        latest_audit_action(&db).await.as_deref(),
+        Some("settings.first_run.opened")
+    );
+    assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
+    record_exactly_once_coverage("S12");
+}
+
+#[tokio::test]
+async fn s12_injected_failure_before_append_rolls_back_the_open() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    let before_audit = latest_audit_action(&db).await;
+
+    db.fault_injector().fail_before_next_append();
+    let result = crate::commands::open_first_run_window(
+        &db,
+        admin,
+        session,
+        crate::commands::InitialAdminCreated::new(),
+        Utc::now(),
+    )
+    .await;
+    assert!(result.is_err(), "injected failure must surface as Err");
+
+    let settings = crate::repos::server_settings::get(&db)
+        .await
+        .expect("get settings");
+    assert_eq!(
+        settings.first_run_session_id, None,
+        "the window must not have opened"
+    );
+    assert_eq!(latest_audit_action(&db).await, before_audit);
+    record_rollback_coverage("S12");
+}
+
+#[tokio::test]
+async fn s12_a_second_open_is_refused_and_writes_no_record() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    crate::commands::open_first_run_window(
+        &db,
+        admin,
+        session,
+        crate::commands::InitialAdminCreated::new(),
+        Utc::now(),
+    )
+    .await
+    .expect("first open");
+    let before = audit_rows(&db).await;
+
+    let result = crate::commands::open_first_run_window(
+        &db,
+        admin,
+        session,
+        crate::commands::InitialAdminCreated::new(),
+        Utc::now(),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(StoreError::Conflict)),
+        "expected Conflict"
+    );
+    assert_eq!(audit_rows(&db).await, before, "no second event");
 }

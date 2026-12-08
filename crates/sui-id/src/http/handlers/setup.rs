@@ -284,7 +284,7 @@ pub async fn admin_post(
     .await;
 
     match outcome {
-        Ok(_) => {
+        Ok((created, proof)) => {
             // Auto-login the new admin so step 4 is reachable as
             // an authenticated session, and the post-setup
             // "enter admin" link in step 4 lands on the dashboard
@@ -298,6 +298,18 @@ pub async fn admin_post(
             )
             .await
             .map_err(HttpError::html)?;
+            // RFC 156 D1: open the first-run window on this exact session,
+            // immediately after it signs in — the one caller `proof`'s
+            // private constructor allows.
+            sui_id_store::commands::open_first_run_window(
+                &app.db,
+                created.user_id,
+                session_row.id,
+                proof,
+                app.clock.now(),
+            )
+            .await
+            .map_err(|e| HttpError::html(CoreError::from(e)))?;
             let cookie =
                 session_cookie(session_row.id.to_string(), app.config.server.cookie_secure);
             let jar = jar.add(cookie);
@@ -328,10 +340,17 @@ pub async fn admin_post(
 // ---------- 画面 3 — language selection (RFC 012) ----------
 //
 // Steps 3 and 4 are reached with the session that step 2 opened for the new
-// administrator, so they need **no first-run exemption**: each requires an
-// administrator, CSRF and a rate limit, and audits what it changes (RFC 120
-// D5). Before the system is initialized there is no administrator, so no
-// request satisfies the requirement, and nothing is written.
+// administrator; each requires an administrator, CSRF and a rate limit, and
+// audits what it changes (RFC 120 D5). Before the system is initialized
+// there is no administrator, so no request satisfies the requirement, and
+// nothing is written.
+//
+// RFC 156 D1: a request also needs the first-run window open **for this
+// exact session** — closed for good once the breach-check choice commits
+// (S02's `FirstRun` authority) or once that session ends. Both steps check
+// it and redirect to the console page where the setting now lives; this
+// check here is a convenience only — the authoritative check is S02's own,
+// inside its own transaction.
 
 #[derive(Deserialize)]
 pub struct SetupLangForm {
@@ -351,13 +370,40 @@ fn form_csrf(app: &crate::AppState, jar: CookieJar) -> (CookieJar, String) {
     (jar, token)
 }
 
+/// RFC 156 D1: is `session_id` the one session the first-run window is
+/// still open for? `Err` carries the redirect a step page sends an
+/// outside-the-window request to — the console page the setting moved to,
+/// with a notice query flag `authentication_get`/`basic_get` render.
+#[allow(clippy::result_large_err)]
+async fn require_first_run_window(
+    app: &crate::AppState,
+    session_id: sui_id_shared::ids::SessionId,
+    moved_to: &str,
+) -> Result<(), axum::response::Response> {
+    let open = server_settings::get(&app.db)
+        .await
+        .map(|s| s.first_run_session_id == Some(session_id))
+        .unwrap_or(false);
+    if open {
+        Ok(())
+    } else {
+        Err(Redirect::to(&format!("{moved_to}?setup_moved=1")).into_response())
+    }
+}
+
 pub async fn lang_get(
     state_ext: AppStateExt,
     _admin: crate::handlers::CurrentAdmin,
+    ctx: crate::handlers::SessionContext,
     crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
     jar: CookieJar,
 ) -> Result<axum::response::Response, HttpError> {
     let axum::extract::State(app) = state_ext;
+    if let Err(redirect) =
+        require_first_run_window(&app, ctx.session_id, "/admin/settings/basic").await
+    {
+        return Ok(redirect);
+    }
     // Pre-fill with current server default (falls back to "ja" if not yet set).
     let current = server_settings::get(&app.db)
         .await
@@ -370,11 +416,17 @@ pub async fn lang_get(
 pub async fn lang_post(
     state_ext: AppStateExt,
     crate::handlers::CurrentAdmin(admin_id, _, _): crate::handlers::CurrentAdmin,
+    ctx: crate::handlers::SessionContext,
     crate::handlers::ClientIp(ip): crate::handlers::ClientIp,
     jar: CookieJar,
     Form(form): Form<SetupLangForm>,
 ) -> Result<axum::response::Response, HttpError> {
     let axum::extract::State(app) = state_ext;
+    if let Err(redirect) =
+        require_first_run_window(&app, ctx.session_id, "/admin/settings/basic").await
+    {
+        return Ok(redirect);
+    }
     crate::handlers::enforce_rate_limit(
         &app.limiters,
         &app.clock,
@@ -414,10 +466,16 @@ pub struct SetupHibpForm {
 pub async fn hibp_get(
     state_ext: AppStateExt,
     _admin: crate::handlers::CurrentAdmin,
+    ctx: crate::handlers::SessionContext,
     crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
     jar: CookieJar,
 ) -> Result<axum::response::Response, HttpError> {
     let axum::extract::State(app) = state_ext;
+    if let Err(redirect) =
+        require_first_run_window(&app, ctx.session_id, "/admin/settings/authentication").await
+    {
+        return Ok(redirect);
+    }
     let current = server_settings::get(&app.db)
         .await
         .map(|s| s.hibp_mode.as_str().to_owned())
@@ -429,11 +487,17 @@ pub async fn hibp_get(
 pub async fn hibp_post(
     state_ext: AppStateExt,
     crate::handlers::CurrentAdmin(admin_id, _, _): crate::handlers::CurrentAdmin,
+    ctx: crate::handlers::SessionContext,
     crate::handlers::ClientIp(ip): crate::handlers::ClientIp,
     jar: CookieJar,
     Form(form): Form<SetupHibpForm>,
 ) -> Result<axum::response::Response, HttpError> {
     let axum::extract::State(app) = state_ext;
+    if let Err(redirect) =
+        require_first_run_window(&app, ctx.session_id, "/admin/settings/authentication").await
+    {
+        return Ok(redirect);
+    }
     crate::handlers::enforce_rate_limit(
         &app.limiters,
         &app.clock,
@@ -449,13 +513,16 @@ pub async fn hibp_post(
     };
     // Disabling the breach-password check is a change of security posture: it
     // is audited with the old and the new value, in the same transaction.
+    // RFC 156 D1/D2: the setup wizard's first-run choice, verified again
+    // (against the window, not merely this gate) inside S02's own
+    // transaction — the actual guarantee behind the convenience check above.
     sui_id_store::commands::change_hibp_mode(
         &app.db,
         admin_id,
         mode,
-        // The first choice of a fresh installation, not a change to an
-        // administrator's earlier one.
-        sui_id_store::commands::HibpModeAuthority::MayWeaken,
+        sui_id_store::commands::HibpModeAuthority::FirstRun {
+            session_id: ctx.session_id,
+        },
         app.clock.now(),
     )
     .await

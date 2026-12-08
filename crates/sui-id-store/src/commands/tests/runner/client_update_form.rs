@@ -28,13 +28,14 @@ async fn last_event(db: &Database) -> crate::models::AuditLogRow {
 #[tokio::test]
 async fn a_c03_scopes() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let client_id = seed_client(&db).await;
     let before = audit_rows(&db).await;
 
     let audited = crate::commands::update_client_form(
         &db,
         admin,
+        session,
         client_id,
         "openid profile email".into(),
         vec!["https://rp.test/bye".into()],
@@ -61,16 +62,63 @@ async fn a_c03_scopes() {
     record_exactly_once_coverage("C03");
 }
 
+/// RFC 156 §6 row 9: C03's own re-check, inside its transaction, is
+/// what actually refuses a lapsed session.
+#[tokio::test]
+async fn c03_refuses_a_stale_session_and_makes_no_change() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    let client_id = seed_client(&db).await;
+    db.with_conn(move |c| {
+        c.execute(
+            "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
+            rusqlite::params![
+                Utc::now() - TimeDelta::seconds(crate::commands::STEP_UP_FRESHNESS_SECS + 60),
+                session.to_string()
+            ],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("backdate step-up");
+    let before = audit_rows(&db).await;
+
+    let result = crate::commands::update_client_form(
+        &db,
+        admin,
+        session,
+        client_id,
+        "openid profile email".into(),
+        vec!["https://rp.test/bye".into()],
+        crate::models::ConsentPolicy::Always,
+        Utc::now(),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(StoreError::StepUpRequired)),
+        "a stale session must refuse the update"
+    );
+    let client = repos::clients::get(&db, client_id)
+        .await
+        .expect("get client");
+    assert_ne!(
+        client.allowed_scopes, "openid profile email",
+        "nothing changed"
+    );
+    assert_eq!(audit_rows(&db).await, before, "nothing recorded");
+}
+
 #[tokio::test]
 async fn a_c04_logout_uris() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let client_id = seed_client(&db).await;
     let before = audit_rows(&db).await;
 
     let audited = crate::commands::update_client_form(
         &db,
         admin,
+        session,
         client_id,
         "openid".into(),
         vec![
@@ -108,13 +156,14 @@ async fn a_c04_logout_uris() {
 #[tokio::test]
 async fn a_c09_consent_policy() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let client_id = seed_client(&db).await;
     let before = audit_rows(&db).await;
 
     let audited = crate::commands::update_client_form(
         &db,
         admin,
+        session,
         client_id,
         "openid".into(),
         vec![],
@@ -146,7 +195,7 @@ async fn a_c09_consent_policy() {
 #[tokio::test]
 async fn c03_injected_failure_before_append_rolls_back_all_three_writes() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let client_id = seed_client(&db).await;
     // Seed known starting values for all three fields, distinct from
     // what the attempted update below asks for, so "unchanged" is
@@ -160,6 +209,7 @@ async fn c03_injected_failure_before_append_rolls_back_all_three_writes() {
     let result = crate::commands::update_client_form(
         &db,
         admin,
+        session,
         client_id,
         "openid profile email offline_access".into(),
         vec!["https://rp.test/new-bye".into()],

@@ -17,6 +17,7 @@ use crate::{
 };
 use chrono::{DateTime, Utc};
 use rusqlite::params;
+use sui_id_shared::ids::SessionId;
 
 const SINGLETON_ID: &str = "singleton";
 
@@ -31,6 +32,21 @@ fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ServerSettingsRow> {
             ))),
         )
     })?;
+    let first_run_session_id = row
+        .get::<_, Option<String>>(9)?
+        .map(|s| {
+            s.parse()
+                .map_err(|_: <SessionId as std::str::FromStr>::Err| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        9,
+                        rusqlite::types::Type::Text,
+                        Box::new(StoreError::Integrity(
+                            "server_settings.first_run_session_id is not a session id".into(),
+                        )),
+                    )
+                })
+        })
+        .transpose()?;
     Ok(ServerSettingsRow {
         default_lang: row.get(1)?,
         hibp_mode,
@@ -38,6 +54,7 @@ fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ServerSettingsRow> {
         max_concurrent_sessions: row.get(4)?,
         metrics_token_hash: row.get(5)?,
         password_min_len: row.get(6)?,
+        first_run_session_id,
         created_at: row.get::<_, DateTime<Utc>>(7)?,
         updated_at: row.get::<_, DateTime<Utc>>(8)?,
     })
@@ -46,7 +63,7 @@ fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ServerSettingsRow> {
 const SELECT_COLUMNS: &str = "id, default_lang, hibp_mode, \
                               idle_session_timeout_secs, max_concurrent_sessions, \
                               metrics_token_hash, password_min_len, \
-                              created_at, updated_at";
+                              created_at, updated_at, first_run_session_id";
 
 /// Fetch the singleton server-settings row. Migration 0016 inserts
 /// the default row, so post-migration this never returns NotFound.
@@ -262,6 +279,50 @@ pub fn update_metrics_token_hash_within_tx(
     let n = conn.execute(
         "UPDATE server_settings SET metrics_token_hash = ?1, updated_at = ?2 WHERE id = ?3",
         params![hash, now, SINGLETON_ID],
+    )?;
+    if n == 0 {
+        Err(StoreError::NotFound)
+    } else {
+        Ok(())
+    }
+}
+
+// ── RFC 156 D1 — the first-run window ────────────────────────────────────
+
+/// Open the first-run window, inside the caller's transaction. The `WHERE
+/// first_run_session_id IS NULL` makes "once per deployment" atomic: a
+/// second opening (the window already set, by this call or a concurrent
+/// one) affects zero rows and is refused, never overwritten.
+pub fn open_first_run_window_within_tx(
+    conn: &rusqlite::Connection,
+    session_id: SessionId,
+    now: DateTime<Utc>,
+) -> StoreResult<()> {
+    let n = conn.execute(
+        "UPDATE server_settings SET first_run_session_id = ?1, updated_at = ?2 \
+         WHERE id = ?3 AND first_run_session_id IS NULL",
+        params![session_id.to_string(), now, SINGLETON_ID],
+    )?;
+    if n == 0 {
+        Err(StoreError::Conflict)
+    } else {
+        Ok(())
+    }
+}
+
+/// Close the first-run window, inside the caller's transaction. Called
+/// from S02's `FirstRun` authority once its own check has matched the
+/// column against the acting session — this function itself does not
+/// re-check, so a caller that has not just verified the match would
+/// close the window on a stale basis. Idempotent: clearing an
+/// already-`NULL` column is not an error.
+pub fn clear_first_run_session_id_within_tx(
+    conn: &rusqlite::Connection,
+    now: DateTime<Utc>,
+) -> StoreResult<()> {
+    let n = conn.execute(
+        "UPDATE server_settings SET first_run_session_id = NULL, updated_at = ?1 WHERE id = ?2",
+        params![now, SINGLETON_ID],
     )?;
     if n == 0 {
         Err(StoreError::NotFound)

@@ -1123,6 +1123,11 @@ pub struct ServerSettingsRow {
     /// administrator and dev mode's seeded users do not read this row
     /// (migration 0055's own doc comment).
     pub password_min_len: i64,
+    /// RFC 156 D1: the session `/setup/admin` created, while the
+    /// first-run exception is open. `None` once the window has closed
+    /// (the first-run breach-check choice committed, or that session
+    /// ended) or for an upgraded deployment, which never had one.
+    pub first_run_session_id: Option<SessionId>,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub updated_at: chrono::DateTime<chrono::Utc>,
 }

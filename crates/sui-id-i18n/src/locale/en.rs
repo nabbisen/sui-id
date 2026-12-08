@@ -260,6 +260,7 @@ pub static STRINGS_EN: Strings = Strings {
     step_up_action_manage_passkeys: "manage your passkeys",
     step_up_action_change_own_email: "change your recovery email address",
     step_up_action_disable_user: "disable this user's account",
+    step_up_action_change_user_role: "change this user's role",
     step_up_action_delete_user: "delete this user's account",
     step_up_action_reset_user_mfa: "reset this user's two-factor authentication",
     step_up_action_issue_recovery_link: "issue this user a recovery link",
@@ -762,6 +763,22 @@ pub static STRINGS_EN: Strings = Strings {
     client_edit_title: "Edit app",
     client_edit_basic_section: "Basic information",
     client_edit_basic_note: "Client ID, kind (confidential/public) and client secret are fixed at creation. To change these, delete the app and register a new one.",
+    client_edit_lapsed_notice: "Your confirmation expired before saving.",
+    client_create_lapsed_notice: "Your confirmation expired before creating this client.",
+    client_edit_partial_save_c03_failed_notice:
+        |name, redirect_uris, scopes, post_logout_uris, consent, links| {
+            format!(
+                "{name} and {redirect_uris} were saved. {scopes}, {post_logout_uris}, {consent} and {links} were not."
+            )
+        },
+    client_edit_partial_save_c10_failed_notice: |homepage, privacy, tos| {
+        format!("Everything except {homepage}, {privacy} and {tos} was saved.")
+    },
+    clients_app_identity_links_collective_label: "the links",
+    step_up_confirm_link_label: "Confirm it's you",
+    step_up_confirm_link_suffix: |button| {
+        format!(" in the new tab, then come back here and press {button}.")
+    },
     client_edit_new_secret_label: "New client secret (shown once):",
     client_edit_label_client_id: "Client ID",
     client_edit_label_kind: "Kind",
@@ -884,6 +901,11 @@ pub static STRINGS_EN: Strings = Strings {
     confirm_delete_user_impact: "This user will be permanently removed from the user list. Their audit history is preserved.",
     confirm_delete_user_reversibility: "This cannot be undone from the admin panel.",
     confirm_delete_user_button: "Delete user",
+    confirm_role_change_title: "Change this user's role?",
+    confirm_role_change_impact_to_admin: "Full administrative capability: can read and change every admin surface, including other accounts' roles.",
+    confirm_role_change_impact_to_auditor: "Read-only access to every admin surface, including the audit log. Cannot change anything.",
+    confirm_role_change_impact_to_user: "Self-service access only. Loses every admin surface, including the audit log.",
+    confirm_role_change_button: "Change role",
     confirm_reset_mfa_title: "Reset two-factor authentication?",
     confirm_reset_mfa_impact: "The user's TOTP authenticator and all passkeys will be removed. They will need to re-enrol at next sign-in.",
     confirm_reset_mfa_reversibility: "The user can re-enrol after this action.",
@@ -1027,6 +1049,7 @@ pub static STRINGS_EN: Strings = Strings {
 
     // Settings section keys
     settings_page_title_template: "Settings",
+    settings_setup_moved_notice: "Setup is complete. This setting is changed here.",
     settings_basic_description: "Review the current effective configuration. To change values, edit sui-id.toml and restart.",
     // Settings: Basic extensions (RFC 051)
     settings_basic_default_lang_hint: "Used as a fallback when no per-user preference is set, no language cookie is set, and the browser's Accept-Language matches no supported language. Applies to every page, including this console.",

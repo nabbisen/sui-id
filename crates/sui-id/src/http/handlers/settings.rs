@@ -39,11 +39,30 @@ pub async fn index_redirect() -> Redirect {
 
 // ---------- 基本 ----------
 
+#[derive(Debug, serde::Deserialize, Default)]
+pub struct SetupMovedQuery {
+    #[serde(default)]
+    pub setup_moved: Option<String>,
+}
+
+/// RFC 156 D1: the notice a setup step's own window check redirects here
+/// with, once the first-run exception has closed.
+fn setup_moved_flash(
+    q: &SetupMovedQuery,
+    t: &'static sui_id_i18n::Strings,
+) -> Option<sui_id_web::Flash> {
+    q.setup_moved.is_some().then(|| sui_id_web::Flash {
+        kind: sui_id_web::FlashKind::Info,
+        text: t.settings_setup_moved_notice.to_owned(),
+    })
+}
+
 pub async fn basic_get(
     state_ext: AppStateExt,
     CurrentAdminOrAuditor(_admin_id, _role, ref actor, username): CurrentAdminOrAuditor,
     crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
     jar: CookieJar,
+    axum::extract::Query(q): axum::extract::Query<SetupMovedQuery>,
 ) -> Result<Response, HttpError> {
     let State(app) = state_ext;
     let cfg = app.config.as_ref();
@@ -63,7 +82,7 @@ pub async fn basic_get(
         can_write: actor.can_write(),
         username,
     };
-    let html = sui_id_web::render_settings_basic(data, None, lang);
+    let html = sui_id_web::render_settings_basic(data, setup_moved_flash(&q, lang.strings()), lang);
     let resp = Html(html).into_response();
     Ok(with_csrf_cookie(resp, &app, &token))
 }
@@ -232,11 +251,17 @@ pub async fn authentication_get(
     CurrentAdminOrAuditor(_admin_id, _role, ref actor, username): CurrentAdminOrAuditor,
     crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
     jar: CookieJar,
+    axum::extract::Query(q): axum::extract::Query<SetupMovedQuery>,
 ) -> Result<Response, HttpError> {
     let State(app) = state_ext;
     let data = authentication_data(&app, actor.can_write(), username).await?;
     let token = csrf::ensure_token(&jar);
-    let html = sui_id_web::render_settings_authentication(data, None, token.clone(), lang);
+    let html = sui_id_web::render_settings_authentication(
+        data,
+        setup_moved_flash(&q, lang.strings()),
+        token.clone(),
+        lang,
+    );
     let resp = Html(html).into_response();
     Ok(with_csrf_cookie(resp, &app, &token))
 }
@@ -409,7 +434,7 @@ pub async fn hibp_mode_post(
             )
             .await
             {
-                Ok(_) => Ok(Redirect::to("/admin/settings/authentication").into_response()),
+                Ok(_outcome) => Ok(Redirect::to("/admin/settings/authentication").into_response()),
                 Err(sui_id_store::StoreError::Conflict) => Ok(Redirect::to(&format!(
                     "/admin/settings/authentication/hibp-mode-confirm?mode={}",
                     new_mode.as_str()
@@ -508,25 +533,23 @@ pub async fn hibp_mode_confirm_post(
     {
         return Ok(redirect);
     }
-    let current = sui_id_store::repos::server_settings::get(&app.db)
-        .await
-        .map_err(|e| HttpError::html(CoreError::from(e)))?
-        .hibp_mode;
-    if !matches!(
-        sui_id_store::models::classify_hibp_mode_change(current, new_mode),
-        sui_id_store::models::HibpModeChange::Unchanged
-    ) {
-        let now = app.clock.now();
-        sui_id_store::commands::change_hibp_mode(
-            &app.db,
-            admin_id,
-            new_mode,
-            // Confirmed, and stepped up just above (RFC 058).
-            sui_id_store::commands::HibpModeAuthority::MayWeaken,
-            now,
-        )
-        .await
-        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+    let now = app.clock.now();
+    // RFC 156 D2: `Confirmed` re-checks the freshness this request's gate
+    // just read, inside its own transaction, and itself writes and
+    // records nothing when the mode is already the stored one — so this
+    // handler no longer needs its own "unchanged" pre-check.
+    if let Err(e) = sui_id_store::commands::change_hibp_mode(
+        &app.db,
+        admin_id,
+        new_mode,
+        sui_id_store::commands::HibpModeAuthority::Confirmed {
+            session_id: ctx.session_id,
+        },
+        now,
+    )
+    .await
+    {
+        return crate::handlers::gated_command_error(CoreError::from(e), &step_up_target);
     }
     Ok(Redirect::to("/admin/settings/authentication").into_response())
 }

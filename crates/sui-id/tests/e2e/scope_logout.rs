@@ -30,7 +30,8 @@ async fn authorize_rejects_scope_outside_client_policy() {
     let created = sui_id_core::admin::create_client(
         &state.db,
         &state.clock,
-        &admin_actor_for(admin_id),
+        &admin_actor_on_session(admin_id, &session),
+        session.parse().expect("session id"),
         CreateClientSpec {
             name: "scoped-rp",
             redirect_uris: &["https://rp.test/cb".into()],
@@ -126,7 +127,8 @@ async fn an_empty_scope_policy_can_no_longer_be_created() {
     let result = sui_id_core::admin::create_client(
         &state.db,
         &state.clock,
-        &admin_actor_for(admin_id),
+        &admin_actor_on_session(admin_id, &session),
+        session.parse().expect("session id"),
         CreateClientSpec {
             name: "legacy-rp",
             redirect_uris: &["https://rp.test/cb".into()],
@@ -165,7 +167,8 @@ async fn logout_uses_post_logout_redirect_uris_when_registered() {
     let created = sui_id_core::admin::create_client(
         &state.db,
         &state.clock,
-        &admin_actor_for(admin_id),
+        &admin_actor_on_session(admin_id, &session),
+        session.parse().expect("session id"),
         CreateClientSpec {
             name: "logout-rp",
             redirect_uris: &["https://rp.test/cb".into()],
@@ -243,7 +246,8 @@ async fn logout_falls_back_to_redirect_uris_when_post_logout_list_empty() {
     let created = sui_id_core::admin::create_client(
         &state.db,
         &state.clock,
-        &admin_actor_for(admin_id),
+        &admin_actor_on_session(admin_id, &session),
+        session.parse().expect("session id"),
         CreateClientSpec {
             name: "legacy-rp",
             redirect_uris: &["https://rp.test/cb".into()],

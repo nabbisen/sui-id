@@ -293,6 +293,34 @@ pub async fn complete_setup_and_login(state: &AppState) -> String {
     extract_set_cookie(resp.headers(), "sui_id_session").expect("session cookie set")
 }
 
+/// Refresh `session`'s step-up freshness to right now (RFC 156 D5: client
+/// creation and editing are now step-up-gated, so a test helper that
+/// reaches those routes some time after login needs this first, the same
+/// direction as [`r102_stage1::make_step_up_stale`] but reversed). Records
+/// method `totp`, not `password` -- `password` stops counting the moment
+/// the account gains a second factor (RFC 154 D3), and several callers of
+/// this helper enrol MFA before creating a client, so `totp` is the one
+/// method that counts regardless of the account's current strength.
+pub async fn refresh_step_up(state: &AppState, session: &str) {
+    // `state.clock`, not wall-clock `Utc::now()` -- several callers of
+    // this helper run under a clock advanced or pinned away from real
+    // time, and the freshness check it feeds compares against that same
+    // clock.
+    let now = state.clock.now();
+    let session = session.to_owned();
+    state
+        .db
+        .with_conn(move |c| {
+            c.execute(
+                "UPDATE sessions SET last_step_up_at = ?1, last_step_up_method = 'totp' WHERE id = ?2",
+                rusqlite::params![now, session],
+            )?;
+            Ok(())
+        })
+        .await
+        .expect("refresh step-up");
+}
+
 /// Create a test client. Default `allowed_scopes` is `"openid profile
 /// email"` — the create form's own default checkbox state. Use
 /// [`create_client_with_scopes`] when a test needs to exercise additional
@@ -316,6 +344,9 @@ pub async fn create_client_with_scopes(
     session_cookie: &str,
     allowed_scopes: &str,
 ) -> (String, String) {
+    // RFC 156 D5: `/admin/clients/new` now requires a fresh step-up.
+    refresh_step_up(state, session_cookie).await;
+
     // First, GET the create form to obtain a CSRF cookie + token.
     let router = build_router(state.clone());
     let req = Request::builder()

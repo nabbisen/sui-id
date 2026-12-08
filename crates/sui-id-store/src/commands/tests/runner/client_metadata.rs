@@ -19,12 +19,12 @@ async fn last_event(db: &Database) -> crate::models::AuditLogRow {
 #[tokio::test]
 async fn a_c01_create() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let row = a_client();
     let client_id = row.id;
     let before = audit_rows(&db).await;
 
-    let audited = crate::commands::create_client(&db, admin, row)
+    let audited = crate::commands::create_client(&db, admin, session, row, Utc::now())
         .await
         .expect("create client");
     audited.into_inner();
@@ -38,21 +38,96 @@ async fn a_c01_create() {
     assert_eq!(event.action, "client.create");
     // RFC 149 Q4 §4: the consent policy chosen at creation is now
     // recorded — `a_client()`'s own default (`ConsentPolicy::None`).
-    assert_eq!(event.note.as_deref(), Some("consent_policy=none"));
+    // RFC 156 D5: C01 re-checks step-up freshness and records it,
+    // same as every other gated command.
+    assert_eq!(
+        event.note.as_deref(),
+        Some("consent_policy=none step_up=fresh:password:0")
+    );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_exactly_once_coverage("C01");
+}
+
+/// RFC 156 §6 row 10: C01's own re-check, inside its transaction, is
+/// what actually refuses a lapsed session for an administrator's own
+/// registration of a client -- not merely the HTTP handler's gate,
+/// which this store-layer test never goes through.
+#[tokio::test]
+async fn c01_refuses_a_stale_session_and_makes_no_change() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    let row = a_client();
+    let client_id = row.id;
+    db.with_conn(move |c| {
+        c.execute(
+            "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
+            rusqlite::params![
+                Utc::now() - TimeDelta::seconds(crate::commands::STEP_UP_FRESHNESS_SECS + 60),
+                session.to_string()
+            ],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("backdate step-up");
+    let before = audit_rows(&db).await;
+
+    let result = crate::commands::create_client(&db, admin, session, row, Utc::now()).await;
+    assert!(
+        matches!(result, Err(StoreError::StepUpRequired)),
+        "a stale session must refuse the creation"
+    );
+    assert!(
+        repos::clients::get(&db, client_id).await.is_err(),
+        "nothing created"
+    );
+    assert_eq!(audit_rows(&db).await, before, "nothing recorded");
+}
+
+/// RFC 156 §6 row 10: dev mode's own seed path has no session to step
+/// up -- it runs as the system principal, and records
+/// `not_applicable:system_principal`, not a value a forged session
+/// could produce.
+#[tokio::test]
+async fn c01_seeded_by_the_system_principal_records_not_applicable() {
+    let db = fresh_db();
+    let row = a_client();
+    let client_id = row.id;
+    let before = audit_rows(&db).await;
+
+    let audited = crate::commands::create_client_as_system_principal(&db, row)
+        .await
+        .expect("create client as system principal");
+    audited.into_inner();
+
+    let stored = repos::clients::get(&db, client_id)
+        .await
+        .expect("get client");
+    assert_eq!(stored.id, client_id);
+
+    let event = last_event(&db).await;
+    assert_eq!(event.action, "client.create");
+    assert_eq!(
+        event.note.as_deref(),
+        Some("consent_policy=none step_up=not_applicable:system_principal")
+    );
+    assert!(
+        event.actor.is_none(),
+        "the system principal is never an actor"
+    );
+    assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
 }
 
 #[tokio::test]
 async fn c01_injected_failure_before_append_rolls_back_the_create() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let row = a_client();
     let client_id = row.id;
     let before_audit = latest_audit_action(&db).await;
 
     db.fault_injector().fail_before_next_append();
-    let result = crate::commands::create_client(&db, admin, row).await;
+    let result = crate::commands::create_client(&db, admin, session, row, Utc::now()).await;
     assert!(result.is_err(), "injected failure must surface as Err");
 
     assert!(
@@ -71,7 +146,7 @@ async fn c01_injected_failure_before_append_rolls_back_the_create() {
 #[tokio::test]
 async fn a_c02_basic() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let row = a_client();
     let client_id = row.id;
     repos::clients::create(&db, &row)
@@ -82,6 +157,7 @@ async fn a_c02_basic() {
     let audited = crate::commands::update_client_basic(
         &db,
         admin,
+        session,
         client_id,
         "renamed-rp".into(),
         vec!["https://rp.test/new-cb".into()],
@@ -106,10 +182,56 @@ async fn a_c02_basic() {
     record_exactly_once_coverage("C02");
 }
 
+/// RFC 156 §6 row 9: C02's own re-check, inside its transaction, is
+/// what actually refuses a lapsed session.
+#[tokio::test]
+async fn c02_refuses_a_stale_session_and_makes_no_change() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    let row = a_client();
+    let client_id = row.id;
+    repos::clients::create(&db, &row)
+        .await
+        .expect("seed client");
+    db.with_conn(move |c| {
+        c.execute(
+            "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
+            rusqlite::params![
+                Utc::now() - TimeDelta::seconds(crate::commands::STEP_UP_FRESHNESS_SECS + 60),
+                session.to_string()
+            ],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("backdate step-up");
+    let before = audit_rows(&db).await;
+
+    let result = crate::commands::update_client_basic(
+        &db,
+        admin,
+        session,
+        client_id,
+        "renamed-rp".into(),
+        vec!["https://rp.test/new-cb".into()],
+        Utc::now(),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(StoreError::StepUpRequired)),
+        "a stale session must refuse the update"
+    );
+    let stored = repos::clients::get(&db, client_id)
+        .await
+        .expect("get client");
+    assert_eq!(stored.name, row.name, "nothing changed");
+    assert_eq!(audit_rows(&db).await, before, "nothing recorded");
+}
+
 #[tokio::test]
 async fn c02_injected_failure_before_append_rolls_back_the_update() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let row = a_client();
     let client_id = row.id;
     repos::clients::create(&db, &row)
@@ -121,6 +243,7 @@ async fn c02_injected_failure_before_append_rolls_back_the_update() {
     let result = crate::commands::update_client_basic(
         &db,
         admin,
+        session,
         client_id,
         "renamed-rp".into(),
         vec!["https://rp.test/new-cb".into()],
@@ -143,13 +266,14 @@ async fn c02_injected_failure_before_append_rolls_back_the_update() {
 #[tokio::test]
 async fn c02_against_a_nonexistent_client_is_notfound_and_writes_no_record() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let ghost = ClientId::new();
     let before = audit_rows(&db).await;
 
     let result = crate::commands::update_client_basic(
         &db,
         admin,
+        session,
         ghost,
         "x".into(),
         vec!["https://rp.test/cb".into()],

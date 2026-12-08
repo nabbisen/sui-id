@@ -13,7 +13,9 @@ use ed25519_dalek::SigningKey;
 use subtle::ConstantTimeEq;
 use sui_id_shared::ids::{SigningKeyId, UserId};
 use sui_id_store::Database;
-use sui_id_store::commands::{self, InitialSigningKeyMaterial, SetupAuthorizedBy};
+use sui_id_store::commands::{
+    self, InitialAdminCreated, InitialSigningKeyMaterial, SetupAuthorizedBy,
+};
 use sui_id_store::models::{CredentialRow, UserRow};
 #[cfg(test)]
 use sui_id_store::repos::credentials;
@@ -41,7 +43,7 @@ pub async fn create_initial_admin(
     password: &str,
     display_name: Option<&str>,
     email: Option<&str>,
-) -> CoreResult<CreatedInitialAdmin> {
+) -> CoreResult<(CreatedInitialAdmin, InitialAdminCreated)> {
     if state::is_initialized(db)? {
         return Err(CoreError::AlreadyInitialized);
     }
@@ -87,7 +89,10 @@ pub async fn create_initial_admin_headless(
         return Err(CoreError::AlreadyInitialized);
     }
 
-    create_initial_admin_inner(
+    // The CLI has no HTTP session, so there is nothing for RFC 156's
+    // first-run window to attach to — the proof `create_initial_admin_
+    // inner` returns is simply dropped.
+    let (created, _proof) = create_initial_admin_inner(
         db,
         clock,
         username,
@@ -96,7 +101,8 @@ pub async fn create_initial_admin_headless(
         email,
         SetupAuthorizedBy::Filesystem,
     )
-    .await
+    .await?;
+    Ok(created)
 }
 
 /// Generate a random initial-admin password: 24 chars from `[A-Za-z0-9]`
@@ -144,7 +150,7 @@ async fn create_initial_admin_inner(
     display_name: Option<&str>,
     email: Option<&str>,
     authorized_by: SetupAuthorizedBy,
-) -> CoreResult<CreatedInitialAdmin> {
+) -> CoreResult<(CreatedInitialAdmin, InitialAdminCreated)> {
     if username.trim().is_empty() {
         return Err(CoreError::BadRequest("username must not be empty".into()));
     }
@@ -212,18 +218,23 @@ async fn create_initial_admin_inner(
         public_key: pk.to_bytes().to_vec(),
     };
 
-    commands::complete_initial_setup(db, user.clone(), cred, signing_key, authorized_by, now)
-        .await
-        .map_err(|e| match e {
-            sui_id_store::StoreError::AlreadyInitialized => CoreError::AlreadyInitialized,
-            sui_id_store::StoreError::Conflict => CoreError::UsernameInUse,
-            other => other.into(),
-        })?;
+    let proof =
+        commands::complete_initial_setup(db, user.clone(), cred, signing_key, authorized_by, now)
+            .await
+            .map_err(|e| match e {
+                sui_id_store::StoreError::AlreadyInitialized => CoreError::AlreadyInitialized,
+                sui_id_store::StoreError::Conflict => CoreError::UsernameInUse,
+                other => other.into(),
+            })?
+            .into_inner();
 
-    Ok(CreatedInitialAdmin {
-        user_id: user.id,
-        username: user.username,
-    })
+    Ok((
+        CreatedInitialAdmin {
+            user_id: user.id,
+            username: user.username,
+        },
+        proof,
+    ))
 }
 
 #[cfg(test)]

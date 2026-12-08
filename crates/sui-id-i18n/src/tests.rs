@@ -196,3 +196,84 @@ fn step_up_code_hint_never_names_a_recovery_code() {
     assert!(!Locale::ZhHant.strings().step_up_code_hint.contains("恢复"));
     assert!(!Locale::ZhHant.strings().step_up_code_hint.contains("恢復"));
 }
+
+/// RFC 156 D5 fix round F4: C03's partial-save notice names what C02
+/// already saved (name, redirect URIs) and what did not commit (its own
+/// three fields, plus C10's links, which never ran) -- never the C02
+/// fields in the "not saved" half, and never C10's own three field
+/// labels standing in for the collective "links" name. The mutation
+/// this guards: swapping this closure's body with C10's.
+#[test]
+fn client_edit_partial_save_c03_failed_notice_names_what_saved_and_what_did_not() {
+    for locale in Locale::ALL {
+        let text = (locale.strings().client_edit_partial_save_c03_failed_notice)(
+            "NAME_LABEL",
+            "REDIRECT_LABEL",
+            "SCOPES_LABEL",
+            "POSTLOGOUT_LABEL",
+            "CONSENT_LABEL",
+            "LINKS_LABEL",
+        );
+        for saved in ["NAME_LABEL", "REDIRECT_LABEL"] {
+            assert!(
+                text.contains(saved),
+                "{locale:?}: C03's notice must name {saved} among what was saved: {text}"
+            );
+        }
+        for not_saved in [
+            "SCOPES_LABEL",
+            "POSTLOGOUT_LABEL",
+            "CONSENT_LABEL",
+            "LINKS_LABEL",
+        ] {
+            assert!(
+                text.contains(not_saved),
+                "{locale:?}: C03's notice must name {not_saved} among what was not saved: {text}"
+            );
+        }
+    }
+}
+
+/// RFC 156 D5 fix round F4: C10's partial-save notice names only its own
+/// three field labels (what did not commit); C02's and C03's fields all
+/// committed, so neither the field labels nor the collective "links"
+/// name appear. The mutation this guards: swapping this closure's body
+/// with C03's.
+#[test]
+fn client_edit_partial_save_c10_failed_notice_names_only_its_own_fields() {
+    for locale in Locale::ALL {
+        let text = (locale.strings().client_edit_partial_save_c10_failed_notice)(
+            "HOMEPAGE_LABEL",
+            "PRIVACY_LABEL",
+            "TOS_LABEL",
+        );
+        for not_saved in ["HOMEPAGE_LABEL", "PRIVACY_LABEL", "TOS_LABEL"] {
+            assert!(
+                text.contains(not_saved),
+                "{locale:?}: C10's notice must name {not_saved}: {text}"
+            );
+        }
+        assert!(
+            !text.contains(locale.strings().clients_app_identity_links_collective_label),
+            "{locale:?}: C10's notice must not use the collective \"links\" name -- \
+             C02 and C03 already committed, only C10's own three fields did not: {text}"
+        );
+    }
+}
+
+/// RFC 156 D5 fix round F3: the confirm-link suffix names the actual
+/// submit button, never a hard-coded one -- `Save` and `Register` are
+/// different buttons on different pages.
+#[test]
+fn step_up_confirm_link_suffix_names_the_button_it_is_given() {
+    for locale in Locale::ALL {
+        let save = (locale.strings().step_up_confirm_link_suffix)("SAVE_BUTTON");
+        let register = (locale.strings().step_up_confirm_link_suffix)("REGISTER_BUTTON");
+        assert!(save.contains("SAVE_BUTTON"), "{locale:?}: {save}");
+        assert!(
+            register.contains("REGISTER_BUTTON"),
+            "{locale:?}: {register}"
+        );
+        assert_ne!(save, register, "{locale:?}: must not be the same text");
+    }
+}

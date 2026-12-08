@@ -51,13 +51,15 @@ fn client_row_view(
         crate::components::status_badge(t, crate::components::StatusKind::AuthMethodUnrecognized)
     });
 
+    let view_url = format!("/admin/clients/{id_str}");
     let edit_url = format!("/admin/clients/{id_str}/edit");
     let actions = if is_deleted {
         view! { <td><span class="muted">{t.empty_dash}</span></td> }.into_any()
     } else if !can_write {
-        // RFC 071: auditors see no mutation controls.
+        // RFC 071: auditors see no mutation controls. RFC 156 D5: the
+        // read-only view, never gated -- not the (now gated) edit page.
         view! {
-            <td><a href=edit_url class="button secondary">{t.button_view_detail}</a></td>
+            <td><a href=view_url class="button secondary">{t.button_view_detail}</a></td>
         }
         .into_any()
     } else {
@@ -584,11 +586,55 @@ fn render_app_form(data: AppFormData, t: &'static sui_id_i18n::Strings) -> impl 
     }
 }
 
+/// RFC 156 D5 fix round F3: a step-up lapse notice carrying a link to
+/// the confirmation page, opened in a new tab, so confirming identity
+/// never requires leaving the typed form.
+pub struct StepUpLapseNotice {
+    pub body: String,
+    pub confirm_href: String,
+    pub button_label: &'static str,
+}
+
+/// The notice shown above the client create/edit form: nothing (the
+/// common case), an ordinary flash, or a step-up lapse with its
+/// confirm-in-a-new-tab link. Distinct from the generic `Flash` because
+/// only this pair of pages' step-up notices need the link.
+pub enum ClientFormNotice {
+    None,
+    Flash(Flash),
+    StepUpLapse(StepUpLapseNotice),
+}
+
+fn client_form_notice_view(
+    notice: ClientFormNotice,
+    t: &'static sui_id_i18n::Strings,
+) -> Option<impl IntoView> {
+    match notice {
+        ClientFormNotice::None => None,
+        ClientFormNotice::Flash(f) => flash_banner(Some(f)).map(|v| v.into_any()),
+        ClientFormNotice::StepUpLapse(n) => {
+            let suffix = (t.step_up_confirm_link_suffix)(n.button_label);
+            Some(
+                view! {
+                    <div class="flash warn" role="status">
+                        {n.body}" "
+                        <a href=n.confirm_href target="_blank" rel="noopener noreferrer">
+                            {t.step_up_confirm_link_label}
+                        </a>
+                        {suffix}
+                    </div>
+                }
+                .into_any(),
+            )
+        }
+    }
+}
+
 // ---------- clients/new ----------
 
 pub fn render_clients_new(
     form: AppFormData,
-    flash: Option<Flash>,
+    notice: ClientFormNotice,
     dev_mode: bool,
     lang: sui_id_i18n::Locale,
     username: String,
@@ -606,7 +652,7 @@ pub fn render_clients_new(
                         <a href="/admin/clients" class="button secondary">{t.button_cancel}</a>
                     </div>
                 </header>
-                {flash_banner(flash)}
+                {client_form_notice_view(notice, t)}
                 {render_app_form(form, t)}
             </Shell>
         }
@@ -647,7 +693,7 @@ pub struct ClientEditData {
 
 pub fn render_client_edit(
     data: ClientEditData,
-    flash: Option<Flash>,
+    notice: ClientFormNotice,
     lang: sui_id_i18n::Locale,
 ) -> String {
     render(move || {
@@ -722,7 +768,7 @@ pub fn render_client_edit(
                         <p class="page-header__lede">{name_for_lede}</p>
                     </div>
                 </header>
-                {flash_banner(flash)}
+                {client_form_notice_view(notice, t)}
                 {freshly_rotated_secret.map(|sec| {
                     let sec2 = sec.clone();
                     view! {

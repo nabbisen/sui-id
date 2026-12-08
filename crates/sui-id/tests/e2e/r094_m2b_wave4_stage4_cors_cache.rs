@@ -11,7 +11,7 @@ async fn create_client_makes_its_redirect_origin_visible_to_cors_without_a_resta
     use sui_id_core::admin::CreateClientSpec;
 
     let state = test_app();
-    complete_setup_and_login(&state).await;
+    let session = complete_setup_and_login(&state).await;
     let admin_id = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await
         .expect("admin")
@@ -26,7 +26,8 @@ async fn create_client_makes_its_redirect_origin_visible_to_cors_without_a_resta
     sui_id_core::admin::create_client(
         &state.db,
         &state.clock,
-        &admin_actor_for(admin_id),
+        &admin_actor_on_session(admin_id, &session),
+        session.parse().expect("session id"),
         CreateClientSpec {
             name: "new-rp",
             redirect_uris: &[format!("{origin}/cb")],

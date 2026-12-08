@@ -211,6 +211,10 @@ pub fn build_router(app: AppState) -> Router {
         )
         .route("/admin/users/{id}/role", post(admin::users_set_role))
         .route(
+            "/admin/users/{id}/role-confirm",
+            get(admin::users_role_confirm_get),
+        )
+        .route(
             "/admin/users/{id}/identity",
             post(admin::users_update_identity),
         )
@@ -269,6 +273,7 @@ pub fn build_router(app: AppState) -> Router {
             "/admin/clients/{id}/edit",
             get(admin::clients_edit_get).post(admin::clients_edit_post),
         )
+        .route("/admin/clients/{id}", get(admin::clients_view_get))
         .route("/admin/signing-keys", get(admin::signing_keys_get))
         .route(
             "/admin/signing-keys/rotate-confirm",

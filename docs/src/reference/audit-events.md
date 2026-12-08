@@ -45,26 +45,45 @@ Use **Admin panel → Audit log** to filter by event prefix or export to CSV.
 
 ## User management events
 
-The step-up-gated actions — disabling, enabling or deleting a user, resetting a
-user's MFA, and rotating the signing key — record what authorized them in a
-`step_up` note field, written in the same transaction as the action:
+Every event below whose own row names a `step_up` attribute records what
+authorized it, in a `step_up` note field, written in the same transaction as
+the action: `user.disable`, `user.enable`, `user.delete`, `user.role_change`,
+`user.username_change`, `user.username_release`, `mfa.admin_reset`,
+`user.recovery_link.issued`, `signing_key.rotate`, `client.create`,
+`client.update`, `client.update_form`, `client.app_identity_changed`,
+`federation.provider.enabled`, `federation.provider.disabled`,
+`federation.provider.deleted`, `federation.link.deleted` and
+`settings.hibp_mode.changed`. Other gated actions check the proof when they
+start, and record no `step_up` field (see the threat model).
 
-- `fresh:<method>:<seconds>`: the administrator stepped up with `method`
-  (`totp`, `webauthn`, `password` — RFC 154 D1, a not-federated
-  administrator with no second factor, satisfied by the sign-in itself
-  within the window — or `federated` — RFC 154 stage 2 D4, a federated
-  administrator with no second factor, satisfied by a confirmed fresh
-  upstream sign-in) that many seconds earlier;
-- `not_applicable:system_principal`: the operator ran `sui-id admin reset-mfa`,
-  with no session (MFA reset only).
+- `fresh:<method>:<seconds>`: the actor stepped up with `method` (`totp`,
+  `webauthn`, `password` — RFC 154 D1, a not-federated account with no
+  second factor, satisfied by the sign-in itself within the window — or
+  `federated` — RFC 154 stage 2 D4, a federated account with no second
+  factor, satisfied by a confirmed fresh upstream sign-in) that many seconds
+  earlier. Written by `client.create` and `client.update` (an administrator's
+  console save) among others.
+- `not_applicable:system_principal`: the caller took no session at all --
+  `sui-id admin reset-mfa` (`mfa.admin_reset`), `sui-id admin
+  issue-recovery-link` (`user.recovery_link.issued`), or dev mode's own
+  startup seeding of a client (`client.create`, RFC 156 fix round F5).
+- `not_required:strengthening`: a change that only strengthens a security
+  setting, never weakens it, needs no proof. Written only by
+  `settings.hibp_mode.changed` (RFC 156 D1/D2).
+- `not_applicable:first_run`: the setup wizard's own first-run window, not a
+  signed-in administrator's session, is what the action is checked against.
+  Written only by `settings.hibp_mode.changed`, for the wizard's first-run
+  choice (RFC 156 D1/D2).
 
 Before RFC 154, an administrator with no second factor recorded
 `not_required:no_second_factor` here and passed the gate with no challenge
 at all. That value no longer occurs for any administrator, federated or
 not — RFC 154 stage 2 closed the last case of it (see the threat model).
 
-If the step-up has lapsed by the time the action commits, nothing is changed and
-the administrator is asked to step up again.
+If the step-up has lapsed by the time the action commits, nothing is changed.
+Most of these actions then ask the administrator to step up again; client
+create and edit instead re-render the form with everything already typed,
+so confirming identity never costs the admin that work (RFC 156 D5).
 
 | Event name | Label | Description |
 |---|---|---|
@@ -75,7 +94,7 @@ the administrator is asked to step up again.
 | `mfa.admin_reset` | MFA reset (admin) | An administrator (web), or the operator with `sui-id admin reset-mfa` (no actor, `via=cli`), reset a user's MFA factors (TOTP and all passkeys removed). |
 | `user.recovery_link.issued` | Recovery link issued | An administrator (web), or the operator with `sui-id admin issue-recovery-link` (no actor, `via=cli`), issued a single-use account-recovery link for a user. The note records the `reason`, `via`, `expires_at`, how many of the user's earlier links this one `invalidated`, `provisioning=1` when the link was issued for a just-created account and counted against the provisioning ceiling rather than the ordinary five an hour (absent otherwise), and `step_up`. The link itself is never recorded. |
 | `admin.user.unlock` | Account unlocked | Administrator cleared a user's progressive lockout. |
-| `user.role_change` | — | Administrator changed a user's role (admin, auditor or user). The mutation and this row commit in one transaction; the note records the old and new role. |
+| `user.role_change` | — | Administrator changed a user's role (admin, auditor or user). Requires a fresh step-up, re-checked in the same transaction as the mutation and this row. The note records the old and new role, and `step_up`. |
 | `user.display_name_change` | — | Administrator changed a user's display name. Refused, inside the same transaction, for a directory (LDAP) user — their name is refreshed from the directory on every sign-in. The note records the old and new display name, each omitted when absent. |
 | `user.language_change` | — | Administrator changed a user's preferred language. The note records the old and new language, each omitted when absent. |
 | `user.username_change` | — | Administrator renamed a user. Requires a fresh step-up. Refused, inside the same transaction, for a directory (LDAP) user, or a name already held or reserved by someone else. The old name is retired, not freed — see **Admin panel → People → Retired names**. The note records the old and new username, each omitted when absent. |
@@ -87,15 +106,15 @@ the administrator is asked to step up again.
 
 | Event name | Label | Description |
 |---|---|---|
-| `client.create` | Client created | Administrator registered a new OIDC client. Attributes: `consent_policy` (the choice made at creation). |
-| `client.update` | Client updated | Administrator updated an OIDC client's configuration. |
+| `client.create` | Client created | Administrator created a client in the console. Requires a fresh step-up, re-checked in the same transaction, except for dev-mode's own startup seeding, which records `step_up=not_applicable:system_principal`. Attributes: `consent_policy` (the choice made at creation), `step_up`. |
+| `client.update` | Client updated | Administrator updated an OIDC client's configuration (name and redirect URIs). Requires a fresh step-up, re-checked in the same transaction. Attributes: `step_up`. |
 | `client.delete` | Client deleted | Administrator deleted an OIDC client. |
-| `client.update_form` | Client scopes, logout URIs and consent policy updated | Administrator saved the client-update form: allowed scopes, the URIs a client may pass as `post_logout_redirect_uri` to `/oauth2/logout`, and the consent-screen policy. All three commit together; the note carries the scope count, the URI count and the new consent policy, never the lists themselves. |
+| `client.update_form` | Client scopes, logout URIs and consent policy updated | Administrator saved the client-update form: allowed scopes, the URIs a client may pass as `post_logout_redirect_uri` to `/oauth2/logout`, and the consent-screen policy. Requires a fresh step-up, re-checked in the same transaction. All three fields commit together; the note carries the scope count, the URI count, the new consent policy and `step_up`, never the lists themselves. |
 | `client.disable` | — | Administrator disabled an OIDC client. All of its refresh tokens are revoked. The note carries the reason, if one was given. |
 | `client.enable` | — | Administrator re-enabled a previously disabled OIDC client. |
 | `client.rotate_secret` | — | Administrator generated a new secret for a confidential client; the stored secret hash is replaced. Not available for public clients. The note carries the operator's `reason` when given; never the new secret or its hash. |
 | `client.dev_secret_set` | — | Dev-mode seeding patched a confidential client's secret hash to an operator-supplied, predictable value. Not an administrator action; the only caller is dev-mode startup. No note fields, and never the hash. |
-| `client.app_identity_changed` | Client application-identity links updated | Administrator updated a client's `homepage_uri`, `privacy_policy_uri` and/or `tos_uri` (RFC 140 stage 1). `logo_uri` is not changed by this event — it is read fresh and carried through unchanged. The note carries three booleans, which fields actually changed, never the URLs themselves. |
+| `client.app_identity_changed` | Client application-identity links updated | Administrator updated a client's `homepage_uri`, `privacy_policy_uri` and/or `tos_uri` (RFC 140 stage 1). Requires a fresh step-up, re-checked in the same transaction. `logo_uri` is not changed by this event — it is read fresh and carried through unchanged. The note carries three booleans, which fields actually changed, plus `step_up`, never the URLs themselves. |
 | `client.scope_list.made_explicit` | App's empty scope list made explicit | Migration `0056`'s own startup step gave an app whose stored scope list held no scope (empty, or whitespace only) an explicit one — `openid`, then every other scope this deployment defines (RFC 152 D9, command `C27`). No actor. Note field: `scopes`, the list given, space-separated. |
 
 ## Signing key events
@@ -311,12 +330,13 @@ transaction as the change it records.
 
 | Event name | Label | Description |
 |---|---|---|
-| `settings.hibp_mode.changed` | — | An administrator set the breach-password (HIBP) check mode, from the setup wizard or Sign-in settings. Attributes: `old`, `new`. Written with the change, in one transaction, and whether or not the value differs. |
+| `settings.hibp_mode.changed` | — | An administrator set the breach-password (HIBP) check mode, from the setup wizard or Sign-in settings. A weakening change outside the setup wizard's first-run window requires a fresh step-up, re-checked in the same transaction. Attributes: `old`, `new`, `step_up`. Written with the change, in one transaction, and whether or not the value differs. |
 | `settings.default_language.changed` | — | An administrator set the server default language, from the admin settings page or the setup wizard. Attributes: `old`, `new`. Written with the change, in one transaction. |
 | `settings.idle_timeout.changed` | — | An administrator set the idle-session-timeout value from the admin settings page. Attributes: `old`, `new` (seconds). Written with the change, in one transaction. |
 | `settings.max_sessions.changed` | — | An administrator set the concurrent-session cap from the admin settings page. Attributes: `old`, `new`. Written with the change, in one transaction. |
 | `settings.metrics_token.rotated` | — | The `/metrics` endpoint's bearer token was rotated via the CLI (`sui-id admin rotate-metrics-token`). No attributes — neither the new nor the old token hash is recorded. Written with the change, in one transaction. |
 | `settings.password_min_len.changed` | — | An administrator set the minimum new-password character count, from *Sign-in settings*. Attributes: `old`, `new`. Refused outside 12-128 before the transaction opens. Written with the change, in one transaction. |
+| `settings.first_run.opened` | — | The first-run window opened, immediately after the web setup wizard creates the initial administrator. While open, that one session may reach `/setup/lang` and `/setup/hibp` outside the ordinary administrator step-up rule; `/setup/hibp`'s own success closes it. No attributes. |
 
 ## Pending settings change events (RFC 090)
 

@@ -366,6 +366,7 @@ async fn u04_injected_failure_before_append_rolls_back_delete_and_session_revoke
 #[tokio::test]
 async fn u05_role_change_updates_role_and_records_old_and_new_role() {
     let db = fresh_db();
+    let (actor, session) = an_admin_session(&db).await;
     let mut admin_a = a_user();
     admin_a.role = crate::models::Role::Admin;
     admin_a.is_admin = true;
@@ -378,9 +379,16 @@ async fn u05_role_change_updates_role_and_records_old_and_new_role() {
 
     // Two admins exist, so demoting one leaves one behind — the
     // guard must not fire.
-    let audited = change_user_role(&db, an_admin(), admin_a.id, crate::models::Role::User)
-        .await
-        .expect("role change");
+    let audited = change_user_role(
+        &db,
+        actor,
+        session,
+        admin_a.id,
+        crate::models::Role::User,
+        Utc::now(),
+    )
+    .await
+    .expect("role change");
     audited.into_inner();
 
     let row = repos::users::get(&db, admin_a.id).await.expect("get");
@@ -393,14 +401,65 @@ async fn u05_role_change_updates_role_and_records_old_and_new_role() {
         .next()
         .expect("row");
     assert_eq!(tail.action, "user.role_change");
-    assert_eq!(tail.note.as_deref(), Some("old_role=admin new_role=user"));
+    assert_eq!(
+        tail.note.as_deref(),
+        Some("old_role=admin new_role=user step_up=fresh:password:0")
+    );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_exactly_once_coverage("U05");
+}
+
+/// RFC 156 §6 row 7: U05's own re-check, inside its transaction, is what
+/// actually refuses a lapsed session -- not merely the HTTP handler's
+/// gate, which this store-layer test never goes through.
+#[tokio::test]
+async fn u05_refuses_a_stale_session_and_makes_no_change() {
+    let db = fresh_db();
+    let (actor, session) = an_admin_session(&db).await;
+    let mut admin_a = a_user();
+    admin_a.role = crate::models::Role::Admin;
+    admin_a.is_admin = true;
+    let mut admin_b = a_user();
+    admin_b.role = crate::models::Role::Admin;
+    admin_b.is_admin = true;
+    repos::users::create(&db, &admin_a).await.expect("create a");
+    repos::users::create(&db, &admin_b).await.expect("create b");
+    db.with_conn(move |c| {
+        c.execute(
+            "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
+            rusqlite::params![
+                Utc::now() - TimeDelta::seconds(crate::commands::STEP_UP_FRESHNESS_SECS + 60),
+                session.to_string()
+            ],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("backdate step-up");
+    let before = audit_rows(&db).await;
+
+    let result = change_user_role(
+        &db,
+        actor,
+        session,
+        admin_a.id,
+        crate::models::Role::User,
+        Utc::now(),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(StoreError::StepUpRequired)),
+        "a stale session must refuse the role change"
+    );
+    let row = repos::users::get(&db, admin_a.id).await.expect("get");
+    assert_eq!(row.role, crate::models::Role::Admin, "nothing changed");
+    assert_eq!(audit_rows(&db).await, before, "nothing recorded");
 }
 
 #[tokio::test]
 async fn u05_last_admin_guard_blocks_demotion_and_makes_no_change() {
     let db = fresh_db();
+    let (actor, session) = an_actor_session(&db).await;
     let mut only_admin = a_user();
     only_admin.role = crate::models::Role::Admin;
     only_admin.is_admin = true;
@@ -409,7 +468,15 @@ async fn u05_last_admin_guard_blocks_demotion_and_makes_no_change() {
         .expect("create admin");
     let before_audit = latest_audit_action(&db).await;
 
-    let result = change_user_role(&db, an_admin(), only_admin.id, crate::models::Role::User).await;
+    let result = change_user_role(
+        &db,
+        actor,
+        session,
+        only_admin.id,
+        crate::models::Role::User,
+        Utc::now(),
+    )
+    .await;
     assert!(
         matches!(result, Err(StoreError::Conflict)),
         "demoting the last admin must be rejected"
@@ -431,6 +498,7 @@ async fn u05_last_admin_guard_blocks_demotion_and_makes_no_change() {
 #[tokio::test]
 async fn u05_promoting_a_user_is_never_blocked_by_the_last_admin_guard() {
     let db = fresh_db();
+    let (actor, session) = an_admin_session(&db).await;
     let mut only_admin = a_user();
     only_admin.role = crate::models::Role::Admin;
     only_admin.is_admin = true;
@@ -445,9 +513,16 @@ async fn u05_promoting_a_user_is_never_blocked_by_the_last_admin_guard() {
     // Promotion never reduces the admin count, so the guard (which
     // only fires when `old_role.is_admin() && !new_role.is_admin()`)
     // must not apply here even though only one admin exists.
-    change_user_role(&db, an_admin(), candidate.id, crate::models::Role::Admin)
-        .await
-        .expect("promotion must not be blocked");
+    change_user_role(
+        &db,
+        actor,
+        session,
+        candidate.id,
+        crate::models::Role::Admin,
+        Utc::now(),
+    )
+    .await
+    .expect("promotion must not be blocked");
 
     let row = repos::users::get(&db, candidate.id).await.expect("get");
     assert_eq!(row.role, crate::models::Role::Admin);
@@ -474,6 +549,7 @@ async fn u05_promoting_a_user_is_never_blocked_by_the_last_admin_guard() {
 #[tokio::test]
 async fn u05_concurrent_demotions_of_the_last_two_admins_leave_exactly_one() {
     let db = fresh_db();
+    let (actor, session) = an_actor_session(&db).await;
     let mut admin_a = a_user();
     admin_a.role = crate::models::Role::Admin;
     admin_a.is_admin = true;
@@ -488,7 +564,15 @@ async fn u05_concurrent_demotions_of_the_last_two_admins_leave_exactly_one() {
         .map(|target| {
             let db = db.clone();
             tokio::spawn(async move {
-                change_user_role(&db, an_admin(), target, crate::models::Role::User).await
+                change_user_role(
+                    &db,
+                    actor,
+                    session,
+                    target,
+                    crate::models::Role::User,
+                    Utc::now(),
+                )
+                .await
             })
         })
         .collect();
@@ -524,6 +608,7 @@ async fn u05_concurrent_demotions_of_the_last_two_admins_leave_exactly_one() {
 #[tokio::test]
 async fn u05_injected_failure_before_append_rolls_back_the_role_change() {
     let db = fresh_db();
+    let (actor, session) = an_admin_session(&db).await;
     let mut admin_a = a_user();
     admin_a.role = crate::models::Role::Admin;
     admin_a.is_admin = true;
@@ -535,7 +620,15 @@ async fn u05_injected_failure_before_append_rolls_back_the_role_change() {
     let before_audit = latest_audit_action(&db).await;
 
     db.fault_injector().fail_before_next_append();
-    let result = change_user_role(&db, an_admin(), admin_a.id, crate::models::Role::User).await;
+    let result = change_user_role(
+        &db,
+        actor,
+        session,
+        admin_a.id,
+        crate::models::Role::User,
+        Utc::now(),
+    )
+    .await;
     assert!(result.is_err(), "injected failure must surface as Err");
 
     let row = repos::users::get(&db, admin_a.id).await.expect("get");
@@ -549,9 +642,16 @@ async fn u05_injected_failure_before_append_rolls_back_the_role_change() {
     // Control: the same call, with no failure injected, really does
     // demote -- without this, the assertions above would pass just as
     // well if the mutation never ran at all.
-    change_user_role(&db, an_admin(), admin_a.id, crate::models::Role::User)
-        .await
-        .expect("the control succeeds");
+    change_user_role(
+        &db,
+        actor,
+        session,
+        admin_a.id,
+        crate::models::Role::User,
+        Utc::now(),
+    )
+    .await
+    .expect("the control succeeds");
     let row = repos::users::get(&db, admin_a.id).await.expect("get");
     assert_eq!(row.role, crate::models::Role::User);
     record_rollback_coverage("U05");

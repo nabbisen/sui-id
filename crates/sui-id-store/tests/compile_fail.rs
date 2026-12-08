@@ -202,3 +202,15 @@ fn compile_fail_rusqlite_load_extension_feature_must_stay_off() {
     let t = trybuild::TestCases::new();
     t.compile_fail("tests/compile_fail/rusqlite_load_extension_feature_must_stay_off.rs");
 }
+
+/// RFC 156 D1: no first-run window without a genuine first run.
+/// `InitialAdminCreated::new` is `pub(crate)` (E0624, "associated function
+/// is private" — a different wording than the bare E0603 the module-level
+/// `pub(crate)` functions above raise, since this one is an associated
+/// function on a `pub` type). Ungated: checked directly against the
+/// toolchain this fixture was added on.
+#[test]
+fn compile_fail_initial_admin_created_is_private() {
+    let t = trybuild::TestCases::new();
+    t.compile_fail("tests/compile_fail/initial_admin_created_is_private.rs");
+}

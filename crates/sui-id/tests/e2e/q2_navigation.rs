@@ -414,6 +414,7 @@ fn expected_current_for(path_template: &str) -> Option<&'static str> {
         "/admin/users/{id}" => Some("/admin/users"),
         "/admin/users/{id}/disable-confirm" => Some("/admin/users"),
         "/admin/users/{id}/delete-confirm" => Some("/admin/users"),
+        "/admin/users/{id}/role-confirm" => Some("/admin/users"),
         "/admin/users/{id}/mfa-reset-confirm" => Some("/admin/users"),
         "/admin/users/{id}/recovery-link-confirm" => Some("/admin/users"),
         "/admin/users/{id}/rename" => Some("/admin/users"),
@@ -423,6 +424,7 @@ fn expected_current_for(path_template: &str) -> Option<&'static str> {
         "/admin/users/{user_id}/federation/{provider_id}/unlink-confirm" => Some("/admin/users"),
         "/admin/clients" => Some("/admin/clients"),
         "/admin/clients/new" => Some("/admin/clients"),
+        "/admin/clients/{id}" => Some("/admin/clients"),
         "/admin/clients/{id}/edit" => Some("/admin/clients"),
         "/admin/clients/{id}/delete-confirm" => Some("/admin/clients"),
         "/admin/signing-keys" => Some("/admin/signing-keys"),
@@ -513,6 +515,10 @@ fn concrete_console_routes(seed: &Seed) -> Vec<(String, &'static str)> {
         })
         .collect();
     // Routes whose `{id}` is not the target user.
+    out.push((
+        format!("/admin/clients/{}", seed.client_id),
+        "/admin/clients",
+    ));
     out.push((
         format!("/admin/clients/{}/edit", seed.client_id),
         "/admin/clients",

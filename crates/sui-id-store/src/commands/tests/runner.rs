@@ -151,6 +151,41 @@ async fn an_admin_session(db: &Database) -> (UserId, sui_id_shared::ids::Session
     (admin.id, id)
 }
 
+/// A step-up-fresh actor, same shape as [`an_admin_session`], but
+/// deliberately *not* given the `Admin` role: for a command whose own
+/// test asserts an exact admin count (the U05 last-admin-guard tests),
+/// so the acting session does not itself become a row that count has to
+/// account for. `sui-id-store` never checks the actor's role — the
+/// authorization decision ("is this actor allowed to act at all") is
+/// `sui-id-core`'s, resolved before the command is ever called.
+async fn an_actor_session(db: &Database) -> (UserId, sui_id_shared::ids::SessionId) {
+    let actor = a_user();
+    repos::users::create(db, &actor)
+        .await
+        .expect("create actor");
+    let id = sui_id_shared::ids::SessionId::new();
+    let now = Utc::now();
+    repos::sessions::insert(
+        db,
+        &SessionRow {
+            id,
+            user_id: actor.id,
+            expires_at: now + TimeDelta::hours(1),
+            created_at: now,
+            revoked_at: None,
+            auth_methods: vec![],
+            last_step_up_at: Some(now),
+            last_step_up_method: Some("password".to_owned()),
+            last_used_at: None,
+            authenticated_at: now,
+            authenticated_by: crate::models::SignInTimeSource::Credential,
+        },
+    )
+    .await
+    .expect("seed actor session");
+    (actor.id, id)
+}
+
 /// RFC 094 M2a's structural gate (`scripts/check-m2a-rollback-coverage.sh`,
 /// gate G20) reads this file after the test run completes: a command id
 /// lands here only when the rollback test written for it calls this,

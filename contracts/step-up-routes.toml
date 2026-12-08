@@ -1,0 +1,406 @@
+# RFC 156 D6 (0.98.1 fix round F1): every authenticated POST route, classified
+# by how it asks for a fresh proof, checked by
+# `crates/sui-id/tests/e2e/r156_routes.rs` against `src/http/router.rs` and
+# each handler's own source.
+#
+# `class` is one of:
+#   - "door": the handler calls `require_fresh_step_up(` before it writes.
+#   - "command": the handler passes the session id to a command that
+#     re-checks freshness inside its own transaction, with no door redirect.
+#     RFC 156 D5 restricts this to the client create and edit routes only --
+#     a lapse re-renders the typed form instead of losing it to a redirect.
+#   - "ungated": neither. `reason` names the mechanism that makes a door
+#     unnecessary -- a different gate, a token instead of a session, or an
+#     action that grants no access or trust. It states what protects the
+#     route today, never a plan.
+# Every route is checked present; `reason` is required only for "ungated"
+# (RFC 156 R5).
+version = 1
+
+[[route]]
+method = "POST"
+path = "/admin/users"
+handler = "admin::users_create"
+class = "ungated"
+reason = "creates an account with no credential; it cannot sign in until a recovery link is issued, which is itself a door route"
+
+[[route]]
+method = "POST"
+path = "/admin/users/{id}/disabled"
+handler = "admin::users_set_disabled"
+class = "door"
+
+[[route]]
+method = "POST"
+path = "/admin/users/{id}/delete"
+handler = "admin::users_delete"
+class = "door"
+
+[[route]]
+method = "POST"
+path = "/admin/users/{id}/mfa-reset"
+handler = "admin::users_mfa_reset"
+class = "door"
+
+[[route]]
+method = "POST"
+path = "/admin/users/{id}/recovery-link"
+handler = "admin::users_recovery_link"
+class = "door"
+
+[[route]]
+method = "POST"
+path = "/admin/users/{id}/role"
+handler = "admin::users_set_role"
+class = "door"
+
+[[route]]
+method = "POST"
+path = "/admin/users/{id}/identity"
+handler = "admin::users_update_identity"
+class = "ungated"
+reason = "updates directory-sourced display fields only, not access or trust"
+
+[[route]]
+method = "POST"
+path = "/admin/users/{id}/rename"
+handler = "admin::users_rename"
+class = "door"
+
+[[route]]
+method = "POST"
+path = "/admin/users/{id}/email-change"
+handler = "admin::users_email_change"
+class = "door"
+
+[[route]]
+method = "POST"
+path = "/admin/users/{id}/email-change/confirm"
+handler = "admin::users_email_change_confirm_screen"
+class = "door"
+
+[[route]]
+method = "POST"
+path = "/admin/users/{id}/email-change/cancel"
+handler = "admin::users_email_change_cancel"
+class = "ungated"
+reason = "cancels a pending change; nothing is granted"
+
+[[route]]
+method = "POST"
+path = "/admin/users/retired-names/{username}/release"
+handler = "admin::users_release"
+class = "door"
+
+[[route]]
+method = "POST"
+path = "/admin/clients"
+handler = "admin::clients_create"
+class = "command"
+
+[[route]]
+method = "POST"
+path = "/admin/clients/{id}/disabled"
+handler = "admin::clients_set_disabled"
+class = "door"
+
+[[route]]
+method = "POST"
+path = "/admin/clients/{id}/delete"
+handler = "admin::clients_delete"
+class = "door"
+
+[[route]]
+method = "POST"
+path = "/admin/clients/{id}/edit"
+handler = "admin::clients_edit_post"
+class = "command"
+
+[[route]]
+method = "POST"
+path = "/admin/signing-keys/rotate"
+handler = "admin::signing_keys_rotate"
+class = "door"
+
+[[route]]
+method = "POST"
+path = "/admin/clients/{id}/rotate-secret"
+handler = "admin::clients_rotate_secret_post"
+class = "door"
+
+[[route]]
+method = "POST"
+path = "/admin/signing-keys/{id}/delete"
+handler = "admin::signing_keys_delete"
+class = "door"
+
+[[route]]
+method = "POST"
+path = "/admin/federation-providers/{id}/enable"
+handler = "admin::federation_providers_enable_post"
+class = "door"
+
+[[route]]
+method = "POST"
+path = "/admin/federation-providers/{id}/check"
+handler = "admin::federation_providers_check_post"
+class = "ungated"
+reason = "a read-only connectivity probe; it writes nothing"
+
+[[route]]
+method = "POST"
+path = "/admin/federation-providers/{id}/disable"
+handler = "admin::federation_providers_disable_post"
+class = "door"
+
+[[route]]
+method = "POST"
+path = "/admin/federation-providers/{id}/delete"
+handler = "admin::federation_providers_delete_post"
+class = "door"
+
+[[route]]
+method = "POST"
+path = "/admin/users/{user_id}/federation/{provider_id}/unlink"
+handler = "admin::users_unlink_federation_post"
+class = "door"
+
+[[route]]
+method = "POST"
+path = "/admin/settings/basic/lang"
+handler = "crate::handlers::settings::basic_lang_post"
+class = "ungated"
+reason = "a display preference, not a security or trust setting"
+
+[[route]]
+method = "POST"
+path = "/admin/settings/security/idle-timeout"
+handler = "crate::handlers::settings::idle_timeout_post"
+class = "ungated"
+reason = "a session policy value; it grants no access, and every session still ends at its fixed lifetime"
+
+[[route]]
+method = "POST"
+path = "/admin/settings/security/max-sessions"
+handler = "crate::handlers::settings::max_sessions_post"
+class = "ungated"
+reason = "a session policy value; it grants no access"
+
+[[route]]
+method = "POST"
+path = "/admin/settings/authentication/password-min-len"
+handler = "crate::handlers::settings::password_min_len_post"
+class = "ungated"
+reason = "a password policy value bounded below by a fixed floor; it grants no access"
+
+[[route]]
+method = "POST"
+path = "/admin/settings/authentication/hibp-mode"
+handler = "crate::handlers::settings::hibp_mode_post"
+class = "ungated"
+reason = "writes a strengthening immediately with no proof needed; a weakening is never written here, only redirected to the gated confirmation screen"
+
+[[route]]
+method = "POST"
+path = "/admin/settings/authentication/hibp-mode-confirm"
+handler = "crate::handlers::settings::hibp_mode_confirm_post"
+class = "door"
+
+[[route]]
+method = "POST"
+path = "/admin/settings/email"
+handler = "crate::handlers::settings::email_post"
+class = "ungated"
+reason = "stages a pending change; the apply is gated at its own confirmation screen"
+
+[[route]]
+method = "POST"
+path = "/admin/settings/email/confirm"
+handler = "crate::handlers::settings::email_confirm_post"
+class = "door"
+
+[[route]]
+method = "POST"
+path = "/admin/settings/email/test"
+handler = "crate::handlers::settings::email_test"
+class = "ungated"
+reason = "a connectivity test against the persisted config; it writes nothing"
+
+[[route]]
+method = "POST"
+path = "/me/security/email/verification"
+handler = "crate::handlers::me_security::email_verification_request"
+class = "ungated"
+reason = "sends to the account's own already-registered address; nothing changes"
+
+[[route]]
+method = "POST"
+path = "/me/security/email/change"
+handler = "crate::handlers::me_security::email_change_post"
+class = "door"
+
+[[route]]
+method = "POST"
+path = "/me/security/email/change/confirm"
+handler = "crate::handlers::me_security::email_change_confirm_screen_post"
+class = "door"
+
+[[route]]
+method = "POST"
+path = "/me/security/email/change/cancel"
+handler = "crate::handlers::me_security::email_change_cancel_post"
+class = "ungated"
+reason = "cancels a pending change; nothing is granted"
+
+[[route]]
+method = "POST"
+path = "/me/security/passkeys/{id}/rename"
+handler = "crate::handlers::me_security::passkey_rename_post"
+class = "ungated"
+reason = "renames a label only; changes no credential"
+
+[[route]]
+method = "POST"
+path = "/me/security/mfa/enroll/start"
+handler = "crate::handlers::me_security::mfa_enroll_start"
+class = "door"
+
+[[route]]
+method = "POST"
+path = "/me/security/mfa/enroll/confirm"
+handler = "crate::handlers::me_security::mfa_enroll_confirm"
+class = "door"
+
+[[route]]
+method = "POST"
+path = "/me/security/mfa/disable"
+handler = "crate::handlers::me_security::mfa_disable"
+class = "door"
+
+[[route]]
+method = "POST"
+path = "/me/security/mfa/recovery-codes/regenerate"
+handler = "crate::handlers::me_security::mfa_regenerate_recovery"
+class = "door"
+
+[[route]]
+method = "POST"
+path = "/me/security/passkeys/register/start"
+handler = "crate::handlers::me_security::passkey_register_start"
+class = "door"
+
+[[route]]
+method = "POST"
+path = "/me/security/passkeys/register/complete"
+handler = "crate::handlers::me_security::passkey_register_complete"
+class = "door"
+
+[[route]]
+method = "POST"
+path = "/me/security/passkeys/{id}/delete"
+handler = "crate::handlers::me_security::passkey_delete"
+class = "door"
+
+[[route]]
+method = "POST"
+path = "/me/security/language"
+handler = "crate::handlers::me_security::language_post"
+class = "ungated"
+reason = "a display preference, not a security or trust setting"
+
+[[route]]
+method = "POST"
+path = "/me/apps/{client_id}/revoke"
+handler = "crate::handlers::me_security::me_apps_revoke"
+class = "ungated"
+reason = "revokes the account's own consent to an app; reduces access, grants none"
+
+[[route]]
+method = "POST"
+path = "/me/security/sessions/{id}/revoke"
+handler = "crate::handlers::me_security::revoke_one"
+class = "ungated"
+reason = "revokes one of the account's own other sessions; reduces access, grants none"
+
+[[route]]
+method = "POST"
+path = "/me/security/sessions/revoke-all-others"
+handler = "crate::handlers::me_security::revoke_all_others"
+class = "door"
+
+[[route]]
+method = "POST"
+path = "/me/security/password"
+handler = "crate::handlers::me_security::password_change_post"
+class = "ungated"
+reason = "requires the account's current password as its own proof, in place of a step-up"
+
+[[route]]
+method = "POST"
+path = "/me/security/step-up"
+handler = "crate::handlers::step_up::post"
+class = "ungated"
+reason = "this route is the step-up mechanism itself"
+
+[[route]]
+method = "POST"
+path = "/me/security/step-up/webauthn/start"
+handler = "crate::handlers::step_up::webauthn_start"
+class = "ungated"
+reason = "this route is the step-up mechanism itself"
+
+[[route]]
+method = "POST"
+path = "/me/security/step-up/webauthn/finish"
+handler = "crate::handlers::step_up::webauthn_finish"
+class = "ungated"
+reason = "this route is the step-up mechanism itself"
+
+[[route]]
+method = "POST"
+path = "/me/security/step-up/federated/{slug}"
+handler = "crate::handlers::federation::start_federated_step_up"
+class = "ungated"
+reason = "this route is the step-up mechanism itself, for a federated account"
+
+[[route]]
+method = "POST"
+path = "/setup/lang"
+handler = "setup::lang_post"
+class = "ungated"
+reason = "the first-run window gates it, not step-up; there is no administrator yet to prove freshness for"
+
+[[route]]
+method = "POST"
+path = "/setup/hibp"
+handler = "setup::hibp_post"
+class = "ungated"
+reason = "the first-run window gates it; the command's own FirstRun authority re-checks that window inside its transaction"
+
+[[route]]
+method = "POST"
+path = "/oauth2/consent"
+handler = "oidc::consent_post"
+class = "ungated"
+reason = "the signed-in user's own consent to an app, not an administrator action"
+
+[[route]]
+method = "POST"
+path = "/oauth2/select_account"
+handler = "oidc::select_account_post"
+class = "ungated"
+reason = "the signed-in user's own account choice, not an administrator action"
+
+[[route]]
+method = "POST"
+path = "/verify-email"
+handler = "crate::handlers::verify_email::verify_email_post"
+class = "ungated"
+reason = "authenticated by the emailed token, not the session; the command's own guarded update is the authority"
+
+[[route]]
+method = "POST"
+path = "/confirm-email-change"
+handler = "crate::handlers::confirm_email_change::confirm_email_change_post"
+class = "ungated"
+reason = "authenticated by the emailed token, not the session; the same guarded-update pattern as verify-email"

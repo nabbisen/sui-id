@@ -262,6 +262,7 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     step_up_action_manage_passkeys: "管理您的通行密钥",
     step_up_action_change_own_email: "更改您的恢复电子邮件地址",
     step_up_action_disable_user: "停用此用户的账户",
+    step_up_action_change_user_role: "更改此用户的角色",
     step_up_action_delete_user: "删除此用户的账户",
     step_up_action_reset_user_mfa: "重置此用户的双因素认证",
     step_up_action_issue_recovery_link: "为此用户发出恢复链接",
@@ -739,6 +740,22 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     client_edit_title: "编辑应用",
     client_edit_basic_section: "基本信息",
     client_edit_basic_note: "Client ID、类型（confidential/public）和 client secret 在创建时固定。如需修改，请删除后重新注册。",
+    client_edit_lapsed_notice: "保存前您的身份确认已过期。",
+    client_create_lapsed_notice: "创建此客户端前您的身份确认已过期。",
+    client_edit_partial_save_c03_failed_notice:
+        |name, redirect_uris, scopes, post_logout_uris, consent, links| {
+            format!(
+                "{name}和{redirect_uris}已保存。{scopes}、{post_logout_uris}、{consent}以及{links}未保存。"
+            )
+        },
+    client_edit_partial_save_c10_failed_notice: |homepage, privacy, tos| {
+        format!("除{homepage}、{privacy}和{tos}之外的内容均已保存。")
+    },
+    clients_app_identity_links_collective_label: "链接",
+    step_up_confirm_link_label: "确认身份",
+    step_up_confirm_link_suffix: |button| {
+        format!("，在新标签页中操作，完成后返回此页并点击「{button}」。")
+    },
     client_edit_new_secret_label: "新的 client secret（仅此页面显示一次）：",
     client_edit_label_client_id: "Client ID",
     client_edit_label_kind: "类型",
@@ -856,6 +873,11 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     confirm_delete_user_impact: "此用户将从用户列表中永久删除，审计历史记录将予以保留。",
     confirm_delete_user_reversibility: "无法通过管理面板撤销此操作。",
     confirm_delete_user_button: "删除用户",
+    confirm_role_change_title: "更改此用户的角色？",
+    confirm_role_change_impact_to_admin: "拥有完整的管理权限：可以读取和更改所有管理功能，包括其他账户的角色。",
+    confirm_role_change_impact_to_auditor: "对所有管理功能(包括审计日志)仅有只读访问权限,无法更改任何内容。",
+    confirm_role_change_impact_to_user: "仅有自助服务访问权限,将失去包括审计日志在内的所有管理功能。",
+    confirm_role_change_button: "更改角色",
     confirm_reset_mfa_title: "重置双重认证？",
     confirm_reset_mfa_impact: "该用户的 TOTP 认证器和所有通行密钥将被删除，下次登录时需要重新注册。",
     confirm_reset_mfa_reversibility: "操作后用户可重新注册。",
@@ -990,6 +1012,7 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
 
     // 设置页面分区键
     settings_page_title_template: "设置",
+    settings_setup_moved_notice: "设置已完成。此设置请在此处更改。",
     settings_basic_description: "查看当前有效配置。如需修改，请编辑 sui-id.toml 并重启。",
     // Settings: Basic extensions (RFC 051)
     settings_basic_default_lang_hint: "当未设置用户偏好、未设置语言 Cookie，且浏览器的 Accept-Language 不匹配受支持的语言时，使用此值作为回退。适用于包括本控制台在内的每个页面。",

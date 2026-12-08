@@ -22,16 +22,16 @@ use sui_id_web::{
     Flash, FlashKind,
     pages::{
         AdminEmailChangeConfirmData, AdminEmailChangeFormData, ConfirmDeleteUserData,
-        ConfirmDisableData, ConfirmRecoveryLinkData, ConfirmResetMfaData,
+        ConfirmDisableData, ConfirmRecoveryLinkData, ConfirmResetMfaData, ConfirmRoleChangeData,
         ConfirmUnlinkFederationData, RecoveryLinkIssuedData, RecoveryLinkRefusedData,
         RecoveryRefusedKind, ReleaseUsernameConfirmData, RenameUserData, RetiredNameRow,
         RetiredNamesData, UserDetailData, UserDetailFederatedLink, UserDetailSession,
     },
     render_admin_email_change_confirm, render_admin_email_change_form, render_confirm_delete_user,
     render_confirm_disable_user, render_confirm_recovery_link, render_confirm_reset_mfa,
-    render_confirm_unlink_federation, render_recovery_link_issued, render_recovery_link_refused,
-    render_release_username_confirm, render_rename_user, render_retired_names, render_user_detail,
-    render_users, render_users_new,
+    render_confirm_role_change, render_confirm_unlink_federation, render_recovery_link_issued,
+    render_recovery_link_refused, render_release_username_confirm, render_rename_user,
+    render_retired_names, render_user_detail, render_users, render_users_new,
 };
 
 /// RFC 149 Q5 §2: users and apps page 50 at a time.
@@ -864,27 +864,17 @@ pub async fn users_recovery_link(
     Ok(with_csrf_cookie(resp, &app, &token))
 }
 
-/// POST /admin/users/{id}/role — change a user's access role (RFC 071).
-/// Admin-only; enforces the last-admin safeguard before any demotion.
-pub async fn users_set_role(
-    State(app): AppStateExt,
-    CurrentAdmin(admin_id, ref admin_actor, _): CurrentAdmin,
-    crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
-    jar: CookieJar,
-    Path(id): Path<String>,
-    Form(form): Form<CsrfRoleForm>,
-) -> Result<Response, HttpError> {
-    crate::handlers::enforce_csrf(&jar, Some(form._csrf.as_str()))?;
-
-    let target = UserId::from_str(&id)
-        .map_err(|_| HttpError::html(CoreError::BadRequest("invalid user id".into())))?;
-
-    let new_role = sui_id_store::models::Role::from_db_str(form.role.as_str())
-        .ok_or_else(|| HttpError::html(CoreError::BadRequest("invalid role value".into())))?;
-
-    // Last-admin safeguard: consult the RFC 082 authorization core.
-    // We resolve `target_is_last_admin` here (the environmental fact)
-    // and pass it into the pure decision table.
+/// The last-admin decision, shared by [`users_role_confirm_get`] (shown
+/// before any proof is asked) and [`users_set_role`] (the non-racy,
+/// pre-transaction half of the same check — see `change_user_role`'s own
+/// doc comment for the racy half it cannot close).
+async fn role_change_authorized(
+    app: &crate::AppState,
+    admin_actor: &sui_id_core::actor::AdminActor,
+    target: UserId,
+    new_role: sui_id_store::models::Role,
+    lang: sui_id_i18n::Locale,
+) -> Result<(), HttpError> {
     let target_user = users::get(&app.db, target)
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)))?;
@@ -907,19 +897,111 @@ pub async fn users_set_role(
             lang.strings().user_detail_role_last_admin.to_owned(),
         )));
     }
+    Ok(())
+}
 
-    // RFC 094 U05: the mutation and the `user.role_change` audit event
-    // commit in one Class-A transaction. The last-admin decision above
-    // stays here (non-racy: it decides whether *this actor* may attempt
-    // the change and produces the localized rejection message); the guard
-    // inside `change_user_role` re-reads the admin count from the same
-    // transaction that performs the demotion and is what actually closes
-    // the race a pre-transaction count can't — see its own doc comment.
-    // A `StoreError::Conflict` here means that guard fired: the rare case
-    // where a concurrent change made this request's own pre-check stale.
-    sui_id_store::commands::change_user_role(&app.db, admin_id, target, new_role)
+/// GET /admin/users/{id}/role-confirm?role=<role> — the role-change
+/// confirmation screen (RFC 156 D3). RFC 071's last-administrator
+/// safeguard is checked **before** the step-up gate, so a demotion that
+/// would leave zero administrators is refused here, without ever asking
+/// for a proof.
+pub async fn users_role_confirm_get(
+    state_ext: AppStateExt,
+    CurrentAdmin(_admin_id, ref admin_actor, admin_username): CurrentAdmin,
+    crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
+    ctx: crate::handlers::SessionContext,
+    jar: CookieJar,
+    Path(id): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Result<Response, HttpError> {
+    let State(app) = state_ext;
+    let target = UserId::from_str(&id)
+        .map_err(|_| HttpError::html(CoreError::BadRequest("invalid user id".into())))?;
+    let new_role = q
+        .get("role")
+        .and_then(|r| sui_id_store::models::Role::from_db_str(r))
+        .ok_or_else(|| HttpError::html(CoreError::BadRequest("invalid role value".into())))?;
+
+    role_change_authorized(&app, admin_actor, target, new_role, lang).await?;
+
+    let step_up_target = crate::handlers::StepUpTarget::ChangeUserRole(target, new_role);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
+        return Ok(redirect);
+    }
+
+    let user = users::get(&app.db, target)
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)))?;
+    let token = crate::csrf::ensure_token(&jar);
+    let data = ConfirmRoleChangeData {
+        user_id: id,
+        username: user.username,
+        current_role: user.role,
+        new_role,
+        csrf_token: token.clone(),
+        admin_username,
+    };
+    let resp = Html(render_confirm_role_change(data, app.is_dev_mode, lang)).into_response();
+    Ok(with_csrf_cookie(resp, &app, &token))
+}
+
+/// POST /admin/users/{id}/role — change a user's access role (RFC 071,
+/// gated RFC 156 D3). Admin-only; the confirmation screen above already
+/// enforces the last-admin safeguard before this is ever reached, but it
+/// is re-checked here (and again, racy-safe, inside the transaction) —
+/// a direct POST, replayed or crafted, must be refused on its own.
+pub async fn users_set_role(
+    State(app): AppStateExt,
+    CurrentAdmin(admin_id, ref admin_actor, _): CurrentAdmin,
+    crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
+    ctx: crate::handlers::SessionContext,
+    jar: CookieJar,
+    Path(id): Path<String>,
+    Form(form): Form<CsrfRoleForm>,
+) -> Result<Response, HttpError> {
+    crate::handlers::enforce_csrf(&jar, Some(form._csrf.as_str()))?;
+    crate::handlers::require_confirmed(&form.confirmed)?;
+
+    let target = UserId::from_str(&id)
+        .map_err(|_| HttpError::html(CoreError::BadRequest("invalid user id".into())))?;
+
+    let new_role = sui_id_store::models::Role::from_db_str(form.role.as_str())
+        .ok_or_else(|| HttpError::html(CoreError::BadRequest("invalid role value".into())))?;
+
+    // Last-admin safeguard, before the step-up gate — same ordering as
+    // the confirmation screen, and the same reasoning: a refusal here is
+    // not a proof the actor lacks, so it must never look like one.
+    role_change_authorized(&app, admin_actor, target, new_role, lang).await?;
+
+    let step_up_target = crate::handlers::StepUpTarget::ChangeUserRole(target, new_role);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
+        return Ok(redirect);
+    }
+
+    // RFC 094/RFC 156 U05: the mutation and the `user.role_change` audit
+    // event (with `step_up`) commit in one Class-A transaction. The
+    // last-admin decision above stays here (non-racy: it decides whether
+    // *this actor* may attempt the change and produces the localized
+    // rejection message); the guard inside `change_user_role` re-reads
+    // the admin count, and re-checks the session's freshness, from the
+    // same transaction that performs the demotion — see its own doc
+    // comment. A `StoreError::Conflict` here means the admin-count guard
+    // fired: the rare case where a concurrent change made this request's
+    // own pre-check stale.
+    if let Err(e) = sui_id_store::commands::change_user_role(
+        &app.db,
+        admin_id,
+        ctx.session_id,
+        target,
+        new_role,
+        app.clock.now(),
+    )
+    .await
+    {
+        return crate::handlers::gated_command_error(CoreError::from(e), &step_up_target);
+    }
 
     Ok(Redirect::to(&format!("/admin/users/{id}")).into_response())
 }
@@ -928,6 +1010,8 @@ pub async fn users_set_role(
 pub struct CsrfRoleForm {
     pub _csrf: String,
     pub role: String,
+    #[serde(rename = "_confirmed", default)]
+    pub confirmed: String,
 }
 
 // Satisfy enforce_csrf which takes Option<&str>

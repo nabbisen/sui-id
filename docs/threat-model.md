@@ -73,16 +73,27 @@ The properties it establishes:
 - **Gated actions record their authorization — for sealed commands only.**
   Disabling, enabling and deleting a user, resetting a user's MFA and rotating
   the signing key each write an event that says what authorized them: a
-  fresh step-up and its method, that the acting account has no second factor,
-  or, for the operator command-line MFA reset only, that no session applies.
+  fresh step-up and its method, or, for the operator command-line MFA reset
+  only, that no session applies.
   The freshness is checked again inside the same transaction, so a step-up
   that lapses between the confirmation and the commit rolls the action back.
-  Eight other step-up-gated actions still append their event best effort
-  after the action, and their events carry no such record, until RFC 094
-  converts them: disabling, deleting and rotating the secret of a client;
-  deleting a signing key; a user disabling their own MFA or deleting their
-  own passkey; revoking all other sessions; and applying a pending SMTP
-  settings change. For those, an action can succeed without its event.
+  RFC 156 extends this to changing a user's role, and to creating and
+  editing a client in the console — the acting session's freshness is
+  re-checked inside each of those commands' own transactions too, with one
+  exception: the setup wizard's own first-run session may weaken the
+  breach-password check once, for the one session that just created the
+  initial administrator, for as long as that first-run window stays open
+  (closed by its own use, by sign-out, or by expiry). Looking at a client's
+  configuration is read-only and never asks for a proof; only changing it
+  does.
+  Twelve other gated commands still check the proof only when the action
+  starts, with no in-transaction re-check and no record of what
+  authorized them: a client's disable, delete and secret rotation;
+  signing-key deletion; a person's own TOTP disable, enrolment and
+  recovery-code regeneration; passkey registration and deletion; revoking
+  every other session; changing an address; and applying a pending SMTP
+  change. They gain the same in-transaction re-check and record in
+  `0.99.0`.
 
 **Stated residuals.**
 

@@ -5,6 +5,7 @@ use crate::errors::{CoreError, CoreResult};
 use crate::password::hash_password;
 use crate::time::SharedClock;
 use crate::tokens;
+use chrono::{DateTime, Utc};
 use sui_id_shared::ids::ClientId;
 use sui_id_store::Database;
 use sui_id_store::models::ClientRow;
@@ -44,13 +45,14 @@ pub struct CreateClientSpec<'a> {
     pub tos_uri: Option<String>,
 }
 
-pub async fn create_client(
-    db: &Database,
-    clock: &SharedClock,
-    actor: &AdminActor,
+/// Validate `spec` and build the `ClientRow` plus generated secret
+/// shared by [`create_client`] and [`create_client_as_system_principal`]
+/// — the two differ only in who is acting and how the sealed command is
+/// authorized, not in how the row is validated or built.
+async fn validated_client_row(
     spec: CreateClientSpec<'_>,
-    caches: &Caches,
-) -> CoreResult<CreatedClient> {
+    now: DateTime<Utc>,
+) -> CoreResult<(ClientRow, Option<String>)> {
     if spec.name.trim().is_empty() {
         return Err(CoreError::BadRequest(
             "client name must not be empty".into(),
@@ -92,7 +94,6 @@ pub async fn create_client(
         None => None,
     };
 
-    let now = clock.now();
     let row = ClientRow {
         id: ClientId::new(),
         name: spec.name.to_owned(),
@@ -126,7 +127,20 @@ pub async fn create_client(
         created_at: now,
         updated_at: now,
     };
-    sui_id_store::commands::create_client(db, actor.user_id(), row.clone())
+    Ok((row, secret_plain))
+}
+
+pub async fn create_client(
+    db: &Database,
+    clock: &SharedClock,
+    actor: &AdminActor,
+    session_id: sui_id_shared::ids::SessionId,
+    spec: CreateClientSpec<'_>,
+    caches: &Caches,
+) -> CoreResult<CreatedClient> {
+    let now = clock.now();
+    let (row, generated_secret) = validated_client_row(spec, now).await?;
+    sui_id_store::commands::create_client(db, actor.user_id(), session_id, row.clone(), now)
         .await
         .map_err(CoreError::from)?;
     if let Err(e) = caches.redirect_origins.rebuild(db).await {
@@ -134,7 +148,31 @@ pub async fn create_client(
     }
     Ok(CreatedClient {
         row,
-        generated_secret: secret_plain,
+        generated_secret,
+    })
+}
+
+/// Seed data (dev mode / `sui-id seed`): the same client-creation shape
+/// as [`create_client`], but as the system principal (RFC 156 D4) — no
+/// administrator session exists at seed time to step up. The web path
+/// must never reach this entry.
+pub async fn create_client_as_system_principal(
+    db: &Database,
+    clock: &SharedClock,
+    spec: CreateClientSpec<'_>,
+    caches: &Caches,
+) -> CoreResult<CreatedClient> {
+    let now = clock.now();
+    let (row, generated_secret) = validated_client_row(spec, now).await?;
+    sui_id_store::commands::create_client_as_system_principal(db, row.clone())
+        .await
+        .map_err(CoreError::from)?;
+    if let Err(e) = caches.redirect_origins.rebuild(db).await {
+        tracing::warn!(error = %e, "cache rebuild failed after create_client_as_system_principal");
+    }
+    Ok(CreatedClient {
+        row,
+        generated_secret,
     })
 }
 
@@ -147,10 +185,12 @@ pub async fn create_client(
 /// redirect URI shape) happens here, before the sealed command runs,
 /// the same boundary every other admin use-case function in this file
 /// keeps.
+#[allow(clippy::too_many_arguments)]
 pub async fn update_client_form(
     db: &Database,
     clock: &SharedClock,
     actor: &AdminActor,
+    session_id: sui_id_shared::ids::SessionId,
     target: ClientId,
     allowed_scopes: &str,
     post_logout_redirect_uris: &[String],
@@ -175,6 +215,7 @@ pub async fn update_client_form(
     sui_id_store::commands::update_client_form(
         db,
         actor.user_id(),
+        session_id,
         target,
         allowed_scopes,
         post_logout_redirect_uris.to_vec(),
@@ -192,10 +233,12 @@ pub async fn update_client_form(
 /// Update the basic client metadata: human-readable name and the
 /// authorization redirect URIs. The id, type (confidential vs public),
 /// and `secret_hash` are immutable.
+#[allow(clippy::too_many_arguments)]
 pub async fn update_client_basic(
     db: &Database,
     clock: &SharedClock,
     actor: &AdminActor,
+    session_id: sui_id_shared::ids::SessionId,
     target: ClientId,
     name: &str,
     redirect_uris: &[String],
@@ -217,6 +260,7 @@ pub async fn update_client_basic(
     sui_id_store::commands::update_client_basic(
         db,
         actor.user_id(),
+        session_id,
         target,
         name.trim().to_owned(),
         redirect_uris.to_vec(),
@@ -539,10 +583,12 @@ pub async fn set_dev_client_secret(
 /// comment describes. `sui_id_store::repos::clients::update_app_identity_
 /// within_tx` still re-checks with the store's own, laxer rule
 /// (`is_valid_app_uri`) as a backstop.
+#[allow(clippy::too_many_arguments)]
 pub async fn update_client_app_identity(
     db: &Database,
     clock: &SharedClock,
     actor: &AdminActor,
+    session_id: sui_id_shared::ids::SessionId,
     target: ClientId,
     homepage_uri: Option<String>,
     privacy_policy_uri: Option<String>,
@@ -551,6 +597,7 @@ pub async fn update_client_app_identity(
     sui_id_store::commands::update_client_app_identity(
         db,
         actor.user_id(),
+        session_id,
         target,
         homepage_uri,
         privacy_policy_uri,

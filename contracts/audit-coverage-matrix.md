@@ -149,7 +149,7 @@ it when RFC 094 converts it.*
 | `user.delete` | Soft-delete user | admin user id | target user id | reason (optional), `step_up` (required) | A |
 | `mfa.admin_reset` | Admin MFA reset (web), or operator MFA reset with `sui-id admin reset-mfa` (RFC 103 D12) | admin user id; none for the CLI | target user id | `totp=… passkeys=N reason=…`, plus `via=cli` for the CLI; `step_up` (required) | A |
 | `user.recovery_link.issued` | Account-recovery link issued (RFC 103): by an administrator on the web, or by the operator with `sui-id admin issue-recovery-link` | admin user id; none for the CLI | target user id | `reason=… via=web\|cli expires_at=… invalidated=N step_up=…`; `step_up` (required). Never the token or its hash | A |
-| `user.role_change` | Admin role change | admin user id | target user id | `old_role=… new_role=…` | A |
+| `user.role_change` | Admin role change | admin user id | target user id | `old_role=… new_role=…`; `step_up` (required) | A |
 | `user.display_name_change` | Admin edit a user's display name (RFC 150 §1); refused inside the transaction for a directory (LDAP) user's target | admin user id | target user id | `old_display_name=…` (optional), `new_display_name=…` (optional) | A |
 | `user.language_change` | Admin edit a user's preferred language (RFC 150 §1) | admin user id | target user id | `old_language=…` (optional), `new_language=…` (optional) | A |
 | `user.username_change` | Admin rename a user (RFC 150 §2); refused inside the transaction for a directory (LDAP) user's target, and for a name held by a live or deleted user, or retired from a different user | admin user id | target user id | `old_username=…` (optional), `new_username=…` (optional); `step_up` (required) | A |
@@ -201,15 +201,15 @@ no attributes, never the hash.
 
 | Event name | Operation | Actor | Target | Note fields | Class |
 |---|---|---|---|---|---|
-| `client.create` | Create OIDC client (command `C01`) | admin user id | new client id | `consent_policy` (required) | A |
-| `client.update` | Update client basic info — name and redirect URIs only (command `C02`) | admin user id | client id | — | A |
-| `client.update_form` | The client-update form: allowed scopes, post-logout redirect URIs and consent policy, one admin save (commands `C03`/`C04`/`C09`) | admin user id | client id | `allowed_scopes_count`, `post_logout_redirect_uris_count` (both required — counts, not the lists themselves: an unbounded caller-influenced list has no place in a hash-chained record), `consent_policy` (required) | A |
+| `client.create` | Create OIDC client (command `C01`) | admin user id; none for dev-mode's system-principal seeding path | new client id | `consent_policy` (required); `step_up` (required) — `not_applicable:system_principal` on the system-principal path, same convention as `mfa.admin_reset`'s CLI path | A |
+| `client.update` | Update client basic info — name and redirect URIs only (command `C02`) | admin user id | client id | `step_up` (required) | A |
+| `client.update_form` | The client-update form: allowed scopes, post-logout redirect URIs and consent policy, one admin save (commands `C03`/`C04`/`C09`) | admin user id | client id | `allowed_scopes_count`, `post_logout_redirect_uris_count` (both required — counts, not the lists themselves: an unbounded caller-influenced list has no place in a hash-chained record), `consent_policy` (required); `step_up` (required) | A |
 | `client.disable` | Disable client; also revokes its refresh tokens (command `C05`) | admin user id | client id | reason (optional), `refresh_tokens_revoked` (required) | A |
 | `client.enable` | Re-enable client; revokes nothing (command `C21`) | admin user id | client id | — | A |
 | `client.delete` | Soft-delete client; also revokes its refresh tokens (command `C06`) | admin user id | client id | reason (optional), `refresh_tokens_revoked` (required) | A |
 | `client.rotate_secret` | Rotate client secret (command `C07`) | admin user id | client id | reason (optional); never the new hash or the plaintext secret | A |
 | `client.dev_secret_set` | Dev-mode seeding patched a client's secret hash to an operator-supplied, predictable value (command `C08`) — not an administrator action | admin user id | client id | — ; never the hash | A |
-| `client.app_identity_changed` | Update a client's `homepage_uri`, `privacy_policy_uri` and `tos_uri` (RFC 140 stage 1, command `C10`) — `logo_uri` is read fresh and passed through unchanged, not a parameter of this command | admin user id | client id | `homepage_uri_changed`, `privacy_policy_uri_changed`, `tos_uri_changed` (all required — booleans, never the URLs themselves) | A |
+| `client.app_identity_changed` | Update a client's `homepage_uri`, `privacy_policy_uri` and `tos_uri` (RFC 140 stage 1, command `C10`) — `logo_uri` is read fresh and passed through unchanged, not a parameter of this command | admin user id | client id | `homepage_uri_changed`, `privacy_policy_uri_changed`, `tos_uri_changed` (all required — booleans, never the URLs themselves); `step_up` (required) | A |
 | `client.scope_list.made_explicit` | Migration `0056`'s own Rust step gives an app whose `allowed_scopes` held no scope (empty, or whitespace only) an explicit list — `openid`, then every other scope `scope_definition` defines (RFC 152 D9, command `C27`) | — | client id | `scopes` (required — the explicit list given, space-separated) | A |
 
 **New row, RFC 140 stage 1.** This event was declared in
@@ -487,11 +487,12 @@ setup wizard too).
 | Event name | Operation | Actor | Target | Note fields | Class |
 |---|---|---|---|---|---|
 | `settings.default_language.changed` | The server default language was changed, from the admin settings page or the setup wizard (command `S01`) | admin user id | — | `old`, `new` (both required) | A |
-| `settings.hibp_mode.changed` | The breach-password (HIBP) check mode was changed, from the setup wizard or Sign-in settings (command `S02`; no defect closed — already atomic before sealing; RFC 149 Q3b widened the second caller) | admin user id | — | `old`, `new` (both required) | A |
+| `settings.hibp_mode.changed` | The breach-password (HIBP) check mode was changed, from the setup wizard or Sign-in settings (command `S02`; no defect closed — already atomic before sealing; RFC 149 Q3b widened the second caller) | admin user id | — | `old`, `new` (both required); `step_up` (required) | A |
 | `settings.idle_timeout.changed` | The idle-session-timeout value was changed, from the admin settings page (command `S03`) | admin user id | — | `old`, `new` (both required) | A |
 | `settings.max_sessions.changed` | The concurrent-session cap was changed, from the admin settings page (command `S04`) | admin user id | — | `old`, `new` (both required) | A |
 | `settings.metrics_token.rotated` | The `/metrics` endpoint's bearer token was rotated, from the CLI only (command `S05`) | — (no authenticated actor; CLI, master-key authority) | — | none — neither the new nor the old hash may be recorded | A |
 | `settings.password_min_len.changed` | The minimum new-password character count was changed, from the *Authentication* settings tab (command `S11`, RFC 151) | admin user id | — | `old`, `new` (both required) | A |
+| `settings.first_run.opened` | The first-run window opened, immediately after the web setup wizard creates the initial admin (command `S12`, RFC 156 D1) | admin user id (the just-created admin) | — | none | A |
 
 ### Self-service settings (`auth.smtp_config.*`)
 

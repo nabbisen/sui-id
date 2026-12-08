@@ -659,7 +659,13 @@ fn derive_ranges_matches_the_accepted_stage1_table() {
         // and a multi-column `CHECK`), but it is already excluded (not
         // seeded data, the same footing as `sessions` at migration 57)
         // -- opens no new boundary; same mechanical move.
-        vec![2, 3, 4, 13, 15, 21, 24, 35, 36, 37, 58, 62],
+        // RFC 156 D1 (migration 0063): extends it again, to 63. A
+        // single nullable `ADD COLUMN` (`first_run_session_id`) on
+        // `server_settings`, with no `CHECK` and no `NOT NULL` --
+        // matches none of the generator's three "ask a human" shapes,
+        // so it opens no new boundary; same mechanical move 0060's
+        // nullable `ADD COLUMN` already made.
+        vec![2, 3, 4, 13, 15, 21, 24, 35, 36, 37, 58, 63],
         "range ends changed -- full ranges: {ranges:#?}"
     );
 
