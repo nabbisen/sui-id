@@ -897,3 +897,1127 @@ fn every_contract_route_classification_matches_its_handlers_body() {
         }
     }
 }
+
+// ── `0.99.0` stage 1 §3.6 item 3 (RFC 156 §6 row 11) ──────────────────────
+//
+// The behavioural sweep over every "door" route in
+// `contracts/step-up-routes.toml`, not just the handful driven by hand
+// above. A valid request from a stale session must answer with the
+// step-up redirect and leave the audit log untouched; the same request,
+// fresh, must either record exactly one event whose note carries
+// `step_up=fresh:`, or (the two enrolment starts, the two confirm-screen-
+// only renders) write none at all, which each of their own cases below
+// asserts explicitly.
+//
+// *Mutation 1:* `let _ =` on one handler's `require_fresh_step_up`. That
+// route's own stale-session assertion below fails -- the write goes
+// through instead of redirecting.
+// *Mutation 2:* remove B4 (the in-transaction re-check) from one of the
+// commands behind these routes. That route's own fresh-session assertion
+// fails -- its event's note no longer carries `step_up=fresh:`, because
+// nothing computes it any more.
+
+/// How many audit rows exist right now.
+async fn audit_count(state: &AppState) -> i64 {
+    scalar(state, "SELECT COUNT(*) FROM audit_log".to_owned()).await
+}
+
+/// Drives one door route from a stale session (expect the step-up
+/// redirect, no new row) and then, after a fresh step-up, drives the
+/// same request again (expect no step-up redirect, and either exactly
+/// one new row for `expected_action` whose note carries
+/// `step_up=fresh:`, or -- when `expected_action` is `None` -- no new
+/// row at all).
+async fn drive_door_route(
+    state: &AppState,
+    session: &str,
+    path: &str,
+    body: &str,
+    expected_action: Option<&str>,
+) {
+    let csrf = fetch_csrf(state, session).await;
+    make_step_up_stale(state, session).await;
+    let before = audit_count(state).await;
+    let resp = post(state, path, session, &csrf, body).await;
+    assert!(
+        is_step_up_redirect(&resp),
+        "{path}: a stale session must get the step-up redirect, got {} {:?}",
+        resp.status(),
+        resp.headers().get(header::LOCATION)
+    );
+    assert_eq!(
+        audit_count(state).await,
+        before,
+        "{path}: a stale request must write nothing"
+    );
+
+    refresh_step_up(state, session).await;
+    let csrf = fetch_csrf(state, session).await;
+    let before = audit_count(state).await;
+    let resp = post(state, path, session, &csrf, body).await;
+    assert!(
+        !is_step_up_redirect(&resp),
+        "{path}: a fresh request must not be turned away, got {} {:?}",
+        resp.status(),
+        resp.headers().get(header::LOCATION)
+    );
+    match expected_action {
+        Some(action) => {
+            let after = audit_count(state).await;
+            assert!(
+                after > before,
+                "{path}: a fresh request must record its event"
+            );
+            let new_rows = sui_id_store::repos::audit::recent(&state.db, after - before)
+                .await
+                .expect("audit tail");
+            let matches: Vec<_> = new_rows.iter().filter(|r| r.action == action).collect();
+            assert_eq!(
+                matches.len(),
+                1,
+                "{path}: expected exactly one {action} row among the new ones: {new_rows:?}"
+            );
+            let row = matches[0];
+            assert!(
+                row.note
+                    .as_deref()
+                    .is_some_and(|n| n.contains("step_up=fresh:totp:")),
+                "{path}: note must carry step_up=fresh:totp: : {row:?}"
+            );
+        }
+        None => {
+            assert_eq!(
+                audit_count(state).await,
+                before,
+                "{path}: a fresh request must still record no event"
+            );
+        }
+    }
+}
+
+async fn seed_target_user(state: &AppState, username: &str) -> sui_id_shared::ids::UserId {
+    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin user");
+    create_user_with_password(
+        &state.db,
+        &state.clock,
+        &admin_actor_for(admin.id),
+        sui_id_core::admin::CreateUserSpec {
+            username,
+            display_name: None,
+            email: None,
+            is_admin: false,
+        },
+        "a-target-users-password-1",
+    )
+    .await
+    .expect("create target user")
+    .id
+}
+
+#[tokio::test]
+async fn door_users_set_disabled() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let target = seed_target_user(&state, "door-disable-target").await;
+    drive_door_route(
+        &state,
+        &session,
+        &format!("/admin/users/{target}/disabled"),
+        "disabled=true&_confirmed=1",
+        Some("user.disable"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn door_users_delete() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let target = seed_target_user(&state, "door-delete-target").await;
+    drive_door_route(
+        &state,
+        &session,
+        &format!("/admin/users/{target}/delete"),
+        "_confirmed=1",
+        Some("user.delete"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn door_users_mfa_reset() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let target = seed_target_user(&state, "door-mfa-reset-target").await;
+    drive_door_route(
+        &state,
+        &session,
+        &format!("/admin/users/{target}/mfa-reset"),
+        "_confirmed=1",
+        Some("mfa.admin_reset"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn door_users_recovery_link() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let target = seed_target_user(&state, "door-recovery-link-target").await;
+    drive_door_route(
+        &state,
+        &session,
+        &format!("/admin/users/{target}/recovery-link"),
+        "_confirmed=1&reason=lost+the+device",
+        Some("user.recovery_link.issued"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn door_users_set_role() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let target = seed_target_user(&state, "door-role-change-target").await;
+    drive_door_route(
+        &state,
+        &session,
+        &format!("/admin/users/{target}/role"),
+        "_confirmed=1&role=auditor",
+        Some("user.role_change"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn door_users_rename() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let target = seed_target_user(&state, "door-rename-target").await;
+    drive_door_route(
+        &state,
+        &session,
+        &format!("/admin/users/{target}/rename"),
+        "new_username=door-rename-target-renamed",
+        Some("user.username_change"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn door_users_email_change() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let target = seed_target_user(&state, "door-email-change-target").await;
+    drive_door_route(
+        &state,
+        &session,
+        &format!("/admin/users/{target}/email-change"),
+        "new_address=door-email-change-target%40example.com",
+        Some("user.email_change_requested"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn door_users_email_change_confirm_screen() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let target = seed_target_user(&state, "door-email-confirm-screen-target").await;
+    drive_door_route(
+        &state,
+        &session,
+        &format!("/admin/users/{target}/email-change/confirm"),
+        "new_address=door-email-confirm-screen-target%40example.com",
+        None,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn door_users_release() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let target = seed_target_user(&state, "door-release-target").await;
+    // Rename away first, via the real rename route, so the original
+    // username is retired -- the seed this release case needs.
+    let csrf = fetch_csrf(&state, &session).await;
+    let resp = post(
+        &state,
+        &format!("/admin/users/{target}/rename"),
+        &session,
+        &csrf,
+        "new_username=door-release-target-renamed",
+    )
+    .await;
+    assert!(resp.status().is_redirection(), "seed rename must succeed");
+
+    drive_door_route(
+        &state,
+        &session,
+        "/admin/users/retired-names/door-release-target/release",
+        "_confirmed=1",
+        Some("user.username_release"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn door_users_unlink_federation() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let target = seed_target_user(&state, "door-unlink-target").await;
+    let provider_id = sui_id_shared::ids::FederationProviderId::new();
+    let now = chrono::Utc::now();
+    sui_id_store::repos::federation_provider::create(
+        &state.db,
+        &sui_id_store::models::FederationProviderRow {
+            id: provider_id,
+            slug: "door-unlink-provider".into(),
+            display_name: "Door Unlink".into(),
+            issuer: "https://door-unlink.example".into(),
+            client_id: "client".into(),
+            client_secret_enc: None,
+            scopes: "openid email".into(),
+            provision_mode: sui_id_store::models::ProvisionMode::LinkOnly,
+            enabled: false,
+            allowed_origins: String::new(),
+            config_version: 0,
+            activation_generation: 0,
+            validation_status: sui_id_store::models::ValidationStatus::RequiresReview,
+            evidence_config_version: None,
+            evidence_activation_generation: None,
+            evidence_policy_digest: None,
+            evidence_observed_at: None,
+            evidence_metadata_fingerprint: None,
+            evidence_jwks_fingerprint: None,
+            created_at: now,
+            updated_at: now,
+            id_token_algs: Some("RS256".into()),
+        },
+        None,
+    )
+    .await
+    .expect("seed federation provider");
+    sui_id_store::repos::federation_link::upsert(
+        &state.db,
+        sui_id_store::models::FederationLinkRow {
+            user_id: target,
+            provider_id,
+            upstream_sub: format!("sub-{target}"),
+            upstream_email: None,
+            linked_at: now,
+            last_seen_at: now,
+        },
+    )
+    .await
+    .expect("seed federation link");
+
+    drive_door_route(
+        &state,
+        &session,
+        &format!("/admin/users/{target}/federation/{provider_id}/unlink"),
+        "_confirmed=1",
+        Some("federation.link.deleted"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn door_clients_set_disabled() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let (client_id, _secret) = create_client(&state, &session).await;
+    drive_door_route(
+        &state,
+        &session,
+        &format!("/admin/clients/{client_id}/disabled"),
+        "disabled=true&_confirmed=1",
+        Some("client.disable"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn door_clients_delete() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let (client_id, _secret) = create_client(&state, &session).await;
+    drive_door_route(
+        &state,
+        &session,
+        &format!("/admin/clients/{client_id}/delete"),
+        "_confirmed=1",
+        Some("client.delete"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn door_clients_rotate_secret() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let (client_id, _secret) = create_client(&state, &session).await;
+    drive_door_route(
+        &state,
+        &session,
+        &format!("/admin/clients/{client_id}/rotate-secret"),
+        "_confirmed=1",
+        Some("client.rotate_secret"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn door_signing_keys_rotate() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    drive_door_route(
+        &state,
+        &session,
+        "/admin/signing-keys/rotate",
+        "_confirmed=1",
+        Some("signing_key.rotate"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn door_signing_keys_delete() {
+    use std::sync::Arc;
+    use sui_id_core::time::MockClock;
+
+    let mut state = test_app();
+    let session = complete_setup_and_login(&state).await;
+
+    // Rotate once (fresh) so the original key can retire, then jump the
+    // clock past `JWKS_MAX_AGE_SECS` so it genuinely does.
+    let csrf = fetch_csrf(&state, &session).await;
+    let resp = post(
+        &state,
+        "/admin/signing-keys/rotate",
+        &session,
+        &csrf,
+        "_confirmed=1",
+    )
+    .await;
+    assert!(resp.status().is_redirection(), "seed rotation must succeed");
+    let original_id = sui_id_store::repos::signing_keys::signer(&state.db, state.clock.now())
+        .await
+        .expect("signer")
+        .id
+        .to_string();
+    let later = state.clock.now()
+        + chrono::Duration::seconds(sui_id_store::repos::signing_keys::JWKS_MAX_AGE_SECS + 1);
+    state.clock = Arc::new(MockClock::at(later));
+
+    drive_door_route(
+        &state,
+        &session,
+        &format!("/admin/signing-keys/{original_id}/delete"),
+        "_confirmed=1",
+        Some("signing_key.delete"),
+    )
+    .await;
+}
+
+fn a_test_federation_provider_row(
+    id: sui_id_shared::ids::FederationProviderId,
+    issuer: &str,
+    slug: &str,
+) -> sui_id_store::models::FederationProviderRow {
+    let now = chrono::Utc::now();
+    sui_id_store::models::FederationProviderRow {
+        id,
+        slug: slug.into(),
+        display_name: "Door Federation".into(),
+        issuer: issuer.into(),
+        client_id: "client".into(),
+        client_secret_enc: None,
+        scopes: "openid email".into(),
+        provision_mode: sui_id_store::models::ProvisionMode::LinkOnly,
+        enabled: false,
+        allowed_origins: String::new(),
+        config_version: 0,
+        activation_generation: 0,
+        validation_status: sui_id_store::models::ValidationStatus::RequiresReview,
+        evidence_config_version: None,
+        evidence_activation_generation: None,
+        evidence_policy_digest: None,
+        evidence_observed_at: None,
+        evidence_metadata_fingerprint: None,
+        evidence_jwks_fingerprint: None,
+        created_at: now,
+        updated_at: now,
+        id_token_algs: Some("RS256".into()),
+    }
+}
+
+#[tokio::test]
+async fn door_federation_providers_disable() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let provider_id = sui_id_shared::ids::FederationProviderId::new();
+    let row = a_test_federation_provider_row(
+        provider_id,
+        "https://door-disable.example",
+        "door-disable-provider",
+    );
+    sui_id_store::repos::federation_provider::create_enabled_for_test(&state.db, &row, None)
+        .await
+        .expect("seed enabled provider");
+
+    drive_door_route(
+        &state,
+        &session,
+        &format!("/admin/federation-providers/{provider_id}/disable"),
+        "_confirmed=1",
+        Some("federation.provider.disabled"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn door_federation_providers_delete() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let provider_id = sui_id_shared::ids::FederationProviderId::new();
+    let row = a_test_federation_provider_row(
+        provider_id,
+        "https://door-delete.example",
+        "door-delete-provider",
+    );
+    sui_id_store::repos::federation_provider::create(&state.db, &row, None)
+        .await
+        .expect("seed disabled, unconfigured provider");
+
+    drive_door_route(
+        &state,
+        &session,
+        &format!("/admin/federation-providers/{provider_id}/delete"),
+        "_confirmed=1",
+        Some("federation.provider.deleted"),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn door_federation_providers_enable() {
+    let mut state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    state.http_client = std::sync::Arc::new(Some(super::tls_mock::federation_test_client(
+        super::tls_mock::LoopbackFixtureResolver,
+    )));
+    let (issuer, _slot) = super::federation_fail_closed::mock_upstream().await;
+    super::federation_fail_closed::add_federation_provider_config(&mut state, &issuer);
+    let provider_id = sui_id_shared::ids::FederationProviderId::new();
+    let row = a_test_federation_provider_row(provider_id, &issuer, "up");
+    sui_id_store::repos::federation_provider::create(
+        &state.db,
+        &row,
+        Some(super::federation_fail_closed::TEST_CLIENT_SECRET),
+    )
+    .await
+    .expect("seed disabled, configured provider");
+
+    drive_door_route(
+        &state,
+        &session,
+        &format!("/admin/federation-providers/{provider_id}/enable"),
+        "_confirmed=1",
+        Some("federation.provider.enabled"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn door_settings_idle_timeout_confirm() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    drive_door_route(
+        &state,
+        &session,
+        "/admin/settings/security/idle-timeout-confirm",
+        "confirmed=1&secs=900",
+        Some("settings.idle_timeout.changed"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn door_settings_max_sessions_confirm() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    drive_door_route(
+        &state,
+        &session,
+        "/admin/settings/security/max-sessions-confirm",
+        "confirmed=1&cap=5",
+        Some("settings.max_sessions.changed"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn door_settings_password_min_len_confirm() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    drive_door_route(
+        &state,
+        &session,
+        "/admin/settings/authentication/password-min-len-confirm",
+        "confirmed=1&len=20",
+        Some("settings.password_min_len.changed"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn door_settings_hibp_mode_confirm() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    set_hibp_mode(&state, sui_id_store::models::HibpMode::Block).await;
+    drive_door_route(
+        &state,
+        &session,
+        "/admin/settings/authentication/hibp-mode-confirm",
+        "confirmed=1&mode=off",
+        Some("settings.hibp_mode.changed"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn door_settings_email_confirm() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+
+    // `email_post` is ungated; stage the pending change once, with no
+    // regard to the session's own step-up state later.
+    let csrf = fetch_csrf(&state, &session).await;
+    let create_resp = post(
+        &state,
+        "/admin/settings/email",
+        &session,
+        &csrf,
+        "host=smtp.example.com&port=587&tls_mode=starttls&username=&\
+         password=door-settings-email-confirm-pw&from_address=noreply%40example.com&\
+         from_name=&base_url=https%3A%2F%2Fexample.com",
+    )
+    .await;
+    assert!(
+        create_resp.status().is_redirection(),
+        "staging the pending change must succeed, got {}",
+        create_resp.status()
+    );
+    let location = create_resp
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .expect("Location header")
+        .to_owned();
+    let pending_change_id = location
+        .split("pending_change_id=")
+        .nth(1)
+        .expect("pending_change_id in Location")
+        .to_owned();
+    let body = format!("pending_change_id={pending_change_id}");
+
+    // The confirm route is bound to this exact session and csrf token
+    // (RFC the pending change's own binding check) -- unlike
+    // `drive_door_route`, neither attempt below re-fetches a csrf token.
+    make_step_up_stale(&state, &session).await;
+    let before = audit_count(&state).await;
+    let resp = post(
+        &state,
+        "/admin/settings/email/confirm",
+        &session,
+        &csrf,
+        &body,
+    )
+    .await;
+    assert!(
+        is_step_up_redirect(&resp),
+        "a stale session must get the step-up redirect, got {} {:?}",
+        resp.status(),
+        resp.headers().get(header::LOCATION)
+    );
+    assert_eq!(
+        audit_count(&state).await,
+        before,
+        "a stale confirm must write nothing"
+    );
+
+    refresh_step_up(&state, &session).await;
+    let before = audit_count(&state).await;
+    let resp = post(
+        &state,
+        "/admin/settings/email/confirm",
+        &session,
+        &csrf,
+        &body,
+    )
+    .await;
+    assert!(
+        !is_step_up_redirect(&resp),
+        "a fresh confirm must not be turned away, got {} {:?}",
+        resp.status(),
+        resp.headers().get(header::LOCATION)
+    );
+    assert_eq!(
+        audit_count(&state).await,
+        before + 1,
+        "a fresh confirm must record exactly one event"
+    );
+    let row = sui_id_store::repos::audit::recent(&state.db, 1)
+        .await
+        .expect("audit tail")
+        .into_iter()
+        .next()
+        .expect("a row");
+    assert_eq!(row.action, "settings.pending_change.applied");
+    assert!(
+        row.note
+            .as_deref()
+            .is_some_and(|n| n.contains("step_up=fresh:totp:")),
+        "note must carry step_up=fresh:totp: : {row:?}"
+    );
+}
+
+#[tokio::test]
+async fn door_me_security_email_change() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    drive_door_route(
+        &state,
+        &session,
+        "/me/security/email/change",
+        "new_address=door-me-email-change%40example.com",
+        Some("auth.email.change_requested"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn door_me_security_email_change_confirm_screen() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    drive_door_route(
+        &state,
+        &session,
+        "/me/security/email/change/confirm",
+        "new_address=door-me-email-confirm-screen%40example.com",
+        None,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn door_me_security_mfa_enroll_start() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    drive_door_route(&state, &session, "/me/security/mfa/enroll/start", "", None).await;
+}
+
+/// Scrapes the Base32 TOTP secret out of the enroll-start page, the same
+/// shape [`enroll_mfa_for`] uses internally.
+fn scrape_totp_secret(html: &str) -> String {
+    let label_at = html
+        .find("秘密鍵:")
+        .or_else(|| html.find("Secret:"))
+        .expect("secret label rendered");
+    let rest = &html[label_at..];
+    let span_at = rest.find("<span class=\"code ml-1\"").expect("secret span");
+    let after_open = &rest[span_at..];
+    let gt = after_open.find('>').expect("span open close");
+    let inner = &after_open[gt + 1..];
+    let end = inner.find("</span>").expect("secret end");
+    inner[..end].to_owned()
+}
+
+#[tokio::test]
+async fn door_me_security_mfa_enroll_confirm() {
+    use sui_id_core::totp;
+
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+
+    // Start enrolment once (its own stale/fresh behaviour is covered by
+    // `door_me_security_mfa_enroll_start` above) to get a pending secret.
+    let csrf = fetch_csrf(&state, &session).await;
+    let resp = post(&state, "/me/security/mfa/enroll/start", &session, &csrf, "").await;
+    assert_eq!(resp.status(), StatusCode::OK, "enroll start must succeed");
+    let html = String::from_utf8_lossy(&read_body(resp.into_body()).await).to_string();
+    let secret = decode_b32(&scrape_totp_secret(&html));
+
+    make_step_up_stale(&state, &session).await;
+    let before = audit_count(&state).await;
+    let csrf = fetch_csrf(&state, &session).await;
+    let stale_code = a_code_no_window_accepts(&secret).await;
+    let resp = post(
+        &state,
+        "/me/security/mfa/enroll/confirm",
+        &session,
+        &csrf,
+        &format!("code={stale_code}"),
+    )
+    .await;
+    assert!(
+        is_step_up_redirect(&resp),
+        "a stale session must get the step-up redirect, got {} {:?}",
+        resp.status(),
+        resp.headers().get(header::LOCATION)
+    );
+    assert_eq!(
+        audit_count(&state).await,
+        before,
+        "a stale confirm must write nothing"
+    );
+
+    refresh_step_up(&state, &session).await;
+    let csrf = fetch_csrf(&state, &session).await;
+    let now = chrono::Utc::now().timestamp();
+    let code = totp::code_for_step(&secret, now / 30).await;
+    let before = audit_count(&state).await;
+    let resp = post(
+        &state,
+        "/me/security/mfa/enroll/confirm",
+        &session,
+        &csrf,
+        &format!("code={code:06}"),
+    )
+    .await;
+    assert!(
+        !is_step_up_redirect(&resp),
+        "a fresh confirm must not be turned away, got {} {:?}",
+        resp.status(),
+        resp.headers().get(header::LOCATION)
+    );
+    assert_eq!(
+        audit_count(&state).await,
+        before + 1,
+        "a fresh confirm must record exactly one event"
+    );
+    let row = sui_id_store::repos::audit::recent(&state.db, 1)
+        .await
+        .expect("audit tail")
+        .into_iter()
+        .next()
+        .expect("a row");
+    assert_eq!(row.action, "auth.mfa.factor_added");
+    assert!(
+        row.note
+            .as_deref()
+            .is_some_and(|n| n.contains("step_up=fresh:totp:")),
+        "note must carry step_up=fresh:totp: : {row:?}"
+    );
+}
+
+#[tokio::test]
+async fn door_me_security_mfa_disable() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    enroll_mfa_for(&state, &session).await;
+    drive_door_route(
+        &state,
+        &session,
+        "/me/security/mfa/disable",
+        "",
+        Some("auth.mfa.factor_removed"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn door_me_security_mfa_recovery_codes_regenerate() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    enroll_mfa_for(&state, &session).await;
+    drive_door_route(
+        &state,
+        &session,
+        "/me/security/mfa/recovery-codes/regenerate",
+        "",
+        Some("auth.mfa.factor_added"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn door_me_security_passkey_register_start() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    drive_door_route(
+        &state,
+        &session,
+        "/me/security/passkeys/register/start",
+        "nickname=Door+Test+Key",
+        None,
+    )
+    .await;
+}
+
+fn json_path(body: &[u8]) -> String {
+    let v: serde_json::Value = serde_json::from_slice(body).expect("JSON body");
+    v["path"].as_str().expect("path field").to_owned()
+}
+
+/// Drives a real WebAuthn registration ceremony's `start` half, returning
+/// the pending/nickname cookies and the completion's own `credential` form
+/// value, ready to post to `/me/security/passkeys/register/complete`.
+async fn register_start_for_complete(
+    state: &AppState,
+    session: &str,
+    csrf: &str,
+    nickname: &str,
+    passkey: &super::webauthn_softauth::SoftPasskey,
+) -> (String, String, String) {
+    let resp = post(
+        state,
+        "/me/security/passkeys/register/start",
+        session,
+        csrf,
+        &format!(
+            "nickname={nickname}&current_password={}",
+            urlencode(PASSWORD)
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK, "register/start");
+    let webauthn_pending =
+        extract_set_cookie(resp.headers(), "sui_id_webauthn_pending").expect("pending cookie");
+    let nickname_cookie =
+        extract_set_cookie(resp.headers(), "sui_id_webauthn_nickname").expect("nickname cookie");
+    let ccr: serde_json::Value =
+        serde_json::from_slice(&read_body(resp.into_body()).await).expect("CCR JSON");
+    let challenge = ccr["publicKey"]["challenge"]
+        .as_str()
+        .expect("challenge")
+        .to_owned();
+    let credential = passkey.register("idp.test", "https://idp.test", &challenge);
+    (webauthn_pending, nickname_cookie, credential)
+}
+
+#[tokio::test]
+async fn door_me_security_passkey_register_complete() {
+    use super::webauthn_softauth::SoftPasskey;
+
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+
+    // -- stale: the door gate's own lapse, before completion is posted --
+    let csrf = fetch_csrf(&state, &session).await;
+    make_step_up_stale(&state, &session).await;
+    let before = audit_count(&state).await;
+    let resp = post(
+        &state,
+        "/me/security/passkeys/register/complete",
+        &session,
+        &csrf,
+        "credential=%7B%7D",
+    )
+    .await;
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "the completion must answer 200, never a redirect"
+    );
+    let path = json_path(&read_body(resp.into_body()).await);
+    assert!(
+        path.starts_with("/me/security/step-up?return_to="),
+        "a stale session must be sent through step-up, got {path}"
+    );
+    assert_eq!(
+        audit_count(&state).await,
+        before,
+        "a stale completion must write nothing"
+    );
+
+    // -- fresh: a genuine ceremony through register/start, then complete --
+    refresh_step_up(&state, &session).await;
+    let csrf = fetch_csrf(&state, &session).await;
+    let passkey = SoftPasskey::generate(vec![9, 9, 9, 9]);
+    let (webauthn_pending, nickname_cookie, credential) =
+        register_start_for_complete(&state, &session, &csrf, "Door+Complete+Key", &passkey).await;
+
+    let before = audit_count(&state).await;
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/me/security/passkeys/register/complete")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header(
+                    header::COOKIE,
+                    format!(
+                        "sui_id_session={session}; sui_id_csrf={csrf}; \
+                         sui_id_webauthn_pending={webauthn_pending}; \
+                         sui_id_webauthn_nickname={nickname_cookie}"
+                    ),
+                )
+                .body(Body::from(format!(
+                    "credential={}&_csrf={csrf}",
+                    urlencode(&credential)
+                )))
+                .expect("req"),
+        )
+        .await
+        .expect("register complete");
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "the completion must answer 200, never a redirect"
+    );
+    let path = json_path(&read_body(resp.into_body()).await);
+    assert_eq!(path, "/me/security/passkeys?passkey_notice=added");
+    assert_eq!(
+        audit_count(&state).await,
+        before + 1,
+        "a fresh completion must record exactly one event"
+    );
+    let row = sui_id_store::repos::audit::recent(&state.db, 1)
+        .await
+        .expect("audit tail")
+        .into_iter()
+        .next()
+        .expect("a row");
+    assert_eq!(row.action, "auth.mfa.factor_added");
+    assert!(
+        row.note
+            .as_deref()
+            .is_some_and(|n| n.contains("step_up=fresh:totp:")),
+        "note must carry step_up=fresh:totp: : {row:?}"
+    );
+}
+
+#[tokio::test]
+async fn door_me_security_passkey_delete() {
+    use super::webauthn_softauth::SoftPasskey;
+
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let csrf = fetch_csrf(&state, &session).await;
+    let passkey = SoftPasskey::generate(vec![7, 7, 7, 7]);
+    let (webauthn_pending, nickname_cookie, credential) =
+        register_start_for_complete(&state, &session, &csrf, "Door+Delete+Key", &passkey).await;
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/me/security/passkeys/register/complete")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header(
+                    header::COOKIE,
+                    format!(
+                        "sui_id_session={session}; sui_id_csrf={csrf}; \
+                         sui_id_webauthn_pending={webauthn_pending}; \
+                         sui_id_webauthn_nickname={nickname_cookie}"
+                    ),
+                )
+                .body(Body::from(format!(
+                    "credential={}&_csrf={csrf}",
+                    urlencode(&credential)
+                )))
+                .expect("req"),
+        )
+        .await
+        .expect("register complete");
+    assert_eq!(resp.status(), StatusCode::OK, "register complete");
+
+    let session_id: sui_id_shared::ids::SessionId = session.parse().expect("session id");
+    let session_row = sui_id_store::repos::sessions::get(&state.db, session_id)
+        .await
+        .expect("session row");
+    let cred = sui_id_store::repos::user_webauthn_credentials::list_for_user(
+        &state.db,
+        session_row.user_id,
+    )
+    .await
+    .expect("list credentials")
+    .into_iter()
+    .next()
+    .expect("a registered passkey");
+
+    drive_door_route(
+        &state,
+        &session,
+        &format!("/me/security/passkeys/{}/delete", cred.id),
+        "",
+        Some("auth.mfa.factor_removed"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn door_me_security_revoke_all_others() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    drive_door_route(
+        &state,
+        &session,
+        "/me/security/sessions/revoke-all-others",
+        &format!("current_session={session}"),
+        Some("auth.sessions.revoked"),
+    )
+    .await;
+}
+
+/// RFC 156 §6 row 11 / `0.99.0` stage 1 §3.6 item 3: every door route in
+/// `contracts/step-up-routes.toml` has its own case above -- a new one
+/// added to the contract with no matching case here fails this test,
+/// not silently passing the sweep.
+#[test]
+fn every_door_route_has_its_own_behavioural_case() {
+    use std::collections::BTreeSet;
+    const COVERED: &[&str] = &[
+        "/admin/users/{id}/disabled",
+        "/admin/users/{id}/delete",
+        "/admin/users/{id}/mfa-reset",
+        "/admin/users/{id}/recovery-link",
+        "/admin/users/{id}/role",
+        "/admin/users/{id}/rename",
+        "/admin/users/{id}/email-change",
+        "/admin/users/{id}/email-change/confirm",
+        "/admin/users/retired-names/{username}/release",
+        "/admin/users/{user_id}/federation/{provider_id}/unlink",
+        "/admin/clients/{id}/disabled",
+        "/admin/clients/{id}/delete",
+        "/admin/clients/{id}/rotate-secret",
+        "/admin/signing-keys/rotate",
+        "/admin/signing-keys/{id}/delete",
+        "/admin/federation-providers/{id}/enable",
+        "/admin/federation-providers/{id}/disable",
+        "/admin/federation-providers/{id}/delete",
+        "/admin/settings/security/idle-timeout-confirm",
+        "/admin/settings/security/max-sessions-confirm",
+        "/admin/settings/authentication/password-min-len-confirm",
+        "/admin/settings/authentication/hibp-mode-confirm",
+        "/admin/settings/email/confirm",
+        "/me/security/email/change",
+        "/me/security/email/change/confirm",
+        "/me/security/mfa/enroll/start",
+        "/me/security/mfa/enroll/confirm",
+        "/me/security/mfa/disable",
+        "/me/security/mfa/recovery-codes/regenerate",
+        "/me/security/passkeys/register/start",
+        "/me/security/passkeys/register/complete",
+        "/me/security/passkeys/{id}/delete",
+        "/me/security/sessions/revoke-all-others",
+    ];
+    let covered: BTreeSet<&str> = COVERED.iter().copied().collect();
+    assert_eq!(covered.len(), COVERED.len(), "COVERED lists a path twice");
+    let contract = step_up_routes_contract();
+    let doors: BTreeSet<String> = contract
+        .route
+        .iter()
+        .filter(|r| r.class.as_str() == "door")
+        .map(|r| r.path.clone())
+        .collect();
+    let covered_owned: BTreeSet<String> = covered.iter().map(|s| s.to_string()).collect();
+    assert_eq!(
+        covered_owned, doors,
+        "every door route in contracts/step-up-routes.toml needs its own case in this file"
+    );
+}
