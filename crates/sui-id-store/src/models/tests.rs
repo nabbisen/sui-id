@@ -1,5 +1,6 @@
 use super::{
     HibpMode, Role, SettingChange, SignInTimeSource, UserRow, UserSource, classify_hibp_mode_change,
+    classify_idle_timeout_change, classify_max_sessions_change, classify_password_min_len_change,
 };
 use chrono::Utc;
 
@@ -52,6 +53,60 @@ fn every_pair_classifies_as_its_own_direction() {
             };
             assert_eq!(got, expected, "{old:?} -> {new:?}");
         }
+    }
+}
+
+/// `0.99.0` stage 1 §3.3 / §4: `0` on either side, the floor/ceiling-
+/// adjacent bounds, and equality -- both classifiers share
+/// `classify_off_is_weakest`, so one table exercises both.
+/// **Mutation:** treating `0` as merely the smallest number (a plain
+/// ascending comparison with no off-is-weakest special case) would
+/// classify `900 -> 0` as a strengthening and `0 -> 900` as a
+/// weakening; both cases below are the opposite.
+#[test]
+fn idle_timeout_and_max_sessions_classify_off_as_the_weakest_value() {
+    let cases: &[(i64, i64, SettingChange)] = &[
+        (0, 0, SettingChange::Unchanged),
+        (0, 900, SettingChange::Strengthened),
+        (900, 0, SettingChange::Weakened),
+        (900, 900, SettingChange::Unchanged),
+        (900, 1800, SettingChange::Weakened),
+        (1800, 900, SettingChange::Strengthened),
+        (0, 1, SettingChange::Strengthened),
+        (1, 0, SettingChange::Weakened),
+    ];
+    for &(old, new, expected) in cases {
+        assert_eq!(
+            classify_idle_timeout_change(old, new),
+            expected,
+            "idle timeout {old} -> {new}"
+        );
+        assert_eq!(
+            classify_max_sessions_change(old, new),
+            expected,
+            "max sessions {old} -> {new}"
+        );
+    }
+}
+
+/// `0.99.0` stage 1 §3.3 / §4: unlike the two above, lower is simply
+/// weaker here -- no `0`/"off" sentinel, including at `0` itself.
+#[test]
+fn password_min_len_classifies_lower_as_weaker_with_no_off_sentinel() {
+    let cases: &[(i64, i64, SettingChange)] = &[
+        (12, 12, SettingChange::Unchanged),
+        (12, 16, SettingChange::Strengthened),
+        (16, 12, SettingChange::Weakened),
+        (0, 0, SettingChange::Unchanged),
+        (0, 12, SettingChange::Strengthened),
+        (12, 0, SettingChange::Weakened),
+    ];
+    for &(old, new, expected) in cases {
+        assert_eq!(
+            classify_password_min_len_change(old, new),
+            expected,
+            "{old} -> {new}"
+        );
     }
 }
 
