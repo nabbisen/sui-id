@@ -7,10 +7,12 @@
   *Amended*).
 - **Implemented and reviewed 2026-12-09.** Built in one commit by the implementation role, which went through two fix
   rounds after review. The fix, this RFC and this README land together, in the commit that carries `0.98.1`'s change.
-- **Release:** `0.98.1`, not yet published.
+- **Released and published 2026-12-09 as `0.98.1`.** The signed tag `0.98.1` is at `017ba5c`; publish run
+  `48280804500`. Before the tag, on that commit: `CI` `48269502837` (29 of 29), `Security audit` `48269507640` (2 of 2),
+  and the rehearsal `48269445779` (5 of 5), with its LDAP + SMTP check.
 
-**Whose turn it is:** the implementation role's, on `0.98.1`'s release preparation, after the architect's landing commit
-is on their disk.
+**Whose turn it is:** the architect's, on the closure assessment that moves this RFC to `done/`. Then `0.99.0` stage 1,
+which now also gates a weakening of S03, S04 and S11 (RFC 156 §8).
 
 **What the review measured, on the commit, by the architect:**
 - the §6 rows' mutations the returns reported, and these, run again: the new-tab link's `target` removed; the door
@@ -18,5 +20,9 @@ is on their disk.
 - the audit event reference's list of events that record `step_up`, compared with the descriptors: 18 and 18;
 - the router has no `put`, `patch` or `delete` route that the POST-only contract could miss.
 
-**After the release:** the architect's measurement that led to this RFC, the decisions on it and the reviews are
-published here, with an exposure note, as for `serde_json` in `0.98.0`.
+**Exposure note, published 2026-12-09:** [`exposure-2026-12-09.md`](exposure-2026-12-09.md). `0.98.0` and earlier are
+affected, and `0.98.1` fixes it. Published with it, as written while held:
+- the architect's [finding](finding-2026-12-08.md), with `@nabbisen`'s decisions (§3, §5);
+- the [dispatch](0.98.1-dispatch-2026-12-08.md) and the [first review](0.98.1-review-2026-12-09.md), which RFC 156's
+  *Amended* line cites;
+- the [release preparation](release-0.98.1-preparation-2026-12-09.md).

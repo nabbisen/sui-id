@@ -6,7 +6,7 @@
 `@nabbisen` in the question (S12 and the migration; an unchanged mode records nothing; the system principal widened to dev
 mode's seeding; the client view route; the interim three-transaction save). D1 to D7 otherwise carry out his decisions
 of the same day (*Tracks*).
-**Amended.** 2026-12-09, by the architect, after reviewing the implementation (the held review, published with the exposure note).
+**Amended.** 2026-12-09, by the architect, after reviewing the implementation ([review](../handoffs/156-every-dangerous-administrator-action-asks-for-a-proof/0.98.1-review-2026-12-09.md), held until `0.98.1` was published).
 D5 left two gaps against its own R3 and R6, corrected here as the architect's own design fault:
 - **Creation.** Client creation, like editing, has no door redirect on its POST. C01's in-transaction re-check is the
   check, and a lapse re-renders the form with the typed values.
@@ -27,8 +27,9 @@ not review it (§S1c).
 **Closure prerequisites.** Each condition in §6 is held by a test that a named mutation makes fail. The threat model's
 dated step-up entry states the new property and drops what is no longer true (§5.7). Released as `0.98.1`.
 **Tracks.** Four sources:
-- The architect's measurement of 2026-12-08 and `@nabbisen`'s decisions on it the same day, held outside the repository
-  until `0.98.1` is published, then published with its exposure note.
+- The architect's [finding](../handoffs/156-every-dangerous-administrator-action-asks-for-a-proof/finding-2026-12-08.md) of 2026-12-08 and `@nabbisen`'s decisions on it the same day
+  (its §3 and §5), held outside the repository until `0.98.1` was published; see the
+  [exposure note](../handoffs/156-every-dangerous-administrator-action-asks-for-a-proof/exposure-2026-12-09.md).
 - RFC 120 D5's *"narrow first-run exception"*, which this RFC bounds to one session.
 - RFC 115's design review (2026-09-24), M2: the role change, named there and never scheduled.
 - `0.99.0`'s scope, Q5 (B4's forms for S02), approved 2026-12-08.
@@ -232,6 +233,10 @@ published as the `serde_json` one was.
 - **B4 on the fourteen handlers.** `0.99.0` stage 1, rebased on this.
 - **Merging C02, C03 and C10 into one transaction.** Added to `0.99.0` stage 1. This RFC states the interim sentence
   (D5).
+- **A weakening of three session and password values** (S03 idle session timeout, S04 maximum concurrent sessions,
+  S11 minimum password length). Found in D6's route contract on 2026-12-09. `@nabbisen` decided the same day
+  (*"Narrow wording; gate in 0.99.0"*): `0.98.1`'s wording claims only what it gates, and gating a weakening of these
+  three, in S02's pattern (a strengthening is free, a weakening asks for a proof), joins `0.99.0` stage 1.
 - **A second factor for administrators.** RFC 155. A session together with the account's password can still do
   everything here, and that is RFC 155's subject.
 
@@ -249,3 +254,5 @@ published as the `serde_json` one was.
 
 Landed with the fix, in the commit that carries `0.98.1`'s change, with its handoff README. The architect's measurement
 that led here, and the decisions on it, are published with the release's exposure note.
+
+**Exposure note published 2026-12-09**, after `0.98.1`: [exposure note](../handoffs/156-every-dangerous-administrator-action-asks-for-a-proof/exposure-2026-12-09.md).
