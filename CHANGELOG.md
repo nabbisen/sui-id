@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.98.1] — 2026-12-09
+
+**Added:** a read-only client page for administrators and auditors; a confirmation screen before a role change.
+**Changed:** a role change, and creating or editing a client, now ask for a fresh proof; the setup wizard's language
+and breach-check steps answer only the session that completed setup. **Security:** a role change and creating or
+editing a client now ask for a fresh proof, re-checked and recorded with the action; the setup wizard's breach-check
+step is bounded to its own session; `serde`, `serde_core` and `serde_derive` 1.0.230.
+
+### Added
+
+- **A read-only page for each client**, at `/admin/clients/{id}`, for administrators and auditors. *Edit* is on
+  it, for administrators.
+- **A confirmation screen before a role change**, showing the current role, the new one, and what the new one
+  can do.
+
+### Changed
+
+- **An administrator is asked for a fresh proof before a role change, and before creating or editing a client**,
+  once five minutes have passed since their last proof.
+- **A client edit or creation whose proof lapses keeps the typed values**, and links to the proof page in a new
+  tab, so confirming does not cost that typed work.
+- **An auditor who opens a client's edit page is shown the read-only page instead.**
+- **After saving, a client edit lands on that client's own page, not the list.**
+- **The setup wizard's language and breach-check steps now answer only the session that completed setup**, for
+  as long as that session lasts or until the breach-check choice is made. Outside that window they redirect to
+  the console page where the setting lives (`/admin/settings/basic` or `/admin/settings/authentication`).
+
+### Security
+
+- **A role change, and creating or editing a client in the console, now ask for a fresh proof**, re-checked
+  inside the action's own transaction, the same pattern already applied elsewhere; each records what satisfied
+  it (RFC 156).
+- **The breach-password check's setup-wizard exception is now bounded to the exact session that completed
+  initial setup**, for the length of that one pass through the wizard.
+- **Every authenticated write route is now classified** in `contracts/step-up-routes.toml`, checked by a test
+  against the router and each handler, so an unclassified or misclassified route fails loudly.
+- **`serde`, `serde_core` and `serde_derive` 1.0.230**, replacing 1.0.229, which was yanked. No advisory names
+  either version.
+
 ## [0.98.0] — 2026-12-08
 
 **Added:** a federated account with no second factor can add one, and change its address, after confirming at

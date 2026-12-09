@@ -58,6 +58,27 @@ before upgrading across more than one or two of them.
 
 ### v0.98.x
 
+See the [`0.98.1` CHANGELOG
+entry](https://github.com/nabbisen/sui-id/blob/0.98.1/CHANGELOG.md#0981--2026-12-09).
+
+**An administrator is now asked for a fresh proof before changing a user's
+role, and before creating or editing a client in the console**, once five
+minutes have passed since their last proof — the same step-up page every
+other gated action already uses. If a proof lapses partway through creating
+or saving a client, the form keeps everything already typed and offers a
+link to the proof page in a new tab, so confirming does not cost that typed
+work; most other gated actions still redirect instead. Saving a client's edit
+now lands on that client's own page, not the list. An auditor who opens a
+client's edit page now sees the client's read-only page instead.
+
+**The migration** (`0063_rfc156_first_run_session.sql`) adds one nullable
+column, `first_run_session_id`, to `server_settings` — an `ADD COLUMN`, not
+a rebuild. On an upgraded deployment this column starts `NULL`, so the
+setup wizard's language and breach-check steps redirect to the console page
+where each setting lives (`/admin/settings/basic` and
+`/admin/settings/authentication`) from their first request after the
+upgrade.
+
 See the [`0.98.0` CHANGELOG
 entry](https://github.com/nabbisen/sui-id/blob/0.98.0/CHANGELOG.md#0980--2026-12-08).
 
