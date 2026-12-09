@@ -179,7 +179,7 @@ owner = "User email change request, self or administrator (RFC 101 series 2 R4/R
 rationale = "D2: a change is a new address in a pending state (`email_change_requests`), never a mutation of `users.email` directly -- `users::update_email` (ten e2e-fixture-only callers, unchanged) is still not an implementation of this command. D6: cancels the user's earlier live request, if any, in the same transaction as inserting the new one. Two event descriptors from one command, distinguished by whether `admin_id` is `None` (`auth.email.change_requested`, self) or `Some` (`user.email_change_requested`, admin on the person's behalf) -- `system_principal: forbidden`, since this is always a specific authenticated actor. Three refusals are this transaction's own authority, re-checked from a fresh read rather than trusted from the caller's earlier one (fix round F1/F2, 2026-12-04): the target address already in use by any account, live or deleted (`users::email_normalized_in_use_within_tx`); the target being a directory (LDAP) user (`users::source_within_tx`); and `admin_id` naming the target's own account. The in-use case still inserts a row -- born already cancelled (`cancelled_at = issued_at`), so it can never be confirmed, but it counts against the daily cap and gives the caller a `request_id`, exactly like an ordinary request (dispatch §3.3's enumeration safety: the caller cannot tell it apart from the outside). The directory and own-account refusals write nothing. All three still commit the event, with a distinguishing `outcome` note (`address_in_use`, `directory`, `own_account`) -- an administrator reading the audit log directly can tell them apart; the requester, from the HTTP response alone, cannot (for the in-use case; the other two have their own, visibly different, refusal page). The event's own `result` (fix round G2, 2026-12-04): `address_in_use` records `Ok` -- that is the enumeration-safety point itself, the same true-either-way shape as a real request -- but the directory and own-account refusals record `Failure`; neither is an enumeration question, so the audit row says what actually happened."
 mutation_surface = "`users::email_normalized_in_use_within_tx`, `users::source_within_tx`, `email_change_requests::cancel_live_for_user_within_tx`, `email_change_requests::insert_within_tx` (via `commands::request_email_change`). `users::update_email` has ten e2e-fixture-only callers, kept, named here per cycle J stage 10 §2 (it is not an implementation of this command, see rationale, but a write call still needs a name)"
 files = ["crates/sui-id-store/src/repos/email_change_requests.rs", "crates/sui-id-store/src/repos/users.rs"]
-test_id = "`u11_records_a_new_request_and_cancels_none_when_there_is_no_earlier_one`, `u11_a_second_request_cancels_the_first`, `u11_an_address_already_in_use_inserts_a_row_born_cancelled`, `u11_refuses_a_directory_target_inside_its_own_transaction`, `u11_refuses_an_administrator_naming_their_own_account`, `u11_address_in_use_and_a_real_request_both_record_ok`, `u11_injected_failure_before_append_rolls_back_the_request`"
+test_id = "`u11_records_a_new_request_and_cancels_none_when_there_is_no_earlier_one`, `u11_a_second_request_cancels_the_first`, `u11_an_address_already_in_use_inserts_a_row_born_cancelled`, `u11_refuses_a_directory_target_inside_its_own_transaction`, `u11_refuses_an_administrator_naming_their_own_account`, `u11_address_in_use_and_a_real_request_both_record_ok`, `u11_injected_failure_before_append_rolls_back_the_request`, `u11_refuses_a_stale_session_and_makes_no_change`"
 event = ["auth.email.change_requested", "user.email_change_requested"]
 descriptor = ["U11_SELF", "U11_ADMIN"]
 
@@ -192,7 +192,7 @@ owner = "TOTP enrollment confirm"
 rationale = "`auth.mfa.factor_added` (method `totp`), RFC 102 B7; sealed 2026-09-17 (stage 1), superseding the best-effort `mfa.enable` row"
 mutation_surface = "`user_totp::confirm_with_recovery_within_tx`"
 files = ["crates/sui-id-store/src/repos/user_totp.rs"]
-test_id = "`u12_injected_failure_before_append_leaves_enrollment_unconfirmed`"
+test_id = "`u12_injected_failure_before_append_leaves_enrollment_unconfirmed`, `u12_refuses_a_stale_session_and_makes_no_change`"
 event = ["auth.mfa.factor_added"]
 descriptor = ["MFA_FACTOR_ADDED"]
 
@@ -205,7 +205,7 @@ owner = "TOTP disable"
 rationale = "`auth.mfa.factor_removed` (method `totp`), shared with U16 -- the same shape `auth.mfa.factor_added` shares across U12/U14/U15. Sealed 2026-10-30 (cycle I stage 2), superseding the best-effort `mfa.disable` row."
 mutation_surface = "`commands::disable_totp` (via `authn::mfa::disable`)"
 files = ["crates/sui-id-store/src/commands.rs", "crates/sui-id-store/src/repos/user_totp.rs", "crates/sui-id-core/src/authn/mfa.rs", "crates/sui-id/src/http/handlers/me_security/mfa.rs"]
-test_id = "`u13_injected_failure_before_append_leaves_totp_enrolled`, `u13_against_a_user_with_no_totp_is_notfound_and_writes_no_record`"
+test_id = "`u13_injected_failure_before_append_leaves_totp_enrolled`, `u13_against_a_user_with_no_totp_is_notfound_and_writes_no_record`, `u13_refuses_a_stale_session_and_makes_no_change`"
 event = ["auth.mfa.factor_removed"]
 descriptor = ["MFA_FACTOR_REMOVED"]
 
@@ -218,7 +218,7 @@ owner = "Recovery-code regeneration"
 rationale = "`auth.mfa.factor_added` (method `recovery_codes`), RFC 102 B7; sealed 2026-09-17 (stage 1), superseding the best-effort `mfa.recovery_codes_regenerate` row"
 mutation_surface = "`user_totp::set_recovery_codes_within_tx`"
 files = ["crates/sui-id-store/src/repos/user_totp.rs"]
-test_id = "`u14_injected_failure_before_append_leaves_the_recovery_codes_unchanged`"
+test_id = "`u14_injected_failure_before_append_leaves_the_recovery_codes_unchanged`, `u14_refuses_a_stale_session_and_makes_no_change`"
 event = ["auth.mfa.factor_added"]
 descriptor = ["MFA_FACTOR_ADDED"]
 
@@ -231,7 +231,7 @@ owner = "Passkey register"
 rationale = "`auth.mfa.factor_added` (method `webauthn`), RFC 102 B7; sealed 2026-09-17 (stage 1), superseding the best-effort `webauthn.credential.register` row"
 mutation_surface = "`user_webauthn_credentials::create_within_tx`"
 files = ["crates/sui-id-store/src/repos/user_webauthn_credentials.rs"]
-test_id = "`u15_injected_failure_before_append_registers_no_passkey`"
+test_id = "`u15_injected_failure_before_append_registers_no_passkey`, `u15_refuses_a_stale_session_and_registers_no_passkey`"
 event = ["auth.mfa.factor_added"]
 descriptor = ["MFA_FACTOR_ADDED"]
 
@@ -244,7 +244,7 @@ owner = "Passkey delete"
 rationale = "`auth.mfa.factor_removed` (method `webauthn`), shared with U13. Sealed 2026-10-30 (cycle I stage 2), superseding the best-effort `webauthn.credential.delete` row."
 mutation_surface = "`commands::delete_passkey` (via `authn::webauthn::delete`)"
 files = ["crates/sui-id-store/src/commands.rs", "crates/sui-id-store/src/repos/user_webauthn_credentials.rs", "crates/sui-id-core/src/authn/webauthn.rs", "crates/sui-id/src/http/handlers/me_security/passkey.rs"]
-test_id = "`u16_injected_failure_before_append_leaves_the_passkey_in_place`, `u16_against_a_nonexistent_credential_is_notfound_and_writes_no_record`"
+test_id = "`u16_injected_failure_before_append_leaves_the_passkey_in_place`, `u16_against_a_nonexistent_credential_is_notfound_and_writes_no_record`, `u16_refuses_a_stale_session_and_makes_no_change`"
 event = ["auth.mfa.factor_removed"]
 descriptor = ["MFA_FACTOR_REMOVED"]
 
@@ -283,7 +283,7 @@ owner = "Revoke user sessions / force logout"
 rationale = "`auth.sessions.revoked`, covering both surfaces (`trigger` = `rp_initiated_logout` or `self_service`, plus `count` and `identified_by`). Sealed 2026-10-30 (cycle I stage 2), superseding the best-effort `auth.sessions.bulk_revoke_self` row, which covered only the self-service surface. Amended 2026-10-30 (cycle I stage 2b): RP-initiated logout can identify the user by a validated session or by `id_token_hint` alone, and only the former has a provable actor, so `system_principal: permitted`, like U18, with the same two-entry-function split and an `identified_by` attribute recording which held."
 mutation_surface = "`commands::revoke_all_sessions_for_user_as_user` (RP-initiated logout via a validated session), `commands::revoke_all_sessions_for_user_unattributed` (RP-initiated logout via `id_token_hint` alone, system principal), `commands::revoke_other_sessions_for_user` (self-service)"
 files = ["crates/sui-id-store/src/commands.rs", "crates/sui-id-store/src/repos/sessions.rs", "crates/sui-id-core/src/authn/session.rs", "crates/sui-id/src/http/handlers/me_security/sessions.rs", "crates/sui-id/src/http/handlers/oidc.rs"]
-test_id = "`u19_rp_initiated_injected_failure_before_append_leaves_sessions_live`, `u19_rp_initiated_via_session_records_the_user_as_actor`, `u19_rp_initiated_via_id_token_hint_records_no_actor`, `u19_self_service_except_keeps_the_named_session_and_counts_the_rest`, `u19_with_no_other_sessions_counts_zero_and_still_records_the_attempt`"
+test_id = "`u19_rp_initiated_injected_failure_before_append_leaves_sessions_live`, `u19_rp_initiated_via_session_records_the_user_as_actor`, `u19_rp_initiated_via_id_token_hint_records_no_actor`, `u19_self_service_except_keeps_the_named_session_and_counts_the_rest`, `u19_with_no_other_sessions_counts_zero_and_still_records_the_attempt`, `u19_self_service_refuses_a_stale_session_and_makes_no_change`"
 event = ["auth.sessions.revoked"]
 descriptor = ["U19_SESSIONS_REVOKED"]
 
@@ -760,7 +760,7 @@ owner = "Disable client"
 rationale = "`client.disable`, with required `refresh_tokens_revoked` (the disable and the revoke now commit together, RFC 094 M2b wave 4 stage 1) and optional `reason`"
 mutation_surface = "`clients::set_disabled_within_tx` plus `refresh_tokens::revoke_all_for_client_within_tx` (via `commands::disable_client`)"
 files = ["crates/sui-id-store/src/repos/clients.rs", "crates/sui-id-store/src/repos/refresh_tokens.rs"]
-test_id = "`a_c05_disable`"
+test_id = "`a_c05_disable`, `c05_refuses_a_stale_session_and_makes_no_change`, `c05_injected_failure_before_append_rolls_back_the_disable_and_the_revoke`, `disable_client_against_a_nonexistent_client_is_notfound_and_writes_no_record`"
 event = ["client.disable"]
 descriptor = ["C05_DISABLED"]
 
@@ -773,7 +773,7 @@ owner = "Soft-delete client"
 rationale = "`client.delete`, with required `refresh_tokens_revoked` (the soft-delete and the revoke now commit together, RFC 094 M2b wave 4 stage 1) and optional `reason`"
 mutation_surface = "`clients::soft_delete_within_tx` plus `refresh_tokens::revoke_all_for_client_within_tx` (via `commands::delete_client`)"
 files = ["crates/sui-id-store/src/repos/clients.rs", "crates/sui-id-store/src/repos/refresh_tokens.rs"]
-test_id = "`a_c06_delete`"
+test_id = "`a_c06_delete`, `c06_refuses_a_stale_session_and_makes_no_change`, `c06_injected_failure_before_append_rolls_back_the_delete_and_the_revoke`, `delete_client_against_a_nonexistent_client_is_notfound_and_writes_no_record`"
 event = ["client.delete"]
 descriptor = ["C06_DELETED"]
 
@@ -786,7 +786,7 @@ owner = "Rotate/set production client secret"
 rationale = "`client.rotate_secret`, optional `reason`; never the new hash or the plaintext secret. RFC 094 M2b wave 4 stage 3."
 mutation_surface = "`clients::set_secret_hash_within_tx` (via `commands::rotate_client_secret`)"
 files = ["crates/sui-id-store/src/repos/clients.rs"]
-test_id = "`a_c07_secret`"
+test_id = "`a_c07_secret`, `c07_refuses_a_stale_session_and_makes_no_change`, `c07_injected_failure_before_append_rolls_back_the_rotation`, `c07_against_a_nonexistent_client_is_notfound_and_writes_no_record`"
 event = ["client.rotate_secret"]
 descriptor = ["C07_ROTATED"]
 
@@ -937,7 +937,7 @@ owner = "Enable client"
 rationale = "`client.enable`, no attributes -- enabling revokes nothing, unlike disable and delete (RFC 094 M2b wave 4 stage 1)"
 mutation_surface = "`clients::set_disabled_within_tx` (via `commands::enable_client`)"
 files = ["crates/sui-id-store/src/repos/clients.rs"]
-test_id = "`a_c21_enable`"
+test_id = "`a_c21_enable`, `c21_refuses_a_stale_session_and_makes_no_change`, `c21_injected_failure_before_append_rolls_back_the_enable`, `enable_client_against_a_nonexistent_client_is_notfound_and_writes_no_record`"
 event = ["client.enable"]
 descriptor = ["C21_ENABLED"]
 
@@ -1228,7 +1228,7 @@ owner = "Change idle timeout"
 rationale = "`settings.idle_timeout.changed` with required `old`/`new`; the admin settings page calls it (converted RFC 094 M2b stage 3 -- previously named in this inventory and never emitted by anything), `system_principal: forbidden`, actor required"
 mutation_surface = "`server_settings::update_idle_session_timeout_within_tx` (via `commands::change_idle_session_timeout`)"
 files = ["crates/sui-id-store/src/repos/server_settings.rs"]
-test_id = "`s03_change_idle_session_timeout_appends_exactly_one_audit_row`"
+test_id = "`s03_change_idle_session_timeout_appends_exactly_one_audit_row`, `s03_confirmed_refuses_a_stale_session_and_makes_no_change`, `s03_injected_failure_before_append_rolls_back_the_change`, `s03_strengthen_only_refuses_a_weakening_of_the_stored_value`, `s03_strengthen_only_records_not_required_and_an_unchanged_value_writes_nothing`"
 event = ["settings.idle_timeout.changed"]
 descriptor = ["S03_CHANGED"]
 
@@ -1241,7 +1241,7 @@ owner = "Change concurrent-session limit"
 rationale = "`settings.max_sessions.changed` with required `old`/`new`; the admin settings page calls it (converted RFC 094 M2b stage 3 -- previously named in this inventory and never emitted by anything), `system_principal: forbidden`, actor required"
 mutation_surface = "`server_settings::update_max_concurrent_sessions_within_tx` (via `commands::change_max_concurrent_sessions`)"
 files = ["crates/sui-id-store/src/repos/server_settings.rs"]
-test_id = "`s04_change_max_concurrent_sessions_appends_exactly_one_audit_row`"
+test_id = "`s04_change_max_concurrent_sessions_appends_exactly_one_audit_row`, `s04_confirmed_refuses_a_stale_session_and_makes_no_change`, `s04_injected_failure_before_append_rolls_back_the_change`, `s04_strengthen_only_refuses_a_weakening_of_the_stored_value`, `s04_strengthen_only_records_not_required_and_an_unchanged_value_writes_nothing`"
 event = ["settings.max_sessions.changed"]
 descriptor = ["S04_CHANGED"]
 
@@ -1293,7 +1293,7 @@ owner = "Apply pending sensitive change"
 rationale = "`settings.pending_change.applied` (Ok) and `settings.pending_change.binding_failed` (Failure), both with required `intent`; the administrator's confirm POST calls it (converted RFC 094 M2b stage 2, restructured per Decision A/B), `system_principal: forbidden`, actor required"
 mutation_surface = "`pending_settings_change::apply_within_tx` and `smtp_config::upsert_within_tx` (via `commands::apply_pending_settings_change`)"
 files = ["crates/sui-id-store/src/repos/pending_settings_change.rs", "crates/sui-id-store/src/repos/smtp_config.rs"]
-test_id = "`s08_apply_writes_smtp_config_and_appends_exactly_one_audit_row`"
+test_id = "`s08_apply_writes_smtp_config_and_appends_exactly_one_audit_row`, `s08_refuses_a_stale_session_and_makes_no_change`, `s08_injected_failure_before_append_rolls_back_the_delete_and_the_smtp_write`, `s08_binding_failure_leaves_the_row_and_smtp_config_intact_and_records_a_denial`, `s08_apply_is_single_use`"
 event = ["settings.pending_change.applied", "settings.pending_change.binding_failed"]
 descriptor = ["S08_APPLIED", "S08_BINDING_FAILED"]
 
@@ -1332,7 +1332,7 @@ owner = "Change the minimum password length"
 rationale = "`settings.password_min_len.changed` with required `old`/`new`; the *Authentication* settings tab's save calls it (RFC 151), `system_principal: forbidden`, actor required. Refuses outside [PASSWORD_MIN_LEN_FLOOR, PASSWORD_MIN_LEN_CEILING] (12-128) before the transaction opens, independent of migration 0055's own `CHECK`."
 mutation_surface = "`server_settings::update_password_min_len_within_tx` (via `commands::change_password_min_len`)"
 files = ["crates/sui-id-store/src/repos/server_settings.rs"]
-test_id = "`s11_change_password_min_len_appends_exactly_one_audit_row`, `s11_refuses_11_and_129_and_accepts_12_and_128`"
+test_id = "`s11_change_password_min_len_appends_exactly_one_audit_row`, `s11_confirmed_refuses_a_stale_session_and_makes_no_change`, `s11_injected_failure_before_append_rolls_back_the_change`, `s11_strengthen_only_refuses_a_weakening_of_the_stored_value`, `s11_strengthen_only_records_not_required_and_an_unchanged_value_writes_nothing`, `s11_refuses_11_and_129_and_accepts_12_and_128`"
 event = ["settings.password_min_len.changed"]
 descriptor = ["S11_CHANGED"]
 
@@ -1382,7 +1382,7 @@ owner = "Delete signing key"
 rationale = "`signing_key.delete`, optional `reason`. `Conflict` (active key) and `NotFound` (missing key) both refuse before any write, so neither reaches `class_a` -- this event only ever records a successful delete of an already-retired key. RFC 094 M2b wave 4 stage 3. The bare `signing_keys::delete` is removed -- confirmed by a full-workspace grep before deleting it that its only caller was `delete_signing_key`, now converted."
 mutation_surface = "`signing_keys::delete_within_tx` (via `commands::delete_signing_key`)"
 files = ["crates/sui-id-store/src/repos/signing_keys.rs"]
-test_id = "`a_k03_signing_delete`"
+test_id = "`a_k03_signing_delete`, `k03_refuses_a_stale_session_and_makes_no_change`, `k03_injected_failure_before_append_rolls_back_the_delete`, `k03_against_a_nonexistent_key_is_notfound_and_writes_no_record`, `k03_against_the_signer_is_conflict_and_writes_no_record`, `k03_against_a_published_not_yet_signing_key_is_conflict`"
 event = ["signing_key.delete"]
 descriptor = ["K03_DELETED"]
 

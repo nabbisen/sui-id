@@ -28,7 +28,7 @@ Use **Admin panel → Audit log** to filter by event prefix or export to CSV.
 | `auth.email.verification_email_sent` | Verification email sent | A verification-link email was queued successfully. Note field `token_id=`. |
 | `auth.email.verification_email_failed` | Verification email failed | The verification-link email could not be delivered. Note field `token_id=`. |
 | `auth.email.verified` | Email verified | User confirmed a verification link while signed in as the account it was issued for. Note field `token_id=` naming the link that was consumed. From this release, a password-reset link is sent only to a verified address. |
-| `auth.email.change_requested` | Email change requested | User asked to change the email address on their account, from the account page. This always succeeds from the user's own point of view: when the new address already belongs to another account, the request is recorded but no confirmation link is issued to the user who asked — this is deliberate, so neither outcome reveals whether an address is registered. Note field `change_request_id=` naming the issued request, or `outcome=address_in_use` when no request was actually created. |
+| `auth.email.change_requested` | Email change requested | User asked to change the email address on their account, from the account page. This always succeeds from the user's own point of view: when the new address already belongs to another account, the request is recorded but no confirmation link is issued to the user who asked — this is deliberate, so neither outcome reveals whether an address is registered. Requires a fresh step-up, re-checked in the same transaction. Note field `change_request_id=` naming the issued request, or `outcome=address_in_use` when no request was actually created, and `step_up`. |
 | `auth.email.change_email_sent` | Email change confirmation sent | The confirmation-link email for an address change was queued successfully, or the "this address is already in use" notice was, when the requested address belongs to another account. Note field `request_id=`, absent for the latter. |
 | `auth.email.change_email_failed` | Email change confirmation failed | The confirmation-link email for an address change could not be delivered. Note field `request_id=`. |
 | `auth.email.change_notice_sent` | Email change notice sent | A notice about the pending or completed address change was queued to the account's *previous* address, when it had one. Note field `request_id=`. |
@@ -38,7 +38,7 @@ Use **Admin panel → Audit log** to filter by event prefix or export to CSV.
 | `auth.refresh.rotated` | Refresh token rotated | A refresh token was exchanged for a fresh access/refresh token pair (the normal, routine case). |
 | `auth.refresh.theft_detected` | Token theft detected | A refresh token was presented that had already been rotated, indicating a possible token theft. The entire token family is revoked. |
 | `auth.session.revoked` | Session revoked | One session was revoked: by idle-timeout, the operator's own sign-out, the user's own self-service revoke, or a new sign-in replacing the one the browser already held. Note field `trigger` (`idle_timeout`, `self_signout`, `self_service`, `replaced_by_sign_in`). |
-| `auth.sessions.revoked` | All sessions revoked | Every session for a user was revoked at once: RP-initiated OIDC logout (**no actor** whenever the request carried a usable `id_token_hint` — that is preferred over the session cookie, so a token identifies the user even when they also have one; the user when a signed-in session is what identified them), or the user's own "sign out other sessions" button (always the user). Note fields `trigger` (`rp_initiated_logout`, `self_service`), `count` and `identified_by` (`session`, `id_token_hint`). |
+| `auth.sessions.revoked` | All sessions revoked | Every session for a user was revoked at once: RP-initiated OIDC logout (**no actor** whenever the request carried a usable `id_token_hint` — that is preferred over the session cookie, so a token identifies the user even when they also have one; the user when a signed-in session is what identified them), or the user's own "sign out other sessions" button (always the user). The self-service trigger requires a fresh step-up, re-checked in the same transaction, and records `step_up`; RP-initiated logout does not. Note fields `trigger` (`rp_initiated_logout`, `self_service`), `count`, `identified_by` (`session`, `id_token_hint`) and, for the self-service trigger only, `step_up`. |
 | `auth.smtp_config.changed` | SMTP config changed | Administrator saved new SMTP settings. |
 | `auth.consent.revoked` | Consent revoked | A user revoked a client's access via `/me/apps`, deleting the grant and every refresh token it holds. No row if there was no grant to revoke. |
 | `auth.consent.granted` | Consent granted | A user approved a client's requested scopes. Note field `change` (`granted` for a first approval, `updated` when the user already had a grant for this client). |
@@ -49,11 +49,18 @@ Every event below whose own row names a `step_up` attribute records what
 authorized it, in a `step_up` note field, written in the same transaction as
 the action: `user.disable`, `user.enable`, `user.delete`, `user.role_change`,
 `user.username_change`, `user.username_release`, `mfa.admin_reset`,
-`user.recovery_link.issued`, `signing_key.rotate`, `client.create`,
-`client.update`, `client.update_form`, `client.app_identity_changed`,
-`federation.provider.enabled`, `federation.provider.disabled`,
-`federation.provider.deleted`, `federation.link.deleted` and
-`settings.hibp_mode.changed`. Other gated actions check the proof when they
+`user.recovery_link.issued`, `signing_key.rotate`, `signing_key.delete`,
+`client.create`, `client.update`, `client.update_form`,
+`client.app_identity_changed`, `client.disable`, `client.enable`,
+`client.delete`, `client.rotate_secret`, `federation.provider.enabled`,
+`federation.provider.disabled`, `federation.provider.deleted`,
+`federation.link.deleted`, `auth.email.change_requested`,
+`user.email_change_requested`, `auth.mfa.factor_added`,
+`auth.mfa.factor_removed`, `auth.sessions.revoked`,
+`settings.pending_change.applied`, `settings.pending_change.binding_failed`,
+`settings.hibp_mode.changed`, `settings.idle_timeout.changed`,
+`settings.max_sessions.changed` and `settings.password_min_len.changed`
+(`0.99.0` stage 1 §3.1/§3.3). Other gated actions check the proof when they
 start, and record no `step_up` field (see the threat model).
 
 - `fresh:<method>:<seconds>`: the actor stepped up with `method` (`totp`,
@@ -68,8 +75,10 @@ start, and record no `step_up` field (see the threat model).
   issue-recovery-link` (`user.recovery_link.issued`), or dev mode's own
   startup seeding of a client (`client.create`, RFC 156 fix round F5).
 - `not_required:strengthening`: a change that only strengthens a security
-  setting, never weakens it, needs no proof. Written only by
-  `settings.hibp_mode.changed` (RFC 156 D1/D2).
+  setting, never weakens it, needs no proof. Written by
+  `settings.hibp_mode.changed` (RFC 156 D1/D2), and by
+  `settings.idle_timeout.changed`, `settings.max_sessions.changed` and
+  `settings.password_min_len.changed` (`0.99.0` stage 1 §3.3).
 - `not_applicable:first_run`: the setup wizard's own first-run window, not a
   signed-in administrator's session, is what the action is checked against.
   Written only by `settings.hibp_mode.changed`, for the wizard's first-run
@@ -99,7 +108,7 @@ so confirming identity never costs the admin that work (RFC 156 D5).
 | `user.language_change` | — | Administrator changed a user's preferred language. The note records the old and new language, each omitted when absent. |
 | `user.username_change` | — | Administrator renamed a user. Requires a fresh step-up. Refused, inside the same transaction, for a directory (LDAP) user, or a name already held or reserved by someone else. The old name is retired, not freed — see **Admin panel → People → Retired names**. The note records the old and new username, each omitted when absent. |
 | `user.username_release` | — | Administrator released a name retired by a rename, or still held by a deleted user's row, making it available again. Requires a fresh step-up. Refused for a name still held by a live user. The note records the released username and its last holder's id, each omitted when absent. |
-| `user.email_change_requested` | — | Administrator requested an email change on a user's behalf. Like the self-service request, this always succeeds from the administrator's own point of view, so an address already belonging to another account cannot be distinguished from a fresh request; see `auth.email.change_requested` above. The note records the same fields. |
+| `user.email_change_requested` | — | Administrator requested an email change on a user's behalf. Like the self-service request, this always succeeds from the administrator's own point of view, so an address already belonging to another account cannot be distinguished from a fresh request; see `auth.email.change_requested` above. Requires a fresh step-up, re-checked in the same transaction. The note records the same fields, including `step_up`. |
 | `user.email_change_cancelled` | — | Administrator cancelled a user's pending email change. |
 
 ## Client management events
@@ -108,11 +117,11 @@ so confirming identity never costs the admin that work (RFC 156 D5).
 |---|---|---|
 | `client.create` | Client created | Administrator created a client in the console. Requires a fresh step-up, re-checked in the same transaction, except for dev-mode's own startup seeding, which records `step_up=not_applicable:system_principal`. Attributes: `consent_policy` (the choice made at creation), `step_up`. |
 | `client.update` | Client updated | Administrator updated an OIDC client's configuration (name and redirect URIs). Requires a fresh step-up, re-checked in the same transaction. Attributes: `step_up`. |
-| `client.delete` | Client deleted | Administrator deleted an OIDC client. |
+| `client.delete` | Client deleted | Administrator deleted an OIDC client. All of its refresh tokens are revoked. Requires a fresh step-up, re-checked in the same transaction. The note carries the operator's `reason` when given, the count of refresh tokens revoked, and `step_up`. |
 | `client.update_form` | Client scopes, logout URIs and consent policy updated | Administrator saved the client-update form: allowed scopes, the URIs a client may pass as `post_logout_redirect_uri` to `/oauth2/logout`, and the consent-screen policy. Requires a fresh step-up, re-checked in the same transaction. All three fields commit together; the note carries the scope count, the URI count, the new consent policy and `step_up`, never the lists themselves. |
-| `client.disable` | — | Administrator disabled an OIDC client. All of its refresh tokens are revoked. The note carries the reason, if one was given. |
-| `client.enable` | — | Administrator re-enabled a previously disabled OIDC client. |
-| `client.rotate_secret` | — | Administrator generated a new secret for a confidential client; the stored secret hash is replaced. Not available for public clients. The note carries the operator's `reason` when given; never the new secret or its hash. |
+| `client.disable` | — | Administrator disabled an OIDC client. All of its refresh tokens are revoked. Requires a fresh step-up, re-checked in the same transaction. The note carries the reason, if one was given, the count of refresh tokens revoked, and `step_up`. |
+| `client.enable` | — | Administrator re-enabled a previously disabled OIDC client. Requires a fresh step-up, re-checked in the same transaction. Attributes: `step_up`. |
+| `client.rotate_secret` | — | Administrator generated a new secret for a confidential client; the stored secret hash is replaced. Not available for public clients. Requires a fresh step-up, re-checked in the same transaction. The note carries the operator's `reason` when given, and `step_up`; never the new secret or its hash. |
 | `client.dev_secret_set` | — | Dev-mode seeding patched a confidential client's secret hash to an operator-supplied, predictable value. Not an administrator action; the only caller is dev-mode startup. No note fields, and never the hash. |
 | `client.app_identity_changed` | Client application-identity links updated | Administrator updated a client's `homepage_uri`, `privacy_policy_uri` and/or `tos_uri` (RFC 140 stage 1). Requires a fresh step-up, re-checked in the same transaction. `logo_uri` is not changed by this event — it is read fresh and carried through unchanged. The note carries three booleans, which fields actually changed, plus `step_up`, never the URLs themselves. |
 | `client.scope_list.made_explicit` | App's empty scope list made explicit | Migration `0056`'s own startup step gave an app whose stored scope list held no scope (empty, or whitespace only) an explicit one — `openid`, then every other scope this deployment defines (RFC 152 D9, command `C27`). No actor. Note field: `scopes`, the list given, space-separated. |
@@ -122,7 +131,7 @@ so confirming identity never costs the admin that work (RFC 156 D5).
 | Event name | Label | Description |
 |---|---|---|
 | `signing_key.rotate` | Signing key rotated | Administrator triggered a key rotation. A new Ed25519 key was generated; which key signs, which are published but not yet signing, and which have retired is derived from each key's age, never stored (RFC 152 D5). Note fields: `algorithm`, `starts_signing_at` (when this key starts signing), the operator's `reason` when given, and `step_up` (see the user management events above). |
-| `signing_key.delete` | Signing key deleted | Administrator permanently deleted a retired signing key. Refused with no record for the currently active key, or for one that does not exist. The note carries the operator's `reason` when given. |
+| `signing_key.delete` | Signing key deleted | Administrator permanently deleted a retired signing key. Refused with no record for the currently active key, or for one that does not exist. Requires a fresh step-up, re-checked in the same transaction. The note carries the operator's `reason` when given, and `step_up`. |
 
 ## Infrastructure events
 
@@ -307,8 +316,8 @@ longer written.
 
 | Event name | Label | Description |
 |---|---|---|
-| `auth.mfa.factor_added` | — | User added a second factor: TOTP enrolment, fresh recovery codes, or a passkey. The `method` attribute says which. Recorded in the same transaction as the change. |
-| `auth.mfa.factor_removed` | — | User removed a second factor: TOTP disabled, or a passkey deleted. The `method` attribute says which (`totp` or `webauthn`). Recorded in the same transaction as the change. |
+| `auth.mfa.factor_added` | — | User added a second factor: TOTP enrolment, fresh recovery codes, or a passkey. Requires a fresh step-up, re-checked in the same transaction. The `method` attribute says which; `step_up` is also recorded. |
+| `auth.mfa.factor_removed` | — | User removed a second factor: TOTP disabled, or a passkey deleted. Requires a fresh step-up, re-checked in the same transaction. The `method` attribute says which (`totp` or `webauthn`); `step_up` is also recorded. |
 | `auth.mfa.factor_renamed` | — | User renamed a passkey's nickname. |
 | `auth.step_up.success` | — | A step-up re-authentication succeeded on a signed-in session. `method` is `totp`, `webauthn`, `password` (RFC 154 D1/D2, an account with no second factor), or `federated` (RFC 154 stage 2, D4/D5, a federated account with no second factor); `gate` is the page the step-up was for (truncated to 256 bytes). Recorded in the same transaction as the session's new freshness. |
 | `auth.step_up.failure` | — | A step-up re-authentication failed on a signed-in session (wrong code, failed passkey assertion, or — RFC 154 D1, any gated action for an account with no second factor, not only adding a first one — a wrong password). The `count` attribute is the run of consecutive failures on that session. |
@@ -332,10 +341,10 @@ transaction as the change it records.
 |---|---|---|
 | `settings.hibp_mode.changed` | — | An administrator set the breach-password (HIBP) check mode, from the setup wizard or Sign-in settings. A weakening change outside the setup wizard's first-run window requires a fresh step-up, re-checked in the same transaction. Attributes: `old`, `new`, `step_up`. Written with the change, in one transaction, and whether or not the value differs. |
 | `settings.default_language.changed` | — | An administrator set the server default language, from the admin settings page or the setup wizard. Attributes: `old`, `new`. Written with the change, in one transaction. |
-| `settings.idle_timeout.changed` | — | An administrator set the idle-session-timeout value from the admin settings page. Attributes: `old`, `new` (seconds). Written with the change, in one transaction. |
-| `settings.max_sessions.changed` | — | An administrator set the concurrent-session cap from the admin settings page. Attributes: `old`, `new`. Written with the change, in one transaction. |
+| `settings.idle_timeout.changed` | — | An administrator set the idle-session-timeout value from the admin settings page (`0` turns it off: idle sessions are no longer signed out, and a session then lasts until its fixed lifetime of `SESSION_LIFETIME_HOURS` hours). A strengthening (a shorter timeout, or turning it on from off) saves immediately and records `step_up=not_required:strengthening`; a weakening (a longer timeout, or turning it off) requires a fresh step-up, re-checked in the same transaction, and records `step_up=fresh:<method>:<seconds>` from the confirmation screen. Attributes: `old`, `new` (seconds) and `step_up`. Unlike before `0.99.0` stage 1, an unchanged value writes and records nothing. |
+| `settings.max_sessions.changed` | — | An administrator set the concurrent-session cap from the admin settings page (`0` turns the cap off: one account may keep more sessions open at once). A strengthening (a lower cap, or turning it on from off) saves immediately and records `step_up=not_required:strengthening`; a weakening (a higher cap, or turning it off) requires a fresh step-up, re-checked in the same transaction, and records `step_up=fresh:<method>:<seconds>` from the confirmation screen. Attributes: `old`, `new` and `step_up`. Unlike before `0.99.0` stage 1, an unchanged value writes and records nothing. |
 | `settings.metrics_token.rotated` | — | The `/metrics` endpoint's bearer token was rotated via the CLI (`sui-id admin rotate-metrics-token`). No attributes — neither the new nor the old token hash is recorded. Written with the change, in one transaction. |
-| `settings.password_min_len.changed` | — | An administrator set the minimum new-password character count, from *Sign-in settings*. Attributes: `old`, `new`. Refused outside 12-128 before the transaction opens. Written with the change, in one transaction. |
+| `settings.password_min_len.changed` | — | An administrator set the minimum new-password character count, from *Sign-in settings* (existing passwords are not affected). A strengthening (a higher minimum) saves immediately and records `step_up=not_required:strengthening`; a weakening (a lower minimum, down to the floor) requires a fresh step-up, re-checked in the same transaction, and records `step_up=fresh:<method>:<seconds>` from the confirmation screen. Attributes: `old`, `new` and `step_up`. Refused outside 12-128 before the transaction opens. Unlike before `0.99.0` stage 1, an unchanged value writes and records nothing. |
 | `settings.first_run.opened` | — | The first-run window opened, immediately after the web setup wizard creates the initial administrator. While open, that one session may reach `/setup/lang` and `/setup/hibp` outside the ordinary administrator step-up rule; `/setup/hibp`'s own success closes it. No attributes. |
 
 ## Pending settings change events (RFC 090)
@@ -346,9 +355,9 @@ are stored encrypted and applied only after the administrator confirms them.
 | Event name | Label | Description |
 |---|---|---|
 | `settings.pending_change.created` | — | Administrator submitted a high-risk settings change; it was stored encrypted, awaiting confirmation. |
-| `settings.pending_change.applied` | — | Administrator confirmed a pending settings change and it was applied. |
+| `settings.pending_change.applied` | — | Administrator confirmed a pending settings change and it was applied. Requires a fresh step-up, re-checked in the same transaction. Attributes: `intent` (the pending change's own intent string) and `step_up`. |
 | `settings.pending_change.cancelled` | — | A pending settings change was cancelled before it was applied. |
-| `settings.pending_change.binding_failed` | — | A pending settings change was refused on confirmation because a binding check (session, actor, CSRF or expiry) failed. |
+| `settings.pending_change.binding_failed` | — | A pending settings change was refused on confirmation because a binding check (session, actor, CSRF or expiry) failed. The step-up proof is re-checked, and the result recorded, before the binding check even though the change is refused. Attributes: `intent` and `step_up`. |
 
 ## Retired events
 

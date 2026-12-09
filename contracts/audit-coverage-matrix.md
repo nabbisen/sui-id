@@ -154,7 +154,7 @@ it when RFC 094 converts it.*
 | `user.language_change` | Admin edit a user's preferred language (RFC 150 §1) | admin user id | target user id | `old_language=…` (optional), `new_language=…` (optional) | A |
 | `user.username_change` | Admin rename a user (RFC 150 §2); refused inside the transaction for a directory (LDAP) user's target, and for a name held by a live or deleted user, or retired from a different user | admin user id | target user id | `old_username=…` (optional), `new_username=…` (optional); `step_up` (required) | A |
 | `user.username_release` | Admin release a name retired by a rename, or still held by a deleted user's row (RFC 150 §2, §5); refused for a live user's name | admin user id | none (the username is not necessarily a live user) | `username=…` (optional), `last_holder_id=…` (optional); `step_up` (required) | A |
-| `user.email_change_requested` | `U11`: administrator requests an email change on another account's behalf (RFC 101 series 2 R5) | admin user id | target user id | `change_request_id=<id>` on success, `outcome=address_in_use` when the address is already taken (D2 enumeration safety; the row is not written) | A |
+| `user.email_change_requested` | `U11`: administrator requests an email change on another account's behalf (RFC 101 series 2 R5) | admin user id | target user id | `change_request_id=<id>` on success, `outcome=address_in_use` when the address is already taken (D2 enumeration safety; the row is not written); `step_up` (required) | A |
 | `user.email_change_cancelled` | `U45`: administrator cancels a user's pending email change | admin user id | target user id | `change_request_id=<id>` | A |
 
 > **`user.role_change` row added 2026-09-08, reviewed and settled.** RFC
@@ -204,10 +204,10 @@ no attributes, never the hash.
 | `client.create` | Create OIDC client (command `C01`) | admin user id; none for dev-mode's system-principal seeding path | new client id | `consent_policy` (required); `step_up` (required) — `not_applicable:system_principal` on the system-principal path, same convention as `mfa.admin_reset`'s CLI path | A |
 | `client.update` | Update client basic info — name and redirect URIs only (command `C02`) | admin user id | client id | `step_up` (required) | A |
 | `client.update_form` | The client-update form: allowed scopes, post-logout redirect URIs and consent policy, one admin save (commands `C03`/`C04`/`C09`) | admin user id | client id | `allowed_scopes_count`, `post_logout_redirect_uris_count` (both required — counts, not the lists themselves: an unbounded caller-influenced list has no place in a hash-chained record), `consent_policy` (required); `step_up` (required) | A |
-| `client.disable` | Disable client; also revokes its refresh tokens (command `C05`) | admin user id | client id | reason (optional), `refresh_tokens_revoked` (required) | A |
-| `client.enable` | Re-enable client; revokes nothing (command `C21`) | admin user id | client id | — | A |
-| `client.delete` | Soft-delete client; also revokes its refresh tokens (command `C06`) | admin user id | client id | reason (optional), `refresh_tokens_revoked` (required) | A |
-| `client.rotate_secret` | Rotate client secret (command `C07`) | admin user id | client id | reason (optional); never the new hash or the plaintext secret | A |
+| `client.disable` | Disable client; also revokes its refresh tokens (command `C05`) | admin user id | client id | reason (optional), `refresh_tokens_revoked` (required); `step_up` (required) | A |
+| `client.enable` | Re-enable client; revokes nothing (command `C21`) | admin user id | client id | `step_up` (required) | A |
+| `client.delete` | Soft-delete client; also revokes its refresh tokens (command `C06`) | admin user id | client id | reason (optional), `refresh_tokens_revoked` (required); `step_up` (required) | A |
+| `client.rotate_secret` | Rotate client secret (command `C07`) | admin user id | client id | reason (optional); never the new hash or the plaintext secret; `step_up` (required) | A |
 | `client.dev_secret_set` | Dev-mode seeding patched a client's secret hash to an operator-supplied, predictable value (command `C08`) — not an administrator action | admin user id | client id | — ; never the hash | A |
 | `client.app_identity_changed` | Update a client's `homepage_uri`, `privacy_policy_uri` and `tos_uri` (RFC 140 stage 1, command `C10`) — `logo_uri` is read fresh and passed through unchanged, not a parameter of this command | admin user id | client id | `homepage_uri_changed`, `privacy_policy_uri_changed`, `tos_uri_changed` (all required — booleans, never the URLs themselves); `step_up` (required) | A |
 | `client.scope_list.made_explicit` | Migration `0056`'s own Rust step gives an app whose `allowed_scopes` held no scope (empty, or whitespace only) an explicit list — `openid`, then every other scope `scope_definition` defines (RFC 152 D9, command `C27`) | — | client id | `scopes` (required — the explicit list given, space-separated) | A |
@@ -222,7 +222,7 @@ anywhere in `crates/`.
 | Event name | Operation | Actor | Target | Note fields | Class |
 |---|---|---|---|---|---|
 | `signing_key.rotate` | Issue new signing key (command `K01`, the administrator's web rotation; converted RFC 102 stage 7) | admin user id | new key id | `algorithm`, `starts_signing_at` (required, RFC 152 D5/Q7), `reason` (optional), `step_up` (required) | A |
-| `signing_key.delete` | Delete signing key — refuses with `Conflict` for the derived signer or any key newer than it (RFC 152 D5, Q7), and `NotFound` for a missing one, before any write, so only a successful delete of an already-retired key ever reaches this event (command `K03`) | admin user id | key id | reason (optional) | A |
+| `signing_key.delete` | Delete signing key — refuses with `Conflict` for the derived signer or any key newer than it (RFC 152 D5, Q7), and `NotFound` for a missing one, before any write, so only a successful delete of an already-retired key ever reaches this event (command `K03`) | admin user id | key id | reason (optional); `step_up` (required) | A |
 
 ### Administrative (`admin.*`)
 
@@ -290,9 +290,9 @@ release.*
 | Event name | Operation | Actor | Target | Note fields | Class |
 |---|---|---|---|---|---|
 | `settings.pending_change.created` | Pending change stored (command `S07`; converted RFC 094 M2b stage 1) | admin user id | pending change id | `intent` (required) | A |
-| `settings.pending_change.applied` | Pending change applied (command `S08`; converted RFC 094 M2b stage 2, Decision A) | admin user id | pending change id | `intent` (required) | A |
+| `settings.pending_change.applied` | Pending change applied (command `S08`; converted RFC 094 M2b stage 2, Decision A) | admin user id | pending change id | `intent` (required); `step_up` (required) | A |
 | `settings.pending_change.cancelled` | Pending change cancelled (command `S09`; converted RFC 094 M2b stage 1) | admin user id | pending change id | — | A |
-| `settings.pending_change.binding_failed` | Binding check failed on apply (command `S08`; Decision B — the row is **not** deleted on this branch) | admin user id | pending change id | `intent` (required) | A |
+| `settings.pending_change.binding_failed` | Binding check failed on apply (command `S08`; Decision B — the row is **not** deleted on this branch) | admin user id | pending change id | `intent` (required); `step_up` (required) | A |
 
 ### Audit-chain integrity (`audit.chain.*`, RFC 121)
 
@@ -437,8 +437,8 @@ a refused step-up commits no local mutation to be atomic *with*.
 | `auth.step_up.failure` | A wrong step-up code, failed WebAuthn step-up assertion, or wrong password when adding a first second factor; counted on the session (command `L06`) | user id | user id | `count` | **A** |
 | `auth.step_up.session_revoked` | The fifth consecutive step-up failure on a session; that session is revoked in the same transaction (`L06`) | user id | user id | `count` | **A** |
 | `auth.step_up.federated_refused` | RFC 154 stage 2 §3.2: a federated step-up re-authentication was refused — another session's attempt, a different upstream identity, no confirmed fresh sign-in, the provider unavailable/disabled, or (review fix round F1) the exchange never completing at all. Does not run `L06` (D4): nothing here bounds guessing at a secret sui-id itself checks | user id (`step_up_user_id`) | user id (same) | `provider_id=… reason=…` (`reason`'s bounded set is `federation_attempt_terminalize::StepUpRefusalDetail`) | B |
-| `auth.mfa.factor_added` | A second factor was added: TOTP enrolment confirmed (`U12`), recovery codes regenerated (`U14`) or a passkey registered (`U15`) | user id | user id | `method` (`totp`, `recovery_codes`, `webauthn`) | **A** |
-| `auth.mfa.factor_removed` | A second factor was removed: TOTP disabled (`U13`) or a passkey deleted (`U16`) — shared the same way `auth.mfa.factor_added` is, so the two halves of each factor's lifecycle line up in the log. Recovery codes have no removal counterpart (only regenerated, `U14`) | user id | user id | `method` (`totp`, `webauthn`) | **A** |
+| `auth.mfa.factor_added` | A second factor was added: TOTP enrolment confirmed (`U12`), recovery codes regenerated (`U14`) or a passkey registered (`U15`) | user id | user id | `method` (`totp`, `recovery_codes`, `webauthn`); `step_up` (required) | **A** |
+| `auth.mfa.factor_removed` | A second factor was removed: TOTP disabled (`U13`) or a passkey deleted (`U16`) — shared the same way `auth.mfa.factor_added` is, so the two halves of each factor's lifecycle line up in the log. Recovery codes have no removal counterpart (only regenerated, `U14`) | user id | user id | `method` (`totp`, `webauthn`); `step_up` (required) | **A** |
 | `auth.mfa.factor_renamed` | A passkey's nickname was changed (`U17`). Previously emitted by nothing at all | user id | user id | `method` (always `webauthn` today) | **A** |
 
 ### Session revocation (cycle I stage 2)
@@ -453,7 +453,7 @@ revoke) do.
 | Event name | Trigger | Actor | Target | Note fields | Class |
 |---|---|---|---|---|---|
 | `auth.session.revoked` | One session revoked: by idle-timeout (`U18`), the operator's own sign-out, or the user's own self-service revoke | user id; none for idle-timeout | user id | `trigger` (`idle_timeout`, `self_signout`, `self_service`) | **A** |
-| `auth.sessions.revoked` | Every session for a user revoked at once: RP-initiated OIDC logout (`U19`) or the user's own "sign out other sessions" button. Retires the best-effort auth.sessions.bulk_revoke_self, which covered only the self-service surface | user id; none for RP-initiated logout carrying a usable `id_token_hint`, which is preferred over the session cookie | user id | `trigger` (`rp_initiated_logout`, `self_service`), `count`, `identified_by` (`session`, `id_token_hint`) | **A** |
+| `auth.sessions.revoked` | Every session for a user revoked at once: RP-initiated OIDC logout (`U19`) or the user's own "sign out other sessions" button. Retires the best-effort auth.sessions.bulk_revoke_self, which covered only the self-service surface | user id; none for RP-initiated logout carrying a usable `id_token_hint`, which is preferred over the session cookie | user id | `trigger` (`rp_initiated_logout`, `self_service`), `count`, `identified_by` (`session`, `id_token_hint`); `step_up` (optional — present only for the self-service trigger, which alone is step-up-gated) | **A** |
 
 ### Consent grants (`auth.consent.*`, RFC 038/072, cycle I stage 3)
 
@@ -488,10 +488,10 @@ setup wizard too).
 |---|---|---|---|---|---|
 | `settings.default_language.changed` | The server default language was changed, from the admin settings page or the setup wizard (command `S01`) | admin user id | — | `old`, `new` (both required) | A |
 | `settings.hibp_mode.changed` | The breach-password (HIBP) check mode was changed, from the setup wizard or Sign-in settings (command `S02`; no defect closed — already atomic before sealing; RFC 149 Q3b widened the second caller) | admin user id | — | `old`, `new` (both required); `step_up` (required) | A |
-| `settings.idle_timeout.changed` | The idle-session-timeout value was changed, from the admin settings page (command `S03`) | admin user id | — | `old`, `new` (both required) | A |
-| `settings.max_sessions.changed` | The concurrent-session cap was changed, from the admin settings page (command `S04`) | admin user id | — | `old`, `new` (both required) | A |
+| `settings.idle_timeout.changed` | The idle-session-timeout value was changed, from the admin settings page (command `S03`). `0.99.0` stage 1: a weakening (a longer timeout, or turning it off) now requires a fresh step-up, re-checked in the same transaction | admin user id | — | `old`, `new` (both required); `step_up` (required) | A |
+| `settings.max_sessions.changed` | The concurrent-session cap was changed, from the admin settings page (command `S04`). `0.99.0` stage 1: a weakening (a higher cap, or turning it off) now requires a fresh step-up, re-checked in the same transaction | admin user id | — | `old`, `new` (both required); `step_up` (required) | A |
 | `settings.metrics_token.rotated` | The `/metrics` endpoint's bearer token was rotated, from the CLI only (command `S05`) | — (no authenticated actor; CLI, master-key authority) | — | none — neither the new nor the old hash may be recorded | A |
-| `settings.password_min_len.changed` | The minimum new-password character count was changed, from the *Authentication* settings tab (command `S11`, RFC 151) | admin user id | — | `old`, `new` (both required) | A |
+| `settings.password_min_len.changed` | The minimum new-password character count was changed, from the *Authentication* settings tab (command `S11`, RFC 151). `0.99.0` stage 1: a weakening (a lower minimum) now requires a fresh step-up, re-checked in the same transaction | admin user id | — | `old`, `new` (both required); `step_up` (required) | A |
 | `settings.first_run.opened` | The first-run window opened, immediately after the web setup wizard creates the initial admin (command `S12`, RFC 156 D1) | admin user id (the just-created admin) | — | none | A |
 
 ### Self-service settings (`auth.smtp_config.*`)

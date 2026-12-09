@@ -86,14 +86,18 @@ The properties it establishes:
   (closed by its own use, by sign-out, or by expiry). Looking at a client's
   configuration is read-only and never asks for a proof; only changing it
   does.
-  Twelve other gated commands still check the proof only when the action
-  starts, with no in-transaction re-check and no record of what
-  authorized them: a client's disable, delete and secret rotation;
-  signing-key deletion; a person's own TOTP disable, enrolment and
-  recovery-code regeneration; passkey registration and deletion; revoking
-  every other session; changing an address; and applying a pending SMTP
-  change. They gain the same in-transaction re-check and record in
-  `0.99.0`.
+  `0.99.0` stage 1 extends this further: every gated command re-checks
+  inside its own transaction and records what authorized it, in `step_up`
+  — a client's disable, delete and secret rotation; signing-key deletion;
+  a person's own TOTP disable, enrolment and recovery-code regeneration;
+  passkey registration and deletion; revoking every other session;
+  changing an address; and applying a pending SMTP change. And a
+  weakening of three more policy settings — the idle-session timeout, the
+  concurrent-session cap, and the minimum password length — now asks for
+  a proof the same way a weakening of the breach-password check does: a
+  strengthening saves at once, with `step_up=not_required:strengthening`;
+  a weakening goes to a confirmation screen, stating the old value, the
+  new one and the consequence, and is door-gated.
 
 **Stated residuals.**
 
