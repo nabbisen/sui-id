@@ -194,6 +194,40 @@ async fn u11_an_address_already_in_use_inserts_a_row_born_cancelled() {
     );
 }
 
+/// `0.99.0` stage 1 (B4): U11's own re-check, inside its transaction, is
+/// what refuses a lapsed session.
+#[tokio::test]
+async fn u11_refuses_a_stale_session_and_makes_no_change() {
+    let db = fresh_db();
+    let user_id = seed_user(&db, Some("alice@test.invalid")).await;
+    let now = Utc::now();
+    let row = a_change_row(user_id, "new@test.invalid", now);
+    let session = seed_stepped_up_session(&db, user_id).await;
+    db.with_conn(move |c| {
+        c.execute(
+            "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
+            rusqlite::params![
+                Utc::now() - TimeDelta::seconds(crate::commands::STEP_UP_FRESHNESS_SECS + 60),
+                session.to_string(),
+            ],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("stale-ify session");
+    let before = audit_rows(&db).await;
+
+    let result =
+        crate::commands::request_email_change(&db, user_id, session, None, row.clone(), Utc::now())
+            .await;
+    assert!(matches!(result, Err(StoreError::StepUpRequired)));
+    let live = email_change_requests::find_live_for_user(&db, user_id, now)
+        .await
+        .expect("find live");
+    assert!(live.is_none(), "no request must have been created");
+    assert_eq!(audit_rows(&db).await, before, "no event written");
+}
+
 /// Fix round F2: the directory refusal is `U11`'s own authority now,
 /// not only the caller's early check. Mutation: drop the
 /// `source_within_tx` check from `request_email_change`.

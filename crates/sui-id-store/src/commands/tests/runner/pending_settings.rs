@@ -227,12 +227,71 @@ async fn s08_apply_writes_smtp_config_and_appends_exactly_one_audit_row() {
     assert_eq!(stored.host, new_config.host);
     assert_eq!(stored.port, new_config.port);
 
+    let event = crate::repos::audit::recent(&db, 1)
+        .await
+        .expect("audit tail")
+        .into_iter()
+        .next()
+        .expect("row");
+    assert_eq!(event.action, "settings.pending_change.applied");
     assert_eq!(
-        latest_audit_action(&db).await.as_deref(),
-        Some("settings.pending_change.applied")
+        crate::registry::note_field(event.note.as_deref().expect("note"), "step_up").as_deref(),
+        Some("fresh:password:0")
     );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_exactly_once_coverage("S08");
+}
+
+/// `0.99.0` stage 1 (B4): S08's own re-check, inside its transaction, is
+/// what refuses a lapsed session.
+#[tokio::test]
+async fn s08_refuses_a_stale_session_and_makes_no_change() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    let row = sample_row(admin, session);
+    let id = row.id;
+    crate::repos::pending_settings_change::insert(&db, &row)
+        .await
+        .expect("seed row");
+    let now = Utc::now();
+    let new_config = sample_smtp_config(now);
+    db.with_conn(move |c| {
+        c.execute(
+            "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
+            rusqlite::params![
+                now - Duration::seconds(crate::commands::STEP_UP_FRESHNESS_SECS + 60),
+                session.to_string(),
+            ],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("stale-ify session");
+    let before = audit_rows(&db).await;
+
+    let result = crate::commands::apply_pending_settings_change(
+        &db,
+        admin,
+        id,
+        session,
+        row.csrf_token.clone(),
+        now,
+        new_config,
+    )
+    .await;
+    assert!(matches!(result, Err(StoreError::StepUpRequired)));
+    let summary = crate::repos::pending_settings_change::get_summary(&db, id, Utc::now())
+        .await
+        .expect("the row must not have been deleted");
+    assert_eq!(summary, "SMTP password: will be updated");
+    assert!(
+        crate::repos::smtp_config::get(&db)
+            .await
+            .expect("get smtp_config")
+            .is_none(),
+        "smtp_config must not have been written"
+    );
+    assert_eq!(audit_rows(&db).await, before, "no event written");
 }
 
 #[tokio::test]

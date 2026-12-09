@@ -100,8 +100,48 @@ async fn a_c05_disable() {
         crate::registry::note_field(&note, "reason").as_deref(),
         Some("spam reports")
     );
+    assert_eq!(
+        crate::registry::note_field(&note, "step_up").as_deref(),
+        Some("fresh:password:0")
+    );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_exactly_once_coverage("C05");
+}
+
+/// `0.99.0` stage 1 (B4): C05's own re-check, inside its transaction, is
+/// what refuses a lapsed session.
+#[tokio::test]
+async fn c05_refuses_a_stale_session_and_makes_no_change() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    let client_id = seed_client_with_tokens(&db, 2, false).await;
+    db.with_conn(move |c| {
+        c.execute(
+            "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
+            rusqlite::params![
+                Utc::now() - TimeDelta::seconds(crate::commands::STEP_UP_FRESHNESS_SECS + 60),
+                session.to_string(),
+            ],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("stale-ify session");
+    let before = audit_rows(&db).await;
+
+    let result =
+        crate::commands::disable_client(&db, admin, session, client_id, None, Utc::now()).await;
+    assert!(matches!(result, Err(StoreError::StepUpRequired)));
+    let client = repos::clients::get(&db, client_id)
+        .await
+        .expect("get client");
+    assert!(!client.is_disabled, "must not have been disabled");
+    assert_eq!(
+        active_token_count(&db, client_id).await,
+        2,
+        "nothing revoked either"
+    );
+    assert_eq!(audit_rows(&db).await, before, "no event written");
 }
 
 #[tokio::test]
@@ -166,6 +206,36 @@ async fn a_c21_enable() {
     );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_exactly_once_coverage("C21");
+}
+
+/// `0.99.0` stage 1 (B4): C21's own re-check, inside its transaction, is
+/// what refuses a lapsed session.
+#[tokio::test]
+async fn c21_refuses_a_stale_session_and_makes_no_change() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    let client_id = seed_client_with_tokens(&db, 2, true).await;
+    db.with_conn(move |c| {
+        c.execute(
+            "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
+            rusqlite::params![
+                Utc::now() - TimeDelta::seconds(crate::commands::STEP_UP_FRESHNESS_SECS + 60),
+                session.to_string(),
+            ],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("stale-ify session");
+    let before = audit_rows(&db).await;
+
+    let result = crate::commands::enable_client(&db, admin, session, client_id, Utc::now()).await;
+    assert!(matches!(result, Err(StoreError::StepUpRequired)));
+    let client = repos::clients::get(&db, client_id)
+        .await
+        .expect("get client");
+    assert!(client.is_disabled, "must not have been enabled");
+    assert_eq!(audit_rows(&db).await, before, "no event written");
 }
 
 #[tokio::test]
@@ -236,8 +306,48 @@ async fn a_c06_delete() {
         crate::registry::note_field(&note, "reason").as_deref(),
         Some("owner requested")
     );
+    assert_eq!(
+        crate::registry::note_field(&note, "step_up").as_deref(),
+        Some("fresh:password:0")
+    );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_exactly_once_coverage("C06");
+}
+
+/// `0.99.0` stage 1 (B4): C06's own re-check, inside its transaction, is
+/// what refuses a lapsed session.
+#[tokio::test]
+async fn c06_refuses_a_stale_session_and_makes_no_change() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    let client_id = seed_client_with_tokens(&db, 3, false).await;
+    db.with_conn(move |c| {
+        c.execute(
+            "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
+            rusqlite::params![
+                Utc::now() - TimeDelta::seconds(crate::commands::STEP_UP_FRESHNESS_SECS + 60),
+                session.to_string(),
+            ],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("stale-ify session");
+    let before = audit_rows(&db).await;
+
+    let result =
+        crate::commands::delete_client(&db, admin, session, client_id, None, Utc::now()).await;
+    assert!(matches!(result, Err(StoreError::StepUpRequired)));
+    let client = repos::clients::get(&db, client_id)
+        .await
+        .expect("get client");
+    assert!(!client.is_deleted, "must not have been deleted");
+    assert_eq!(
+        active_token_count(&db, client_id).await,
+        3,
+        "nothing revoked either"
+    );
+    assert_eq!(audit_rows(&db).await, before, "no event written");
 }
 
 #[tokio::test]
