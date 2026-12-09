@@ -1402,31 +1402,13 @@ pub struct Strings {
     pub client_edit_title: &'static str,
     pub client_edit_basic_section: &'static str,
     pub client_edit_basic_note: &'static str,
-    /// RFC 156 D5: shown when C02, the first of the save's three
-    /// transactions, finds the session's step-up already lapsed --
-    /// nothing has been saved yet.
+    /// RFC 156 D5, amended `0.99.0` stage 1 §3.2: shown when the edit
+    /// save's one transaction (C02, C03 and C10 together) finds the
+    /// session's step-up already lapsed -- nothing has been saved.
     pub client_edit_lapsed_notice: &'static str,
     /// RFC 156 D5 fix round F2: shown when creating a client's step-up
     /// lapses before C01 runs -- nothing was created.
     pub client_create_lapsed_notice: &'static str,
-    /// RFC 156 D5 fix round F4: C03 refused after C02 already
-    /// committed. Call site passes the form's own field labels for
-    /// `name`, `redirect_uris`, `allowed_scopes`, `post_logout_uris`,
-    /// `consent_policy` and `clients_app_identity_links_collective_label`
-    /// (C10's links, which never ran), in that order -- never
-    /// hard-coded names, so the sentence tracks whatever a locale
-    /// calls each field.
-    pub client_edit_partial_save_c03_failed_notice:
-        fn(&str, &str, &str, &str, &str, &str) -> String,
-    /// RFC 156 D5 fix round F4: C10 refused after C02 and C03 already
-    /// committed. Call site passes the form's own field labels for
-    /// `homepage_uri`, `privacy_policy_uri` and `tos_uri`.
-    pub client_edit_partial_save_c10_failed_notice: fn(&str, &str, &str) -> String,
-    /// A collective name for C10's three application-identity links
-    /// (`homepage_uri`, `privacy_policy_uri`, `tos_uri`), passed into
-    /// `client_edit_partial_save_c03_failed_notice`'s sentence instead
-    /// of naming each of the three individually.
-    pub clients_app_identity_links_collective_label: &'static str,
     /// RFC 156 D5 fix round F3: the clickable text in a step-up lapse
     /// notice (editing or creating a client) linking to the step-up
     /// confirmation page, opened in a new tab so the typed form is

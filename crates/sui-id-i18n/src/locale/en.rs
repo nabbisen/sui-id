@@ -765,16 +765,6 @@ pub static STRINGS_EN: Strings = Strings {
     client_edit_basic_note: "Client ID, kind (confidential/public) and client secret are fixed at creation. To change these, delete the app and register a new one.",
     client_edit_lapsed_notice: "Your confirmation expired before saving.",
     client_create_lapsed_notice: "Your confirmation expired before creating this client.",
-    client_edit_partial_save_c03_failed_notice:
-        |name, redirect_uris, scopes, post_logout_uris, consent, links| {
-            format!(
-                "{name} and {redirect_uris} were saved. {scopes}, {post_logout_uris}, {consent} and {links} were not."
-            )
-        },
-    client_edit_partial_save_c10_failed_notice: |homepage, privacy, tos| {
-        format!("Everything except {homepage}, {privacy} and {tos} was saved.")
-    },
-    clients_app_identity_links_collective_label: "the links",
     step_up_confirm_link_label: "Confirm it's you",
     step_up_confirm_link_suffix: |button| {
         format!(" in the new tab, then come back here and press {button}.")

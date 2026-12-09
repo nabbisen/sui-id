@@ -742,16 +742,6 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     client_edit_basic_note: "Client ID、类型（confidential/public）和 client secret 在创建时固定。如需修改，请删除后重新注册。",
     client_edit_lapsed_notice: "保存前您的身份确认已过期。",
     client_create_lapsed_notice: "创建此客户端前您的身份确认已过期。",
-    client_edit_partial_save_c03_failed_notice:
-        |name, redirect_uris, scopes, post_logout_uris, consent, links| {
-            format!(
-                "{name}和{redirect_uris}已保存。{scopes}、{post_logout_uris}、{consent}以及{links}未保存。"
-            )
-        },
-    client_edit_partial_save_c10_failed_notice: |homepage, privacy, tos| {
-        format!("除{homepage}、{privacy}和{tos}之外的内容均已保存。")
-    },
-    clients_app_identity_links_collective_label: "链接",
     step_up_confirm_link_label: "确认身份",
     step_up_confirm_link_suffix: |button| {
         format!("，在新标签页中操作，完成后返回此页并点击「{button}」。")

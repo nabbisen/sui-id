@@ -12,7 +12,6 @@
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
-use std::path::Path;
 use sui_id::{AppState, build_router};
 use tower::ServiceExt;
 
@@ -672,67 +671,6 @@ async fn confirming_identity_in_the_new_tab_does_not_cost_the_typed_edit_form() 
         .await,
         "f10-renamed",
         "the resubmit must have renamed the client"
-    );
-}
-
-fn admin_clients_src() -> String {
-    std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("src/http/handlers/admin/clients.rs"),
-    )
-    .expect("read admin/clients.rs")
-}
-
-/// RFC 156 D5 fix round F4: C02, C03 and C10's failures each call
-/// `partial_save_response` with a different notice -- C02's own
-/// (nothing saved yet), then C03's and C10's two new, distinct
-/// sentences, in that order. A step-up lapse cannot be forced to land
-/// on C03 specifically rather than C02 within a single request (both
-/// read the same session at nearly the same instant), so this checks
-/// the handler's wiring directly: the mutation this guards is swapping
-/// which notice call follows which command's `if let Err(e) =` block.
-#[test]
-fn clients_edit_post_wires_each_commands_failure_to_its_own_notice() {
-    let src = admin_clients_src();
-    let c02_block = src
-        .find("update_client_basic(")
-        .expect("update_client_basic call");
-    let c03_block = src
-        .find("update_client_form(")
-        .expect("update_client_form call");
-    let c10_block = src
-        .find("update_client_app_identity(")
-        .expect("update_client_app_identity call");
-    assert!(
-        c02_block < c03_block && c03_block < c10_block,
-        "expected C02, then C03, then C10 in source order"
-    );
-
-    let notice_after = |from: usize, before: usize| -> &str {
-        let segment = &src[from..before];
-        if segment.contains("client_edit_partial_save_c10_failed_notice") {
-            "c10"
-        } else if segment.contains("client_edit_partial_save_c03_failed_notice") {
-            "c03"
-        } else if segment.contains("client_edit_lapsed_notice") {
-            "lapsed"
-        } else {
-            "none"
-        }
-    };
-    assert_eq!(
-        notice_after(c02_block, c03_block),
-        "lapsed",
-        "C02's failure must use the nothing-saved-yet notice"
-    );
-    assert_eq!(
-        notice_after(c03_block, c10_block),
-        "c03",
-        "C03's failure must use C03's own partial-save notice, not C10's"
-    );
-    assert_eq!(
-        notice_after(c10_block, src.len()),
-        "c10",
-        "C10's failure must use C10's own partial-save notice, not C03's"
     );
 }
 

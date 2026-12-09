@@ -8143,14 +8143,73 @@ impl SealedCommandEvent<C03> for C03Event {
     }
 }
 
-/// Run C03 (the client-update form) through the Class-A runner: the
-/// three field writes and the audit event now commit together, after
-/// re-checking `session_id`'s step-up freshness inside this same
-/// transaction (RFC 156 D5). `allowed_scopes` and
-/// `post_logout_redirect_uris` are validated by the caller
+/// C03's write and event, on a transaction the caller already holds —
+/// shared by [`update_client_form`]'s own `db.with_tx` and
+/// [`update_client`]'s merged one (`0.99.0` stage 1 §3.2). `allowed_scopes`
+/// and `post_logout_redirect_uris` are validated by the caller
 /// (`sui-id-core`'s `update_client_form`) before this runs -- this
 /// function trusts its input, the same division stage 2's S08
 /// established for a sealed command's own validation boundary.
+#[allow(clippy::too_many_arguments)]
+fn update_client_form_within_tx(
+    tx: &rusqlite::Transaction<'_>,
+    admin: UserId,
+    session_id: sui_id_shared::ids::SessionId,
+    target: ClientId,
+    allowed_scopes: String,
+    post_logout_redirect_uris: Vec<String>,
+    consent_policy: crate::models::ConsentPolicy,
+    now: DateTime<Utc>,
+    #[cfg(test)] fault_injector: Option<&crate::backend::FaultInjector>,
+) -> StoreResult<crate::registry::Audited<()>> {
+    let allowed_scopes_count = allowed_scopes.split_whitespace().count();
+    let post_logout_redirect_uris_count = post_logout_redirect_uris.len();
+    let context = AuthorizedCommandContext::<C03>::for_authorized_actor(admin, None);
+    crate::registry::run_sealed_command_in_tx_with_fault_injector(
+        tx,
+        &context,
+        move |tx: &mut ClassATx<'_, C03>| {
+            let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, admin, now)?;
+            crate::repos::clients::set_allowed_scopes_within_tx(
+                tx.tx(),
+                target,
+                &allowed_scopes,
+                now,
+            )?;
+            crate::repos::clients::set_post_logout_redirect_uris_within_tx(
+                tx.tx(),
+                target,
+                &post_logout_redirect_uris,
+                now,
+            )?;
+            crate::repos::clients::update_consent_policy_within_tx(
+                tx.tx(),
+                target,
+                consent_policy.clone(),
+                now,
+            )?;
+            Ok((
+                (),
+                C03Event::FormUpdated {
+                    client_id: target,
+                    allowed_scopes_count,
+                    post_logout_redirect_uris_count,
+                    consent_policy,
+                    step_up,
+                },
+            ))
+        },
+        #[cfg(test)]
+        fault_injector,
+    )
+}
+
+/// Run C03 (the client-update form) alone, in its own transaction: the
+/// three field writes and the audit event commit together, after
+/// re-checking `session_id`'s step-up freshness inside this same
+/// transaction (RFC 156 D5). The store-level test suite's own entry
+/// point for C03 in isolation; [`update_client`] is the one caller that
+/// runs it alongside C02 and C10.
 #[allow(clippy::too_many_arguments)]
 pub async fn update_client_form(
     db: &crate::Database,
@@ -8162,34 +8221,21 @@ pub async fn update_client_form(
     consent_policy: crate::models::ConsentPolicy,
     now: DateTime<Utc>,
 ) -> StoreResult<crate::registry::Audited<()>> {
-    let allowed_scopes_count = allowed_scopes.split_whitespace().count();
-    let post_logout_redirect_uris_count = post_logout_redirect_uris.len();
-    let context = AuthorizedCommandContext::<C03>::for_authorized_actor(admin, None);
-    db.class_a(context, move |tx: &mut ClassATx<'_, C03>| {
-        let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, admin, now)?;
-        crate::repos::clients::set_allowed_scopes_within_tx(tx.tx(), target, &allowed_scopes, now)?;
-        crate::repos::clients::set_post_logout_redirect_uris_within_tx(
-            tx.tx(),
+    #[cfg(test)]
+    let fault_injector = db.fault_injector();
+    db.with_tx(move |tx| {
+        update_client_form_within_tx(
+            tx,
+            admin,
+            session_id,
             target,
-            &post_logout_redirect_uris,
+            allowed_scopes,
+            post_logout_redirect_uris,
+            consent_policy,
             now,
-        )?;
-        crate::repos::clients::update_consent_policy_within_tx(
-            tx.tx(),
-            target,
-            consent_policy.clone(),
-            now,
-        )?;
-        Ok((
-            (),
-            C03Event::FormUpdated {
-                client_id: target,
-                allowed_scopes_count,
-                post_logout_redirect_uris_count,
-                consent_policy,
-                step_up,
-            },
-        ))
+            #[cfg(test)]
+            Some(&fault_injector),
+        )
     })
     .await
 }
@@ -8278,15 +8324,67 @@ impl SealedCommandEvent<C10> for C10Event {
     }
 }
 
-/// Run C10 (update a client's application-identity links) through the
-/// Class-A runner, after re-checking `session_id`'s step-up freshness
-/// inside this same transaction (RFC 156 D5). Reads the client's current
-/// `logo_uri` and the three managed fields inside this same transaction
-/// — never from a value the caller fetched earlier — both to preserve
-/// `logo_uri` unchanged (stage 1 does not manage it) and to compute
-/// which of the three managed fields actually changed, the same
-/// freshness discipline RFC 140 stage 1 §1 just applied to wave 3's
-/// `origins_before`.
+/// C10's write and event, on a transaction the caller already holds —
+/// shared by [`update_client_app_identity`]'s own `db.with_tx` and
+/// [`update_client`]'s merged one (`0.99.0` stage 1 §3.2). Reads the
+/// client's current `logo_uri` and the three managed fields inside this
+/// same transaction — never from a value the caller fetched earlier —
+/// both to preserve `logo_uri` unchanged (stage 1 does not manage it)
+/// and to compute which of the three managed fields actually changed,
+/// the same freshness discipline RFC 140 stage 1 §1 just applied to
+/// wave 3's `origins_before`.
+#[allow(clippy::too_many_arguments)]
+fn update_client_app_identity_within_tx(
+    tx: &rusqlite::Transaction<'_>,
+    admin: UserId,
+    session_id: sui_id_shared::ids::SessionId,
+    target: ClientId,
+    homepage_uri: Option<String>,
+    privacy_policy_uri: Option<String>,
+    tos_uri: Option<String>,
+    now: DateTime<Utc>,
+    #[cfg(test)] fault_injector: Option<&crate::backend::FaultInjector>,
+) -> StoreResult<crate::registry::Audited<()>> {
+    let context = AuthorizedCommandContext::<C10>::for_authorized_actor(admin, None);
+    crate::registry::run_sealed_command_in_tx_with_fault_injector(
+        tx,
+        &context,
+        move |tx: &mut ClassATx<'_, C10>| {
+            let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, admin, now)?;
+            let existing = crate::repos::clients::get_app_identity_within_tx(tx.tx(), target)?;
+            let homepage_uri_changed = homepage_uri != existing.homepage_uri;
+            let privacy_policy_uri_changed = privacy_policy_uri != existing.privacy_policy_uri;
+            let tos_uri_changed = tos_uri != existing.tos_uri;
+            crate::repos::clients::update_app_identity_within_tx(
+                tx.tx(),
+                target,
+                existing.logo_uri,
+                homepage_uri,
+                privacy_policy_uri,
+                tos_uri,
+                now,
+            )?;
+            Ok((
+                (),
+                C10Event::Changed {
+                    client_id: target,
+                    homepage_uri_changed,
+                    privacy_policy_uri_changed,
+                    tos_uri_changed,
+                    step_up,
+                },
+            ))
+        },
+        #[cfg(test)]
+        fault_injector,
+    )
+}
+
+/// Run C10 (update a client's application-identity links) alone, in its
+/// own transaction, after re-checking `session_id`'s step-up freshness
+/// inside this same transaction (RFC 156 D5). The store-level test
+/// suite's own entry point for C10 in isolation; [`update_client`] is
+/// the one caller that runs it alongside C02 and C03.
 #[allow(clippy::too_many_arguments)]
 pub async fn update_client_app_identity(
     db: &crate::Database,
@@ -8298,32 +8396,21 @@ pub async fn update_client_app_identity(
     tos_uri: Option<String>,
     now: DateTime<Utc>,
 ) -> StoreResult<crate::registry::Audited<()>> {
-    let context = AuthorizedCommandContext::<C10>::for_authorized_actor(admin, None);
-    db.class_a(context, move |tx: &mut ClassATx<'_, C10>| {
-        let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, admin, now)?;
-        let existing = crate::repos::clients::get_app_identity_within_tx(tx.tx(), target)?;
-        let homepage_uri_changed = homepage_uri != existing.homepage_uri;
-        let privacy_policy_uri_changed = privacy_policy_uri != existing.privacy_policy_uri;
-        let tos_uri_changed = tos_uri != existing.tos_uri;
-        crate::repos::clients::update_app_identity_within_tx(
-            tx.tx(),
+    #[cfg(test)]
+    let fault_injector = db.fault_injector();
+    db.with_tx(move |tx| {
+        update_client_app_identity_within_tx(
+            tx,
+            admin,
+            session_id,
             target,
-            existing.logo_uri,
             homepage_uri,
             privacy_policy_uri,
             tos_uri,
             now,
-        )?;
-        Ok((
-            (),
-            C10Event::Changed {
-                client_id: target,
-                homepage_uri_changed,
-                privacy_policy_uri_changed,
-                tos_uri_changed,
-                step_up,
-            },
-        ))
+            #[cfg(test)]
+            Some(&fault_injector),
+        )
     })
     .await
 }
@@ -8508,9 +8595,50 @@ impl SealedCommandEvent<C02> for C02Event {
     }
 }
 
-/// Run C02 (update a client's basic info) through the Class-A runner,
-/// re-checking `session_id`'s step-up freshness inside this same
-/// transaction (RFC 156 D5).
+/// C02's write and event, on a transaction the caller already holds —
+/// shared by [`update_client_basic`]'s own `db.with_tx` and
+/// [`update_client`]'s merged one (`0.99.0` stage 1 §3.2).
+fn update_client_basic_within_tx(
+    tx: &rusqlite::Transaction<'_>,
+    admin: UserId,
+    session_id: sui_id_shared::ids::SessionId,
+    target: ClientId,
+    name: String,
+    redirect_uris: Vec<String>,
+    now: DateTime<Utc>,
+    #[cfg(test)] fault_injector: Option<&crate::backend::FaultInjector>,
+) -> StoreResult<crate::registry::Audited<()>> {
+    let context = AuthorizedCommandContext::<C02>::for_authorized_actor(admin, None);
+    crate::registry::run_sealed_command_in_tx_with_fault_injector(
+        tx,
+        &context,
+        move |tx: &mut ClassATx<'_, C02>| {
+            let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, admin, now)?;
+            crate::repos::clients::update_basic_within_tx(
+                tx.tx(),
+                target,
+                Some(&name),
+                Some(&redirect_uris),
+                now,
+            )?;
+            Ok((
+                (),
+                C02Event::Updated {
+                    client_id: target,
+                    step_up,
+                },
+            ))
+        },
+        #[cfg(test)]
+        fault_injector,
+    )
+}
+
+/// Run C02 (update a client's basic info) alone, in its own
+/// transaction, re-checking `session_id`'s step-up freshness inside
+/// this same transaction (RFC 156 D5). The store-level test suite's
+/// own entry point for C02 in isolation; [`update_client`] is the one
+/// caller that runs it alongside C03 and C10.
 pub async fn update_client_basic(
     db: &crate::Database,
     admin: UserId,
@@ -8520,23 +8648,100 @@ pub async fn update_client_basic(
     redirect_uris: Vec<String>,
     now: DateTime<Utc>,
 ) -> StoreResult<crate::registry::Audited<()>> {
-    let context = AuthorizedCommandContext::<C02>::for_authorized_actor(admin, None);
-    db.class_a(context, move |tx: &mut ClassATx<'_, C02>| {
-        let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, admin, now)?;
-        crate::repos::clients::update_basic_within_tx(
-            tx.tx(),
+    #[cfg(test)]
+    let fault_injector = db.fault_injector();
+    db.with_tx(move |tx| {
+        update_client_basic_within_tx(
+            tx,
+            admin,
+            session_id,
             target,
-            Some(&name),
-            Some(&redirect_uris),
+            name,
+            redirect_uris,
             now,
+            #[cfg(test)]
+            Some(&fault_injector),
+        )
+    })
+    .await
+}
+
+/// `0.99.0` stage 1 §3.2: C02, C03 and C10 (name/redirect URIs, the
+/// three-field form, and the three application-identity links) in one
+/// transaction. Before this, `clients_edit_post` ran the three as
+/// separate `db.class_a` calls — a failure partway through left some
+/// fields saved and others not, with `partial_save_response` naming
+/// which. Now a single `db.with_tx` runs all three through
+/// [`crate::registry::run_sealed_command_in_tx_with_fault_injector`]: a
+/// failure in any one (most commonly C02 or C03's own step-up
+/// re-check, since C10 runs last) rolls back every write and every
+/// event from this call — nothing commits unless all three do. Each
+/// command still records its own event, with its own `step_up`
+/// attribute; there is no fourth, merged event.
+///
+/// The fault injector is wired to C10's call only, not C02's or C03's —
+/// its one-shot "fail the next append" flag is consumed by whichever
+/// sealed command checks it first, so wiring all three would make it
+/// impossible to ever reach C10's checkpoint. This is the one caller
+/// `0.99.0` stage 1 §4's atomicity test needs: arming the flag before
+/// calling this function lets C02 and C03 commit for real, then fails
+/// C10's append, proving the whole transaction — not just C10's own
+/// write — rolls back.
+#[allow(clippy::too_many_arguments)]
+pub async fn update_client(
+    db: &crate::Database,
+    admin: UserId,
+    session_id: sui_id_shared::ids::SessionId,
+    target: ClientId,
+    name: String,
+    redirect_uris: Vec<String>,
+    allowed_scopes: String,
+    post_logout_redirect_uris: Vec<String>,
+    consent_policy: crate::models::ConsentPolicy,
+    homepage_uri: Option<String>,
+    privacy_policy_uri: Option<String>,
+    tos_uri: Option<String>,
+    now: DateTime<Utc>,
+) -> StoreResult<()> {
+    #[cfg(test)]
+    let fault_injector = db.fault_injector();
+    db.with_tx(move |tx| {
+        update_client_basic_within_tx(
+            tx,
+            admin,
+            session_id,
+            target,
+            name,
+            redirect_uris,
+            now,
+            #[cfg(test)]
+            None,
         )?;
-        Ok((
-            (),
-            C02Event::Updated {
-                client_id: target,
-                step_up,
-            },
-        ))
+        update_client_form_within_tx(
+            tx,
+            admin,
+            session_id,
+            target,
+            allowed_scopes,
+            post_logout_redirect_uris,
+            consent_policy,
+            now,
+            #[cfg(test)]
+            None,
+        )?;
+        update_client_app_identity_within_tx(
+            tx,
+            admin,
+            session_id,
+            target,
+            homepage_uri,
+            privacy_policy_uri,
+            tos_uri,
+            now,
+            #[cfg(test)]
+            Some(&fault_injector),
+        )?;
+        Ok(())
     })
     .await
 }

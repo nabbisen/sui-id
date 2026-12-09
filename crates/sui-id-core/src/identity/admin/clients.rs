@@ -176,27 +176,58 @@ pub async fn create_client_as_system_principal(
     })
 }
 
-/// Update the client-update form's three coordinated fields: allowed
-/// scopes, post-logout redirect URIs, and consent policy. RFC 094 M2b
-/// wave 4 stage 2 (C03, C04, C09): one sealed command, one transaction,
-/// one audit record for the whole form — see `sui_id_store::commands::
-/// update_client_form`'s own doc comment for why these three collapse
-/// into a single sealed command. Validation (scope token charset,
-/// redirect URI shape) happens here, before the sealed command runs,
-/// the same boundary every other admin use-case function in this file
-/// keeps.
+/// Input to `update_client`. Bundles C02's two fields, C03's three
+/// coordinated fields, and C10's three application-identity links —
+/// see `sui_id_store::commands::update_client`'s own doc comment for
+/// why the three now commit together in one transaction (`0.99.0`
+/// stage 1 §3.2).
+pub struct UpdateClientSpec<'a> {
+    pub name: &'a str,
+    pub redirect_uris: &'a [String],
+    /// Space-separated list of allowed scopes, as `CreateClientSpec`'s
+    /// own field documents.
+    pub allowed_scopes: &'a str,
+    pub post_logout_redirect_uris: &'a [String],
+    pub consent_policy: sui_id_store::models::ConsentPolicy,
+    /// Already validated by the caller (`validate_application_uri`, in
+    /// the binary crate), the same boundary C10's own prior doc comment
+    /// described.
+    pub homepage_uri: Option<String>,
+    pub privacy_policy_uri: Option<String>,
+    pub tos_uri: Option<String>,
+}
+
+/// Update a client's name, redirect URIs, the three-field form (allowed
+/// scopes, post-logout redirect URIs, consent policy) and the three
+/// application-identity links (homepage, privacy policy, terms of
+/// service), all in one transaction (`0.99.0` stage 1 §3.2: C02, C03
+/// and C10 no longer each open their own). A step-up lapse during any
+/// one leaves nothing saved — there is no longer a partial-save state
+/// to name.
 #[allow(clippy::too_many_arguments)]
-pub async fn update_client_form(
+pub async fn update_client(
     db: &Database,
     clock: &SharedClock,
     actor: &AdminActor,
     session_id: sui_id_shared::ids::SessionId,
     target: ClientId,
-    allowed_scopes: &str,
-    post_logout_redirect_uris: &[String],
-    consent_policy: sui_id_store::models::ConsentPolicy,
+    spec: UpdateClientSpec<'_>,
+    caches: &Caches,
 ) -> CoreResult<()> {
-    for tok in allowed_scopes.split_whitespace() {
+    if spec.name.trim().is_empty() {
+        return Err(CoreError::BadRequest(
+            "client name must not be empty".into(),
+        ));
+    }
+    if spec.redirect_uris.is_empty() {
+        return Err(CoreError::BadRequest(
+            "at least one redirect_uri must be provided".into(),
+        ));
+    }
+    for uri in spec.redirect_uris {
+        validate_redirect_uri(uri)?;
+    }
+    for tok in spec.allowed_scopes.split_whitespace() {
         if !tok
             .chars()
             .all(|c| c == '!' || ('#'..='[').contains(&c) || (']'..='~').contains(&c))
@@ -206,64 +237,25 @@ pub async fn update_client_form(
             )));
         }
     }
-    for uri in post_logout_redirect_uris {
+    for uri in spec.post_logout_redirect_uris {
         validate_redirect_uri(uri)?;
     }
     // RFC 149 Q4 §1: same as `create_client` — `openid` is included
     // whatever was submitted.
-    let allowed_scopes = ensure_openid_scope(allowed_scopes);
-    sui_id_store::commands::update_client_form(
+    let allowed_scopes = ensure_openid_scope(spec.allowed_scopes);
+    sui_id_store::commands::update_client(
         db,
         actor.user_id(),
         session_id,
         target,
+        spec.name.trim().to_owned(),
+        spec.redirect_uris.to_vec(),
         allowed_scopes,
-        post_logout_redirect_uris.to_vec(),
-        consent_policy,
-        clock.now(),
-    )
-    .await
-    .map_err(|e| match e {
-        sui_id_store::StoreError::NotFound => CoreError::NotFound,
-        other => CoreError::from(other),
-    })?;
-    Ok(())
-}
-
-/// Update the basic client metadata: human-readable name and the
-/// authorization redirect URIs. The id, type (confidential vs public),
-/// and `secret_hash` are immutable.
-#[allow(clippy::too_many_arguments)]
-pub async fn update_client_basic(
-    db: &Database,
-    clock: &SharedClock,
-    actor: &AdminActor,
-    session_id: sui_id_shared::ids::SessionId,
-    target: ClientId,
-    name: &str,
-    redirect_uris: &[String],
-    caches: &Caches,
-) -> CoreResult<()> {
-    if name.trim().is_empty() {
-        return Err(CoreError::BadRequest(
-            "client name must not be empty".into(),
-        ));
-    }
-    if redirect_uris.is_empty() {
-        return Err(CoreError::BadRequest(
-            "at least one redirect_uri must be provided".into(),
-        ));
-    }
-    for uri in redirect_uris {
-        validate_redirect_uri(uri)?;
-    }
-    sui_id_store::commands::update_client_basic(
-        db,
-        actor.user_id(),
-        session_id,
-        target,
-        name.trim().to_owned(),
-        redirect_uris.to_vec(),
+        spec.post_logout_redirect_uris.to_vec(),
+        spec.consent_policy,
+        spec.homepage_uri,
+        spec.privacy_policy_uri,
+        spec.tos_uri,
         clock.now(),
     )
     .await
@@ -454,7 +446,7 @@ pub fn check_redirect_uris(uris: &[String]) -> Vec<Result<(), RedirectUriError>>
 /// predates this stage and is not this stage's to end — the admin
 /// form (this stage's own scope) never sends an empty string in the
 /// first place, since it always lists `openid` itself before calling
-/// either `create_client` or `update_client_form`.
+/// either `create_client` or `update_client`.
 pub fn ensure_openid_scope(raw: &str) -> String {
     if raw.trim().is_empty() || raw.split_whitespace().any(|tok| tok == "openid") {
         raw.to_owned()
@@ -574,50 +566,6 @@ pub async fn set_dev_client_secret(
         actor.user_id(),
         client_id,
         new_hash.to_owned(),
-    )
-    .await
-    .map_err(|e| match e {
-        sui_id_store::StoreError::NotFound => CoreError::NotFound,
-        other => CoreError::from(other),
-    })?;
-    Ok(())
-}
-
-/// Update a client's administrator-settable application-identity links
-/// (RFC 140 stage 1: homepage, privacy policy, terms of service). C10.
-///
-/// `logo_uri` is not a parameter here — stage 2, RFC 140 §5 still
-/// undecided — and the sealed command preserves the client's existing
-/// stored `logo_uri` unchanged; this function cannot blank it because it
-/// never receives it.
-///
-/// URI validation (HTTPS only) is the HTTP layer's job
-/// (`validate_application_uri`, in the binary crate — `sui-id-core`
-/// cannot depend on it), before this runs. This function trusts its
-/// input, the same validation boundary `update_client_form`'s own doc
-/// comment describes. `sui_id_store::repos::clients::update_app_identity_
-/// within_tx` still re-checks with the store's own, laxer rule
-/// (`is_valid_app_uri`) as a backstop.
-#[allow(clippy::too_many_arguments)]
-pub async fn update_client_app_identity(
-    db: &Database,
-    clock: &SharedClock,
-    actor: &AdminActor,
-    session_id: sui_id_shared::ids::SessionId,
-    target: ClientId,
-    homepage_uri: Option<String>,
-    privacy_policy_uri: Option<String>,
-    tos_uri: Option<String>,
-) -> CoreResult<()> {
-    sui_id_store::commands::update_client_app_identity(
-        db,
-        actor.user_id(),
-        session_id,
-        target,
-        homepage_uri,
-        privacy_policy_uri,
-        tos_uri,
-        clock.now(),
     )
     .await
     .map_err(|e| match e {

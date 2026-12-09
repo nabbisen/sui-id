@@ -754,16 +754,6 @@ pub static STRINGS_JA: Strings = Strings {
     client_edit_basic_note: "Client ID・種別（confidential/public）・client secret は作成時に固定されます。これらを変更したい場合は削除して登録し直してください。",
     client_edit_lapsed_notice: "保存前に本人確認が失効しました。",
     client_create_lapsed_notice: "このクライアントを作成する前に本人確認が失効しました。",
-    client_edit_partial_save_c03_failed_notice:
-        |name, redirect_uris, scopes, post_logout_uris, consent, links| {
-            format!(
-                "{name}と{redirect_uris}は保存されました。{scopes}、{post_logout_uris}、{consent}、および{links}は保存されていません。"
-            )
-        },
-    client_edit_partial_save_c10_failed_notice: |homepage, privacy, tos| {
-        format!("{homepage}、{privacy}、{tos}を除くすべてが保存されました。")
-    },
-    clients_app_identity_links_collective_label: "リンク",
     step_up_confirm_link_label: "本人確認を行う",
     step_up_confirm_link_suffix: |button| {
         format!("を新しいタブで行い、このページに戻って「{button}」を押してください。")

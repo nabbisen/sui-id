@@ -144,7 +144,7 @@ pub fn apply_uri_action(
 /// Everything a save needs, once every field has passed its own
 /// check. `allowed_scopes` carries the checked standard scopes plus
 /// the validated additional ones — `openid` is not included here;
-/// `create_client`/`update_client_form` insert it unconditionally
+/// `create_client`/`update_client` insert it unconditionally
 /// (RFC 149 Q4 §1), so there is exactly one place that decides it,
 /// not two.
 pub struct ValidatedAppForm {
@@ -273,7 +273,7 @@ pub fn validate(
 
     // Never decided by the form: `openid` is always first, whether
     // or not the submission included it (RFC 149 Q4 §1, test 4) --
-    // `create_client`/`update_client_form` would add it anyway for a
+    // `create_client`/`update_client` would add it anyway for a
     // non-empty value, but putting it here too means this string is
     // never empty, so their own "empty means permit any" legacy path
     // (unrelated to this stage) is never reached from this form.

@@ -768,165 +768,64 @@ pub async fn clients_edit_post(
         }
     };
 
-    // Basic metadata (name, redirect_uris, C02) stays its own update,
-    // separate from the three-field form (C03/C04/C09, stage 2). RFC
-    // 156 D5: this route carries no HTTP-layer step-up check of its
-    // own -- C02, C03 and C10 each re-check freshness inside their own
-    // transaction, and a lapse at any of the three re-renders the form
-    // with the typed values rather than a redirect that would lose
-    // them. A lapse between two of the three commits is the partial
-    // state `partial_save_response` names below.
-    if let Err(e) = admin_uc::update_client_basic(
+    // Name, redirect URIs, the three-field form (C03/C04/C09) and the
+    // three application-identity links (C10) now commit together, in
+    // one transaction, as three audit records (`0.99.0` stage 1 §3.2):
+    // a step-up lapse at any point leaves nothing saved, the same as a
+    // lapse before C02 used to.
+    if let Err(e) = admin_uc::update_client(
         &app.db,
         &app.clock,
         admin_actor,
         ctx.session_id,
         target,
-        &validated.name,
-        &validated.redirect_uris,
+        admin_uc::UpdateClientSpec {
+            name: &validated.name,
+            redirect_uris: &validated.redirect_uris,
+            allowed_scopes: &validated.allowed_scopes,
+            post_logout_redirect_uris: &validated.post_logout_uris,
+            consent_policy: validated.consent_policy,
+            homepage_uri: validated.homepage_uri,
+            privacy_policy_uri: validated.privacy_policy_uri,
+            tos_uri: validated.tos_uri,
+        },
         &app.caches,
     )
     .await
     {
-        return partial_save_response(
-            &app,
-            admin_actor,
-            target,
+        let CoreError::Store(sui_id_store::StoreError::StepUpRequired) = e else {
+            return Err(HttpError::html(e));
+        };
+        let row = admin_uc::get_client(&app.db, &admin_actor.as_read_only(), target)
+            .await
+            .map_err(HttpError::html)?;
+        let mut data = row_to_edit_data(row, true, username, t, None);
+        let token = crate::csrf::ensure_token(&jar);
+        data.form = form_data_from_parsed(
             &parsed,
+            None,
             action_url,
-            username,
-            lang,
-            &jar,
-            e,
-            t.client_edit_lapsed_notice.into(),
-        )
-        .await;
-    }
-    // Allowed scopes, post-logout redirect URIs and consent policy
-    // (RFC 038) commit together, in one transaction, as one audit
-    // record (RFC 094 M2b wave 4 stage 2, C03/C04/C09) — a failure
-    // partway through no longer leaves one field changed and another
-    // not.
-    if let Err(e) = admin_uc::update_client_form(
-        &app.db,
-        &app.clock,
-        admin_actor,
-        ctx.session_id,
-        target,
-        &validated.allowed_scopes,
-        &validated.post_logout_uris,
-        validated.consent_policy,
-    )
-    .await
-    {
-        return partial_save_response(
-            &app,
-            admin_actor,
-            target,
-            &parsed,
-            action_url,
-            username,
-            lang,
-            &jar,
-            e,
-            (t.client_edit_partial_save_c03_failed_notice)(
-                t.clients_label_app_name,
-                t.clients_section_redirect_uris,
-                t.clients_section_scopes,
-                t.clients_label_post_logout_uris,
-                t.consent_policy_label,
-                t.clients_app_identity_links_collective_label,
+            None,
+            token.clone(),
+            t.button_save,
+            "/admin/clients".into(),
+        );
+        let step_up_notice = ClientFormNotice::StepUpLapse(sui_id_web::StepUpLapseNotice {
+            body: t.client_edit_lapsed_notice.into(),
+            confirm_href: crate::handlers::step_up_confirm_url(
+                &crate::handlers::StepUpTarget::ManageClient,
             ),
-        )
-        .await;
-    }
-    // RFC 140 stage 1 (C10): homepage, privacy policy and terms links,
-    // already validated above.
-    if let Err(e) = admin_uc::update_client_app_identity(
-        &app.db,
-        &app.clock,
-        admin_actor,
-        ctx.session_id,
-        target,
-        validated.homepage_uri,
-        validated.privacy_policy_uri,
-        validated.tos_uri,
-    )
-    .await
-    {
-        return partial_save_response(
+            button_label: t.button_save,
+        });
+        let html = render_client_edit(data, step_up_notice, lang);
+        return Ok(with_csrf_cookie(
+            (axum::http::StatusCode::CONFLICT, Html(html)).into_response(),
             &app,
-            admin_actor,
-            target,
-            &parsed,
-            action_url,
-            username,
-            lang,
-            &jar,
-            e,
-            (t.client_edit_partial_save_c10_failed_notice)(
-                t.clients_label_homepage_uri,
-                t.clients_label_privacy_policy_uri,
-                t.clients_label_tos_uri,
-            ),
-        )
-        .await;
+            &token,
+        ));
     }
     // RFC 156 D5: saving lands on the view, not the list.
     Ok(Redirect::to(&format!("/admin/clients/{id}")).into_response())
-}
-
-/// RFC 156 D5: C02, C03 or C10 found the session's step-up had lapsed --
-/// `notice` distinguishes nothing-saved-yet (C02) from a save already
-/// partway committed (C03 or, for C10's case, C03 too), naming what did
-/// and did not commit (fix round F4). Re-renders the edit page with the
-/// typed values rather than a redirect that would lose them, and the
-/// notice carries a link to confirm identity in a new tab (fix round
-/// F3) so the typed values are never lost even to confirm.
-#[allow(clippy::too_many_arguments)]
-async fn partial_save_response(
-    app: &crate::AppState,
-    admin_actor: &sui_id_core::actor::AdminActor,
-    target: ClientId,
-    parsed: &app_form::ParsedAppForm,
-    action_url: String,
-    username: String,
-    lang: sui_id_i18n::Locale,
-    jar: &CookieJar,
-    e: CoreError,
-    notice: String,
-) -> Result<Response, HttpError> {
-    let CoreError::Store(sui_id_store::StoreError::StepUpRequired) = e else {
-        return Err(HttpError::html(e));
-    };
-    let t = lang.strings();
-    let row = admin_uc::get_client(&app.db, &admin_actor.as_read_only(), target)
-        .await
-        .map_err(HttpError::html)?;
-    let mut data = row_to_edit_data(row, true, username, t, None);
-    let token = crate::csrf::ensure_token(jar);
-    data.form = form_data_from_parsed(
-        parsed,
-        None,
-        action_url,
-        None,
-        token.clone(),
-        t.button_save,
-        "/admin/clients".into(),
-    );
-    let step_up_notice = ClientFormNotice::StepUpLapse(sui_id_web::StepUpLapseNotice {
-        body: notice,
-        confirm_href: crate::handlers::step_up_confirm_url(
-            &crate::handlers::StepUpTarget::ManageClient,
-        ),
-        button_label: t.button_save,
-    });
-    let html = render_client_edit(data, step_up_notice, lang);
-    Ok(with_csrf_cookie(
-        (axum::http::StatusCode::CONFLICT, Html(html)).into_response(),
-        app,
-        &token,
-    ))
 }
 
 // ---------- audit ----------
