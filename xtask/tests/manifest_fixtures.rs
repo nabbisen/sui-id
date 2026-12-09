@@ -65,6 +65,10 @@ impl Fixture {
             "contracts/write-authority.toml",
             "version = 1\nallowed_files = [\"crates/sui-id-store/src/commands.rs\"]\n",
         );
+        f.write(
+            "docs/src/reference/audit-events.md",
+            "# Audit event reference\n\nEvery event below whose own row names a `step_up` attribute records what authorized it, in a `step_up` note field, written in the same transaction as the action: none. Other gated actions check the proof when they start, and record no `step_up` field.\n",
+        );
         // The crate this check treats as the one permitted home for
         // `rusqlite` — present, but with no `rusqlite` of its own, so a
         // pass/fail only ever turns on the *other* crate's manifest.

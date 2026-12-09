@@ -63,6 +63,10 @@ impl Fixture {
             "version = 1\nallowed_files = []\n",
         );
         f.write("contracts/audit-coverage-matrix.md", MATRIX_MD);
+        f.write(
+            "docs/src/reference/audit-events.md",
+            "# Audit event reference\n\nEvery event below whose own row names a `step_up` attribute records what authorized it, in a `step_up` note field, written in the same transaction as the action: none. Other gated actions check the proof when they start, and record no `step_up` field.\n",
+        );
         f
     }
 

@@ -245,6 +245,15 @@ impl Fixture {
             "version = 1\nallowed_files = []\n",
         );
         f.write("contracts/audit-coverage-matrix.md", MATRIX);
+        // `0.99.0` stage 1 §3.5: `audit-structure` now also runs the
+        // step-up-catalogue check, which needs this doc's own list to
+        // match the fixture's two `step_up`-bearing descriptors
+        // (`U02_DISABLE`, `U07_RESET`) -- see `step_up_catalogue_fixtures.rs`
+        // for that check's own dedicated coverage.
+        f.write(
+            "docs/src/reference/audit-events.md",
+            "# Audit event reference\n\nEvery event below whose own row names a `step_up` attribute records what authorized it, in a `step_up` note field, written in the same transaction as the action: `user.disable` and `mfa.admin_reset`. Other gated actions check the proof when they start, and record no `step_up` field.\n",
+        );
         f
     }
 

@@ -14,6 +14,7 @@ mod columns;
 mod coverage;
 mod manifest;
 mod matrix_table;
+mod step_up_catalogue;
 mod write_authority;
 mod write_commands;
 mod write_sites;
@@ -72,6 +73,9 @@ fn run_audit_structure(args: &[String]) -> std::process::ExitCode {
     let matrix = parse_flag_value(&args, "--matrix")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("contracts/audit-coverage-matrix.md"));
+    let audit_events = parse_flag_value(&args, "--audit-events")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("docs/src/reference/audit-events.md"));
 
     if negative_fixtures {
         let write_authority_result = write_authority::run_negative_fixtures(&root);
@@ -182,6 +186,23 @@ fn run_audit_structure(args: &[String]) -> std::process::ExitCode {
                  reachability from write-commands' own command map). G13 \
                  (scripts/check-audit-matrix.sh) no longer runs this check.",
                 outcome.summary
+            );
+        }
+        Err(e) => {
+            eprintln!("audit-structure: {e}");
+            return std::process::ExitCode::from(2);
+        }
+    }
+
+    match step_up_catalogue::check(&root, &audit_events, &code) {
+        Ok(outcome) => {
+            failures.extend(outcome.failures);
+            eprintln!(
+                "audit-structure: step-up-catalogue: {}'s opening list names {} event(s); \
+                 {} reachable descriptor(s) record `step_up`.",
+                audit_events.display(),
+                outcome.doc_count,
+                outcome.source_count
             );
         }
         Err(e) => {
