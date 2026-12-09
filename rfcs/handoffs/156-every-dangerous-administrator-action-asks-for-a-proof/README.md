@@ -11,8 +11,13 @@
   `48280804500`. Before the tag, on that commit: `CI` `48269502837` (29 of 29), `Security audit` `48269507640` (2 of 2),
   and the rehearsal `48269445779` (5 of 5), with its LDAP + SMTP check.
 
-**Whose turn it is:** the architect's, on the closure assessment that moves this RFC to `done/`. Then `0.99.0` stage 1,
-which now also gates a weakening of S03, S04 and S11 (RFC 156 §8).
+**Closure assessed 2026-12-09: not yet.** [Assessment](closure-assessment-0.98.1-2026-12-09.md): eight of §6's eleven
+conditions are held in full. Rows 7, 9 and 11 are held only in part: each named mutation is caught, but the condition
+names more than the tests check. The three missing tests are placed in `0.99.0` stage 1, and this RFC closes with
+`0.99.0`.
+
+**Whose turn it is:** the architect's, on `0.99.0` stage 1's dispatch, which carries those three tests and gates a
+weakening of S03, S04 and S11 (RFC 156 §8).
 
 **What the review measured, on the commit, by the architect:**
 - the §6 rows' mutations the returns reported, and these, run again: the new-tab link's `target` removed; the door
