@@ -5,6 +5,8 @@
 //! asserts the audit record too.
 
 use super::common::*;
+use sui_id_core::actor::Actor;
+use sui_id_store::models::Role;
 
 #[tokio::test]
 async fn disable_client_through_the_admin_handler_revokes_tokens_and_is_audited() {
@@ -36,7 +38,15 @@ async fn disable_client_through_the_admin_handler_revokes_tokens_and_is_audited(
         .await
         .expect("seed refresh token");
 
-    let actor = admin_actor_for(admin_id);
+    // `0.99.0` stage 1 (B4): `set_client_disabled` re-checks the acting
+    // session's freshness inside its own transaction, so the actor must
+    // carry the real, logged-in session -- not a fabricated one with no
+    // backing row.
+    refresh_step_up(&state, &session).await;
+    let session_id: sui_id_shared::ids::SessionId = session.parse().expect("parse session id");
+    let actor = Actor::from_session(admin_id, Role::Admin, session_id)
+        .into_admin()
+        .expect("admin actor");
     sui_id_core::admin::set_client_disabled(
         &state.db,
         &state.clock,

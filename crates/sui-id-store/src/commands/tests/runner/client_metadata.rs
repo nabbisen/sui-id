@@ -292,7 +292,7 @@ async fn c02_against_a_nonexistent_client_is_notfound_and_writes_no_record() {
 #[tokio::test]
 async fn a_c07_secret() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let mut row = a_client();
     row.confidential = true;
     row.secret_hash = Some("old-hash".into());
@@ -305,6 +305,7 @@ async fn a_c07_secret() {
     let audited = crate::commands::rotate_client_secret(
         &db,
         admin,
+        session,
         client_id,
         "new-hash".into(),
         Some("scheduled".into()),
@@ -326,6 +327,10 @@ async fn a_c07_secret() {
         crate::registry::note_field(&note, "reason").as_deref(),
         Some("scheduled")
     );
+    assert_eq!(
+        crate::registry::note_field(&note, "step_up").as_deref(),
+        Some("fresh:password:0")
+    );
     assert!(
         !note.contains("new-hash") && !note.contains("old-hash"),
         "the note must never carry the secret hash"
@@ -337,7 +342,7 @@ async fn a_c07_secret() {
 #[tokio::test]
 async fn c07_injected_failure_before_append_rolls_back_the_rotation() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let mut row = a_client();
     row.confidential = true;
     row.secret_hash = Some("old-hash".into());
@@ -351,6 +356,7 @@ async fn c07_injected_failure_before_append_rolls_back_the_rotation() {
     let result = crate::commands::rotate_client_secret(
         &db,
         admin,
+        session,
         client_id,
         "new-hash".into(),
         None,
@@ -374,18 +380,70 @@ async fn c07_injected_failure_before_append_rolls_back_the_rotation() {
 #[tokio::test]
 async fn c07_against_a_nonexistent_client_is_notfound_and_writes_no_record() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let ghost = ClientId::new();
     let before = audit_rows(&db).await;
 
-    let result =
-        crate::commands::rotate_client_secret(&db, admin, ghost, "h".into(), None, Utc::now())
-            .await;
+    let result = crate::commands::rotate_client_secret(
+        &db,
+        admin,
+        session,
+        ghost,
+        "h".into(),
+        None,
+        Utc::now(),
+    )
+    .await;
     assert!(
         matches!(result, Err(StoreError::NotFound)),
         "expected NotFound"
     );
     assert_eq!(audit_rows(&db).await, before);
+}
+
+/// `0.99.0` stage 1 (B4): C07's own re-check, inside its transaction, is
+/// what refuses a lapsed session.
+#[tokio::test]
+async fn c07_refuses_a_stale_session_and_makes_no_change() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    let mut row = a_client();
+    row.confidential = true;
+    row.secret_hash = Some("old-hash".into());
+    let client_id = row.id;
+    repos::clients::create(&db, &row)
+        .await
+        .expect("seed client");
+    db.with_conn(move |c| {
+        c.execute(
+            "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
+            rusqlite::params![
+                Utc::now() - TimeDelta::seconds(STEP_UP_FRESHNESS_SECS + 60),
+                session.to_string(),
+            ],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("stale-ify session");
+    let before = audit_rows(&db).await;
+
+    let result = crate::commands::rotate_client_secret(
+        &db,
+        admin,
+        session,
+        client_id,
+        "new-hash".into(),
+        None,
+        Utc::now(),
+    )
+    .await;
+    assert!(matches!(result, Err(StoreError::StepUpRequired)));
+    let stored = repos::clients::get(&db, client_id)
+        .await
+        .expect("get client");
+    assert_eq!(stored.secret_hash.as_deref(), Some("old-hash"));
+    assert_eq!(audit_rows(&db).await, before, "no event written");
 }
 
 // ── C08 — patch a dev-mode client's secret hash ──────────────────────────

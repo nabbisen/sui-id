@@ -23,7 +23,7 @@
 use crate::errors::{CoreError, CoreResult};
 use crate::time::SharedClock;
 use chrono::Duration;
-use sui_id_shared::ids::{UserId, WebauthnCredentialId, WebauthnPendingId};
+use sui_id_shared::ids::{SessionId, UserId, WebauthnCredentialId, WebauthnPendingId};
 use sui_id_store::Database;
 use sui_id_store::models::{UserWebauthnCredentialRow, WebauthnPendingKind, WebauthnPendingRow};
 use sui_id_store::repos::{user_webauthn_credentials, users, webauthn_pending};
@@ -146,6 +146,7 @@ pub async fn finish_registration(
     issuer_url: &str,
     pending_id: WebauthnPendingId,
     user_id: UserId,
+    session_id: SessionId,
     nickname: &str,
     credential: &RegisterPublicKeyCredential,
 ) -> CoreResult<UserWebauthnCredentialRow> {
@@ -183,8 +184,9 @@ pub async fn finish_registration(
         last_used_at: None,
     };
     // U15 (RFC 102 B7): the credential and `auth.mfa.factor_added` commit
-    // together.
-    sui_id_store::commands::register_passkey(db, row.clone()).await?;
+    // together. `0.99.0` stage 1 (B4): `session_id` is re-checked for
+    // freshness inside that same transaction.
+    sui_id_store::commands::register_passkey(db, session_id, row.clone(), now).await?;
     let _ = webauthn_pending::delete(db, pending_id).await;
     Ok(row)
 }
@@ -328,13 +330,17 @@ pub async fn list_for_user(
 }
 
 /// Delete a passkey (cycle I stage 2, U16: the sealed
-/// `auth.mfa.factor_removed` command, `method = webauthn`).
+/// `auth.mfa.factor_removed` command, `method = webauthn`). `0.99.0`
+/// stage 1 (B4): `session_id` is re-checked for freshness inside the
+/// command's own transaction.
 pub async fn delete(
     db: &Database,
+    clock: &SharedClock,
     user_id: UserId,
+    session_id: SessionId,
     credential_id: WebauthnCredentialId,
 ) -> CoreResult<()> {
-    sui_id_store::commands::delete_passkey(db, user_id, credential_id)
+    sui_id_store::commands::delete_passkey(db, user_id, session_id, credential_id, clock.now())
         .await
         .map_err(|e| match e {
             sui_id_store::StoreError::NotFound => CoreError::NotFound,

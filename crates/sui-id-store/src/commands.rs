@@ -5368,11 +5368,14 @@ static MFA_FACTOR_ADDED: EventDescriptor = EventDescriptor {
     class: AuditClass::Atomic,
     actor: ActorRequirement::Required,
     target: TargetRequirement::Required,
-    attributes: &[AttributeSpec {
-        name: "method",
-        description: "the factor added: `totp`, `recovery_codes` or `webauthn`",
-        required: false,
-    }],
+    attributes: &[
+        AttributeSpec {
+            name: "method",
+            description: "the factor added: `totp`, `recovery_codes` or `webauthn`",
+            required: false,
+        },
+        STEP_UP_ATTRIBUTE,
+    ],
 };
 
 /// The factor an [`MFA_FACTOR_ADDED`] event records. A closed set, so the
@@ -5394,133 +5397,167 @@ impl AddedFactor {
     }
 }
 
-fn factor_added_attributes(method: AddedFactor) -> Result<AuditAttributes, AuditBuildError> {
+fn factor_added_attributes(
+    method: AddedFactor,
+    step_up: &SessionStepUpEvidence,
+) -> Result<AuditAttributes, AuditBuildError> {
     AuditAttributes::builder()
         .attribute("method", method.as_str())
+        .attribute("step_up", step_up.as_attribute())
         .build()
 }
 
 crate::declare_write_command! {
     /// U12 — confirm TOTP enrolment: enable it, store the sealed recovery
     /// codes and advance the replay cursor, with `auth.mfa.factor_added`.
+    /// `0.99.0` stage 1: now re-checks step-up freshness.
     command U12 = "U12" {
         system_principal: forbidden;
         enum U12Event {
-            Added { user_id: UserId } => &MFA_FACTOR_ADDED,
+            Added {
+                user_id: UserId,
+                step_up: SessionStepUpEvidence,
+            } => &MFA_FACTOR_ADDED,
         }
     }
 }
 
 impl SealedCommandEvent<U12> for U12Event {
     fn target(&self) -> Option<AuditTarget> {
-        let Self::Added { user_id } = self;
+        let Self::Added { user_id, .. } = self;
         Some(AuditTarget(user_id.to_string()))
     }
     fn result(&self) -> AuditResult {
         AuditResult::Ok
     }
     fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
-        factor_added_attributes(AddedFactor::Totp)
+        let Self::Added { step_up, .. } = self;
+        factor_added_attributes(AddedFactor::Totp, step_up)
     }
 }
 
 /// Run U12. `sealed_recovery_codes` comes from
 /// `repos::user_totp::seal_recovery_codes`; `last_used_step` is the step
-/// the confirmation code verified against.
+/// the confirmation code verified against. `0.99.0` stage 1:
+/// `session_id` is re-checked for freshness inside this same
+/// transaction, before the write.
 pub async fn confirm_totp_enrollment(
     db: &crate::Database,
     user_id: UserId,
+    session_id: sui_id_shared::ids::SessionId,
     sealed_recovery_codes: Vec<u8>,
     last_used_step: i64,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> StoreResult<crate::registry::Audited<()>> {
     let context = AuthorizedCommandContext::<U12>::for_authorized_actor(user_id, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, U12>| {
+        let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, user_id, now)?;
         crate::repos::user_totp::confirm_with_recovery_within_tx(
             tx.tx(),
             user_id,
             &sealed_recovery_codes,
             last_used_step,
         )?;
-        Ok(((), U12Event::Added { user_id }))
+        Ok(((), U12Event::Added { user_id, step_up }))
     })
     .await
 }
 
 crate::declare_write_command! {
     /// U14 — regenerate recovery codes, with `auth.mfa.factor_added`.
+    /// `0.99.0` stage 1: now re-checks step-up freshness.
     command U14 = "U14" {
         system_principal: forbidden;
         enum U14Event {
-            Added { user_id: UserId } => &MFA_FACTOR_ADDED,
+            Added {
+                user_id: UserId,
+                step_up: SessionStepUpEvidence,
+            } => &MFA_FACTOR_ADDED,
         }
     }
 }
 
 impl SealedCommandEvent<U14> for U14Event {
     fn target(&self) -> Option<AuditTarget> {
-        let Self::Added { user_id } = self;
+        let Self::Added { user_id, .. } = self;
         Some(AuditTarget(user_id.to_string()))
     }
     fn result(&self) -> AuditResult {
         AuditResult::Ok
     }
     fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
-        factor_added_attributes(AddedFactor::RecoveryCodes)
+        let Self::Added { step_up, .. } = self;
+        factor_added_attributes(AddedFactor::RecoveryCodes, step_up)
     }
 }
 
-/// Run U14 with an already-sealed blob.
+/// Run U14 with an already-sealed blob. `0.99.0` stage 1: `session_id`
+/// is re-checked for freshness inside this same transaction, before the
+/// write.
 pub async fn regenerate_recovery_codes(
     db: &crate::Database,
     user_id: UserId,
+    session_id: sui_id_shared::ids::SessionId,
     sealed_recovery_codes: Vec<u8>,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> StoreResult<crate::registry::Audited<()>> {
     let context = AuthorizedCommandContext::<U14>::for_authorized_actor(user_id, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, U14>| {
+        let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, user_id, now)?;
         crate::repos::user_totp::set_recovery_codes_within_tx(
             tx.tx(),
             user_id,
             &sealed_recovery_codes,
         )?;
-        Ok(((), U14Event::Added { user_id }))
+        Ok(((), U14Event::Added { user_id, step_up }))
     })
     .await
 }
 
 crate::declare_write_command! {
     /// U15 — register a passkey, with `auth.mfa.factor_added`.
+    /// `0.99.0` stage 1: now re-checks step-up freshness.
     command U15 = "U15" {
         system_principal: forbidden;
         enum U15Event {
-            Added { user_id: UserId } => &MFA_FACTOR_ADDED,
+            Added {
+                user_id: UserId,
+                step_up: SessionStepUpEvidence,
+            } => &MFA_FACTOR_ADDED,
         }
     }
 }
 
 impl SealedCommandEvent<U15> for U15Event {
     fn target(&self) -> Option<AuditTarget> {
-        let Self::Added { user_id } = self;
+        let Self::Added { user_id, .. } = self;
         Some(AuditTarget(user_id.to_string()))
     }
     fn result(&self) -> AuditResult {
         AuditResult::Ok
     }
     fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
-        factor_added_attributes(AddedFactor::Webauthn)
+        let Self::Added { step_up, .. } = self;
+        factor_added_attributes(AddedFactor::Webauthn, step_up)
     }
 }
 
 /// Run U15. `row.passkey_enc` must already hold the sealed passkey
-/// (`repos::user_webauthn_credentials::seal_passkey`).
+/// (`repos::user_webauthn_credentials::seal_passkey`). `0.99.0` stage 1:
+/// `session_id` is re-checked for freshness inside this same
+/// transaction, before the write.
 pub async fn register_passkey(
     db: &crate::Database,
+    session_id: sui_id_shared::ids::SessionId,
     row: crate::models::UserWebauthnCredentialRow,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> StoreResult<crate::registry::Audited<()>> {
     let user_id = row.user_id;
     let context = AuthorizedCommandContext::<U15>::for_authorized_actor(user_id, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, U15>| {
+        let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, user_id, now)?;
         crate::repos::user_webauthn_credentials::create_within_tx(tx.tx(), &row)?;
-        Ok(((), U15Event::Added { user_id }))
+        Ok(((), U15Event::Added { user_id, step_up }))
     })
     .await
 }
@@ -5548,11 +5585,14 @@ static MFA_FACTOR_REMOVED: EventDescriptor = EventDescriptor {
     class: AuditClass::Atomic,
     actor: ActorRequirement::Required,
     target: TargetRequirement::Required,
-    attributes: &[AttributeSpec {
-        name: "method",
-        description: "the factor removed: `totp` or `webauthn`",
-        required: false,
-    }],
+    attributes: &[
+        AttributeSpec {
+            name: "method",
+            description: "the factor removed: `totp` or `webauthn`",
+            required: false,
+        },
+        STEP_UP_ATTRIBUTE,
+    ],
 };
 
 /// The factor an [`MFA_FACTOR_REMOVED`] event records. Narrower than
@@ -5573,32 +5613,41 @@ impl RemovedFactor {
     }
 }
 
-fn factor_removed_attributes(method: RemovedFactor) -> Result<AuditAttributes, AuditBuildError> {
+fn factor_removed_attributes(
+    method: RemovedFactor,
+    step_up: &SessionStepUpEvidence,
+) -> Result<AuditAttributes, AuditBuildError> {
     AuditAttributes::builder()
         .attribute("method", method.as_str())
+        .attribute("step_up", step_up.as_attribute())
         .build()
 }
 
 crate::declare_write_command! {
     /// U13 — disable TOTP (self-service), with `auth.mfa.factor_removed`.
+    /// `0.99.0` stage 1: now re-checks step-up freshness.
     command U13 = "U13" {
         system_principal: forbidden;
         enum U13Event {
-            Removed { user_id: UserId } => &MFA_FACTOR_REMOVED,
+            Removed {
+                user_id: UserId,
+                step_up: SessionStepUpEvidence,
+            } => &MFA_FACTOR_REMOVED,
         }
     }
 }
 
 impl SealedCommandEvent<U13> for U13Event {
     fn target(&self) -> Option<AuditTarget> {
-        let Self::Removed { user_id } = self;
+        let Self::Removed { user_id, .. } = self;
         Some(AuditTarget(user_id.to_string()))
     }
     fn result(&self) -> AuditResult {
         AuditResult::Ok
     }
     fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
-        factor_removed_attributes(RemovedFactor::Totp)
+        let Self::Removed { step_up, .. } = self;
+        factor_removed_attributes(RemovedFactor::Totp, step_up)
     }
 }
 
@@ -5608,57 +5657,72 @@ impl SealedCommandEvent<U13> for U13Event {
 /// an enabled factor to remove (the self-service page only shows the
 /// "disable" action when one exists), so that absence is reported as
 /// `NotFound` here instead, matching the pre-conversion
-/// `user_totp::delete`'s own behaviour exactly.
+/// `user_totp::delete`'s own behaviour exactly. `0.99.0` stage 1:
+/// `session_id` is re-checked for freshness inside this same
+/// transaction, before the removal.
 pub async fn disable_totp(
     db: &crate::Database,
     user_id: UserId,
+    session_id: sui_id_shared::ids::SessionId,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> StoreResult<crate::registry::Audited<()>> {
     let context = AuthorizedCommandContext::<U13>::for_authorized_actor(user_id, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, U13>| {
+        let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, user_id, now)?;
         let removed = crate::repos::user_totp::delete_within_tx(tx.tx(), user_id)?;
         if !removed {
             return Err(StoreError::NotFound);
         }
-        Ok(((), U13Event::Removed { user_id }))
+        Ok(((), U13Event::Removed { user_id, step_up }))
     })
     .await
 }
 
 crate::declare_write_command! {
     /// U16 — delete a passkey (self-service), with `auth.mfa.factor_removed`.
+    /// `0.99.0` stage 1: now re-checks step-up freshness.
     command U16 = "U16" {
         system_principal: forbidden;
         enum U16Event {
-            Removed { user_id: UserId } => &MFA_FACTOR_REMOVED,
+            Removed {
+                user_id: UserId,
+                step_up: SessionStepUpEvidence,
+            } => &MFA_FACTOR_REMOVED,
         }
     }
 }
 
 impl SealedCommandEvent<U16> for U16Event {
     fn target(&self) -> Option<AuditTarget> {
-        let Self::Removed { user_id } = self;
+        let Self::Removed { user_id, .. } = self;
         Some(AuditTarget(user_id.to_string()))
     }
     fn result(&self) -> AuditResult {
         AuditResult::Ok
     }
     fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
-        factor_removed_attributes(RemovedFactor::Webauthn)
+        let Self::Removed { step_up, .. } = self;
+        factor_removed_attributes(RemovedFactor::Webauthn, step_up)
     }
 }
 
 /// Run U16 (delete a passkey). `user_webauthn_credentials::delete_within_tx`
 /// already errors `NotFound` on nothing removed, matching the
 /// pre-conversion `user_webauthn_credentials::delete`'s own behaviour.
+/// `0.99.0` stage 1: `session_id` is re-checked for freshness inside
+/// this same transaction, before the removal.
 pub async fn delete_passkey(
     db: &crate::Database,
     user_id: UserId,
+    session_id: sui_id_shared::ids::SessionId,
     credential_id: sui_id_shared::ids::WebauthnCredentialId,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> StoreResult<crate::registry::Audited<()>> {
     let context = AuthorizedCommandContext::<U16>::for_authorized_actor(user_id, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, U16>| {
+        let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, user_id, now)?;
         crate::repos::user_webauthn_credentials::delete_within_tx(tx.tx(), credential_id, user_id)?;
-        Ok(((), U16Event::Removed { user_id }))
+        Ok(((), U16Event::Removed { user_id, step_up }))
     })
     .await
 }
@@ -5995,36 +6059,89 @@ impl SessionsIdentifiedBy {
     }
 }
 
+// `0.99.0` stage 1 (B4): only the self-service surface is gated by a
+// step-up proof — RP-initiated logout (`revoke_all_sessions_for_user_as_user`,
+// `revoke_all_sessions_for_user_unattributed`) ends a session on OIDC
+// logout, never behind `require_fresh_step_up`, and its two variants
+// above are left exactly as they were: `STEP_UP_ATTRIBUTE` is
+// `required: true` (every row the Class-A runner commits through a
+// descriptor carrying it must have the field, or the append rolls
+// back — `registry.rs`'s required-attribute check), so forcing it onto
+// `U19_SESSIONS_REVOKED` would roll back every RP-initiated logout.
+// `RevokedBySelfService` is its own variant, with its own descriptor,
+// so the shared event name still carries one attribute shape per
+// surface, the same way a conditionally-present field elsewhere (for
+// example `reason`) stays `required: false` instead.
+static U19_SESSIONS_REVOKED_SELF_SERVICE: EventDescriptor = EventDescriptor {
+    kind: AuditEventKind::AuthSessionsRevoked,
+    name: "auth.sessions.revoked",
+    class: AuditClass::Atomic,
+    actor: ActorRequirement::Required,
+    target: TargetRequirement::Required,
+    attributes: &[
+        AttributeSpec {
+            name: "trigger",
+            description: "`rp_initiated_logout` or `self_service`",
+            required: true,
+        },
+        AttributeSpec {
+            name: "count",
+            description: "number of sessions revoked",
+            required: true,
+        },
+        AttributeSpec {
+            name: "identified_by",
+            description: "how the user was identified: `session` or `id_token_hint`",
+            required: true,
+        },
+        STEP_UP_ATTRIBUTE,
+    ],
+};
+
 crate::declare_write_command! {
     /// U19 — revoke all sessions for a user, with `auth.sessions.revoked`.
+    /// `0.99.0` stage 1: the self-service surface's own variant,
+    /// `RevokedBySelfService`, now re-checks step-up freshness; see the
+    /// comment above `U19_SESSIONS_REVOKED_SELF_SERVICE`.
     command U19 = "U19" {
         system_principal: permitted;
         enum U19Event {
             Revoked { user_id: UserId, trigger: SessionsRevokeTrigger, count: usize, identified_by: SessionsIdentifiedBy } => &U19_SESSIONS_REVOKED,
+            RevokedBySelfService { user_id: UserId, count: usize, step_up: SessionStepUpEvidence } => &U19_SESSIONS_REVOKED_SELF_SERVICE,
         }
     }
 }
 
 impl SealedCommandEvent<U19> for U19Event {
     fn target(&self) -> Option<AuditTarget> {
-        let Self::Revoked { user_id, .. } = self;
-        Some(AuditTarget(user_id.to_string()))
+        match self {
+            Self::Revoked { user_id, .. } | Self::RevokedBySelfService { user_id, .. } => {
+                Some(AuditTarget(user_id.to_string()))
+            }
+        }
     }
     fn result(&self) -> AuditResult {
         AuditResult::Ok
     }
     fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
-        let Self::Revoked {
-            trigger,
-            count,
-            identified_by,
-            ..
-        } = self;
-        AuditAttributes::builder()
-            .attribute("trigger", trigger.as_str())
-            .attribute("count", count.to_string())
-            .attribute("identified_by", identified_by.as_str())
-            .build()
+        match self {
+            Self::Revoked {
+                trigger,
+                count,
+                identified_by,
+                ..
+            } => AuditAttributes::builder()
+                .attribute("trigger", trigger.as_str())
+                .attribute("count", count.to_string())
+                .attribute("identified_by", identified_by.as_str())
+                .build(),
+            Self::RevokedBySelfService { count, step_up, .. } => AuditAttributes::builder()
+                .attribute("trigger", SessionsRevokeTrigger::SelfService.as_str())
+                .attribute("count", count.to_string())
+                .attribute("identified_by", SessionsIdentifiedBy::Session.as_str())
+                .attribute("step_up", step_up.as_attribute())
+                .build(),
+        }
     }
 }
 
@@ -6081,18 +6198,22 @@ pub async fn revoke_all_sessions_for_user_unattributed(
 }
 
 /// Run U19 for the self-service "sign out other sessions" surface:
-/// revoke every session for `user_id` except `keep`. Unchanged from stage
-/// 2 — this caller always holds a validated `SessionContext`, so the
-/// actor is proven and `identified_by` is fixed to [`SessionsIdentifiedBy::Session`].
+/// revoke every session for `user_id` except `keep`. This caller always
+/// holds a validated `SessionContext`, so the actor is proven and
+/// `identified_by` is fixed to [`SessionsIdentifiedBy::Session`].
+/// `0.99.0` stage 1 (B4): `session_id` — `keep`, the session making the
+/// request — is re-checked for freshness inside this same transaction,
+/// before the revoke, and the evidence is recorded as `step_up` (see
+/// [`U19Event::RevokedBySelfService`]).
 pub async fn revoke_other_sessions_for_user(
     db: &crate::Database,
     user_id: UserId,
     keep: SessionId,
-    trigger: SessionsRevokeTrigger,
     now: DateTime<Utc>,
 ) -> StoreResult<crate::registry::Audited<usize>> {
     let context = AuthorizedCommandContext::<U19>::for_authorized_actor(user_id, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, U19>| {
+        let step_up = session_step_up_evidence_within_tx(tx.tx(), keep, user_id, now)?;
         let count = crate::repos::sessions::revoke_all_for_user_except_within_tx(
             tx.tx(),
             user_id,
@@ -6101,11 +6222,10 @@ pub async fn revoke_other_sessions_for_user(
         )?;
         Ok((
             count,
-            U19Event::Revoked {
+            U19Event::RevokedBySelfService {
                 user_id,
-                trigger,
                 count,
-                identified_by: SessionsIdentifiedBy::Session,
+                step_up,
             },
         ))
     })
@@ -7642,12 +7762,13 @@ static C05_DISABLED: EventDescriptor = EventDescriptor {
             description: "count of refresh tokens revoked as part of the disable",
             required: true,
         },
+        STEP_UP_ATTRIBUTE,
     ],
 };
 
 crate::declare_write_command! {
     /// C05 — disable a client. Administrator action through
-    /// `&AdminActor`.
+    /// `&AdminActor`. `0.99.0` stage 1: now re-checks step-up freshness.
     command C05 = "C05" {
         system_principal: forbidden;
         enum C05Event {
@@ -7655,6 +7776,7 @@ crate::declare_write_command! {
                 client_id: ClientId,
                 reason: Option<String>,
                 refresh_tokens_revoked: usize,
+                step_up: SessionStepUpEvidence,
             } => &C05_DISABLED,
         }
     }
@@ -7674,6 +7796,7 @@ impl SealedCommandEvent<C05> for C05Event {
         let Self::Disabled {
             reason,
             refresh_tokens_revoked,
+            step_up,
             ..
         } = self;
         let mut builder = AuditAttributes::builder();
@@ -7682,22 +7805,27 @@ impl SealedCommandEvent<C05> for C05Event {
         }
         builder
             .attribute("refresh_tokens_revoked", refresh_tokens_revoked.to_string())
+            .attribute("step_up", step_up.as_attribute())
             .build()
     }
 }
 
 /// Run C05 (disable a client) through the Class-A runner: the
 /// `is_disabled` flag and the refresh-token revoke now commit together,
-/// with the audit event.
+/// with the audit event. `0.99.0` stage 1: `session_id` is re-checked for
+/// freshness inside this same transaction, before either write — a stale
+/// session rolls back with `StoreError::StepUpRequired`.
 pub async fn disable_client(
     db: &crate::Database,
     admin: UserId,
+    session_id: sui_id_shared::ids::SessionId,
     target: ClientId,
     reason: Option<String>,
     now: DateTime<Utc>,
 ) -> StoreResult<crate::registry::Audited<()>> {
     let context = AuthorizedCommandContext::<C05>::for_authorized_actor(admin, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, C05>| {
+        let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, admin, now)?;
         crate::repos::clients::set_disabled_within_tx(tx.tx(), target, true, now)?;
         let refresh_tokens_revoked =
             crate::repos::refresh_tokens::revoke_all_for_client_within_tx(tx.tx(), target, now)?;
@@ -7707,6 +7835,7 @@ pub async fn disable_client(
                 client_id: target,
                 reason,
                 refresh_tokens_revoked,
+                step_up,
             },
         ))
     })
@@ -7724,23 +7853,26 @@ static C21_ENABLED: EventDescriptor = EventDescriptor {
     class: AuditClass::Atomic,
     actor: ActorRequirement::Required,
     target: TargetRequirement::Required,
-    attributes: &[],
+    attributes: &[STEP_UP_ATTRIBUTE],
 };
 
 crate::declare_write_command! {
     /// C21 — enable a client. Administrator action through
-    /// `&AdminActor`.
+    /// `&AdminActor`. `0.99.0` stage 1: now re-checks step-up freshness.
     command C21 = "C21" {
         system_principal: forbidden;
         enum C21Event {
-            Enabled { client_id: ClientId } => &C21_ENABLED,
+            Enabled {
+                client_id: ClientId,
+                step_up: SessionStepUpEvidence,
+            } => &C21_ENABLED,
         }
     }
 }
 
 impl SealedCommandEvent<C21> for C21Event {
     fn target(&self) -> Option<AuditTarget> {
-        let Self::Enabled { client_id } = self;
+        let Self::Enabled { client_id, .. } = self;
         Some(AuditTarget(client_id.to_string()))
     }
 
@@ -7749,21 +7881,34 @@ impl SealedCommandEvent<C21> for C21Event {
     }
 
     fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
-        AuditAttributes::builder().build()
+        let Self::Enabled { step_up, .. } = self;
+        AuditAttributes::builder()
+            .attribute("step_up", step_up.as_attribute())
+            .build()
     }
 }
 
-/// Run C21 (enable a client) through the Class-A runner.
+/// Run C21 (enable a client) through the Class-A runner. `0.99.0` stage
+/// 1: `session_id` is re-checked for freshness inside this same
+/// transaction, before the write.
 pub async fn enable_client(
     db: &crate::Database,
     admin: UserId,
+    session_id: sui_id_shared::ids::SessionId,
     target: ClientId,
     now: DateTime<Utc>,
 ) -> StoreResult<crate::registry::Audited<()>> {
     let context = AuthorizedCommandContext::<C21>::for_authorized_actor(admin, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, C21>| {
+        let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, admin, now)?;
         crate::repos::clients::set_disabled_within_tx(tx.tx(), target, false, now)?;
-        Ok(((), C21Event::Enabled { client_id: target }))
+        Ok((
+            (),
+            C21Event::Enabled {
+                client_id: target,
+                step_up,
+            },
+        ))
     })
     .await
 }
@@ -7791,12 +7936,13 @@ static C06_DELETED: EventDescriptor = EventDescriptor {
             description: "count of refresh tokens revoked as part of the delete",
             required: true,
         },
+        STEP_UP_ATTRIBUTE,
     ],
 };
 
 crate::declare_write_command! {
     /// C06 — soft-delete a client. Administrator action through
-    /// `&AdminActor`.
+    /// `&AdminActor`. `0.99.0` stage 1: now re-checks step-up freshness.
     command C06 = "C06" {
         system_principal: forbidden;
         enum C06Event {
@@ -7804,6 +7950,7 @@ crate::declare_write_command! {
                 client_id: ClientId,
                 reason: Option<String>,
                 refresh_tokens_revoked: usize,
+                step_up: SessionStepUpEvidence,
             } => &C06_DELETED,
         }
     }
@@ -7823,6 +7970,7 @@ impl SealedCommandEvent<C06> for C06Event {
         let Self::Deleted {
             reason,
             refresh_tokens_revoked,
+            step_up,
             ..
         } = self;
         let mut builder = AuditAttributes::builder();
@@ -7831,22 +7979,26 @@ impl SealedCommandEvent<C06> for C06Event {
         }
         builder
             .attribute("refresh_tokens_revoked", refresh_tokens_revoked.to_string())
+            .attribute("step_up", step_up.as_attribute())
             .build()
     }
 }
 
 /// Run C06 (soft-delete a client) through the Class-A runner: the
 /// soft-delete flags and the refresh-token revoke now commit together,
-/// with the audit event.
+/// with the audit event. `0.99.0` stage 1: `session_id` is re-checked
+/// for freshness inside this same transaction, before either write.
 pub async fn delete_client(
     db: &crate::Database,
     admin: UserId,
+    session_id: sui_id_shared::ids::SessionId,
     target: ClientId,
     reason: Option<String>,
     now: DateTime<Utc>,
 ) -> StoreResult<crate::registry::Audited<()>> {
     let context = AuthorizedCommandContext::<C06>::for_authorized_actor(admin, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, C06>| {
+        let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, admin, now)?;
         crate::repos::clients::soft_delete_within_tx(tx.tx(), target, now)?;
         let refresh_tokens_revoked =
             crate::repos::refresh_tokens::revoke_all_for_client_within_tx(tx.tx(), target, now)?;
@@ -7856,6 +8008,7 @@ pub async fn delete_client(
                 client_id: target,
                 reason,
                 refresh_tokens_revoked,
+                step_up,
             },
         ))
     })
@@ -8363,22 +8516,27 @@ static C07_ROTATED: EventDescriptor = EventDescriptor {
     class: AuditClass::Atomic,
     actor: ActorRequirement::Required,
     target: TargetRequirement::Required,
-    attributes: &[AttributeSpec {
-        name: "reason",
-        description: "operator-supplied reason for the rotation, if given",
-        required: false,
-    }],
+    attributes: &[
+        AttributeSpec {
+            name: "reason",
+            description: "operator-supplied reason for the rotation, if given",
+            required: false,
+        },
+        STEP_UP_ATTRIBUTE,
+    ],
 };
 
 crate::declare_write_command! {
     /// C07 — rotate a confidential client's secret. Administrator
-    /// action through `&AdminActor`.
+    /// action through `&AdminActor`. `0.99.0` stage 1: now re-checks
+    /// step-up freshness.
     command C07 = "C07" {
         system_principal: forbidden;
         enum C07Event {
             Rotated {
                 client_id: ClientId,
                 reason: Option<String>,
+                step_up: SessionStepUpEvidence,
             } => &C07_ROTATED,
         }
     }
@@ -8395,12 +8553,14 @@ impl SealedCommandEvent<C07> for C07Event {
     }
 
     fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
-        let Self::Rotated { reason, .. } = self;
+        let Self::Rotated {
+            reason, step_up, ..
+        } = self;
         let mut builder = AuditAttributes::builder();
         if let Some(r) = reason {
             builder = builder.attribute("reason", r.clone());
         }
-        builder.build()
+        builder.attribute("step_up", step_up.as_attribute()).build()
     }
 }
 
@@ -8408,10 +8568,12 @@ impl SealedCommandEvent<C07> for C07Event {
 /// `new_hash` is already computed by the caller (`sui-id-core`'s
 /// `rotate_client_secret`, which generates and hashes the new secret
 /// before this runs) — never the plaintext secret, and never recorded
-/// as an attribute.
+/// as an attribute. `0.99.0` stage 1: `session_id` is re-checked for
+/// freshness inside this same transaction, before the write.
 pub async fn rotate_client_secret(
     db: &crate::Database,
     admin: UserId,
+    session_id: sui_id_shared::ids::SessionId,
     target: ClientId,
     new_hash: String,
     reason: Option<String>,
@@ -8419,12 +8581,14 @@ pub async fn rotate_client_secret(
 ) -> StoreResult<crate::registry::Audited<()>> {
     let context = AuthorizedCommandContext::<C07>::for_authorized_actor(admin, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, C07>| {
+        let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, admin, now)?;
         crate::repos::clients::set_secret_hash_within_tx(tx.tx(), target, Some(&new_hash), now)?;
         Ok((
             (),
             C07Event::Rotated {
                 client_id: target,
                 reason,
+                step_up,
             },
         ))
     })
@@ -8444,22 +8608,27 @@ static K03_DELETED: EventDescriptor = EventDescriptor {
     class: AuditClass::Atomic,
     actor: ActorRequirement::Required,
     target: TargetRequirement::Required,
-    attributes: &[AttributeSpec {
-        name: "reason",
-        description: "operator-supplied reason for the deletion, if given",
-        required: false,
-    }],
+    attributes: &[
+        AttributeSpec {
+            name: "reason",
+            description: "operator-supplied reason for the deletion, if given",
+            required: false,
+        },
+        STEP_UP_ATTRIBUTE,
+    ],
 };
 
 crate::declare_write_command! {
     /// K03 — hard-delete a retired signing key. Administrator action
-    /// through `&AdminActor`.
+    /// through `&AdminActor`. `0.99.0` stage 1: now re-checks step-up
+    /// freshness.
     command K03 = "K03" {
         system_principal: forbidden;
         enum K03Event {
             Deleted {
                 key_id: SigningKeyId,
                 reason: Option<String>,
+                step_up: SessionStepUpEvidence,
             } => &K03_DELETED,
         }
     }
@@ -8476,12 +8645,14 @@ impl SealedCommandEvent<K03> for K03Event {
     }
 
     fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
-        let Self::Deleted { reason, .. } = self;
+        let Self::Deleted {
+            reason, step_up, ..
+        } = self;
         let mut builder = AuditAttributes::builder();
         if let Some(r) = reason {
             builder = builder.attribute("reason", r.clone());
         }
-        builder.build()
+        builder.attribute("step_up", step_up.as_attribute()).build()
     }
 }
 
@@ -8490,22 +8661,26 @@ impl SealedCommandEvent<K03> for K03Event {
 /// parameter as unused; RFC 152 D5 (Q7) brings it back — the guard
 /// that was once "refuse an `is_active` row" is now "refuse the
 /// derived signer, or anything newer," which needs the moment asked to
-/// compute at all.
+/// compute at all. `0.99.0` stage 1: `session_id` is re-checked for
+/// freshness inside this same transaction, before the delete.
 pub async fn delete_signing_key(
     db: &crate::Database,
     admin: UserId,
+    session_id: sui_id_shared::ids::SessionId,
     target: SigningKeyId,
     reason: Option<String>,
     now: chrono::DateTime<chrono::Utc>,
 ) -> StoreResult<crate::registry::Audited<()>> {
     let context = AuthorizedCommandContext::<K03>::for_authorized_actor(admin, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, K03>| {
+        let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, admin, now)?;
         crate::repos::signing_keys::delete_within_tx(tx.tx(), target, now)?;
         Ok((
             (),
             K03Event::Deleted {
                 key_id: target,
                 reason,
+                step_up,
             },
         ))
     })

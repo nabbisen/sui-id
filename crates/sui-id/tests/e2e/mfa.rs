@@ -12,6 +12,37 @@ use sui_id::build_router;
 use super::common::*;
 use tower::ServiceExt;
 
+/// A throwaway session for `user_id`, with a fresh password step-up
+/// already recorded — `0.99.0` stage 1's in-transaction re-check (RFC
+/// 102 B4) accepts it. Used by the two tests below that drive
+/// `mfa::confirm_enrollment` directly, rather than through the gated
+/// HTTP route (`enroll_mfa_for` goes through that route, with a real
+/// session cookie, and needs none of this).
+async fn seed_stepped_up_session(
+    db: &sui_id_store::Database,
+    user_id: sui_id_shared::ids::UserId,
+) -> sui_id_shared::ids::SessionId {
+    let id = sui_id_shared::ids::SessionId::new();
+    let now = chrono::Utc::now();
+    let row = sui_id_store::models::SessionRow {
+        id,
+        user_id,
+        expires_at: now + chrono::Duration::hours(1),
+        created_at: now,
+        revoked_at: None,
+        auth_methods: vec![sui_id_shared::AuthMethod::Pwd],
+        last_step_up_at: Some(now),
+        last_step_up_method: Some("password".to_owned()),
+        last_used_at: None,
+        authenticated_at: now,
+        authenticated_by: sui_id_store::models::SignInTimeSource::Credential,
+    };
+    sui_id_store::commands::sign_in_with_password(db, row, None)
+        .await
+        .expect("seed stepped-up session");
+    id
+}
+
 #[tokio::test]
 async fn mfa_enroll_then_login_with_totp_succeeds() {
     use sui_id_core::totp;
@@ -345,7 +376,8 @@ async fn admin_can_reset_users_mfa_factors() {
         .expect("start");
     let step = clock.now().timestamp() / 30;
     let code = sui_id_core::totp::code_for_step(&ticket.secret, step).await;
-    let _ = mfa::confirm_enrollment(&state.db, &clock, bob, code)
+    let bob_session = seed_stepped_up_session(&state.db, bob).await;
+    let _ = mfa::confirm_enrollment(&state.db, &clock, bob, bob_session, code)
         .await
         .expect("confirm");
     assert!(mfa::is_mfa_enabled(&state.db, bob).await.unwrap());
@@ -419,7 +451,8 @@ async fn admin_mfa_reset_via_http_redirects_and_disables_mfa_requirement() {
         .expect("start");
     let step = clock.now().timestamp() / 30;
     let code = sui_id_core::totp::code_for_step(&ticket.secret, step).await;
-    let _ = mfa::confirm_enrollment(&state.db, &clock, carol, code)
+    let carol_session = seed_stepped_up_session(&state.db, carol).await;
+    let _ = mfa::confirm_enrollment(&state.db, &clock, carol, carol_session, code)
         .await
         .expect("confirm");
 

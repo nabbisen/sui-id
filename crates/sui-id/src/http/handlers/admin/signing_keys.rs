@@ -230,7 +230,9 @@ pub async fn signing_keys_delete(
     {
         return Ok(redirect);
     }
-    admin_uc::delete_signing_key(
+    // `0.99.0` stage 1 (B4): the command re-checks the actor's session
+    // freshness inside its own transaction.
+    if let Err(e) = admin_uc::delete_signing_key(
         &app.db,
         &app.clock,
         admin_actor,
@@ -239,6 +241,8 @@ pub async fn signing_keys_delete(
         &app.caches,
     )
     .await
-    .map_err(HttpError::html)?;
+    {
+        return crate::handlers::gated_command_error(e, &step_up_target);
+    }
     Ok(Redirect::to("/admin/signing-keys").into_response())
 }

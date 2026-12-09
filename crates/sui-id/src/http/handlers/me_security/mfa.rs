@@ -146,9 +146,26 @@ pub async fn mfa_enroll_confirm(
         ))
     })?;
     // U12 records `auth.mfa.factor_added` atomically with the enrolment.
-    let codes = sui_id_core::mfa::confirm_enrollment(&app.db, &app.clock, user_id, code)
-        .await
-        .map_err(HttpError::html)?;
+    // `0.99.0` stage 1: the command re-checks `ctx.session_id`'s
+    // freshness inside its own transaction; a lapse between the gate
+    // above and the commit rolls back with `StepUpRequired`.
+    let codes = match sui_id_core::mfa::confirm_enrollment(
+        &app.db,
+        &app.clock,
+        user_id,
+        ctx.session_id,
+        code,
+    )
+    .await
+    {
+        Ok(codes) => codes,
+        Err(e) => {
+            return crate::handlers::gated_command_error(
+                e,
+                &crate::handlers::StepUpTarget::ManageMfa,
+            );
+        }
+    };
     render_mfa_tab_with_fresh_codes(
         &app,
         &jar,
@@ -189,9 +206,11 @@ pub async fn mfa_disable(
     // sealed `auth.mfa.factor_removed` command atomically with the
     // removal; the best-effort `mfa.disable` append this handler used
     // to make afterwards is gone — appending it too would double-record.
-    sui_id_core::mfa::disable(&app.db, user_id)
-        .await
-        .map_err(HttpError::html)?;
+    // `0.99.0` stage 1: the command re-checks `ctx.session_id`'s
+    // freshness inside its own transaction.
+    if let Err(e) = sui_id_core::mfa::disable(&app.db, &app.clock, user_id, ctx.session_id).await {
+        return crate::handlers::gated_command_error(e, &crate::handlers::StepUpTarget::ManageMfa);
+    }
     Ok(Redirect::to("/me/security/mfa").into_response())
 }
 
@@ -218,9 +237,24 @@ pub async fn mfa_regenerate_recovery(
         return Ok(resp);
     }
     // U14 records `auth.mfa.factor_added` atomically with the codes.
-    let codes = sui_id_core::mfa::regenerate_recovery_codes(&app.db, user_id)
-        .await
-        .map_err(HttpError::html)?;
+    // `0.99.0` stage 1: the command re-checks `ctx.session_id`'s
+    // freshness inside its own transaction.
+    let codes = match sui_id_core::mfa::regenerate_recovery_codes(
+        &app.db,
+        &app.clock,
+        user_id,
+        ctx.session_id,
+    )
+    .await
+    {
+        Ok(codes) => codes,
+        Err(e) => {
+            return crate::handlers::gated_command_error(
+                e,
+                &crate::handlers::StepUpTarget::ManageMfa,
+            );
+        }
+    };
     render_mfa_tab_with_fresh_codes(
         &app,
         &jar,

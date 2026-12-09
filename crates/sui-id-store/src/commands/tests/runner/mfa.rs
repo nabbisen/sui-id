@@ -204,9 +204,8 @@ async fn u07_injected_failure_before_append_rolls_back_totp_and_passkey_removal(
 #[tokio::test]
 async fn u12_injected_failure_before_append_leaves_enrollment_unconfirmed() {
     let db = fresh_db();
-    let user = a_user();
-    repos::users::create(&db, &user).await.expect("create user");
-    repos::user_totp::upsert_pending(&db, user.id, b"totp-secret-placeholder")
+    let (user_id, session) = an_actor_session(&db).await;
+    repos::user_totp::upsert_pending(&db, user_id, b"totp-secret-placeholder")
         .await
         .expect("seed pending totp");
     let sealed = repos::user_totp::seal_recovery_codes(&db, br#"["code-1","code-2"]"#)
@@ -214,10 +213,11 @@ async fn u12_injected_failure_before_append_leaves_enrollment_unconfirmed() {
     let before_audit = latest_audit_action(&db).await;
 
     db.fault_injector().fail_before_next_append();
-    let result = confirm_totp_enrollment(&db, user.id, sealed.clone(), 0).await;
+    let result =
+        confirm_totp_enrollment(&db, user_id, session, sealed.clone(), 0, Utc::now()).await;
     assert!(result.is_err(), "injected failure must surface as Err");
 
-    let row = repos::user_totp::get(&db, user.id)
+    let row = repos::user_totp::get(&db, user_id)
         .await
         .expect("get totp")
         .expect("row still exists");
@@ -231,21 +231,66 @@ async fn u12_injected_failure_before_append_leaves_enrollment_unconfirmed() {
     // Control: the same call, with no failure injected, confirms the
     // enrollment and writes the event.
     let before = audit_rows(&db).await;
-    confirm_totp_enrollment(&db, user.id, sealed, 0)
+    confirm_totp_enrollment(&db, user_id, session, sealed, 0, Utc::now())
         .await
         .expect("the control succeeds");
-    let row = repos::user_totp::get(&db, user.id)
+    let row = repos::user_totp::get(&db, user_id)
         .await
         .expect("get totp")
         .expect("row");
     assert!(row.enabled);
+    let tail = repos::audit::recent(&db, 1)
+        .await
+        .expect("audit tail")
+        .into_iter()
+        .next()
+        .expect("row");
+    assert_eq!(tail.action, "auth.mfa.factor_added");
     assert_eq!(
-        latest_audit_action(&db).await.as_deref(),
-        Some("auth.mfa.factor_added")
+        tail.note.as_deref(),
+        Some("method=totp step_up=fresh:password:0")
     );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_rollback_coverage("U12");
     record_exactly_once_coverage("U12");
+}
+
+/// `0.99.0` stage 1 (B4): U12's own re-check, inside its transaction, is
+/// what refuses a lapsed session.
+#[tokio::test]
+async fn u12_refuses_a_stale_session_and_makes_no_change() {
+    let db = fresh_db();
+    let (user_id, session) = an_actor_session(&db).await;
+    repos::user_totp::upsert_pending(&db, user_id, b"totp-secret-placeholder")
+        .await
+        .expect("seed pending totp");
+    let sealed = repos::user_totp::seal_recovery_codes(&db, br#"["code-1","code-2"]"#)
+        .expect("seal recovery codes");
+    db.with_conn(move |c| {
+        c.execute(
+            "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
+            rusqlite::params![
+                Utc::now() - TimeDelta::seconds(STEP_UP_FRESHNESS_SECS + 60),
+                session.to_string(),
+            ],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("stale-ify session");
+    let before = audit_rows(&db).await;
+
+    let result = confirm_totp_enrollment(&db, user_id, session, sealed, 0, Utc::now()).await;
+    assert!(matches!(result, Err(StoreError::StepUpRequired)));
+    assert!(
+        !repos::user_totp::get(&db, user_id)
+            .await
+            .expect("get totp")
+            .expect("row still exists")
+            .enabled,
+        "a stale session must not confirm the enrolment"
+    );
+    assert_eq!(audit_rows(&db).await, before, "no event written");
 }
 
 // ── U14, U15 — an injected append failure leaves the factor unchanged ───
@@ -266,6 +311,27 @@ async fn user_with_confirmed_totp(db: &Database) -> UserId {
     user.id
 }
 
+/// Same as [`user_with_confirmed_totp`], but also seeds a live session
+/// with a fresh step-up, for a command that re-checks it (RFC 102 B4).
+async fn user_with_confirmed_totp_and_session(
+    db: &Database,
+) -> (UserId, sui_id_shared::ids::SessionId) {
+    let user_id = user_with_confirmed_totp(db).await;
+    let session = seed_active_session(db, user_id).await;
+    // This user already has a confirmed second factor -- `password`
+    // alone no longer counts (RFC 154 D3); record the step-up as `totp`.
+    db.with_conn(move |c| {
+        c.execute(
+            "UPDATE sessions SET last_step_up_at = ?1, last_step_up_method = 'totp' WHERE id = ?2",
+            rusqlite::params![Utc::now(), session.to_string()],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("mark session fresh");
+    (user_id, session)
+}
+
 async fn recovery_blob(db: &Database, user: UserId) -> Vec<u8> {
     repos::user_totp::get(db, user)
         .await
@@ -278,13 +344,13 @@ async fn recovery_blob(db: &Database, user: UserId) -> Vec<u8> {
 #[tokio::test]
 async fn u14_injected_failure_before_append_leaves_the_recovery_codes_unchanged() {
     let db = fresh_db();
-    let user = user_with_confirmed_totp(&db).await;
+    let (user, session) = user_with_confirmed_totp_and_session(&db).await;
     let before = recovery_blob(&db, user).await;
     let before_audit = latest_audit_action(&db).await;
     let sealed = repos::user_totp::seal_recovery_codes(&db, br#"["new-hash-1"]"#).expect("seal");
 
     db.fault_injector().fail_before_next_append();
-    let result = regenerate_recovery_codes(&db, user, sealed.clone()).await;
+    let result = regenerate_recovery_codes(&db, user, session, sealed.clone(), Utc::now()).await;
     assert!(result.is_err(), "injected failure must surface as Err");
     assert_eq!(
         recovery_blob(&db, user).await,
@@ -296,27 +362,61 @@ async fn u14_injected_failure_before_append_leaves_the_recovery_codes_unchanged(
     // Control: the same call, with no failure injected, replaces the codes
     // and writes the event.
     let before_count = audit_rows(&db).await;
-    regenerate_recovery_codes(&db, user, sealed.clone())
+    regenerate_recovery_codes(&db, user, session, sealed.clone(), Utc::now())
         .await
         .expect("the control succeeds");
     assert_eq!(recovery_blob(&db, user).await, sealed);
+    let tail = repos::audit::recent(&db, 1)
+        .await
+        .expect("audit tail")
+        .into_iter()
+        .next()
+        .expect("row");
+    assert_eq!(tail.action, "auth.mfa.factor_added");
     assert_eq!(
-        latest_audit_action(&db).await.as_deref(),
-        Some("auth.mfa.factor_added")
+        tail.note.as_deref(),
+        Some("method=recovery_codes step_up=fresh:totp:0")
     );
     assert_eq!(audit_rows(&db).await, before_count + 1, "exactly one event");
     record_rollback_coverage("U14");
     record_exactly_once_coverage("U14");
 }
 
+/// `0.99.0` stage 1 (B4): U14's own re-check, inside its transaction, is
+/// what refuses a lapsed session.
+#[tokio::test]
+async fn u14_refuses_a_stale_session_and_makes_no_change() {
+    let db = fresh_db();
+    let (user, session) = user_with_confirmed_totp_and_session(&db).await;
+    let before = recovery_blob(&db, user).await;
+    let sealed = repos::user_totp::seal_recovery_codes(&db, br#"["new-hash-1"]"#).expect("seal");
+    db.with_conn(move |c| {
+        c.execute(
+            "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
+            rusqlite::params![
+                Utc::now() - TimeDelta::seconds(STEP_UP_FRESHNESS_SECS + 60),
+                session.to_string(),
+            ],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("stale-ify session");
+    let before_audit = audit_rows(&db).await;
+
+    let result = regenerate_recovery_codes(&db, user, session, sealed, Utc::now()).await;
+    assert!(matches!(result, Err(StoreError::StepUpRequired)));
+    assert_eq!(recovery_blob(&db, user).await, before, "codes unchanged");
+    assert_eq!(audit_rows(&db).await, before_audit, "no event written");
+}
+
 #[tokio::test]
 async fn u15_injected_failure_before_append_registers_no_passkey() {
     let db = fresh_db();
-    let user = a_user();
-    repos::users::create(&db, &user).await.expect("create user");
+    let (user_id, session) = an_actor_session(&db).await;
     let row = || crate::models::UserWebauthnCredentialRow {
         id: sui_id_shared::ids::WebauthnCredentialId::new(),
-        user_id: user.id,
+        user_id,
         credential_id: b"cred-u15".to_vec(),
         passkey_enc: b"sealed-passkey-placeholder".to_vec(),
         nickname: "u15".into(),
@@ -326,7 +426,7 @@ async fn u15_injected_failure_before_append_registers_no_passkey() {
     let count = |db: &Database| {
         let db = db.clone();
         async move {
-            repos::user_webauthn_credentials::list_for_user(&db, user.id)
+            repos::user_webauthn_credentials::list_for_user(&db, user_id)
                 .await
                 .expect("list passkeys")
                 .len()
@@ -335,24 +435,73 @@ async fn u15_injected_failure_before_append_registers_no_passkey() {
     let before_audit = latest_audit_action(&db).await;
 
     db.fault_injector().fail_before_next_append();
-    let result = register_passkey(&db, row()).await;
+    let result = register_passkey(&db, session, row(), Utc::now()).await;
     assert!(result.is_err(), "injected failure must surface as Err");
     assert_eq!(count(&db).await, 0, "no passkey was registered");
     assert_eq!(latest_audit_action(&db).await, before_audit, "no event");
 
     // Control: with no failure injected the same registration lands.
     let before_count = audit_rows(&db).await;
-    register_passkey(&db, row())
+    register_passkey(&db, session, row(), Utc::now())
         .await
         .expect("the control succeeds");
     assert_eq!(count(&db).await, 1);
+    let tail = repos::audit::recent(&db, 1)
+        .await
+        .expect("audit tail")
+        .into_iter()
+        .next()
+        .expect("row");
+    assert_eq!(tail.action, "auth.mfa.factor_added");
     assert_eq!(
-        latest_audit_action(&db).await.as_deref(),
-        Some("auth.mfa.factor_added")
+        tail.note.as_deref(),
+        Some("method=webauthn step_up=fresh:password:0")
     );
     assert_eq!(audit_rows(&db).await, before_count + 1, "exactly one event");
     record_rollback_coverage("U15");
     record_exactly_once_coverage("U15");
+}
+
+/// `0.99.0` stage 1 (B4): U15's own re-check, inside its transaction, is
+/// what refuses a lapsed session.
+#[tokio::test]
+async fn u15_refuses_a_stale_session_and_registers_no_passkey() {
+    let db = fresh_db();
+    let (user_id, session) = an_actor_session(&db).await;
+    db.with_conn(move |c| {
+        c.execute(
+            "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
+            rusqlite::params![
+                Utc::now() - TimeDelta::seconds(STEP_UP_FRESHNESS_SECS + 60),
+                session.to_string(),
+            ],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("stale-ify session");
+    let row = crate::models::UserWebauthnCredentialRow {
+        id: sui_id_shared::ids::WebauthnCredentialId::new(),
+        user_id,
+        credential_id: b"cred-u15-stale".to_vec(),
+        passkey_enc: b"sealed-passkey-placeholder".to_vec(),
+        nickname: "u15".into(),
+        created_at: Utc::now(),
+        last_used_at: None,
+    };
+    let before = audit_rows(&db).await;
+
+    let result = register_passkey(&db, session, row, Utc::now()).await;
+    assert!(matches!(result, Err(StoreError::StepUpRequired)));
+    assert_eq!(
+        repos::user_webauthn_credentials::list_for_user(&db, user_id)
+            .await
+            .expect("list passkeys")
+            .len(),
+        0,
+        "no passkey was registered"
+    );
+    assert_eq!(audit_rows(&db).await, before, "no event written");
 }
 
 // ── U13 — disable TOTP (cycle I stage 2) ─────────────────────────────────
@@ -362,11 +511,11 @@ async fn u15_injected_failure_before_append_registers_no_passkey() {
 #[tokio::test]
 async fn u13_injected_failure_before_append_leaves_totp_enrolled() {
     let db = fresh_db();
-    let user = user_with_confirmed_totp(&db).await;
+    let (user, session) = user_with_confirmed_totp_and_session(&db).await;
     let before_audit = latest_audit_action(&db).await;
 
     db.fault_injector().fail_before_next_append();
-    let result = disable_totp(&db, user).await;
+    let result = disable_totp(&db, user, session, Utc::now()).await;
     assert!(result.is_err(), "injected failure must surface as Err");
     assert!(
         repos::user_totp::get(&db, user)
@@ -380,7 +529,9 @@ async fn u13_injected_failure_before_append_leaves_totp_enrolled() {
     // Control: the same call, with no failure injected, removes the
     // enrolment and writes the event.
     let before = audit_rows(&db).await;
-    disable_totp(&db, user).await.expect("the control succeeds");
+    disable_totp(&db, user, session, Utc::now())
+        .await
+        .expect("the control succeeds");
     assert!(
         repos::user_totp::get(&db, user)
             .await
@@ -397,7 +548,7 @@ async fn u13_injected_failure_before_append_leaves_totp_enrolled() {
     assert_eq!(tail.action, "auth.mfa.factor_removed");
     assert_eq!(
         tail.note.as_deref(),
-        Some("method=totp"),
+        Some("method=totp step_up=fresh:totp:0"),
         "the shared event must say which factor -- this is what tells U13 apart from U16"
     );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
@@ -408,11 +559,10 @@ async fn u13_injected_failure_before_append_leaves_totp_enrolled() {
 #[tokio::test]
 async fn u13_against_a_user_with_no_totp_is_notfound_and_writes_no_record() {
     let db = fresh_db();
-    let user = a_user();
-    repos::users::create(&db, &user).await.expect("create user");
+    let (user_id, session) = an_actor_session(&db).await;
     let before = audit_rows(&db).await;
 
-    let result = disable_totp(&db, user.id).await;
+    let result = disable_totp(&db, user_id, session, Utc::now()).await;
     match result {
         Err(StoreError::NotFound) => {}
         Ok(_) => {
@@ -423,20 +573,51 @@ async fn u13_against_a_user_with_no_totp_is_notfound_and_writes_no_record() {
     assert_eq!(audit_rows(&db).await, before, "no event for a no-op");
 }
 
+/// `0.99.0` stage 1 (B4): U13's own re-check, inside its transaction, is
+/// what refuses a lapsed session.
+#[tokio::test]
+async fn u13_refuses_a_stale_session_and_makes_no_change() {
+    let db = fresh_db();
+    let (user, session) = user_with_confirmed_totp_and_session(&db).await;
+    db.with_conn(move |c| {
+        c.execute(
+            "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
+            rusqlite::params![
+                Utc::now() - TimeDelta::seconds(STEP_UP_FRESHNESS_SECS + 60),
+                session.to_string(),
+            ],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("stale-ify session");
+    let before = audit_rows(&db).await;
+
+    let result = disable_totp(&db, user, session, Utc::now()).await;
+    assert!(matches!(result, Err(StoreError::StepUpRequired)));
+    assert!(
+        repos::user_totp::get(&db, user)
+            .await
+            .expect("get totp")
+            .is_some(),
+        "a stale session must not disable TOTP"
+    );
+    assert_eq!(audit_rows(&db).await, before, "no event written");
+}
+
 // ── U16 — delete a passkey (cycle I stage 2) ─────────────────────────────
 // `auth.mfa.factor_removed`, `method = webauthn`.
 
 #[tokio::test]
 async fn u16_injected_failure_before_append_leaves_the_passkey_in_place() {
     let db = fresh_db();
-    let user = a_user();
-    repos::users::create(&db, &user).await.expect("create user");
+    let (user_id, session) = an_actor_session(&db).await;
     let credential_id = sui_id_shared::ids::WebauthnCredentialId::new();
     repos::user_webauthn_credentials::create(
         &db,
         &crate::models::UserWebauthnCredentialRow {
             id: credential_id,
-            user_id: user.id,
+            user_id,
             credential_id: b"cred-u16".to_vec(),
             passkey_enc: b"sealed-passkey-placeholder".to_vec(),
             nickname: "u16".into(),
@@ -447,13 +628,25 @@ async fn u16_injected_failure_before_append_leaves_the_passkey_in_place() {
     )
     .await
     .expect("seed passkey");
+    // This passkey is itself the user's second factor -- `password`
+    // alone no longer counts (RFC 154 D3). Record the freshness as a
+    // `webauthn` step-up, matching what a real deletion flow requires.
+    db.with_conn(move |c| {
+        c.execute(
+            "UPDATE sessions SET last_step_up_method = 'webauthn' WHERE id = ?1",
+            rusqlite::params![session.to_string()],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("mark session's step-up as webauthn");
     let before_audit = latest_audit_action(&db).await;
 
     db.fault_injector().fail_before_next_append();
-    let result = delete_passkey(&db, user.id, credential_id).await;
+    let result = delete_passkey(&db, user_id, session, credential_id, Utc::now()).await;
     assert!(result.is_err(), "injected failure must surface as Err");
     assert_eq!(
-        repos::user_webauthn_credentials::list_for_user(&db, user.id)
+        repos::user_webauthn_credentials::list_for_user(&db, user_id)
             .await
             .expect("list passkeys")
             .len(),
@@ -465,11 +658,11 @@ async fn u16_injected_failure_before_append_leaves_the_passkey_in_place() {
     // Control: the same call, with no failure injected, removes the
     // passkey and writes the event.
     let before = audit_rows(&db).await;
-    delete_passkey(&db, user.id, credential_id)
+    delete_passkey(&db, user_id, session, credential_id, Utc::now())
         .await
         .expect("the control succeeds");
     assert!(
-        repos::user_webauthn_credentials::list_for_user(&db, user.id)
+        repos::user_webauthn_credentials::list_for_user(&db, user_id)
             .await
             .expect("list passkeys")
             .is_empty(),
@@ -482,7 +675,10 @@ async fn u16_injected_failure_before_append_leaves_the_passkey_in_place() {
         .next()
         .expect("row");
     assert_eq!(tail.action, "auth.mfa.factor_removed");
-    assert_eq!(tail.note.as_deref(), Some("method=webauthn"));
+    assert_eq!(
+        tail.note.as_deref(),
+        Some("method=webauthn step_up=fresh:webauthn:0")
+    );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_rollback_coverage("U16");
     record_exactly_once_coverage("U16");
@@ -491,14 +687,15 @@ async fn u16_injected_failure_before_append_leaves_the_passkey_in_place() {
 #[tokio::test]
 async fn u16_against_a_nonexistent_credential_is_notfound_and_writes_no_record() {
     let db = fresh_db();
-    let user = a_user();
-    repos::users::create(&db, &user).await.expect("create user");
+    let (user_id, session) = an_actor_session(&db).await;
     let before = audit_rows(&db).await;
 
     let result = delete_passkey(
         &db,
-        user.id,
+        user_id,
+        session,
         sui_id_shared::ids::WebauthnCredentialId::new(),
+        Utc::now(),
     )
     .await;
     match result {
@@ -507,6 +704,58 @@ async fn u16_against_a_nonexistent_credential_is_notfound_and_writes_no_record()
         Err(e) => panic!("expected NotFound, got a different error: {e}"),
     }
     assert_eq!(audit_rows(&db).await, before, "no event for a no-op");
+}
+
+/// `0.99.0` stage 1 (B4): U16's own re-check, inside its transaction, is
+/// what refuses a lapsed session.
+#[tokio::test]
+async fn u16_refuses_a_stale_session_and_makes_no_change() {
+    let db = fresh_db();
+    let (user_id, session) = an_actor_session(&db).await;
+    let credential_id = sui_id_shared::ids::WebauthnCredentialId::new();
+    repos::user_webauthn_credentials::create(
+        &db,
+        &crate::models::UserWebauthnCredentialRow {
+            id: credential_id,
+            user_id,
+            credential_id: b"cred-u16-stale".to_vec(),
+            passkey_enc: b"sealed-passkey-placeholder".to_vec(),
+            nickname: "u16".into(),
+            created_at: Utc::now(),
+            last_used_at: None,
+        },
+        b"passkey-json-placeholder",
+    )
+    .await
+    .expect("seed passkey");
+    // This passkey is itself the user's second factor -- `password`
+    // alone no longer counts (RFC 154 D3); back-date a `webauthn`
+    // step-up so only its age, not its method, is what is on trial.
+    db.with_conn(move |c| {
+        c.execute(
+            "UPDATE sessions SET last_step_up_at = ?1, last_step_up_method = 'webauthn' WHERE id = ?2",
+            rusqlite::params![
+                Utc::now() - TimeDelta::seconds(STEP_UP_FRESHNESS_SECS + 60),
+                session.to_string(),
+            ],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("stale-ify session");
+    let before = audit_rows(&db).await;
+
+    let result = delete_passkey(&db, user_id, session, credential_id, Utc::now()).await;
+    assert!(matches!(result, Err(StoreError::StepUpRequired)));
+    assert_eq!(
+        repos::user_webauthn_credentials::list_for_user(&db, user_id)
+            .await
+            .expect("list passkeys")
+            .len(),
+        1,
+        "the passkey must still be there"
+    );
+    assert_eq!(audit_rows(&db).await, before, "no event written");
 }
 
 // ── U17 — rename a passkey (cycle I stage 2) ─────────────────────────────

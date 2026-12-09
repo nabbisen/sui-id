@@ -5,6 +5,42 @@ use sui_id_store::crypto::MasterKey;
 use sui_id_store::models::UserRow;
 use sui_id_store::repos::users;
 
+/// A throwaway session for `user_id`, with a fresh password step-up
+/// already recorded — `0.99.0` stage 1's in-transaction re-check (RFC
+/// 102 B4) accepts it.
+async fn seed_stepped_up_session(db: &Database, user_id: UserId) -> SessionId {
+    seed_stepped_up_session_with_method(db, user_id, "password").await
+}
+
+/// As [`seed_stepped_up_session`], but with the given recorded step-up
+/// method -- for a user who already has a second factor, `password`
+/// alone no longer counts (RFC 154 D3).
+async fn seed_stepped_up_session_with_method(
+    db: &Database,
+    user_id: UserId,
+    method: &str,
+) -> SessionId {
+    let id = SessionId::new();
+    let now = chrono::Utc::now();
+    let row = sui_id_store::models::SessionRow {
+        id,
+        user_id,
+        expires_at: now + chrono::Duration::hours(1),
+        created_at: now,
+        revoked_at: None,
+        auth_methods: vec![sui_id_shared::AuthMethod::Pwd],
+        last_step_up_at: Some(now),
+        last_step_up_method: Some(method.to_owned()),
+        last_used_at: None,
+        authenticated_at: now,
+        authenticated_by: sui_id_store::models::SignInTimeSource::Credential,
+    };
+    sui_id_store::commands::sign_in_with_password(db, row, None)
+        .await
+        .expect("seed stepped-up session");
+    id
+}
+
 async fn fresh_db_with_user() -> (Database, UserId) {
     let key = MasterKey::generate();
     let db = Database::open_in_memory(key).expect("db");
@@ -54,7 +90,8 @@ async fn enroll_then_confirm_completes_and_returns_8_recovery_codes() {
     let now = clock.now().timestamp();
     let step = now / 30;
     let code = crate::totp::code_for_step(&ticket.secret, step).await;
-    let codes = confirm_enrollment(&db, &clock, uid, code)
+    let session = seed_stepped_up_session(&db, uid).await;
+    let codes = confirm_enrollment(&db, &clock, uid, session, code)
         .await
         .expect("confirm");
     assert_eq!(codes.len(), 8);
@@ -69,7 +106,8 @@ async fn confirm_with_wrong_code_returns_bad_request() {
     let _ = start_enrollment(&db, "sui-id", uid, "alice")
         .await
         .expect("start");
-    let r = confirm_enrollment(&db, &clock, uid, 000000).await;
+    let session = seed_stepped_up_session(&db, uid).await;
+    let r = confirm_enrollment(&db, &clock, uid, session, 000000).await;
     assert!(matches!(r, Err(crate::CoreError::BadRequest(_))));
 }
 
@@ -82,10 +120,15 @@ async fn disable_then_re_enroll_works() {
         .expect("start");
     let step = clock.now().timestamp() / 30;
     let code = crate::totp::code_for_step(&ticket.secret, step).await;
-    let _ = confirm_enrollment(&db, &clock, uid, code)
+    let session = seed_stepped_up_session(&db, uid).await;
+    let _ = confirm_enrollment(&db, &clock, uid, session, code)
         .await
         .expect("confirm");
-    disable(&db, uid).await.expect("disable");
+    // TOTP is now enabled -- `password` alone no longer counts (RFC 154
+    // D3); `disable` needs a step-up recorded at the account's current
+    // strength.
+    let session = seed_stepped_up_session_with_method(&db, uid, "totp").await;
+    disable(&db, &clock, uid, session).await.expect("disable");
     assert!(!is_mfa_enabled(&db, uid).await.unwrap());
     // Re-enrol from scratch should succeed.
     let _ = start_enrollment(&db, "sui-id", uid, "alice")
@@ -106,7 +149,8 @@ async fn l02_verify_pending_sets_authenticated_at_equal_to_created_at() {
     let now = clock.now().timestamp();
     let step = now / 30;
     let code = crate::totp::code_for_step(&ticket.secret, step).await;
-    confirm_enrollment(&db, &clock, uid, code)
+    let session = seed_stepped_up_session(&db, uid).await;
+    confirm_enrollment(&db, &clock, uid, session, code)
         .await
         .expect("confirm");
 

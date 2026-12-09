@@ -329,14 +329,21 @@ pub async fn set_client_disabled(
 ) -> CoreResult<()> {
     let now = clock.now();
     if disabled {
-        sui_id_store::commands::disable_client(db, actor.user_id(), target, reason, now)
-            .await
-            .map_err(|e| match e {
-                sui_id_store::StoreError::NotFound => CoreError::NotFound,
-                other => CoreError::from(other),
-            })?;
+        sui_id_store::commands::disable_client(
+            db,
+            actor.user_id(),
+            actor.session_id(),
+            target,
+            reason,
+            now,
+        )
+        .await
+        .map_err(|e| match e {
+            sui_id_store::StoreError::NotFound => CoreError::NotFound,
+            other => CoreError::from(other),
+        })?;
     } else {
-        sui_id_store::commands::enable_client(db, actor.user_id(), target, now)
+        sui_id_store::commands::enable_client(db, actor.user_id(), actor.session_id(), target, now)
             .await
             .map_err(|e| match e {
                 sui_id_store::StoreError::NotFound => CoreError::NotFound,
@@ -357,12 +364,19 @@ pub async fn delete_client(
     reason: Option<String>,
     caches: &Caches,
 ) -> CoreResult<()> {
-    sui_id_store::commands::delete_client(db, actor.user_id(), target, reason, clock.now())
-        .await
-        .map_err(|e| match e {
-            sui_id_store::StoreError::NotFound => CoreError::NotFound,
-            other => CoreError::from(other),
-        })?;
+    sui_id_store::commands::delete_client(
+        db,
+        actor.user_id(),
+        actor.session_id(),
+        target,
+        reason,
+        clock.now(),
+    )
+    .await
+    .map_err(|e| match e {
+        sui_id_store::StoreError::NotFound => CoreError::NotFound,
+        other => CoreError::from(other),
+    })?;
     if let Err(e) = caches.redirect_origins.rebuild(db).await {
         tracing::warn!(error = %e, "cache rebuild failed after delete_client");
     }
@@ -531,6 +545,7 @@ pub async fn rotate_client_secret(
     sui_id_store::commands::rotate_client_secret(
         db,
         actor.user_id(),
+        actor.session_id(),
         client_id,
         new_hash,
         reason,

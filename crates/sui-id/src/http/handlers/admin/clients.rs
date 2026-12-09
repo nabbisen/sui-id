@@ -458,7 +458,9 @@ pub async fn clients_set_disabled(
     } else {
         Some(form.reason.trim().to_string())
     };
-    admin_uc::set_client_disabled(
+    // `0.99.0` stage 1 (B4): the command re-checks the actor's session
+    // freshness inside its own transaction.
+    if let Err(e) = admin_uc::set_client_disabled(
         &app.db,
         &app.clock,
         admin_actor,
@@ -468,7 +470,12 @@ pub async fn clients_set_disabled(
         &app.caches,
     )
     .await
-    .map_err(HttpError::html)?;
+    {
+        return crate::handlers::gated_command_error(
+            e,
+            &crate::handlers::StepUpTarget::ManageClient,
+        );
+    }
     Ok(Redirect::to("/admin/clients").into_response())
 }
 
@@ -495,7 +502,9 @@ pub async fn clients_delete(
     {
         return Ok(redirect);
     }
-    admin_uc::delete_client(
+    // `0.99.0` stage 1 (B4): the command re-checks the actor's session
+    // freshness inside its own transaction.
+    if let Err(e) = admin_uc::delete_client(
         &app.db,
         &app.clock,
         admin_actor,
@@ -504,7 +513,9 @@ pub async fn clients_delete(
         &app.caches,
     )
     .await
-    .map_err(HttpError::html)?;
+    {
+        return crate::handlers::gated_command_error(e, &step_up_target);
+    }
     Ok(Redirect::to("/admin/clients").into_response())
 }
 
@@ -943,10 +954,25 @@ pub async fn clients_rotate_secret_post(
     }
     let target = ClientId::from_str(&id)
         .map_err(|_| HttpError::html(CoreError::BadRequest("invalid client id".into())))?;
-    let new_secret =
-        admin_uc::rotate_client_secret(&app.db, &app.clock, admin_actor, target, form.reason_opt())
-            .await
-            .map_err(HttpError::html)?;
+    // `0.99.0` stage 1 (B4): the command re-checks the actor's session
+    // freshness inside its own transaction.
+    let new_secret = match admin_uc::rotate_client_secret(
+        &app.db,
+        &app.clock,
+        admin_actor,
+        target,
+        form.reason_opt(),
+    )
+    .await
+    {
+        Ok(secret) => secret,
+        Err(e) => {
+            return crate::handlers::gated_command_error(
+                e,
+                &crate::handlers::StepUpTarget::ManageClient,
+            );
+        }
+    };
     // RFC 122 D1: the new secret never becomes a URL component. Render the
     // edit page directly from this response — the same pattern
     // `clients_create` already uses for the creation secret — instead of

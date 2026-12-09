@@ -63,13 +63,14 @@ async fn last_event(db: &Database) -> crate::models::AuditLogRow {
 #[tokio::test]
 async fn a_c05_disable() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let client_id = seed_client_with_tokens(&db, 2, false).await;
     let before = audit_rows(&db).await;
 
     let audited = crate::commands::disable_client(
         &db,
         admin,
+        session,
         client_id,
         Some("spam reports".into()),
         Utc::now(),
@@ -106,12 +107,13 @@ async fn a_c05_disable() {
 #[tokio::test]
 async fn c05_injected_failure_before_append_rolls_back_the_disable_and_the_revoke() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let client_id = seed_client_with_tokens(&db, 2, false).await;
     let before_audit = latest_audit_action(&db).await;
 
     db.fault_injector().fail_before_next_append();
-    let result = crate::commands::disable_client(&db, admin, client_id, None, Utc::now()).await;
+    let result =
+        crate::commands::disable_client(&db, admin, session, client_id, None, Utc::now()).await;
     assert!(result.is_err(), "injected failure must surface as Err");
 
     let client = repos::clients::get(&db, client_id)
@@ -136,11 +138,11 @@ async fn c05_injected_failure_before_append_rolls_back_the_disable_and_the_revok
 #[tokio::test]
 async fn a_c21_enable() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let client_id = seed_client_with_tokens(&db, 2, true).await;
     let before = audit_rows(&db).await;
 
-    let audited = crate::commands::enable_client(&db, admin, client_id, Utc::now())
+    let audited = crate::commands::enable_client(&db, admin, session, client_id, Utc::now())
         .await
         .expect("enable client");
     audited.into_inner();
@@ -158,8 +160,9 @@ async fn a_c21_enable() {
     let event = last_event(&db).await;
     assert_eq!(event.action, "client.enable");
     assert_eq!(
-        event.note, None,
-        "enable carries no attributes -- in particular no refresh_tokens_revoked"
+        event.note.as_deref(),
+        Some("step_up=fresh:password:0"),
+        "enable carries only step_up -- in particular no refresh_tokens_revoked"
     );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_exactly_once_coverage("C21");
@@ -168,12 +171,12 @@ async fn a_c21_enable() {
 #[tokio::test]
 async fn c21_injected_failure_before_append_rolls_back_the_enable() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let client_id = seed_client_with_tokens(&db, 1, true).await;
     let before_audit = latest_audit_action(&db).await;
 
     db.fault_injector().fail_before_next_append();
-    let result = crate::commands::enable_client(&db, admin, client_id, Utc::now()).await;
+    let result = crate::commands::enable_client(&db, admin, session, client_id, Utc::now()).await;
     assert!(result.is_err(), "injected failure must surface as Err");
 
     let client = repos::clients::get(&db, client_id)
@@ -192,13 +195,14 @@ async fn c21_injected_failure_before_append_rolls_back_the_enable() {
 #[tokio::test]
 async fn a_c06_delete() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let client_id = seed_client_with_tokens(&db, 3, false).await;
     let before = audit_rows(&db).await;
 
     let audited = crate::commands::delete_client(
         &db,
         admin,
+        session,
         client_id,
         Some("owner requested".into()),
         Utc::now(),
@@ -239,12 +243,13 @@ async fn a_c06_delete() {
 #[tokio::test]
 async fn c06_injected_failure_before_append_rolls_back_the_delete_and_the_revoke() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let client_id = seed_client_with_tokens(&db, 2, false).await;
     let before_audit = latest_audit_action(&db).await;
 
     db.fault_injector().fail_before_next_append();
-    let result = crate::commands::delete_client(&db, admin, client_id, None, Utc::now()).await;
+    let result =
+        crate::commands::delete_client(&db, admin, session, client_id, None, Utc::now()).await;
     assert!(result.is_err(), "injected failure must surface as Err");
 
     let client = repos::clients::get(&db, client_id)
@@ -272,11 +277,12 @@ async fn c06_injected_failure_before_append_rolls_back_the_delete_and_the_revoke
 #[tokio::test]
 async fn disable_client_against_a_nonexistent_client_is_notfound_and_writes_no_record() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let ghost = ClientId::new();
     let before = audit_rows(&db).await;
 
-    let result = crate::commands::disable_client(&db, admin, ghost, None, Utc::now()).await;
+    let result =
+        crate::commands::disable_client(&db, admin, session, ghost, None, Utc::now()).await;
     assert!(
         matches!(result, Err(StoreError::NotFound)),
         "expected NotFound"
@@ -291,11 +297,11 @@ async fn disable_client_against_a_nonexistent_client_is_notfound_and_writes_no_r
 #[tokio::test]
 async fn enable_client_against_a_nonexistent_client_is_notfound_and_writes_no_record() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let ghost = ClientId::new();
     let before = audit_rows(&db).await;
 
-    let result = crate::commands::enable_client(&db, admin, ghost, Utc::now()).await;
+    let result = crate::commands::enable_client(&db, admin, session, ghost, Utc::now()).await;
     assert!(
         matches!(result, Err(StoreError::NotFound)),
         "expected NotFound"
@@ -310,11 +316,11 @@ async fn enable_client_against_a_nonexistent_client_is_notfound_and_writes_no_re
 #[tokio::test]
 async fn delete_client_against_a_nonexistent_client_is_notfound_and_writes_no_record() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let ghost = ClientId::new();
     let before = audit_rows(&db).await;
 
-    let result = crate::commands::delete_client(&db, admin, ghost, None, Utc::now()).await;
+    let result = crate::commands::delete_client(&db, admin, session, ghost, None, Utc::now()).await;
     assert!(
         matches!(result, Err(StoreError::NotFound)),
         "expected NotFound"

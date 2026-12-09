@@ -206,11 +206,11 @@ async fn seed_a_retired_key(db: &Database) -> (SigningKeyId, chrono::DateTime<ch
 #[tokio::test]
 async fn a_k03_signing_delete() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let (id, now) = seed_a_retired_key(&db).await;
     let before = audit_rows(&db).await;
 
-    let audited = delete_signing_key(&db, admin, id, Some("cleanup".into()), now)
+    let audited = delete_signing_key(&db, admin, session, id, Some("cleanup".into()), now)
         .await
         .expect("delete");
     audited.into_inner();
@@ -231,8 +231,45 @@ async fn a_k03_signing_delete() {
         crate::registry::note_field(&note, "reason").as_deref(),
         Some("cleanup")
     );
+    assert_eq!(
+        crate::registry::note_field(&note, "step_up").as_deref(),
+        Some("fresh:password:0")
+    );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_exactly_once_coverage("K03");
+}
+
+/// `0.99.0` stage 1 (B4): K03's own re-check, inside its transaction, is
+/// what refuses a lapsed session.
+#[tokio::test]
+async fn k03_refuses_a_stale_session_and_makes_no_change() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    let (id, _now) = seed_a_retired_key(&db).await;
+    db.with_conn(move |c| {
+        c.execute(
+            "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
+            rusqlite::params![
+                Utc::now() - TimeDelta::seconds(STEP_UP_FRESHNESS_SECS + 60),
+                session.to_string(),
+            ],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("stale-ify session");
+    let before = audit_rows(&db).await;
+
+    let result = delete_signing_key(&db, admin, session, id, None, Utc::now()).await;
+    assert!(matches!(result, Err(StoreError::StepUpRequired)));
+    assert!(
+        matches!(
+            repos::signing_keys::list_published(&db).await,
+            Ok(rows) if rows.iter().any(|r| r.id == id)
+        ),
+        "a stale session must not delete the key"
+    );
+    assert_eq!(audit_rows(&db).await, before, "no event written");
 }
 
 async fn last_event(db: &Database) -> crate::models::AuditLogRow {
@@ -247,12 +284,12 @@ async fn last_event(db: &Database) -> crate::models::AuditLogRow {
 #[tokio::test]
 async fn k03_injected_failure_before_append_rolls_back_the_delete() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let (id, now) = seed_a_retired_key(&db).await;
     let before_audit = latest_audit_action(&db).await;
 
     db.fault_injector().fail_before_next_append();
-    let result = delete_signing_key(&db, admin, id, None, now).await;
+    let result = delete_signing_key(&db, admin, session, id, None, now).await;
     assert!(result.is_err(), "injected failure must surface as Err");
 
     assert!(
@@ -269,11 +306,11 @@ async fn k03_injected_failure_before_append_rolls_back_the_delete() {
 #[tokio::test]
 async fn k03_against_a_nonexistent_key_is_notfound_and_writes_no_record() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let ghost = SigningKeyId::new();
     let before = audit_rows(&db).await;
 
-    let result = delete_signing_key(&db, admin, ghost, None, Utc::now()).await;
+    let result = delete_signing_key(&db, admin, session, ghost, None, Utc::now()).await;
     assert!(
         matches!(result, Err(StoreError::NotFound)),
         "expected NotFound"
@@ -288,7 +325,7 @@ async fn k03_against_a_nonexistent_key_is_notfound_and_writes_no_record() {
 #[tokio::test]
 async fn k03_against_the_signer_is_conflict_and_writes_no_record() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let id = SigningKeyId::new();
     // The only key in the table: it signs immediately, by k5's own
     // rule, however old or new.
@@ -297,7 +334,7 @@ async fn k03_against_the_signer_is_conflict_and_writes_no_record() {
         .expect("seed the signer");
     let before = audit_rows(&db).await;
 
-    let result = delete_signing_key(&db, admin, id, None, Utc::now()).await;
+    let result = delete_signing_key(&db, admin, session, id, None, Utc::now()).await;
     assert!(
         matches!(result, Err(StoreError::Conflict)),
         "expected Conflict for the signer"
@@ -322,7 +359,7 @@ async fn k03_against_the_signer_is_conflict_and_writes_no_record() {
 #[tokio::test]
 async fn k03_against_a_published_not_yet_signing_key_is_conflict() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let now = Utc::now();
     let max_age = chrono::Duration::seconds(repos::signing_keys::JWKS_MAX_AGE_SECS);
     // The signer: old enough to sign.
@@ -350,7 +387,7 @@ async fn k03_against_a_published_not_yet_signing_key_is_conflict() {
     .expect("seed the publishing key");
     let before = audit_rows(&db).await;
 
-    let result = delete_signing_key(&db, admin, publishing_id, None, now).await;
+    let result = delete_signing_key(&db, admin, session, publishing_id, None, now).await;
     assert!(
         matches!(result, Err(StoreError::Conflict)),
         "expected Conflict for a key newer than the signer"

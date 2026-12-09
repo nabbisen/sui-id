@@ -98,6 +98,7 @@ pub async fn confirm_enrollment(
     db: &Database,
     clock: &SharedClock,
     user_id: UserId,
+    session_id: SessionId,
     supplied_code: u32,
 ) -> CoreResult<Vec<String>> {
     let row = user_totp::get(db, user_id)
@@ -130,7 +131,15 @@ pub async fn confirm_enrollment(
     // U12 (RFC 102 B7): enabling TOTP, storing the codes, advancing the
     // replay cursor and `auth.mfa.factor_added` commit together.
     let sealed = user_totp::seal_recovery_codes(db, &blob)?;
-    sui_id_store::commands::confirm_totp_enrollment(db, user_id, sealed, step).await?;
+    sui_id_store::commands::confirm_totp_enrollment(
+        db,
+        user_id,
+        session_id,
+        sealed,
+        step,
+        clock.now(),
+    )
+    .await?;
     Ok(plain_codes)
 }
 
@@ -138,9 +147,16 @@ pub async fn confirm_enrollment(
 /// sealed `auth.mfa.factor_removed` command, `method = totp`). Today's
 /// only caller is the self-service `/me/security/mfa/disable` handler,
 /// measured 2026-10-30 — not an administrator path; nothing in `crates/`
-/// calls this for a user other than themselves.
-pub async fn disable(db: &Database, user_id: UserId) -> CoreResult<()> {
-    sui_id_store::commands::disable_totp(db, user_id)
+/// calls this for a user other than themselves. `0.99.0` stage 1 (B4):
+/// `session_id` is re-checked for freshness inside the command's own
+/// transaction.
+pub async fn disable(
+    db: &Database,
+    clock: &SharedClock,
+    user_id: UserId,
+    session_id: SessionId,
+) -> CoreResult<()> {
+    sui_id_store::commands::disable_totp(db, user_id, session_id, clock.now())
         .await
         .map_err(|e| match e {
             sui_id_store::StoreError::NotFound => CoreError::NotFound,
@@ -150,8 +166,15 @@ pub async fn disable(db: &Database, user_id: UserId) -> CoreResult<()> {
 }
 
 /// Regenerate recovery codes (the user lost their copy). Requires that
-/// MFA is already enabled. Returns the new plaintext codes.
-pub async fn regenerate_recovery_codes(db: &Database, user_id: UserId) -> CoreResult<Vec<String>> {
+/// MFA is already enabled. Returns the new plaintext codes. `0.99.0`
+/// stage 1 (B4): `session_id` is re-checked for freshness inside the
+/// command's own transaction.
+pub async fn regenerate_recovery_codes(
+    db: &Database,
+    clock: &SharedClock,
+    user_id: UserId,
+    session_id: SessionId,
+) -> CoreResult<Vec<String>> {
     let row = user_totp::get(db, user_id)
         .await?
         .ok_or(CoreError::NotFound)?;
@@ -172,7 +195,8 @@ pub async fn regenerate_recovery_codes(db: &Database, user_id: UserId) -> CoreRe
     // U14 (RFC 102 B7): the replacement codes and `auth.mfa.factor_added`
     // commit together.
     let sealed = user_totp::seal_recovery_codes(db, &blob)?;
-    sui_id_store::commands::regenerate_recovery_codes(db, user_id, sealed).await?;
+    sui_id_store::commands::regenerate_recovery_codes(db, user_id, session_id, sealed, clock.now())
+        .await?;
     Ok(plain)
 }
 

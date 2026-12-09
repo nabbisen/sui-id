@@ -113,17 +113,27 @@ pub async fn revoke_all_others(
     // Cycle I stage 2, U19: the sealed `auth.sessions.revoked` command,
     // `trigger = self_service`. Retires the best-effort
     // `auth.sessions.bulk_revoke_self` this handler used to append
-    // separately after an unsealed store write.
-    let n = sui_id_store::commands::revoke_other_sessions_for_user(
+    // separately after an unsealed store write. `0.99.0` stage 1 (B4):
+    // the command re-checks `keep`'s freshness inside its own
+    // transaction; a lapse between the gate above and the commit rolls
+    // back with `StepUpRequired`, mapped the same way as every other
+    // gated command.
+    let n = match sui_id_store::commands::revoke_other_sessions_for_user(
         &app.db,
         user_id,
         keep,
-        sui_id_store::commands::SessionsRevokeTrigger::SelfService,
         app.clock.now(),
     )
     .await
-    .map_err(|e| HttpError::html(e.into()))?
-    .into_inner();
+    {
+        Ok(audited) => audited.into_inner(),
+        Err(e) => {
+            return crate::handlers::gated_command_error(
+                CoreError::from(e),
+                &crate::handlers::StepUpTarget::SignOutEverywhere,
+            );
+        }
+    };
 
     let target = if n == 0 {
         "/me/security?msg=no_other_sessions"

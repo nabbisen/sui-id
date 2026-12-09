@@ -290,21 +290,13 @@ async fn u19_rp_initiated_via_id_token_hint_records_no_actor() {
 #[tokio::test]
 async fn u19_self_service_except_keeps_the_named_session_and_counts_the_rest() {
     let db = fresh_db();
-    let user = a_user();
-    repos::users::create(&db, &user).await.expect("create user");
-    let keep = seed_active_session(&db, user.id).await;
-    let other1 = seed_active_session(&db, user.id).await;
-    let other2 = seed_active_session(&db, user.id).await;
+    let (user_id, keep) = an_actor_session(&db).await;
+    let other1 = seed_active_session(&db, user_id).await;
+    let other2 = seed_active_session(&db, user_id).await;
 
-    let audited = revoke_other_sessions_for_user(
-        &db,
-        user.id,
-        keep,
-        SessionsRevokeTrigger::SelfService,
-        Utc::now(),
-    )
-    .await
-    .expect("revoke others");
+    let audited = revoke_other_sessions_for_user(&db, user_id, keep, Utc::now())
+        .await
+        .expect("revoke others");
     assert_eq!(
         audited.into_inner(),
         2,
@@ -343,7 +335,7 @@ async fn u19_self_service_except_keeps_the_named_session_and_counts_the_rest() {
     assert_eq!(tail.action, "auth.sessions.revoked");
     assert_eq!(
         tail.note.as_deref(),
-        Some("trigger=self_service count=2 identified_by=session"),
+        Some("trigger=self_service count=2 identified_by=session step_up=fresh:password:0"),
         "retires the best-effort auth.sessions.bulk_revoke_self this surface used to append"
     );
 }
@@ -351,20 +343,12 @@ async fn u19_self_service_except_keeps_the_named_session_and_counts_the_rest() {
 #[tokio::test]
 async fn u19_with_no_other_sessions_counts_zero_and_still_records_the_attempt() {
     let db = fresh_db();
-    let user = a_user();
-    repos::users::create(&db, &user).await.expect("create user");
-    let keep = seed_active_session(&db, user.id).await;
+    let (user_id, keep) = an_actor_session(&db).await;
     let before = audit_rows(&db).await;
 
-    let audited = revoke_other_sessions_for_user(
-        &db,
-        user.id,
-        keep,
-        SessionsRevokeTrigger::SelfService,
-        Utc::now(),
-    )
-    .await
-    .expect("revoke others, none to revoke");
+    let audited = revoke_other_sessions_for_user(&db, user_id, keep, Utc::now())
+        .await
+        .expect("revoke others, none to revoke");
     assert_eq!(audited.into_inner(), 0);
     assert_eq!(
         repos::audit::recent(&db, 1)
@@ -375,8 +359,46 @@ async fn u19_with_no_other_sessions_counts_zero_and_still_records_the_attempt() 
             .expect("row")
             .note
             .as_deref(),
-        Some("trigger=self_service count=0 identified_by=session"),
+        Some("trigger=self_service count=0 identified_by=session step_up=fresh:password:0"),
         "a zero-count attempt is still a fact worth recording, not a silent no-op"
     );
     assert_eq!(audit_rows(&db).await, before + 1);
+}
+
+/// `0.99.0` stage 1 (B4): this surface's own re-check, inside its
+/// transaction, is what refuses a lapsed session — not merely the HTTP
+/// handler's gate, which this store-layer test never goes through.
+#[tokio::test]
+async fn u19_self_service_refuses_a_stale_session_and_makes_no_change() {
+    let db = fresh_db();
+    let (user_id, keep) = an_actor_session(&db).await;
+    let other = seed_active_session(&db, user_id).await;
+    db.with_conn(move |c| {
+        c.execute(
+            "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
+            rusqlite::params![
+                Utc::now() - TimeDelta::seconds(STEP_UP_FRESHNESS_SECS + 60),
+                keep.to_string(),
+            ],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("stale-ify keep's session");
+    let before = audit_rows(&db).await;
+
+    let result = revoke_other_sessions_for_user(&db, user_id, keep, Utc::now()).await;
+    assert!(
+        matches!(result, Err(crate::StoreError::StepUpRequired)),
+        "a stale session must refuse, not revoke"
+    );
+    assert!(
+        repos::sessions::get(&db, other)
+            .await
+            .expect("get other")
+            .revoked_at
+            .is_none(),
+        "no session was revoked"
+    );
+    assert_eq!(audit_rows(&db).await, before, "no event written");
 }

@@ -116,6 +116,7 @@ async fn finish_registration_rejects_expired_pending_row() {
         "https://idp.example",
         pending_id,
         uid,
+        sui_id_shared::ids::SessionId::new(),
         "test",
         &dummy,
     )

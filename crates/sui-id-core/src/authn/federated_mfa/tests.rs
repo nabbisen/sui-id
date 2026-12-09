@@ -142,6 +142,41 @@ async fn an_exchanging_attempt(
     .id
 }
 
+/// A throwaway session for `user_id`, with a fresh federated step-up
+/// already recorded — enough for `0.99.0` stage 1's in-transaction
+/// re-check (RFC 102 B4) to pass. Only [`seed_totp_enabled`] uses it;
+/// this fixture does not otherwise drive a session through enrolment.
+/// `federated`, not `password`: this fixture's user is linked to a
+/// provider (RFC 154 D4) — `password` never counts for one, stale or
+/// not. Stamped from `clock`, not wall-clock time -- these fixtures run
+/// against a [`MockClock`] fixed in the past, and `confirm_enrollment`
+/// re-checks freshness against that same fixed `now`.
+async fn seed_stepped_up_session(
+    db: &Database,
+    clock: &SharedClock,
+    user_id: UserId,
+) -> sui_id_shared::ids::SessionId {
+    let id = sui_id_shared::ids::SessionId::new();
+    let now = clock.now();
+    let row = sui_id_store::models::SessionRow {
+        id,
+        user_id,
+        expires_at: now + ChronoDuration::hours(1),
+        created_at: now,
+        revoked_at: None,
+        auth_methods: vec![sui_id_shared::AuthMethod::Fed],
+        last_step_up_at: Some(now),
+        last_step_up_method: Some("federated".to_owned()),
+        last_used_at: None,
+        authenticated_at: now,
+        authenticated_by: sui_id_store::models::SignInTimeSource::Credential,
+    };
+    sui_id_store::commands::sign_in_with_password(db, row, None)
+        .await
+        .unwrap();
+    id
+}
+
 /// Seeds a real, confirmed TOTP enrolment (through `mfa::start_enrollment`/
 /// `confirm_enrollment`, not hand-rolled) and returns the plaintext
 /// recovery codes `confirm_enrollment` hands back once.
@@ -151,7 +186,8 @@ async fn seed_totp_enabled(db: &Database, clock: &SharedClock, user_id: UserId) 
         .unwrap();
     let step = clock.now().timestamp().div_euclid(30);
     let code = totp::code_for_step(&ticket.secret, step).await;
-    crate::mfa::confirm_enrollment(db, clock, user_id, code)
+    let session_id = seed_stepped_up_session(db, clock, user_id).await;
+    crate::mfa::confirm_enrollment(db, clock, user_id, session_id, code)
         .await
         .unwrap()
 }

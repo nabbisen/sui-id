@@ -80,15 +80,22 @@ pub async fn delete_signing_key(
     reason: Option<String>,
     caches: &Caches,
 ) -> CoreResult<()> {
-    sui_id_store::commands::delete_signing_key(db, actor.user_id(), target, reason, clock.now())
-        .await
-        .map_err(|e| match e {
-            sui_id_store::StoreError::NotFound => CoreError::NotFound,
-            sui_id_store::StoreError::Conflict => CoreError::Conflict(
-                "cannot delete the signing key, or a key newer than it; rotate first".into(),
-            ),
-            other => CoreError::from(other),
-        })?;
+    sui_id_store::commands::delete_signing_key(
+        db,
+        actor.user_id(),
+        actor.session_id(),
+        target,
+        reason,
+        clock.now(),
+    )
+    .await
+    .map_err(|e| match e {
+        sui_id_store::StoreError::NotFound => CoreError::NotFound,
+        sui_id_store::StoreError::Conflict => CoreError::Conflict(
+            "cannot delete the signing key, or a key newer than it; rotate first".into(),
+        ),
+        other => CoreError::from(other),
+    })?;
     if let Err(e) = caches.jwks.rebuild(db).await {
         tracing::warn!(error = %e, "cache rebuild failed after delete_signing_key");
     }

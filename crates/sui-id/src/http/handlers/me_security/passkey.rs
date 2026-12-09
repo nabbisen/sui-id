@@ -182,17 +182,25 @@ pub async fn passkey_register_complete(
         serde_json::from_str(form.credential.expose_secret()).map_err(|_| {
             HttpError::html(CoreError::BadRequest("malformed credential JSON".into()))
         })?;
-    sui_id_core::webauthn::finish_registration(
+    // `0.99.0` stage 1 (B4): the command re-checks `ctx.session_id`'s
+    // freshness inside its own transaction.
+    if let Err(e) = sui_id_core::webauthn::finish_registration(
         &app.db,
         &app.clock,
         app.issuer(),
         pending_id,
         user_id,
+        ctx.session_id,
         &nickname,
         &credential,
     )
     .await
-    .map_err(HttpError::html)?;
+    {
+        return crate::handlers::gated_command_error(
+            e,
+            &crate::handlers::StepUpTarget::ManagePasskeys,
+        );
+    }
     // U15 recorded `auth.mfa.factor_added` atomically with the credential.
     let jar = jar.add(crate::handlers::clear_webauthn_pending_cookie(
         app.config.server.cookie_secure,
@@ -228,9 +236,16 @@ pub async fn passkey_delete(
     // Cycle I stage 2, U16: `sui_id_core::webauthn::delete` now commits
     // the sealed `auth.mfa.factor_removed` command atomically with the
     // removal; the best-effort `webauthn.credential.delete` append this
-    // handler used to make afterwards is gone.
-    sui_id_core::webauthn::delete(&app.db, user_id, id)
-        .await
-        .map_err(HttpError::html)?;
+    // handler used to make afterwards is gone. `0.99.0` stage 1 (B4):
+    // the command re-checks `ctx.session_id`'s freshness inside its own
+    // transaction.
+    if let Err(e) =
+        sui_id_core::webauthn::delete(&app.db, &app.clock, user_id, ctx.session_id, id).await
+    {
+        return crate::handlers::gated_command_error(
+            e,
+            &crate::handlers::StepUpTarget::ManagePasskeys,
+        );
+    }
     Ok(Redirect::to("/me/security/passkeys").into_response())
 }
