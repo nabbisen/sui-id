@@ -1,6 +1,7 @@
 use super::{
-    HibpMode, Role, SettingChange, SignInTimeSource, UserRow, UserSource, classify_hibp_mode_change,
-    classify_idle_timeout_change, classify_max_sessions_change, classify_password_min_len_change,
+    HibpMode, Role, SettingChange, SignInTimeSource, UserRow, UserSource,
+    classify_hibp_mode_change, classify_idle_timeout_change, classify_max_sessions_change,
+    classify_password_min_len_change,
 };
 use chrono::Utc;
 

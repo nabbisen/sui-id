@@ -12,11 +12,42 @@ use crate::handlers::admin::with_csrf_cookie;
 use crate::handlers::{AppStateExt, CurrentUser, enforce_csrf};
 use sui_id_web::pages::{MePasskeyData, MeShellData, MeTab};
 
+/// `?passkey_notice=` on `GET /me/security/passkeys` (`0.99.0` stage 1
+/// §3.4): set by `passkey_register_complete`'s own redirect path, in
+/// every one of its three outcomes.
+#[derive(Debug, serde::Deserialize, Default)]
+pub struct PasskeyNoticeQuery {
+    #[serde(default)]
+    pub passkey_notice: Option<String>,
+}
+
+/// `added`, `lapsed` and `refused` are the only values this handler's
+/// own redirect ever sends; an unrecognised one (a stale bookmark, a
+/// typo) is silently ignored — never a flash claiming an outcome that
+/// didn't happen.
+fn passkey_notice_flash(
+    notice: &PasskeyNoticeQuery,
+    t: &'static sui_id_i18n::Strings,
+) -> Option<sui_id_web::Flash> {
+    match notice.passkey_notice.as_deref() {
+        Some("added") => Some(sui_id_web::Flash {
+            kind: sui_id_web::FlashKind::Info,
+            text: t.me_passkey_added_notice.to_owned(),
+        }),
+        Some("lapsed") | Some("refused") => Some(sui_id_web::Flash {
+            kind: sui_id_web::FlashKind::Warn,
+            text: t.me_passkey_not_added_notice.to_owned(),
+        }),
+        _ => None,
+    }
+}
+
 pub async fn passkeys_get(
     state_ext: AppStateExt,
     CurrentUser(user_id): CurrentUser,
     jar: CookieJar,
     crate::handlers::RequestLocale(req_locale): crate::handlers::RequestLocale,
+    axum::extract::Query(notice): axum::extract::Query<PasskeyNoticeQuery>,
 ) -> Result<Response, HttpError> {
     let State(app) = state_ext;
     let lang = req_locale;
@@ -47,7 +78,7 @@ pub async fn passkeys_get(
             || issuer.starts_with("http://localhost")
             || issuer.starts_with("http://127.0.0.1")
     };
-    let flash: Option<sui_id_web::Flash> = None;
+    let flash = passkey_notice_flash(&notice, lang.strings());
     let csrf_tok = csrf::ensure_token(&jar);
     let resp = axum::response::Html(sui_id_web::render_me_passkey(
         MePasskeyData {
@@ -147,6 +178,22 @@ pub async fn passkey_register_start(
     Ok((jar, axum::Json(challenge_value)).into_response())
 }
 
+/// `0.99.0` stage 1 §3.4: the completion's own answer -- a same-origin
+/// path for the script to navigate to, in every outcome, never an
+/// opaque redirect (`static/webauthn.js` follows only a path starting
+/// with one `/`, read from this body, not from `fetch`'s own
+/// `redirect: "manual"` handling).
+#[derive(Debug, serde::Serialize)]
+pub struct PasskeyRegisterCompleteAnswer {
+    pub path: String,
+}
+
+/// `/me/security/passkeys?passkey_notice=refused` -- the ceremony
+/// fails, or its pending row is missing or expired. Not a
+/// `StepUpTarget`: unlike [`crate::handlers::StepUpTarget::PasskeyRegistrationLapsed`],
+/// this outcome never visits the step-up page.
+const PASSKEY_REFUSED_PATH: &str = "/me/security/passkeys?passkey_notice=refused";
+
 pub async fn passkey_register_complete(
     state_ext: AppStateExt,
     CurrentUser(user_id): CurrentUser,
@@ -156,35 +203,68 @@ pub async fn passkey_register_complete(
 ) -> Result<Response, HttpError> {
     let State(app) = state_ext;
     enforce_csrf(&jar, Some(&form.csrf))?;
-    // RFC 154 D1/D6: see `passkey_register_start`.
-    if let Err(resp) = crate::handlers::require_fresh_step_up(
+    let lapsed_path = crate::handlers::step_up_confirm_url(
+        &crate::handlers::StepUpTarget::PasskeyRegistrationLapsed,
+    );
+    let clear_pending =
+        crate::handlers::clear_webauthn_pending_cookie(app.config.server.cookie_secure);
+
+    // RFC 154 D1/D6: see `passkey_register_start`. The door is one of
+    // the two "proof lapsed" sources the dispatch names; the command's
+    // own re-check below (B4) is the other.
+    if crate::handlers::require_fresh_step_up(
         &app,
         &ctx,
         &crate::handlers::StepUpTarget::ManagePasskeys,
     )
     .await
+    .is_err()
     {
-        return Ok(resp);
+        let jar = jar.add(clear_pending);
+        return Ok((
+            jar,
+            axum::Json(PasskeyRegisterCompleteAnswer { path: lapsed_path }),
+        )
+            .into_response());
     }
-    let pending_value = jar
+
+    // A missing or malformed pending cookie, or malformed credential
+    // JSON, is the same "refused" outcome as a ceremony the WebAuthn
+    // library itself refuses below -- none of these ever happen from
+    // the script's own request, only from a replayed or hand-crafted
+    // one, so there is no finer distinction worth telling the person.
+    let parsed = jar
         .get(crate::handlers::WEBAUTHN_PENDING_COOKIE)
-        .ok_or_else(|| HttpError::html(CoreError::BadRequest("no pending ceremony".into())))?
-        .value()
-        .to_owned();
-    let pending_id: sui_id_shared::ids::WebauthnPendingId = pending_value
-        .parse()
-        .map_err(|_| HttpError::html(CoreError::BadRequest("malformed pending id".into())))?;
+        .and_then(|c| {
+            c.value()
+                .parse::<sui_id_shared::ids::WebauthnPendingId>()
+                .ok()
+        })
+        .zip(
+            serde_json::from_str::<webauthn_rs::prelude::RegisterPublicKeyCredential>(
+                form.credential.expose_secret(),
+            )
+            .ok(),
+        );
+    let Some((pending_id, credential)) = parsed else {
+        let jar = jar.add(clear_pending);
+        return Ok((
+            jar,
+            axum::Json(PasskeyRegisterCompleteAnswer {
+                path: PASSKEY_REFUSED_PATH.to_owned(),
+            }),
+        )
+            .into_response());
+    };
     let nickname = jar
         .get("sui_id_webauthn_nickname")
         .map(|c| c.value().to_owned())
         .unwrap_or_default();
-    let credential: webauthn_rs::prelude::RegisterPublicKeyCredential =
-        serde_json::from_str(form.credential.expose_secret()).map_err(|_| {
-            HttpError::html(CoreError::BadRequest("malformed credential JSON".into()))
-        })?;
+
     // `0.99.0` stage 1 (B4): the command re-checks `ctx.session_id`'s
-    // freshness inside its own transaction.
-    if let Err(e) = sui_id_core::webauthn::finish_registration(
+    // freshness inside its own transaction. U15 records
+    // `auth.mfa.factor_added` atomically with the credential.
+    let path = match sui_id_core::webauthn::finish_registration(
         &app.db,
         &app.clock,
         app.issuer(),
@@ -196,16 +276,12 @@ pub async fn passkey_register_complete(
     )
     .await
     {
-        return crate::handlers::gated_command_error(
-            e,
-            &crate::handlers::StepUpTarget::ManagePasskeys,
-        );
-    }
-    // U15 recorded `auth.mfa.factor_added` atomically with the credential.
-    let jar = jar.add(crate::handlers::clear_webauthn_pending_cookie(
-        app.config.server.cookie_secure,
-    ));
-    Ok((jar, Redirect::to("/me/security/passkeys")).into_response())
+        Ok(_row) => "/me/security/passkeys?passkey_notice=added".to_owned(),
+        Err(CoreError::Store(sui_id_store::StoreError::StepUpRequired)) => lapsed_path,
+        Err(_e) => PASSKEY_REFUSED_PATH.to_owned(),
+    };
+    let jar = jar.add(clear_pending);
+    Ok((jar, axum::Json(PasskeyRegisterCompleteAnswer { path })).into_response())
 }
 
 pub async fn passkey_delete(

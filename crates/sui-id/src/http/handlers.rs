@@ -719,6 +719,13 @@ pub enum StepUpTarget {
     ChangeIdleTimeout(i64),
     ChangeMaxSessions(i64),
     ChangePasswordMinLen(i64),
+    /// `0.99.0` stage 1 §3.4: the return-to target for a passkey
+    /// registration completion that found the proof had lapsed — its
+    /// own `path()` carries `?passkey_notice=lapsed` so the round trip
+    /// through the step-up page lands back on the list with the
+    /// "not added" notice, unlike [`Self::ManagePasskeys`]'s plain
+    /// path (used by the door gate before a ceremony, and by delete).
+    PasskeyRegistrationLapsed,
     ConfirmEmailSettings,
 }
 
@@ -772,6 +779,9 @@ impl StepUpTarget {
             Self::ChangePasswordMinLen(len) => {
                 format!("/admin/settings/authentication/password-min-len-confirm?len={len}")
             }
+            Self::PasskeyRegistrationLapsed => {
+                "/me/security/passkeys?passkey_notice=lapsed".to_owned()
+            }
             Self::ConfirmEmailSettings => "/admin/settings/email/confirm".to_owned(),
         }
     }
@@ -804,6 +814,7 @@ impl StepUpTarget {
             Self::ChangeIdleTimeout(_) => t.step_up_action_change_idle_timeout,
             Self::ChangeMaxSessions(_) => t.step_up_action_change_max_sessions,
             Self::ChangePasswordMinLen(_) => t.step_up_action_change_password_min_len,
+            Self::PasskeyRegistrationLapsed => t.step_up_action_manage_passkeys,
             Self::ConfirmEmailSettings => t.step_up_action_confirm_email_settings,
         }
     }
@@ -823,6 +834,9 @@ impl StepUpTarget {
         }
         if raw == "/me/security/passkeys" {
             return Some(Self::ManagePasskeys);
+        }
+        if raw == "/me/security/passkeys?passkey_notice=lapsed" {
+            return Some(Self::PasskeyRegistrationLapsed);
         }
         if raw == "/me/security/email/change" {
             return Some(Self::ChangeOwnEmail);

@@ -1257,6 +1257,8 @@ pub static STRINGS_EN: Strings = Strings {
     me_passkey_section_title: "Registered passkeys",
     me_passkey_button_rename: "Rename",
     me_passkey_nickname_label: "Nickname",
+    me_passkey_added_notice: "Passkey added.",
+    me_passkey_not_added_notice: "The passkey was not added. Your authenticator may still hold it — you can remove it there if needed — and adding it again now will work.",
     me_language_title: "Display language",
     me_language_lede: "Set your preferred language. If not set, your browser settings or the server default will be used.",
     me_language_use_default: "System default (Cookie / Accept-Language)",

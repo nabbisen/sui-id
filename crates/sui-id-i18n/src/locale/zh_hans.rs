@@ -1212,6 +1212,8 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     me_passkey_section_title: "已注册的通行密钥",
     me_passkey_button_rename: "重命名",
     me_passkey_nickname_label: "昵称",
+    me_passkey_added_notice: "通行密钥已添加。",
+    me_passkey_not_added_notice: "通行密钥未添加。您的认证器可能仍保留着它——如有需要可在那里将其移除——现在再次添加将会成功。",
     me_language_title: "显示语言",
     me_language_lede: "设置您的首选语言。未设置时将使用浏览器设置或服务器默认值。",
     me_language_use_default: "系统默认（Cookie / Accept-Language）",

@@ -109,16 +109,25 @@
   // ---------- registration ----------
   var regForm = document.getElementById("passkey-register-form");
   if (regForm) {
+    // `0.99.0` stage 1 §3.4: a pre-rendered, localized notice the page
+    // already carries (`sui-id-web`'s passkey page), shown in place of
+    // the old `alert(...)` for a failure this script detects itself
+    // (the ceremony cancelled or rejected before ever reaching the
+    // completion endpoint, which answers every outcome it does reach).
+    var errorBox = document.getElementById("passkey-register-error");
     regForm.addEventListener("submit", function (e) {
       e.preventDefault();
+      if (errorBox) errorBox.hidden = true;
       var csrf = csrfFromForm(regForm);
       var nickname = regForm.querySelector('input[name="nickname"]').value;
       var body = "_csrf=" + encodeURIComponent(csrf) +
                  "&nickname=" + encodeURIComponent(nickname);
       postForm("/me/security/passkeys/register/start", body)
         .then(function (r) {
-          // A user who already has a factor is redirected to step-up; with
-          // redirect:'manual' that arrives as an opaque redirect.
+          // RFC 154: every account is asked to step up here, not only
+          // one that already has a factor (the comment this replaces
+          // said the opposite). With redirect:'manual' a 303 arrives
+          // as an opaque redirect.
           if (r.type === "opaqueredirect") {
             window.location.href =
               "/me/security/step-up?return_to=%2Fme%2Fsecurity%2Fpasskeys";
@@ -148,15 +157,23 @@
           return postForm("/me/security/passkeys/register/complete", completeBody);
         })
         .then(function (r) {
-          // The server returns a redirect (303). fetch with redirect:'manual'
-          // surfaces this as an opaqueredirect; the simplest thing to do
-          // is reload the profile page so the user sees the new passkey.
-          window.location.href = "/me/security/passkeys";
+          return r.json();
+        })
+        .then(function (answer) {
+          // The completion always answers with a same-origin path
+          // naming what happened -- added, the proof lapsed, or
+          // refused -- never an opaque redirect (`0.99.0` stage 1
+          // §3.4). Follow only a path starting with one "/".
+          var path = answer && answer.path;
+          window.location.href =
+            typeof path === "string" && path.charAt(0) === "/"
+              ? path
+              : "/me/security/passkeys";
         })
         .catch(function (err) {
           if (err && err.message === "step-up required") return;
           console.error("passkey registration failed", err);
-          alert("Passkey registration failed: " + (err && err.message ? err.message : err));
+          if (errorBox) errorBox.hidden = false;
         });
     });
   }

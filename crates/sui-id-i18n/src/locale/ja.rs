@@ -1238,6 +1238,8 @@ pub static STRINGS_JA: Strings = Strings {
     me_passkey_section_title: "登録済みパスキー",
     me_passkey_button_rename: "名前を変更",
     me_passkey_nickname_label: "ニックネーム",
+    me_passkey_added_notice: "パスキーを追加しました。",
+    me_passkey_not_added_notice: "パスキーは追加されませんでした。認証器に残っている場合があります。必要であればそこから削除でき、今すぐ再度追加すれば成功します。",
     me_language_title: "表示言語",
     me_language_lede: "優先言語を設定します。未設定の場合はブラウザ設定またはサーバー既定値が使用されます。",
     me_language_use_default: "システム既定（Cookie / Accept-Language）",

@@ -113,6 +113,9 @@ pub fn render_me_passkey(
                     {origin_eligible.then(|| view! {
                         <section class="card">
                             <h3 class="card__title">{t.profile_passkeys_register_section}</h3>
+                            <div id="passkey-register-error" class="banner banner--warning" role="alert" hidden=true>
+                                {t.me_passkey_not_added_notice}
+                            </div>
                             <form id="passkey-register-form" method="post"
                                   action="/me/security/passkeys/register/start" class="stack">
                                 <input type="hidden" name="_csrf" value=csrf_token.clone()/>

@@ -215,6 +215,7 @@ every_step_up_target! {
     ChangeIdleTimeout(900),
     ChangeMaxSessions(5),
     ChangePasswordMinLen(16),
+    PasskeyRegistrationLapsed,
     ConfirmEmailSettings,
 }
 

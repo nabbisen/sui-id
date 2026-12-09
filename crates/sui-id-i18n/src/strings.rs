@@ -1324,6 +1324,12 @@ pub struct Strings {
     pub me_passkey_section_title: &'static str,
     pub me_passkey_button_rename: &'static str,
     pub me_passkey_nickname_label: &'static str,
+    // `0.99.0` stage 1 §3.4: the registration completion's three
+    // outcomes, read by the list page from `?passkey_notice=`.
+    pub me_passkey_added_notice: &'static str,
+    /// Shared by both the "proof lapsed" and "ceremony refused"
+    /// outcomes — the dispatch gives them the same wording.
+    pub me_passkey_not_added_notice: &'static str,
     // Language tab
     pub me_language_title: &'static str,
     pub me_language_lede: &'static str,

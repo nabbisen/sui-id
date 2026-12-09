@@ -863,11 +863,14 @@ async fn e4_passkey_sign_in_to_an_oauth2_next_walks_to_the_client() {
         )
         .await
         .expect("register complete");
+    let status = resp.status();
+    let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).into_owned();
+    // `0.99.0` stage 1 §3.4: the completion answers 200 with a
+    // same-origin path, never a redirect; `added` is the success path.
     assert!(
-        resp.status().is_redirection(),
-        "passkey registration must succeed, got {}: {}",
-        resp.status(),
-        String::from_utf8_lossy(&read_body(resp.into_body()).await)
+        status.is_success()
+            && body.contains("\"path\":\"/me/security/passkeys?passkey_notice=added\""),
+        "passkey registration must succeed, got {status}: {body}"
     );
 
     // Now drive E4: a fresh sign-in, with the account now requiring a

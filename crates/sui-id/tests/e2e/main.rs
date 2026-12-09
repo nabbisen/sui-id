@@ -62,6 +62,7 @@ mod o2a_cli_registry;
 mod o2b_docs_use_new_forms;
 mod o2b_init_and_first_run;
 mod oidc_flow;
+mod passkey_registration_notice;
 mod password_change;
 mod password_min_len;
 mod q2_navigation;

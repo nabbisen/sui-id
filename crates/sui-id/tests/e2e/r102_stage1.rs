@@ -202,6 +202,16 @@ pub(super) fn redirected_to_step_up(r: &Resp) -> bool {
             .is_some_and(|l| l.starts_with("/me/security/step-up"))
 }
 
+/// `0.99.0` stage 1 §3.4: `passkey_register_complete` never redirects —
+/// it answers 200 with `{"path": ...}` in every outcome, including a
+/// lapsed proof, which this checks for in place of
+/// [`redirected_to_step_up`].
+pub(super) fn answered_a_step_up_path(r: &Resp) -> bool {
+    r.status.is_success()
+        && r.body
+            .contains("\"path\":\"/me/security/step-up?return_to=")
+}
+
 /// A signed-in admin with TOTP enabled. Returns (session, secret bytes).
 pub(super) async fn totp_user(state: &AppState) -> (String, Vec<u8>) {
     let session = complete_setup_and_login(state).await;
@@ -261,7 +271,12 @@ async fn r102_b7_stolen_session_with_a_factor_cannot_add_one_without_step_up() {
         "credential=%7B%7D",
     )
     .await;
-    assert!(redirected_to_step_up(&r), "passkey complete: {}", r.status);
+    assert!(
+        answered_a_step_up_path(&r),
+        "passkey complete: {} {}",
+        r.status,
+        r.body
+    );
 
     let before = sui_id_core::mfa::count_recovery_codes_remaining(&state.db, user)
         .await
