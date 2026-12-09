@@ -949,7 +949,10 @@ pub async fn email_confirm_post(
     // deletes it and writes `smtp_config` together. See
     // `sui_id_core::pending_change::apply`'s own doc comment for why a
     // validation or binding failure both leave the row intact.
-    sui_id_core::pending_change::apply(
+    // `0.99.0` stage 1 (B4): `apply_pending_settings_change` re-checks
+    // the acting session's freshness inside its own transaction, on top
+    // of this handler's own pre-check above.
+    if let Err(e) = sui_id_core::pending_change::apply(
         &app.db,
         pending_id,
         admin_actor,
@@ -958,7 +961,12 @@ pub async fn email_confirm_post(
         &app.clock,
     )
     .await
-    .map_err(HttpError::html)?;
+    {
+        return crate::handlers::gated_command_error(
+            e,
+            &crate::handlers::StepUpTarget::ConfirmEmailSettings,
+        );
+    }
     let flash = sui_id_web::Flash {
         kind: sui_id_web::FlashKind::Info,
         text: "Email settings saved.".to_owned(),

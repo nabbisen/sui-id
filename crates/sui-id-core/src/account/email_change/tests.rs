@@ -60,6 +60,30 @@ async fn seed_directory_user(db: &Database, email: &str) -> UserId {
     .expect("upsert ldap shadow")
 }
 
+/// `0.99.0` stage 1 (B4): a step-up-fresh session for the acting user,
+/// for `request_change`'s own in-transaction re-check.
+async fn seed_stepped_up_session(db: &Database, user_id: UserId) -> sui_id_shared::ids::SessionId {
+    let id = sui_id_shared::ids::SessionId::new();
+    let now = Utc::now();
+    let row = sui_id_store::models::SessionRow {
+        id,
+        user_id,
+        expires_at: now + chrono::Duration::hours(1),
+        created_at: now,
+        revoked_at: None,
+        auth_methods: vec![sui_id_shared::AuthMethod::Pwd],
+        last_step_up_at: Some(now),
+        last_step_up_method: Some("password".to_owned()),
+        last_used_at: None,
+        authenticated_at: now,
+        authenticated_by: sui_id_store::models::SignInTimeSource::Credential,
+    };
+    sui_id_store::commands::sign_in_with_password(db, row, None)
+        .await
+        .expect("seed stepped-up session");
+    id
+}
+
 /// Table item: a verifiable local user with a previous address gets a
 /// confirmation mail at the new address and a notice at the old one.
 #[tokio::test]
@@ -68,6 +92,7 @@ async fn request_change_sends_confirmation_and_notice() {
     let user_id = seed_local_user(&db, "alice", Some("alice@test.invalid")).await;
     let clock = system_clock();
     let mailer = InMemoryMailSender::new();
+    let session = seed_stepped_up_session(&db, user_id).await;
 
     let outcome = request_change(
         &db,
@@ -79,6 +104,7 @@ async fn request_change_sends_confirmation_and_notice() {
         None,
         "new@test.invalid",
         None,
+        session,
     )
     .await
     .expect("request");
@@ -110,6 +136,7 @@ async fn request_change_refuses_a_directory_user() {
     let user_id = seed_directory_user(&db, "ldap-alice@test.invalid").await;
     let clock = system_clock();
     let mailer = InMemoryMailSender::new();
+    let session = seed_stepped_up_session(&db, user_id).await;
 
     let outcome = request_change(
         &db,
@@ -121,6 +148,7 @@ async fn request_change_refuses_a_directory_user() {
         None,
         "new@test.invalid",
         None,
+        session,
     )
     .await
     .expect("request");
@@ -135,10 +163,11 @@ async fn request_change_refuses_a_directory_user() {
 #[tokio::test]
 async fn request_change_refuses_a_directory_user_requested_by_an_admin() {
     let db = fresh_db();
-    let admin_id = UserId::new();
+    let admin_id = seed_local_user(&db, "admin", Some("admin@test.invalid")).await;
     let user_id = seed_directory_user(&db, "ldap-bob@test.invalid").await;
     let clock = system_clock();
     let mailer = InMemoryMailSender::new();
+    let session = seed_stepped_up_session(&db, admin_id).await;
 
     let outcome = request_change(
         &db,
@@ -150,6 +179,7 @@ async fn request_change_refuses_a_directory_user_requested_by_an_admin() {
         Some(admin_id),
         "new@test.invalid",
         None,
+        session,
     )
     .await
     .expect("request");
@@ -166,6 +196,7 @@ async fn request_change_refuses_an_administrator_naming_their_own_account() {
     let admin_id = seed_local_user(&db, "admin", Some("admin@test.invalid")).await;
     let clock = system_clock();
     let mailer = InMemoryMailSender::new();
+    let session = seed_stepped_up_session(&db, admin_id).await;
 
     let outcome = request_change(
         &db,
@@ -177,6 +208,7 @@ async fn request_change_refuses_an_administrator_naming_their_own_account() {
         Some(admin_id),
         "new@test.invalid",
         None,
+        session,
     )
     .await
     .expect("request");
@@ -196,6 +228,7 @@ async fn request_change_refuses_the_accounts_own_current_address() {
     let user_id = seed_local_user(&db, "alice", Some("alice@test.invalid")).await;
     let clock = system_clock();
     let mailer = InMemoryMailSender::new();
+    let session = seed_stepped_up_session(&db, user_id).await;
 
     let outcome = request_change(
         &db,
@@ -207,6 +240,7 @@ async fn request_change_refuses_the_accounts_own_current_address() {
         None,
         "Alice@Test.Invalid",
         None,
+        session,
     )
     .await
     .expect("request");
@@ -221,6 +255,7 @@ async fn request_change_refuses_an_address_that_fails_the_shape_check() {
     let user_id = seed_local_user(&db, "alice", Some("alice@test.invalid")).await;
     let clock = system_clock();
     let mailer = InMemoryMailSender::new();
+    let session = seed_stepped_up_session(&db, user_id).await;
 
     let outcome = request_change(
         &db,
@@ -232,6 +267,7 @@ async fn request_change_refuses_an_address_that_fails_the_shape_check() {
         None,
         "not-an-address",
         None,
+        session,
     )
     .await
     .expect("request");
@@ -254,6 +290,7 @@ async fn request_change_refuses_an_address_over_254_bytes() {
     let local = "a".repeat(250);
     let too_long = format!("{local}@example.com");
     assert!(too_long.len() > 254);
+    let session = seed_stepped_up_session(&db, user_id).await;
 
     let outcome = request_change(
         &db,
@@ -265,6 +302,7 @@ async fn request_change_refuses_an_address_over_254_bytes() {
         None,
         &too_long,
         None,
+        session,
     )
     .await
     .expect("request");
@@ -279,6 +317,7 @@ async fn request_change_refuses_a_fourth_request_in_24_hours() {
     let user_id = seed_local_user(&db, "alice", Some("alice@test.invalid")).await;
     let clock = system_clock();
     let mailer = InMemoryMailSender::new();
+    let session = seed_stepped_up_session(&db, user_id).await;
 
     for n in 0..3 {
         let outcome = request_change(
@@ -291,6 +330,7 @@ async fn request_change_refuses_a_fourth_request_in_24_hours() {
             None,
             &format!("new{n}@test.invalid"),
             None,
+            session,
         )
         .await
         .expect("request");
@@ -308,6 +348,7 @@ async fn request_change_refuses_a_fourth_request_in_24_hours() {
         None,
         "new3@test.invalid",
         None,
+        session,
     )
     .await
     .expect("4th request");
@@ -325,6 +366,7 @@ async fn request_change_an_address_already_in_use_is_enumeration_safe() {
     let _taken_by = seed_local_user(&db, "bob", Some("taken@test.invalid")).await;
     let clock = system_clock();
     let mailer = InMemoryMailSender::new();
+    let session = seed_stepped_up_session(&db, user_id).await;
 
     let outcome = request_change(
         &db,
@@ -336,6 +378,7 @@ async fn request_change_an_address_already_in_use_is_enumeration_safe() {
         None,
         "taken@test.invalid",
         None,
+        session,
     )
     .await
     .expect("request");
@@ -388,6 +431,7 @@ async fn request_change_an_in_use_address_reports_mail_failed_on_a_real_failure(
     let _taken_by = seed_local_user(&db, "bob", Some("taken@test.invalid")).await;
     let clock = system_clock();
     let failing = FailingMailSender;
+    let session = seed_stepped_up_session(&db, user_id).await;
 
     let outcome = request_change(
         &db,
@@ -399,6 +443,7 @@ async fn request_change_an_in_use_address_reports_mail_failed_on_a_real_failure(
         None,
         "taken@test.invalid",
         None,
+        session,
     )
     .await
     .expect("request");
@@ -410,10 +455,11 @@ async fn request_change_an_in_use_address_reports_mail_failed_on_a_real_failure(
 #[tokio::test]
 async fn request_change_by_an_admin_sends_the_admin_worded_notice() {
     let db = fresh_db();
-    let admin_id = UserId::new();
+    let admin_id = seed_local_user(&db, "admin", Some("admin@test.invalid")).await;
     let user_id = seed_local_user(&db, "alice", Some("alice@test.invalid")).await;
     let clock = system_clock();
     let mailer = InMemoryMailSender::new();
+    let session = seed_stepped_up_session(&db, admin_id).await;
 
     let outcome = request_change(
         &db,
@@ -425,6 +471,7 @@ async fn request_change_by_an_admin_sends_the_admin_worded_notice() {
         Some(admin_id),
         "new@test.invalid",
         None,
+        session,
     )
     .await
     .expect("request");
@@ -469,6 +516,7 @@ async fn request_change_cancels_the_row_on_a_failed_confirmation_send() {
     let user_id = seed_local_user(&db, "alice", Some("alice@test.invalid")).await;
     let clock = system_clock();
     let failing = FailingMailSender;
+    let session = seed_stepped_up_session(&db, user_id).await;
 
     let outcome = request_change(
         &db,
@@ -480,6 +528,7 @@ async fn request_change_cancels_the_row_on_a_failed_confirmation_send() {
         None,
         "new@test.invalid",
         None,
+        session,
     )
     .await
     .expect("request");
@@ -508,6 +557,7 @@ async fn request_change_escapes_the_username_in_every_html_body() {
     let _taken_by = seed_local_user(&db, "bob", Some("taken@test.invalid")).await;
     let clock = system_clock();
     let mailer = InMemoryMailSender::new();
+    let session = seed_stepped_up_session(&db, user_id).await;
 
     // In-use mail: the new address is already someone else's.
     let outcome = request_change(
@@ -520,6 +570,7 @@ async fn request_change_escapes_the_username_in_every_html_body() {
         None,
         "taken@test.invalid",
         None,
+        session,
     )
     .await
     .expect("request");
@@ -543,6 +594,7 @@ async fn request_change_escapes_the_username_in_every_html_body() {
         None,
         "new@test.invalid",
         None,
+        session,
     )
     .await
     .expect("request");
@@ -569,6 +621,7 @@ async fn request_change_normalizes_the_new_address_with_normalize_email() {
     let user_id = seed_local_user(&db, "alice", Some("alice@test.invalid")).await;
     let clock = system_clock();
     let mailer = InMemoryMailSender::new();
+    let session = seed_stepped_up_session(&db, user_id).await;
 
     let outcome = request_change(
         &db,
@@ -580,6 +633,7 @@ async fn request_change_normalizes_the_new_address_with_normalize_email() {
         None,
         "  New.Address@Test.Invalid  ",
         None,
+        session,
     )
     .await
     .expect("request");
@@ -613,6 +667,8 @@ async fn request_change_failed_send_events_match_between_free_and_in_use() {
     let _holder = seed_local_user(&db, "carol", Some("shared@test.invalid")).await;
     let clock = system_clock();
     let failing = FailingMailSender;
+    let free_session = seed_stepped_up_session(&db, free_user).await;
+    let in_use_session = seed_stepped_up_session(&db, in_use_user).await;
 
     let outcome_free = request_change(
         &db,
@@ -624,6 +680,7 @@ async fn request_change_failed_send_events_match_between_free_and_in_use() {
         None,
         "new@test.invalid",
         None,
+        free_session,
     )
     .await
     .expect("free request");
@@ -639,6 +696,7 @@ async fn request_change_failed_send_events_match_between_free_and_in_use() {
         None,
         "shared@test.invalid",
         None,
+        in_use_session,
     )
     .await
     .expect("in-use request");

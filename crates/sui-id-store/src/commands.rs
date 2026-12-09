@@ -2549,6 +2549,7 @@ static U11_SELF: EventDescriptor = EventDescriptor {
                 (LDAP) user; `own_account` when an administrator named their own account",
             required: false,
         },
+        STEP_UP_ATTRIBUTE,
     ],
 };
 
@@ -2571,6 +2572,7 @@ static U11_ADMIN: EventDescriptor = EventDescriptor {
                 (LDAP) user; `own_account` when an administrator named their own account",
             required: false,
         },
+        STEP_UP_ATTRIBUTE,
     ],
 };
 
@@ -2606,11 +2608,13 @@ crate::declare_write_command! {
             RequestedBySelf {
                 user_id: UserId,
                 outcome: RequestEmailChangeOutcome,
+                step_up: SessionStepUpEvidence,
             } => &U11_SELF,
             RequestedByAdmin {
                 user_id: UserId,
                 admin_id: UserId,
                 outcome: RequestEmailChangeOutcome,
+                step_up: SessionStepUpEvidence,
             } => &U11_ADMIN,
         }
     }
@@ -2647,25 +2651,29 @@ impl SealedCommandEvent<U11> for U11Event {
     }
 
     fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
-        let outcome = match self {
-            Self::RequestedBySelf { outcome, .. } | Self::RequestedByAdmin { outcome, .. } => {
-                *outcome
+        let (outcome, step_up) = match self {
+            Self::RequestedBySelf {
+                outcome, step_up, ..
+            }
+            | Self::RequestedByAdmin {
+                outcome, step_up, ..
+            } => (*outcome, step_up),
+        };
+        let builder = match outcome {
+            RequestEmailChangeOutcome::Created(id) => {
+                AuditAttributes::builder().attribute("request_id", id.to_string())
+            }
+            RequestEmailChangeOutcome::AddressInUse => {
+                AuditAttributes::builder().attribute("outcome", "address_in_use")
+            }
+            RequestEmailChangeOutcome::RefusedDirectory => {
+                AuditAttributes::builder().attribute("outcome", "directory")
+            }
+            RequestEmailChangeOutcome::RefusedOwnAccount => {
+                AuditAttributes::builder().attribute("outcome", "own_account")
             }
         };
-        match outcome {
-            RequestEmailChangeOutcome::Created(id) => AuditAttributes::builder()
-                .attribute("request_id", id.to_string())
-                .build(),
-            RequestEmailChangeOutcome::AddressInUse => AuditAttributes::builder()
-                .attribute("outcome", "address_in_use")
-                .build(),
-            RequestEmailChangeOutcome::RefusedDirectory => AuditAttributes::builder()
-                .attribute("outcome", "directory")
-                .build(),
-            RequestEmailChangeOutcome::RefusedOwnAccount => AuditAttributes::builder()
-                .attribute("outcome", "own_account")
-                .build(),
-        }
+        builder.attribute("step_up", step_up.as_attribute()).build()
     }
 }
 
@@ -2692,6 +2700,7 @@ impl SealedCommandEvent<U11> for U11Event {
 pub async fn request_email_change(
     db: &crate::Database,
     actor: UserId,
+    session_id: sui_id_shared::ids::SessionId,
     admin_id: Option<UserId>,
     row: crate::models::EmailChangeRequestRow,
     now: chrono::DateTime<chrono::Utc>,
@@ -2699,6 +2708,7 @@ pub async fn request_email_change(
     let target_user_id = row.user_id;
     let context = AuthorizedCommandContext::<U11>::for_authorized_actor(actor, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, U11>| {
+        let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, actor, now)?;
         let outcome = if admin_id == Some(target_user_id) {
             RequestEmailChangeOutcome::RefusedOwnAccount
         } else if crate::repos::users::source_within_tx(tx.tx(), target_user_id)?
@@ -2736,11 +2746,13 @@ pub async fn request_email_change(
             None => U11Event::RequestedBySelf {
                 user_id: target_user_id,
                 outcome,
+                step_up,
             },
             Some(admin_id) => U11Event::RequestedByAdmin {
                 user_id: target_user_id,
                 admin_id,
                 outcome,
+                step_up,
             },
         };
         Ok((outcome, event))
@@ -6681,11 +6693,14 @@ static S08_APPLIED: EventDescriptor = EventDescriptor {
     class: AuditClass::Atomic,
     actor: ActorRequirement::Required,
     target: TargetRequirement::Required,
-    attributes: &[AttributeSpec {
-        name: "intent",
-        description: "the pending change's own intent string",
-        required: true,
-    }],
+    attributes: &[
+        AttributeSpec {
+            name: "intent",
+            description: "the pending change's own intent string",
+            required: true,
+        },
+        STEP_UP_ATTRIBUTE,
+    ],
 };
 
 static S08_BINDING_FAILED: EventDescriptor = EventDescriptor {
@@ -6694,11 +6709,14 @@ static S08_BINDING_FAILED: EventDescriptor = EventDescriptor {
     class: AuditClass::Atomic,
     actor: ActorRequirement::Required,
     target: TargetRequirement::Required,
-    attributes: &[AttributeSpec {
-        name: "intent",
-        description: "the pending change's own intent string",
-        required: true,
-    }],
+    attributes: &[
+        AttributeSpec {
+            name: "intent",
+            description: "the pending change's own intent string",
+            required: true,
+        },
+        STEP_UP_ATTRIBUTE,
+    ],
 };
 
 crate::declare_write_command! {
@@ -6715,10 +6733,12 @@ crate::declare_write_command! {
             Applied {
                 id: PendingChangeId,
                 intent: String,
+                step_up: SessionStepUpEvidence,
             } => &S08_APPLIED,
             BindingFailed {
                 id: PendingChangeId,
                 intent: String,
+                step_up: SessionStepUpEvidence,
             } => &S08_BINDING_FAILED,
         }
     }
@@ -6738,9 +6758,15 @@ impl SealedCommandEvent<S08> for S08Event {
     }
 
     fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
-        let (Self::Applied { intent, .. } | Self::BindingFailed { intent, .. }) = self;
+        let (Self::Applied {
+            intent, step_up, ..
+        }
+        | Self::BindingFailed {
+            intent, step_up, ..
+        }) = self;
         AuditAttributes::builder()
             .attribute("intent", intent.clone())
+            .attribute("step_up", step_up.as_attribute())
             .build()
     }
 }
@@ -6779,6 +6805,7 @@ pub async fn apply_pending_settings_change(
 ) -> StoreResult<crate::registry::Audited<ApplyPendingSettingsChangeOutcome>> {
     let context = AuthorizedCommandContext::<S08>::for_authorized_actor(admin, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, S08>| {
+        let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, admin, now)?;
         let attempt = crate::repos::pending_settings_change::apply_within_tx(
             tx.tx(),
             id,
@@ -6792,12 +6819,20 @@ pub async fn apply_pending_settings_change(
                 crate::repos::smtp_config::upsert_within_tx(tx.tx(), &new_smtp_config)?;
                 Ok((
                     ApplyPendingSettingsChangeOutcome::Applied,
-                    S08Event::Applied { id, intent },
+                    S08Event::Applied {
+                        id,
+                        intent,
+                        step_up,
+                    },
                 ))
             }
             crate::repos::pending_settings_change::ApplyAttempt::BindingFailed { intent } => Ok((
                 ApplyPendingSettingsChangeOutcome::BindingFailed,
-                S08Event::BindingFailed { id, intent },
+                S08Event::BindingFailed {
+                    id,
+                    intent,
+                    step_up,
+                },
             )),
         }
     })

@@ -21,6 +21,23 @@ async fn seed_user(db: &Database, email: Option<&str>) -> UserId {
     id
 }
 
+/// `0.99.0` stage 1 (B4): a step-up-fresh session for an already-seeded
+/// `user_id`, for `request_email_change`'s own in-transaction re-check.
+async fn seed_stepped_up_session(db: &Database, user_id: UserId) -> sui_id_shared::ids::SessionId {
+    let session = seed_active_session(db, user_id).await;
+    db.with_conn(move |c| {
+        c.execute(
+            "UPDATE sessions SET last_step_up_at = ?1, last_step_up_method = 'password' \
+             WHERE id = ?2",
+            rusqlite::params![Utc::now(), session.to_string()],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("mark session fresh");
+    session
+}
+
 fn a_change_row(
     user_id: UserId,
     new_address: &str,
@@ -49,10 +66,12 @@ async fn u11_records_a_new_request_and_cancels_none_when_there_is_no_earlier_one
     let now = Utc::now();
     let row = a_change_row(user_id, "new@test.invalid", now);
     let before = audit_rows(&db).await;
+    let session = seed_stepped_up_session(&db, user_id).await;
 
-    let audited = crate::commands::request_email_change(&db, user_id, None, row.clone(), now)
-        .await
-        .expect("request");
+    let audited =
+        crate::commands::request_email_change(&db, user_id, session, None, row.clone(), Utc::now())
+            .await
+            .expect("request");
     assert_eq!(
         audited.into_inner(),
         crate::commands::RequestEmailChangeOutcome::Created(row.id),
@@ -77,13 +96,14 @@ async fn u11_a_second_request_cancels_the_first() {
     let db = fresh_db();
     let user_id = seed_user(&db, Some("alice@test.invalid")).await;
     let now = Utc::now();
+    let session = seed_stepped_up_session(&db, user_id).await;
     let first = a_change_row(user_id, "first@test.invalid", now);
-    crate::commands::request_email_change(&db, user_id, None, first.clone(), now)
+    crate::commands::request_email_change(&db, user_id, session, None, first.clone(), Utc::now())
         .await
         .expect("first request");
 
     let second = a_change_row(user_id, "second@test.invalid", now);
-    crate::commands::request_email_change(&db, user_id, None, second.clone(), now)
+    crate::commands::request_email_change(&db, user_id, session, None, second.clone(), Utc::now())
         .await
         .expect("second request");
 
@@ -123,10 +143,12 @@ async fn u11_an_address_already_in_use_inserts_a_row_born_cancelled() {
     let now = Utc::now();
     let row = a_change_row(user_id, "taken@test.invalid", now);
     let before = audit_rows(&db).await;
+    let session = seed_stepped_up_session(&db, user_id).await;
 
-    let audited = crate::commands::request_email_change(&db, user_id, None, row.clone(), now)
-        .await
-        .expect("request");
+    let audited =
+        crate::commands::request_email_change(&db, user_id, session, None, row.clone(), Utc::now())
+            .await
+            .expect("request");
     assert_eq!(
         audited.into_inner(),
         crate::commands::RequestEmailChangeOutcome::AddressInUse
@@ -161,7 +183,10 @@ async fn u11_an_address_already_in_use_inserts_a_row_born_cancelled() {
         .next()
         .expect("row");
     assert_eq!(tail.action, "auth.email.change_requested");
-    assert_eq!(tail.note.as_deref(), Some("outcome=address_in_use"));
+    assert_eq!(
+        tail.note.as_deref(),
+        Some("outcome=address_in_use step_up=fresh:password:0")
+    );
     assert_eq!(
         audit_rows(&db).await,
         before + 1,
@@ -196,10 +221,12 @@ async fn u11_refuses_a_directory_target_inside_its_own_transaction() {
     .expect("set source");
     let now = Utc::now();
     let row = a_change_row(user_id, "new@test.invalid", now);
+    let session = seed_stepped_up_session(&db, user_id).await;
 
-    let audited = crate::commands::request_email_change(&db, user_id, None, row, now)
-        .await
-        .expect("request");
+    let audited =
+        crate::commands::request_email_change(&db, user_id, session, None, row, Utc::now())
+            .await
+            .expect("request");
     assert_eq!(
         audited.into_inner(),
         crate::commands::RequestEmailChangeOutcome::RefusedDirectory
@@ -233,10 +260,18 @@ async fn u11_refuses_an_administrator_naming_their_own_account() {
     let admin_id = seed_user(&db, Some("admin@test.invalid")).await;
     let now = Utc::now();
     let row = a_change_row(admin_id, "new@test.invalid", now);
+    let session = seed_stepped_up_session(&db, admin_id).await;
 
-    let audited = crate::commands::request_email_change(&db, admin_id, Some(admin_id), row, now)
-        .await
-        .expect("request");
+    let audited = crate::commands::request_email_change(
+        &db,
+        admin_id,
+        session,
+        Some(admin_id),
+        row,
+        Utc::now(),
+    )
+    .await
+    .expect("request");
     assert_eq!(
         audited.into_inner(),
         crate::commands::RequestEmailChangeOutcome::RefusedOwnAccount
@@ -271,8 +306,9 @@ async fn u11_address_in_use_and_a_real_request_both_record_ok() {
     let _other = seed_user(&db, Some("taken@test.invalid")).await;
     let now = Utc::now();
 
+    let session = seed_stepped_up_session(&db, user_id).await;
     let free_row = a_change_row(user_id, "new@test.invalid", now);
-    crate::commands::request_email_change(&db, user_id, None, free_row, now)
+    crate::commands::request_email_change(&db, user_id, session, None, free_row, Utc::now())
         .await
         .expect("free request");
     let free_tail = repos::audit::recent(&db, 1)
@@ -284,7 +320,7 @@ async fn u11_address_in_use_and_a_real_request_both_record_ok() {
     assert_eq!(free_tail.result, "ok");
 
     let in_use_row = a_change_row(user_id, "taken@test.invalid", now);
-    crate::commands::request_email_change(&db, user_id, None, in_use_row, now)
+    crate::commands::request_email_change(&db, user_id, session, None, in_use_row, Utc::now())
         .await
         .expect("in-use request");
     let in_use_tail = repos::audit::recent(&db, 1)
@@ -303,9 +339,12 @@ async fn u11_injected_failure_before_append_rolls_back_the_request() {
     let now = Utc::now();
     let row = a_change_row(user_id, "new@test.invalid", now);
     let before_audit = latest_audit_action(&db).await;
+    let session = seed_stepped_up_session(&db, user_id).await;
 
     db.fault_injector().fail_before_next_append();
-    let result = crate::commands::request_email_change(&db, user_id, None, row.clone(), now).await;
+    let result =
+        crate::commands::request_email_change(&db, user_id, session, None, row.clone(), Utc::now())
+            .await;
     assert!(result.is_err(), "injected failure must surface as Err");
 
     let live = email_change_requests::find_live_for_user(&db, user_id, now)
@@ -315,7 +354,7 @@ async fn u11_injected_failure_before_append_rolls_back_the_request() {
     assert_eq!(latest_audit_action(&db).await, before_audit);
 
     // Control.
-    crate::commands::request_email_change(&db, user_id, None, row, now)
+    crate::commands::request_email_change(&db, user_id, session, None, row, Utc::now())
         .await
         .expect("the control succeeds");
     record_rollback_coverage("U11");

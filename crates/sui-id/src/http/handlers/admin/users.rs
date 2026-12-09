@@ -1403,7 +1403,7 @@ pub async fn users_email_change(
     )?;
 
     let ip_str = ip.to_string();
-    let outcome = sui_id_core::email_change::request_change(
+    let outcome = match sui_id_core::email_change::request_change(
         &app.db,
         &app.clock,
         app.mailer.as_ref(),
@@ -1413,9 +1413,13 @@ pub async fn users_email_change(
         Some(admin_id),
         &form.new_address,
         Some(&ip_str),
+        ctx.session_id,
     )
     .await
-    .map_err(|e| HttpError::html(e).with_lang(lang))?;
+    {
+        Ok(outcome) => outcome,
+        Err(e) => return crate::handlers::gated_command_error(e, &step_up_target),
+    };
 
     let t = lang.strings();
     let refusal_text = match outcome {

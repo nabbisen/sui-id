@@ -90,7 +90,9 @@ pub enum RequestChangeOutcome {
 /// person's behalf (R5) -- in which case `actor` is the administrator's
 /// id and `target_user_id` is whose address changes. Never returns
 /// `Err` for an ordinary refusal, exactly like `email_verification::
-/// request_verification`.
+/// request_verification` -- except `0.99.0` stage 1 (B4): `session_id`
+/// is re-checked for freshness inside `U11`'s own transaction, and a
+/// lapsed session surfaces as `Err`.
 #[allow(clippy::too_many_arguments)]
 pub async fn request_change(
     db: &Database,
@@ -102,6 +104,7 @@ pub async fn request_change(
     admin_id: Option<UserId>,
     new_address_input: &str,
     requester_ip: Option<&str>,
+    session_id: sui_id_shared::ids::SessionId,
 ) -> CoreResult<RequestChangeOutcome> {
     let now = clock.now();
     let mut ctx = Context::default().with_actor(actor);
@@ -154,8 +157,15 @@ pub async fn request_change(
         requester_ip: requester_ip.map(str::to_owned),
     };
 
-    let audited =
-        sui_id_store::commands::request_email_change(db, actor, admin_id, row.clone(), now).await?;
+    let audited = sui_id_store::commands::request_email_change(
+        db,
+        actor,
+        session_id,
+        admin_id,
+        row.clone(),
+        now,
+    )
+    .await?;
     // Fix round F2: `U11`'s own transaction refuses these too, from a
     // fresh read, never trusting the early checks above alone. Honor
     // its refusal if it ever disagrees with them (it shouldn't, in

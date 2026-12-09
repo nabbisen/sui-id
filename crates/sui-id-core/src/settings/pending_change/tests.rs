@@ -14,8 +14,58 @@ use crate::time::system_clock;
 use sui_id_store::crypto::MasterKey;
 use sui_id_store::models::Role;
 
-fn admin_actor_for(user_id: sui_id_shared::ids::UserId) -> crate::actor::AdminActor {
-    Actor::from_session(user_id, Role::Admin, SessionId::new())
+/// A real admin user, with a step-up-fresh session (`0.99.0` stage 1,
+/// B4: `apply_pending_settings_change` re-checks it inside its own
+/// transaction, so the actor must carry a session with a backing row,
+/// not a fabricated one).
+async fn admin_actor_for(db: &Database) -> crate::actor::AdminActor {
+    let user_id = sui_id_shared::ids::UserId::new();
+    let now = Utc::now();
+    sui_id_store::repos::users::create(
+        db,
+        &sui_id_store::models::UserRow {
+            email_verified_address: None,
+            id: user_id,
+            username: format!("admin-{user_id}"),
+            display_name: None,
+            is_admin: true,
+            role: Role::Admin,
+            last_login_at: None,
+            is_disabled: false,
+            is_deleted: false,
+            user_uuid: uuid::Uuid::new_v4(),
+            created_at: now,
+            updated_at: now,
+            failed_login_count: 0,
+            locked_until: None,
+            source: sui_id_store::models::UserSource::Local,
+            external_stable_id: None,
+            email: None,
+            preferred_lang: None,
+            email_normalized: None,
+            email_verified_at: None,
+        },
+    )
+    .await
+    .expect("create admin user");
+    let session_id = SessionId::new();
+    let row = sui_id_store::models::SessionRow {
+        id: session_id,
+        user_id,
+        expires_at: now + chrono::Duration::hours(1),
+        created_at: now,
+        revoked_at: None,
+        auth_methods: vec![sui_id_shared::AuthMethod::Pwd],
+        last_step_up_at: Some(now),
+        last_step_up_method: Some("password".to_owned()),
+        last_used_at: None,
+        authenticated_at: now,
+        authenticated_by: sui_id_store::models::SignInTimeSource::Credential,
+    };
+    sui_id_store::commands::sign_in_with_password(db, row, None)
+        .await
+        .expect("seed stepped-up session");
+    Actor::from_session(user_id, Role::Admin, session_id)
         .into_admin()
         .expect("admin actor")
 }
@@ -38,8 +88,7 @@ fn sample_payload(tls_mode: &str) -> SmtpPasswordChangePayload {
 async fn apply_with_an_unknown_tls_mode_leaves_the_pending_row_and_smtp_config_intact() {
     let db = Database::open_in_memory(MasterKey::generate()).expect("db");
     let clock = system_clock();
-    let actor_id = sui_id_shared::ids::UserId::new();
-    let actor = admin_actor_for(actor_id);
+    let actor = admin_actor_for(&db).await;
     let session_id = actor.session_id();
 
     let pending = create(
@@ -87,8 +136,7 @@ async fn apply_with_an_unknown_tls_mode_leaves_the_pending_row_and_smtp_config_i
 async fn apply_with_a_valid_payload_writes_smtp_config_end_to_end() {
     let db = Database::open_in_memory(MasterKey::generate()).expect("db");
     let clock = system_clock();
-    let actor_id = sui_id_shared::ids::UserId::new();
-    let actor = admin_actor_for(actor_id);
+    let actor = admin_actor_for(&db).await;
     let session_id = actor.session_id();
 
     let pending = create(
@@ -128,8 +176,8 @@ async fn apply_with_a_valid_payload_writes_smtp_config_end_to_end() {
 async fn apply_with_the_wrong_actor_is_refused_with_the_neutral_message_and_leaves_the_row() {
     let db = Database::open_in_memory(MasterKey::generate()).expect("db");
     let clock = system_clock();
-    let creator = admin_actor_for(sui_id_shared::ids::UserId::new());
-    let impostor = admin_actor_for(sui_id_shared::ids::UserId::new());
+    let creator = admin_actor_for(&db).await;
+    let impostor = admin_actor_for(&db).await;
 
     let pending = create(
         &db,
