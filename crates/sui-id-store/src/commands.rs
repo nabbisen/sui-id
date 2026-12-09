@@ -6027,6 +6027,13 @@ static U19_SESSIONS_REVOKED: EventDescriptor = EventDescriptor {
             description: "how the user was identified: `session` or `id_token_hint`",
             required: true,
         },
+        AttributeSpec {
+            name: "step_up",
+            description: "what authorized a self-service revoke (same shape as \
+                STEP_UP_ATTRIBUTE); absent for RP-initiated logout, which this descriptor \
+                also covers and which is never gated by a step-up proof",
+            required: false,
+        },
     ],
 };
 
@@ -6074,52 +6081,29 @@ impl SessionsIdentifiedBy {
 // `0.99.0` stage 1 (B4): only the self-service surface is gated by a
 // step-up proof — RP-initiated logout (`revoke_all_sessions_for_user_as_user`,
 // `revoke_all_sessions_for_user_unattributed`) ends a session on OIDC
-// logout, never behind `require_fresh_step_up`, and its two variants
-// above are left exactly as they were: `STEP_UP_ATTRIBUTE` is
-// `required: true` (every row the Class-A runner commits through a
-// descriptor carrying it must have the field, or the append rolls
-// back — `registry.rs`'s required-attribute check), so forcing it onto
-// `U19_SESSIONS_REVOKED` would roll back every RP-initiated logout.
-// `RevokedBySelfService` is its own variant, with its own descriptor,
-// so the shared event name still carries one attribute shape per
-// surface, the same way a conditionally-present field elsewhere (for
-// example `reason`) stays `required: false` instead.
-static U19_SESSIONS_REVOKED_SELF_SERVICE: EventDescriptor = EventDescriptor {
-    kind: AuditEventKind::AuthSessionsRevoked,
-    name: "auth.sessions.revoked",
-    class: AuditClass::Atomic,
-    actor: ActorRequirement::Required,
-    target: TargetRequirement::Required,
-    attributes: &[
-        AttributeSpec {
-            name: "trigger",
-            description: "`rp_initiated_logout` or `self_service`",
-            required: true,
-        },
-        AttributeSpec {
-            name: "count",
-            description: "number of sessions revoked",
-            required: true,
-        },
-        AttributeSpec {
-            name: "identified_by",
-            description: "how the user was identified: `session` or `id_token_hint`",
-            required: true,
-        },
-        STEP_UP_ATTRIBUTE,
-    ],
-};
-
+// logout, never behind `require_fresh_step_up`. `RevokedBySelfService`
+// re-checks freshness and maps to the same `U19_SESSIONS_REVOKED`
+// descriptor as `Revoked`: an earlier draft gave it its own descriptor,
+// with `STEP_UP_ATTRIBUTE` (`required: true`), so the one event name
+// would not roll back a `Revoked` row missing the field (every row a
+// Class-A runner commits through a descriptor carrying a required
+// attribute must have it, or the append rolls back —
+// `registry.rs`'s check) -- but `cargo xtask audit-structure` (G23)
+// refuses two descriptors declaring the same event name (the rule
+// `client.dev_secret_set`'s own row documents, for the same reason in
+// reverse: one name, one descriptor). Fixed by giving `step_up` its
+// own `required: false` field on the one shared descriptor instead,
+// the same way a conditionally-present field elsewhere (for example
+// `reason`) already works.
 crate::declare_write_command! {
     /// U19 — revoke all sessions for a user, with `auth.sessions.revoked`.
     /// `0.99.0` stage 1: the self-service surface's own variant,
-    /// `RevokedBySelfService`, now re-checks step-up freshness; see the
-    /// comment above `U19_SESSIONS_REVOKED_SELF_SERVICE`.
+    /// `RevokedBySelfService`, now re-checks step-up freshness.
     command U19 = "U19" {
         system_principal: permitted;
         enum U19Event {
             Revoked { user_id: UserId, trigger: SessionsRevokeTrigger, count: usize, identified_by: SessionsIdentifiedBy } => &U19_SESSIONS_REVOKED,
-            RevokedBySelfService { user_id: UserId, count: usize, step_up: SessionStepUpEvidence } => &U19_SESSIONS_REVOKED_SELF_SERVICE,
+            RevokedBySelfService { user_id: UserId, count: usize, step_up: SessionStepUpEvidence } => &U19_SESSIONS_REVOKED,
         }
     }
 }
