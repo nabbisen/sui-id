@@ -343,7 +343,14 @@ Freshness is `sessions.last_step_up_at` within `STEP_UP_FRESHNESS_SECS` (300).
     in the first-run session that created the first administrator.
 
   `not_applicable:system_principal` also covers dev mode's startup seeding of a
-  client (C01), still constructible only through `for_system_actor`. The
+  client (C01), still constructible only through `for_system_actor`.
+
+  **Amended 2026-12-09 for `0.99.0` stage 1** (`@nabbisen`, 2026-12-09: *"Amend B4
+  for all three (Recommended)"*). `not_required:strengthening` is also written by
+  S03 (idle session timeout), S04 (maximum concurrent sessions) and S11 (minimum
+  password length), each only when its own in-transaction comparison finds no
+  weakening. A weakening of any of them asks for a fresh proof, re-checked in the
+  transaction, and records `fresh:<method>:<seconds>`, as S02 does. The
   current list of every form, and of the events that carry one, is the audit
   event reference's `step_up` section.
 

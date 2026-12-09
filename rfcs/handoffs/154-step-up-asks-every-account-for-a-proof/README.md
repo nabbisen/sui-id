@@ -9,9 +9,10 @@
   by one (D7).
 - Proposed the same day, and revised before the decision, after a second review against the project's principles.
 
-**Whose turn it is:** `@nabbisen`'s, on [`0.99.0`'s scope](cycle-and-0.99.0-scope-2026-12-08.md) (§4, four questions).
-This RFC is closed. The scope puts the gap its closure named (F1, wider than recorded) first, and the next RFC, a second
-factor required for administrators (§8), after it.
+**Whose turn it is:** the implementation role's, on [`0.99.0` stage 1](0.99.0-stage-1-every-gated-action-records-its-proof-2026-12-09.md),
+dispatched 2026-12-09. It can start now. This RFC is closed; [`0.99.0`'s scope](cycle-and-0.99.0-scope-2026-12-08.md)
+is answered (§4, §8). Stage 1 also carries RFC 156 §8's two items and its closure assessment's three tests. The
+architect writes RFC 155 and M5 stage 2's dispatch meanwhile.
 
 **`serde_json` exposure, published 2026-12-08:**
 [`serde-json-rustsec-2026-0650-exposure-2026-12-08.md`](serde-json-rustsec-2026-0650-exposure-2026-12-08.md).
