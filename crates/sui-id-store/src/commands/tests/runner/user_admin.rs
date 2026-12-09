@@ -456,6 +456,103 @@ async fn u05_refuses_a_stale_session_and_makes_no_change() {
     assert_eq!(audit_rows(&db).await, before, "nothing recorded");
 }
 
+/// `0.99.0` stage 1 §3.6 (RFC 156 §6 row 7): every target role is
+/// re-checked, not only a demotion that starts from an administrator --
+/// the mutation this guards is U05's own re-check gated on
+/// `old_role.is_admin()`, which a starting role of `User` or `Auditor`
+/// would silently skip (the other stale test above starts from `Admin`,
+/// so it alone would not catch it).
+#[tokio::test]
+async fn u05_refuses_a_stale_session_for_every_target_role() {
+    let db = fresh_db();
+    let (actor, session) = an_admin_session(&db).await;
+    db.with_conn(move |c| {
+        c.execute(
+            "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
+            rusqlite::params![
+                Utc::now() - TimeDelta::seconds(crate::commands::STEP_UP_FRESHNESS_SECS + 60),
+                session.to_string()
+            ],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("backdate step-up");
+
+    for (starting_role, target_role) in [
+        (crate::models::Role::User, crate::models::Role::Admin),
+        (crate::models::Role::User, crate::models::Role::Auditor),
+        (crate::models::Role::Auditor, crate::models::Role::User),
+    ] {
+        let mut target = a_user();
+        target.role = starting_role;
+        target.is_admin = starting_role.is_admin();
+        repos::users::create(&db, &target)
+            .await
+            .expect("create target");
+        let before = audit_rows(&db).await;
+
+        let result =
+            change_user_role(&db, actor, session, target.id, target_role, Utc::now()).await;
+        assert!(
+            matches!(result, Err(StoreError::StepUpRequired)),
+            "{starting_role:?} -> {target_role:?} must refuse a stale session"
+        );
+        let row = repos::users::get(&db, target.id).await.expect("get");
+        assert_eq!(
+            row.role, starting_role,
+            "{starting_role:?} -> {target_role:?}: nothing changed"
+        );
+        assert_eq!(
+            audit_rows(&db).await,
+            before,
+            "{starting_role:?} -> {target_role:?}: nothing recorded"
+        );
+    }
+}
+
+/// RFC 156 §6 row 7: a fresh change to auditor records `fresh:…` just as
+/// the existing admin-to-user test does -- the dispatch names this
+/// direction specifically, since it is the one the happy-path test above
+/// does not cover.
+#[tokio::test]
+async fn u05_a_fresh_change_to_auditor_records_fresh_step_up() {
+    let db = fresh_db();
+    let (actor, session) = an_admin_session(&db).await;
+    let target = a_user();
+    repos::users::create(&db, &target)
+        .await
+        .expect("create target");
+    let before = audit_rows(&db).await;
+
+    let audited = change_user_role(
+        &db,
+        actor,
+        session,
+        target.id,
+        crate::models::Role::Auditor,
+        Utc::now(),
+    )
+    .await
+    .expect("role change");
+    audited.into_inner();
+
+    let row = repos::users::get(&db, target.id).await.expect("get");
+    assert_eq!(row.role, crate::models::Role::Auditor);
+    let tail = repos::audit::recent(&db, 1)
+        .await
+        .expect("audit tail")
+        .into_iter()
+        .next()
+        .expect("row");
+    assert_eq!(tail.action, "user.role_change");
+    assert_eq!(
+        tail.note.as_deref(),
+        Some("old_role=user new_role=auditor step_up=fresh:password:0")
+    );
+    assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
+}
+
 #[tokio::test]
 async fn u05_last_admin_guard_blocks_demotion_and_makes_no_change() {
     let db = fresh_db();
