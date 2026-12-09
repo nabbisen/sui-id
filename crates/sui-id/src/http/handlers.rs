@@ -714,6 +714,11 @@ pub enum StepUpTarget {
     DisableFederationProvider(FederationProviderId),
     DeleteFederationProvider(FederationProviderId),
     ChangeHibpMode(sui_id_store::models::HibpMode),
+    /// `0.99.0` stage 1 §3.3: carries the new value, the same shape as
+    /// `ChangeHibpMode`'s mode.
+    ChangeIdleTimeout(i64),
+    ChangeMaxSessions(i64),
+    ChangePasswordMinLen(i64),
     ConfirmEmailSettings,
 }
 
@@ -758,6 +763,15 @@ impl StepUpTarget {
                 "/admin/settings/authentication/hibp-mode-confirm?mode={}",
                 mode.as_str()
             ),
+            Self::ChangeIdleTimeout(secs) => {
+                format!("/admin/settings/security/idle-timeout-confirm?secs={secs}")
+            }
+            Self::ChangeMaxSessions(cap) => {
+                format!("/admin/settings/security/max-sessions-confirm?cap={cap}")
+            }
+            Self::ChangePasswordMinLen(len) => {
+                format!("/admin/settings/authentication/password-min-len-confirm?len={len}")
+            }
             Self::ConfirmEmailSettings => "/admin/settings/email/confirm".to_owned(),
         }
     }
@@ -787,6 +801,9 @@ impl StepUpTarget {
             Self::DisableFederationProvider(_) => t.step_up_action_disable_federation_provider,
             Self::DeleteFederationProvider(_) => t.step_up_action_delete_federation_provider,
             Self::ChangeHibpMode(_) => t.step_up_action_change_hibp_mode,
+            Self::ChangeIdleTimeout(_) => t.step_up_action_change_idle_timeout,
+            Self::ChangeMaxSessions(_) => t.step_up_action_change_max_sessions,
+            Self::ChangePasswordMinLen(_) => t.step_up_action_change_password_min_len,
             Self::ConfirmEmailSettings => t.step_up_action_confirm_email_settings,
         }
     }
@@ -893,6 +910,20 @@ impl StepUpTarget {
             return Some(Self::ChangeHibpMode(sui_id_store::models::HibpMode::parse(
                 mode_str,
             )?));
+        }
+        if let Some(rest) = raw.strip_prefix("/admin/settings/security/idle-timeout-confirm") {
+            let secs_str = rest.strip_prefix("?secs=")?;
+            return Some(Self::ChangeIdleTimeout(secs_str.parse().ok()?));
+        }
+        if let Some(rest) = raw.strip_prefix("/admin/settings/security/max-sessions-confirm") {
+            let cap_str = rest.strip_prefix("?cap=")?;
+            return Some(Self::ChangeMaxSessions(cap_str.parse().ok()?));
+        }
+        if let Some(rest) =
+            raw.strip_prefix("/admin/settings/authentication/password-min-len-confirm")
+        {
+            let len_str = rest.strip_prefix("?len=")?;
+            return Some(Self::ChangePasswordMinLen(len_str.parse().ok()?));
         }
         None
     }

@@ -7069,7 +7069,7 @@ pub async fn change_hibp_mode(
         let step_up: String = match authority {
             HibpModeAuthority::StrengthenOnly => {
                 if crate::models::classify_hibp_mode_change(current, mode)
-                    == crate::models::HibpModeChange::Weakened
+                    == crate::models::SettingChange::Weakened
                 {
                     return Err(StoreError::Conflict);
                 }
@@ -7127,12 +7127,48 @@ pub async fn change_hibp_mode(
     .await
 }
 
+/// `0.99.0` stage 1 §3.3: shared by S03, S04 and S11 (idle-session
+/// timeout, the concurrent-session cap, and the password minimum
+/// length) — the same two-case authority [`HibpModeAuthority`] gives
+/// S02, minus its `FirstRun` case: none of these three has a
+/// first-run wizard exception.
+#[derive(Debug, Clone, Copy)]
+pub enum SettingAuthority {
+    /// The direct save: refuses a weakening with [`StoreError::Conflict`],
+    /// and records `not_required:strengthening` on a strengthening. An
+    /// unchanged value writes and records nothing.
+    StrengthenOnly,
+    /// The confirmation screen's save, after a fresh step-up proof:
+    /// re-checks freshness against `session_id` inside this
+    /// transaction and records `fresh:<method>:<seconds>`. A lapsed
+    /// step-up refuses with [`StoreError::StepUpRequired`] and writes
+    /// nothing. An unchanged value writes and records nothing, like
+    /// `StrengthenOnly`.
+    Confirmed {
+        session_id: sui_id_shared::ids::SessionId,
+    },
+}
+
+/// `0.99.0` stage 1 §3.3: shared by S03, S04 and S11 — the same
+/// "unchanged writes and records nothing" shape [`HibpModeOutcome`]
+/// gives S02. All three settings' values are `i64`, so one type
+/// serves all three; nothing here is specific to any one of them.
+pub enum SettingValueOutcome {
+    Unchanged(i64),
+    Written(crate::registry::Audited<(i64, i64)>),
+}
+
 // ── S03 — change idle session timeout ────────────────────────────────────
 //
 // RFC 094 M2b stage 3. Named in the inventory since M2a; measured, never
 // emitted anywhere before this stage -- the admin settings page's
 // `update_idle_session_timeout` wrote the value with no audit append at
-// all (dispatch §0).
+// all (dispatch §0). `0.99.0` stage 1 §3.3: a weakening (RFC 149 Q3b
+// §2's reasoning, applied here: `classify_idle_timeout_change`) now
+// asks for a fresh step-up proof, the same authority S02 already has.
+// Before this stage, every save recorded a row, including a no-op
+// resubmission of the current value; now, like S02, an unchanged value
+// writes and records nothing.
 
 static S03_CHANGED: EventDescriptor = EventDescriptor {
     kind: AuditEventKind::SettingsIdleTimeoutChanged,
@@ -7151,16 +7187,24 @@ static S03_CHANGED: EventDescriptor = EventDescriptor {
             description: "the new idle-session-timeout value, in seconds",
             required: true,
         },
+        AttributeSpec {
+            name: "step_up",
+            description: "what authorized the change: \"not_required:strengthening\" \
+                (StrengthenOnly, never a weakening) or \"fresh:<method>:<seconds>\" (the \
+                console's confirmed, stepped-up save)",
+            required: true,
+        },
     ],
 };
 
 crate::declare_write_command! {
     /// S03 — change the idle-session-timeout value. Administrator
-    /// action through `&AdminActor`.
+    /// action through `&AdminActor`. `0.99.0` stage 1 §3.3: now
+    /// re-checks step-up freshness on a weakening.
     command S03 = "S03" {
         system_principal: forbidden;
         enum S03Event {
-            Changed { old: i64, new: i64 } => &S03_CHANGED,
+            Changed { old: i64, new: i64, step_up: String } => &S03_CHANGED,
         }
     }
 }
@@ -7175,29 +7219,75 @@ impl SealedCommandEvent<S03> for S03Event {
     }
 
     fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
-        let Self::Changed { old, new } = self;
+        let Self::Changed { old, new, step_up } = self;
         AuditAttributes::builder()
             .attribute("old", old.to_string())
             .attribute("new", new.to_string())
+            .attribute("step_up", step_up.clone())
             .build()
     }
 }
 
-/// Run S03 (change idle session timeout) through the Class-A runner.
+/// Run S03 (change idle session timeout). Not `Database::class_a`
+/// directly, for the same reason `change_hibp_mode` is not: the
+/// "unchanged, records nothing" branch needs the write and the audit
+/// append to both be skippable, which only a plain transaction plus
+/// [`crate::registry::run_sealed_command_in_tx_with_fault_injector`]
+/// — called conditionally — can do.
 pub async fn change_idle_session_timeout(
     db: &crate::Database,
     admin: UserId,
     secs: i64,
+    authority: SettingAuthority,
     now: DateTime<Utc>,
-) -> StoreResult<crate::registry::Audited<(i64, i64)>> {
+) -> StoreResult<SettingValueOutcome> {
     let context = AuthorizedCommandContext::<S03>::for_authorized_actor(admin, None);
-    db.class_a(context, move |tx: &mut ClassATx<'_, S03>| {
-        let old = crate::repos::server_settings::update_idle_session_timeout_within_tx(
-            tx.tx(),
-            secs,
-            now,
+    #[cfg(test)]
+    let fault_injector = db.fault_injector();
+    db.with_tx(move |tx| {
+        let current = crate::repos::server_settings::get_within_tx(tx)?.idle_session_timeout_secs;
+        let step_up: String = match authority {
+            SettingAuthority::StrengthenOnly => {
+                if crate::models::classify_idle_timeout_change(current, secs)
+                    == crate::models::SettingChange::Weakened
+                {
+                    return Err(StoreError::Conflict);
+                }
+                if current == secs {
+                    return Ok(SettingValueOutcome::Unchanged(current));
+                }
+                "not_required:strengthening".to_owned()
+            }
+            SettingAuthority::Confirmed { session_id } => {
+                let evidence = session_step_up_evidence_within_tx(tx, session_id, admin, now)?;
+                if current == secs {
+                    return Ok(SettingValueOutcome::Unchanged(current));
+                }
+                evidence.as_attribute()
+            }
+        };
+        let audited = crate::registry::run_sealed_command_in_tx_with_fault_injector(
+            tx,
+            &context,
+            move |tx: &mut ClassATx<'_, S03>| -> StoreResult<_> {
+                let old = crate::repos::server_settings::update_idle_session_timeout_within_tx(
+                    tx.tx(),
+                    secs,
+                    now,
+                )?;
+                Ok((
+                    (old, secs),
+                    S03Event::Changed {
+                        old,
+                        new: secs,
+                        step_up,
+                    },
+                ))
+            },
+            #[cfg(test)]
+            Some(&fault_injector),
         )?;
-        Ok(((old, secs), S03Event::Changed { old, new: secs }))
+        Ok(SettingValueOutcome::Written(audited))
     })
     .await
 }
@@ -7205,7 +7295,10 @@ pub async fn change_idle_session_timeout(
 // ── S04 — change max concurrent sessions ─────────────────────────────────
 //
 // RFC 094 M2b stage 3. Same "named but never emitted" shape as S03
-// (dispatch §0).
+// (dispatch §0). `0.99.0` stage 1 §3.3: the same weakening-asks-for-a-
+// proof treatment as S03 (`classify_max_sessions_change`); an
+// unchanged value now writes and records nothing, where every save
+// used to record a row regardless.
 
 static S04_CHANGED: EventDescriptor = EventDescriptor {
     kind: AuditEventKind::SettingsMaxSessionsChanged,
@@ -7224,16 +7317,24 @@ static S04_CHANGED: EventDescriptor = EventDescriptor {
             description: "the new concurrent-session cap",
             required: true,
         },
+        AttributeSpec {
+            name: "step_up",
+            description: "what authorized the change: \"not_required:strengthening\" \
+                (StrengthenOnly, never a weakening) or \"fresh:<method>:<seconds>\" (the \
+                console's confirmed, stepped-up save)",
+            required: true,
+        },
     ],
 };
 
 crate::declare_write_command! {
     /// S04 — change the concurrent-session cap. Administrator action
-    /// through `&AdminActor`.
+    /// through `&AdminActor`. `0.99.0` stage 1 §3.3: now re-checks
+    /// step-up freshness on a weakening.
     command S04 = "S04" {
         system_principal: forbidden;
         enum S04Event {
-            Changed { old: i64, new: i64 } => &S04_CHANGED,
+            Changed { old: i64, new: i64, step_up: String } => &S04_CHANGED,
         }
     }
 }
@@ -7248,29 +7349,73 @@ impl SealedCommandEvent<S04> for S04Event {
     }
 
     fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
-        let Self::Changed { old, new } = self;
+        let Self::Changed { old, new, step_up } = self;
         AuditAttributes::builder()
             .attribute("old", old.to_string())
             .attribute("new", new.to_string())
+            .attribute("step_up", step_up.clone())
             .build()
     }
 }
 
-/// Run S04 (change max concurrent sessions) through the Class-A runner.
+/// Run S04 (change max concurrent sessions). Not `Database::class_a`
+/// directly, same reason as [`change_idle_session_timeout`]: the
+/// "unchanged, records nothing" branch must skip the write and the
+/// audit append both.
 pub async fn change_max_concurrent_sessions(
     db: &crate::Database,
     admin: UserId,
     cap: i64,
+    authority: SettingAuthority,
     now: DateTime<Utc>,
-) -> StoreResult<crate::registry::Audited<(i64, i64)>> {
+) -> StoreResult<SettingValueOutcome> {
     let context = AuthorizedCommandContext::<S04>::for_authorized_actor(admin, None);
-    db.class_a(context, move |tx: &mut ClassATx<'_, S04>| {
-        let old = crate::repos::server_settings::update_max_concurrent_sessions_within_tx(
-            tx.tx(),
-            cap,
-            now,
+    #[cfg(test)]
+    let fault_injector = db.fault_injector();
+    db.with_tx(move |tx| {
+        let current = crate::repos::server_settings::get_within_tx(tx)?.max_concurrent_sessions;
+        let step_up: String = match authority {
+            SettingAuthority::StrengthenOnly => {
+                if crate::models::classify_max_sessions_change(current, cap)
+                    == crate::models::SettingChange::Weakened
+                {
+                    return Err(StoreError::Conflict);
+                }
+                if current == cap {
+                    return Ok(SettingValueOutcome::Unchanged(current));
+                }
+                "not_required:strengthening".to_owned()
+            }
+            SettingAuthority::Confirmed { session_id } => {
+                let evidence = session_step_up_evidence_within_tx(tx, session_id, admin, now)?;
+                if current == cap {
+                    return Ok(SettingValueOutcome::Unchanged(current));
+                }
+                evidence.as_attribute()
+            }
+        };
+        let audited = crate::registry::run_sealed_command_in_tx_with_fault_injector(
+            tx,
+            &context,
+            move |tx: &mut ClassATx<'_, S04>| -> StoreResult<_> {
+                let old = crate::repos::server_settings::update_max_concurrent_sessions_within_tx(
+                    tx.tx(),
+                    cap,
+                    now,
+                )?;
+                Ok((
+                    (old, cap),
+                    S04Event::Changed {
+                        old,
+                        new: cap,
+                        step_up,
+                    },
+                ))
+            },
+            #[cfg(test)]
+            Some(&fault_injector),
         )?;
-        Ok(((old, cap), S04Event::Changed { old, new: cap }))
+        Ok(SettingValueOutcome::Written(audited))
     })
     .await
 }
@@ -7709,16 +7854,24 @@ static S11_CHANGED: EventDescriptor = EventDescriptor {
             description: "the new minimum password length",
             required: true,
         },
+        AttributeSpec {
+            name: "step_up",
+            description: "what authorized the change: \"not_required:strengthening\" \
+                (StrengthenOnly, never a weakening) or \"fresh:<method>:<seconds>\" (the \
+                console's confirmed, stepped-up save)",
+            required: true,
+        },
     ],
 };
 
 crate::declare_write_command! {
     /// S11 — change the minimum new-password character count.
-    /// Administrator action through `&AdminActor`.
+    /// Administrator action through `&AdminActor`. `0.99.0` stage 1
+    /// §3.3: now re-checks step-up freshness on a weakening.
     command S11 = "S11" {
         system_principal: forbidden;
         enum S11Event {
-            Changed { old: i64, new: i64 } => &S11_CHANGED,
+            Changed { old: i64, new: i64, step_up: String } => &S11_CHANGED,
         }
     }
 }
@@ -7733,10 +7886,11 @@ impl SealedCommandEvent<S11> for S11Event {
     }
 
     fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
-        let Self::Changed { old, new } = self;
+        let Self::Changed { old, new, step_up } = self;
         AuditAttributes::builder()
             .attribute("old", old.to_string())
             .attribute("new", new.to_string())
+            .attribute("step_up", step_up.clone())
             .build()
     }
 }
@@ -7745,15 +7899,19 @@ impl SealedCommandEvent<S11> for S11Event {
 /// `[PASSWORD_MIN_LEN_FLOOR, PASSWORD_MIN_LEN_CEILING]` *before* the
 /// transaction opens, so the floor holds even if migration 0055's own
 /// `CHECK` were somehow missing (RFC 151 Decision 1: "enforced in two
-/// places"). Submitting the current value again still appends a row
-/// (`old == new`), the same as S03/S04 — there is no short-circuit for
-/// a no-op submission in this seam.
+/// places"). `0.99.0` stage 1 §3.3: a weakening (lower is weaker,
+/// `classify_password_min_len_change`) now asks for a fresh step-up
+/// proof, the same authority S02, S03 and S04 have; an unchanged
+/// value now writes and records nothing, where every save used to
+/// record a row regardless (there was "no short-circuit for a no-op
+/// submission in this seam").
 pub async fn change_password_min_len(
     db: &crate::Database,
     admin: UserId,
     min_len: i64,
+    authority: SettingAuthority,
     now: DateTime<Utc>,
-) -> StoreResult<crate::registry::Audited<(i64, i64)>> {
+) -> StoreResult<SettingValueOutcome> {
     if !(PASSWORD_MIN_LEN_FLOOR..=PASSWORD_MIN_LEN_CEILING).contains(&min_len) {
         return Err(StoreError::PasswordMinLenOutOfRange {
             floor: PASSWORD_MIN_LEN_FLOOR,
@@ -7761,13 +7919,52 @@ pub async fn change_password_min_len(
         });
     }
     let context = AuthorizedCommandContext::<S11>::for_authorized_actor(admin, None);
-    db.class_a(context, move |tx: &mut ClassATx<'_, S11>| {
-        let old = crate::repos::server_settings::update_password_min_len_within_tx(
-            tx.tx(),
-            min_len,
-            now,
+    #[cfg(test)]
+    let fault_injector = db.fault_injector();
+    db.with_tx(move |tx| {
+        let current = crate::repos::server_settings::get_within_tx(tx)?.password_min_len;
+        let step_up: String = match authority {
+            SettingAuthority::StrengthenOnly => {
+                if crate::models::classify_password_min_len_change(current, min_len)
+                    == crate::models::SettingChange::Weakened
+                {
+                    return Err(StoreError::Conflict);
+                }
+                if current == min_len {
+                    return Ok(SettingValueOutcome::Unchanged(current));
+                }
+                "not_required:strengthening".to_owned()
+            }
+            SettingAuthority::Confirmed { session_id } => {
+                let evidence = session_step_up_evidence_within_tx(tx, session_id, admin, now)?;
+                if current == min_len {
+                    return Ok(SettingValueOutcome::Unchanged(current));
+                }
+                evidence.as_attribute()
+            }
+        };
+        let audited = crate::registry::run_sealed_command_in_tx_with_fault_injector(
+            tx,
+            &context,
+            move |tx: &mut ClassATx<'_, S11>| -> StoreResult<_> {
+                let old = crate::repos::server_settings::update_password_min_len_within_tx(
+                    tx.tx(),
+                    min_len,
+                    now,
+                )?;
+                Ok((
+                    (old, min_len),
+                    S11Event::Changed {
+                        old,
+                        new: min_len,
+                        step_up,
+                    },
+                ))
+            },
+            #[cfg(test)]
+            Some(&fault_injector),
         )?;
-        Ok(((old, min_len), S11Event::Changed { old, new: min_len }))
+        Ok(SettingValueOutcome::Written(audited))
     })
     .await
 }

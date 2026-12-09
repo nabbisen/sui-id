@@ -276,6 +276,9 @@ pub static STRINGS_EN: Strings = Strings {
     step_up_action_disable_federation_provider: "disable this federation provider",
     step_up_action_delete_federation_provider: "delete this federation provider",
     step_up_action_change_hibp_mode: "change the password-breach-check mode",
+    step_up_action_change_idle_timeout: "change the idle session timeout",
+    step_up_action_change_max_sessions: "change the concurrent session cap",
+    step_up_action_change_password_min_len: "lower the minimum password length",
     step_up_action_confirm_email_settings: "confirm the email settings change",
     step_up_password_label: "Current password",
     step_up_password_hint: "Enter your current password to continue.",
@@ -1057,6 +1060,21 @@ pub static STRINGS_EN: Strings = Strings {
     // Settings: Security extensions (RFC 051)
     settings_security_idle_timeout_hint: "0 disables. 0 < N ≤ 2,592,000 (= 30 days).",
     settings_security_max_sessions_hint: "0 disables. 1 ≤ N ≤ 1000. When exceeded, the oldest session is auto-revoked (FIFO).",
+    settings_security_idle_timeout_confirm_title: "Weaken the idle session timeout?",
+    settings_security_idle_timeout_confirm_identity: |old, new| format!("{old} \u{2192} {new}"),
+    settings_security_idle_timeout_confirm_impact_to_off: |hours| {
+        format!(
+            "Idle sessions are no longer signed out; a session then lasts until its fixed lifetime of {hours} hours."
+        )
+    },
+    settings_security_idle_timeout_confirm_impact_longer: "An unattended session stays usable for longer.",
+    settings_security_idle_timeout_confirm_scope_note: "This applies to every session from now on, including ones already open.",
+    settings_security_idle_timeout_confirm_button: "Weaken it",
+    settings_security_max_sessions_confirm_title: "Weaken the concurrent session cap?",
+    settings_security_max_sessions_confirm_identity: |old, new| format!("{old} \u{2192} {new}"),
+    settings_security_max_sessions_confirm_impact: "One account may keep more sessions open at once.",
+    settings_security_max_sessions_confirm_scope_note: "This applies to every account from now on.",
+    settings_security_max_sessions_confirm_button: "Weaken it",
     settings_security_lockout_hint_1: "Cap on progressive backoff. Failed-attempt lockout time will never exceed this value.",
     settings_security_lockout_hint_2_pre: "Administrators can clear a lockout at any time via the ",
     settings_security_lockout_hint_2_post: " command.",
@@ -1081,6 +1099,15 @@ pub static STRINGS_EN: Strings = Strings {
     settings_auth_hibp_confirm_impact_to_off: "Passwords will no longer be checked against known breaches at all.",
     settings_auth_hibp_confirm_scope_note: "This applies to every password set from now on. It does not re-check passwords already in use.",
     settings_auth_hibp_confirm_button: "Lower it",
+    settings_auth_password_min_len_confirm_title: "Lower the minimum password length?",
+    settings_auth_password_min_len_confirm_identity: |old, new| format!("{old} \u{2192} {new}"),
+    settings_auth_password_min_len_confirm_impact: |len| {
+        format!(
+            "New passwords may be shorter, down to {len} characters. Existing passwords are not affected."
+        )
+    },
+    settings_auth_password_min_len_confirm_scope_note: "This applies to every password set from now on. It does not shorten or re-check passwords already in use.",
+    settings_auth_password_min_len_confirm_button: "Lower it",
     settings_auth_mfa_section: "Two-factor authentication",
     settings_auth_oidc_section: "OIDC / token settings",
     settings_logs_output_section: "Log output",

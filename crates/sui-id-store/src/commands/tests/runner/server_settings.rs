@@ -397,18 +397,33 @@ async fn s02_first_run_authority_refuses_once_the_session_has_signed_out() {
 }
 
 // ── S03 — change idle session timeout ────────────────────────────────────
+//
+// `0.99.0` stage 1 §3.3: the same `StrengthenOnly`/`Confirmed` authority
+// as S02, mirrored test for test — `classify_idle_timeout_change`'s own
+// direction (`0`/off is weakest; a shorter enforced timeout is stronger
+// than a longer one) is pinned by `models/tests.rs`, not repeated here.
 
 #[tokio::test]
 async fn s03_change_idle_session_timeout_appends_exactly_one_audit_row() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let before = audit_rows(&db).await;
 
-    let audited = crate::commands::change_idle_session_timeout(&db, admin, 900, Utc::now())
-        .await
-        .expect("change idle timeout");
-    let (_old, new) = audited.into_inner();
-    assert_eq!(new, 900);
+    let outcome = crate::commands::change_idle_session_timeout(
+        &db,
+        admin,
+        900,
+        crate::commands::SettingAuthority::Confirmed {
+            session_id: session,
+        },
+        Utc::now(),
+    )
+    .await
+    .expect("change idle timeout");
+    let crate::commands::SettingValueOutcome::Written(audited) = outcome else {
+        panic!("a real change (0 -> 900) must be Written, not Unchanged");
+    };
+    assert_eq!(audited.into_inner(), (0, 900));
 
     let settings = crate::repos::server_settings::get(&db)
         .await
@@ -423,10 +438,52 @@ async fn s03_change_idle_session_timeout_appends_exactly_one_audit_row() {
     record_exactly_once_coverage("S03");
 }
 
+/// RFC 156 §6 row 5's own property, carried to S03: `Confirmed`'s
+/// re-check, inside its transaction, is what refuses a lapsed session.
+#[tokio::test]
+async fn s03_confirmed_refuses_a_stale_session_and_makes_no_change() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    db.with_conn(move |c| {
+        c.execute(
+            "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
+            rusqlite::params![
+                Utc::now() - TimeDelta::seconds(crate::commands::STEP_UP_FRESHNESS_SECS + 60),
+                session.to_string()
+            ],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("backdate step-up");
+    let before = audit_rows(&db).await;
+
+    let result = crate::commands::change_idle_session_timeout(
+        &db,
+        admin,
+        900,
+        crate::commands::SettingAuthority::Confirmed {
+            session_id: session,
+        },
+        Utc::now(),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(StoreError::StepUpRequired)),
+        "a stale session must refuse the weakening"
+    );
+    let after = crate::repos::server_settings::get(&db)
+        .await
+        .expect("get settings")
+        .idle_session_timeout_secs;
+    assert_eq!(after, 0, "nothing written");
+    assert_eq!(audit_rows(&db).await, before, "nothing recorded");
+}
+
 #[tokio::test]
 async fn s03_injected_failure_before_append_rolls_back_the_change() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let before_secs = crate::repos::server_settings::get(&db)
         .await
         .expect("get settings")
@@ -434,7 +491,16 @@ async fn s03_injected_failure_before_append_rolls_back_the_change() {
     let before_audit = latest_audit_action(&db).await;
 
     db.fault_injector().fail_before_next_append();
-    let result = crate::commands::change_idle_session_timeout(&db, admin, 900, Utc::now()).await;
+    let result = crate::commands::change_idle_session_timeout(
+        &db,
+        admin,
+        900,
+        crate::commands::SettingAuthority::Confirmed {
+            session_id: session,
+        },
+        Utc::now(),
+    )
+    .await;
     assert!(result.is_err(), "injected failure must surface as Err");
 
     let after_secs = crate::repos::server_settings::get(&db)
@@ -446,19 +512,141 @@ async fn s03_injected_failure_before_append_rolls_back_the_change() {
     record_rollback_coverage("S03");
 }
 
-// ── S04 — change max concurrent sessions ─────────────────────────────────
-
+/// With `900` stored, a `StrengthenOnly` change to `1800` (a longer,
+/// weaker timeout) is refused, and nothing is written or recorded.
 #[tokio::test]
-async fn s04_change_max_concurrent_sessions_appends_exactly_one_audit_row() {
+async fn s03_strengthen_only_refuses_a_weakening_of_the_stored_value() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    crate::commands::change_idle_session_timeout(
+        &db,
+        admin,
+        900,
+        crate::commands::SettingAuthority::StrengthenOnly,
+        Utc::now(),
+    )
+    .await
+    .expect("set 900");
+    let before = audit_rows(&db).await;
+
+    let result = crate::commands::change_idle_session_timeout(
+        &db,
+        admin,
+        1800,
+        crate::commands::SettingAuthority::StrengthenOnly,
+        Utc::now(),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(StoreError::Conflict)),
+        "a weakening must be refused without a confirmed proof"
+    );
+    let after = crate::repos::server_settings::get(&db)
+        .await
+        .expect("get settings")
+        .idle_session_timeout_secs;
+    assert_eq!(after, 900, "nothing written");
+    assert_eq!(audit_rows(&db).await, before, "nothing recorded");
+
+    // A weakening with a confirmed proof still goes through.
+    crate::commands::change_idle_session_timeout(
+        &db,
+        admin,
+        1800,
+        crate::commands::SettingAuthority::Confirmed {
+            session_id: session,
+        },
+        Utc::now(),
+    )
+    .await
+    .expect("weaken with a confirmed proof");
+    crate::commands::change_idle_session_timeout(
+        &db,
+        admin,
+        900,
+        crate::commands::SettingAuthority::StrengthenOnly,
+        Utc::now(),
+    )
+    .await
+    .expect("strengthen without it");
+}
+
+/// A real strengthening under `StrengthenOnly` records
+/// `not_required:strengthening`; resaving the value already stored
+/// writes and records nothing.
+#[tokio::test]
+async fn s03_strengthen_only_records_not_required_and_an_unchanged_value_writes_nothing() {
     let db = fresh_db();
     let (admin, _session) = an_admin_session(&db).await;
     let before = audit_rows(&db).await;
 
-    let audited = crate::commands::change_max_concurrent_sessions(&db, admin, 5, Utc::now())
+    let outcome = crate::commands::change_idle_session_timeout(
+        &db,
+        admin,
+        900,
+        crate::commands::SettingAuthority::StrengthenOnly,
+        Utc::now(),
+    )
+    .await
+    .expect("strengthen 0 -> 900");
+    assert!(
+        matches!(outcome, crate::commands::SettingValueOutcome::Written(_)),
+        "a real strengthening must be Written"
+    );
+    let tail = crate::repos::audit::recent(&db, 1)
         .await
-        .expect("change max sessions");
-    let (_old, new) = audited.into_inner();
-    assert_eq!(new, 5);
+        .expect("audit tail")
+        .into_iter()
+        .next()
+        .expect("row");
+    assert_eq!(tail.action, "settings.idle_timeout.changed");
+    assert_eq!(
+        tail.note.as_deref(),
+        Some("old=0 new=900 step_up=not_required:strengthening")
+    );
+    assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
+
+    let outcome = crate::commands::change_idle_session_timeout(
+        &db,
+        admin,
+        900,
+        crate::commands::SettingAuthority::StrengthenOnly,
+        Utc::now(),
+    )
+    .await
+    .expect("resaving the stored value");
+    assert!(
+        matches!(outcome, crate::commands::SettingValueOutcome::Unchanged(_)),
+        "resaving the stored value must be Unchanged"
+    );
+    assert_eq!(audit_rows(&db).await, before + 1, "nothing new recorded");
+}
+
+// ── S04 — change max concurrent sessions ─────────────────────────────────
+//
+// `0.99.0` stage 1 §3.3: same authority and test shape as S03.
+
+#[tokio::test]
+async fn s04_change_max_concurrent_sessions_appends_exactly_one_audit_row() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    let before = audit_rows(&db).await;
+
+    let outcome = crate::commands::change_max_concurrent_sessions(
+        &db,
+        admin,
+        5,
+        crate::commands::SettingAuthority::Confirmed {
+            session_id: session,
+        },
+        Utc::now(),
+    )
+    .await
+    .expect("change max sessions");
+    let crate::commands::SettingValueOutcome::Written(audited) = outcome else {
+        panic!("a real change (0 -> 5) must be Written, not Unchanged");
+    };
+    assert_eq!(audited.into_inner(), (0, 5));
 
     let settings = crate::repos::server_settings::get(&db)
         .await
@@ -474,9 +662,49 @@ async fn s04_change_max_concurrent_sessions_appends_exactly_one_audit_row() {
 }
 
 #[tokio::test]
+async fn s04_confirmed_refuses_a_stale_session_and_makes_no_change() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    db.with_conn(move |c| {
+        c.execute(
+            "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
+            rusqlite::params![
+                Utc::now() - TimeDelta::seconds(crate::commands::STEP_UP_FRESHNESS_SECS + 60),
+                session.to_string()
+            ],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("backdate step-up");
+    let before = audit_rows(&db).await;
+
+    let result = crate::commands::change_max_concurrent_sessions(
+        &db,
+        admin,
+        5,
+        crate::commands::SettingAuthority::Confirmed {
+            session_id: session,
+        },
+        Utc::now(),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(StoreError::StepUpRequired)),
+        "a stale session must refuse the weakening"
+    );
+    let after = crate::repos::server_settings::get(&db)
+        .await
+        .expect("get settings")
+        .max_concurrent_sessions;
+    assert_eq!(after, 0, "nothing written");
+    assert_eq!(audit_rows(&db).await, before, "nothing recorded");
+}
+
+#[tokio::test]
 async fn s04_injected_failure_before_append_rolls_back_the_change() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let before_cap = crate::repos::server_settings::get(&db)
         .await
         .expect("get settings")
@@ -484,7 +712,16 @@ async fn s04_injected_failure_before_append_rolls_back_the_change() {
     let before_audit = latest_audit_action(&db).await;
 
     db.fault_injector().fail_before_next_append();
-    let result = crate::commands::change_max_concurrent_sessions(&db, admin, 5, Utc::now()).await;
+    let result = crate::commands::change_max_concurrent_sessions(
+        &db,
+        admin,
+        5,
+        crate::commands::SettingAuthority::Confirmed {
+            session_id: session,
+        },
+        Utc::now(),
+    )
+    .await;
     assert!(result.is_err(), "injected failure must surface as Err");
 
     let after_cap = crate::repos::server_settings::get(&db)
@@ -496,17 +733,145 @@ async fn s04_injected_failure_before_append_rolls_back_the_change() {
     record_rollback_coverage("S04");
 }
 
-// ── S11 — change the minimum password length (RFC 151) ───────────────────
-
+/// With `5` stored, a `StrengthenOnly` change to `20` (a looser, weaker
+/// cap) is refused, and nothing is written or recorded.
 #[tokio::test]
-async fn s11_change_password_min_len_appends_exactly_one_audit_row() {
+async fn s04_strengthen_only_refuses_a_weakening_of_the_stored_value() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    crate::commands::change_max_concurrent_sessions(
+        &db,
+        admin,
+        5,
+        crate::commands::SettingAuthority::StrengthenOnly,
+        Utc::now(),
+    )
+    .await
+    .expect("set 5");
+    let before = audit_rows(&db).await;
+
+    let result = crate::commands::change_max_concurrent_sessions(
+        &db,
+        admin,
+        20,
+        crate::commands::SettingAuthority::StrengthenOnly,
+        Utc::now(),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(StoreError::Conflict)),
+        "a weakening must be refused without a confirmed proof"
+    );
+    let after = crate::repos::server_settings::get(&db)
+        .await
+        .expect("get settings")
+        .max_concurrent_sessions;
+    assert_eq!(after, 5, "nothing written");
+    assert_eq!(audit_rows(&db).await, before, "nothing recorded");
+
+    // A weakening with a confirmed proof still goes through.
+    crate::commands::change_max_concurrent_sessions(
+        &db,
+        admin,
+        20,
+        crate::commands::SettingAuthority::Confirmed {
+            session_id: session,
+        },
+        Utc::now(),
+    )
+    .await
+    .expect("weaken with a confirmed proof");
+    crate::commands::change_max_concurrent_sessions(
+        &db,
+        admin,
+        5,
+        crate::commands::SettingAuthority::StrengthenOnly,
+        Utc::now(),
+    )
+    .await
+    .expect("strengthen without it");
+}
+
+/// A real strengthening under `StrengthenOnly` records
+/// `not_required:strengthening`; resaving the value already stored
+/// writes and records nothing.
+#[tokio::test]
+async fn s04_strengthen_only_records_not_required_and_an_unchanged_value_writes_nothing() {
     let db = fresh_db();
     let (admin, _session) = an_admin_session(&db).await;
     let before = audit_rows(&db).await;
 
-    let audited = crate::commands::change_password_min_len(&db, admin, 16, Utc::now())
+    let outcome = crate::commands::change_max_concurrent_sessions(
+        &db,
+        admin,
+        5,
+        crate::commands::SettingAuthority::StrengthenOnly,
+        Utc::now(),
+    )
+    .await
+    .expect("strengthen 0 -> 5");
+    assert!(
+        matches!(outcome, crate::commands::SettingValueOutcome::Written(_)),
+        "a real strengthening must be Written"
+    );
+    let tail = crate::repos::audit::recent(&db, 1)
         .await
-        .expect("change password min len");
+        .expect("audit tail")
+        .into_iter()
+        .next()
+        .expect("row");
+    assert_eq!(tail.action, "settings.max_sessions.changed");
+    assert_eq!(
+        tail.note.as_deref(),
+        Some("old=0 new=5 step_up=not_required:strengthening")
+    );
+    assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
+
+    let outcome = crate::commands::change_max_concurrent_sessions(
+        &db,
+        admin,
+        5,
+        crate::commands::SettingAuthority::StrengthenOnly,
+        Utc::now(),
+    )
+    .await
+    .expect("resaving the stored value");
+    assert!(
+        matches!(outcome, crate::commands::SettingValueOutcome::Unchanged(_)),
+        "resaving the stored value must be Unchanged"
+    );
+    assert_eq!(audit_rows(&db).await, before + 1, "nothing new recorded");
+}
+
+// ── S11 — change the minimum password length (RFC 151) ───────────────────
+//
+// `0.99.0` stage 1 §3.3: same authority as S02/S03/S04 — `classify_
+// password_min_len_change`'s own direction (lower is weaker, no `0`/
+// "off" sentinel) is pinned by `models/tests.rs`, not repeated here.
+// Before this stage every save recorded a row, including a no-op
+// resubmission of the floor value already stored; that short-circuit
+// is new here too.
+
+#[tokio::test]
+async fn s11_change_password_min_len_appends_exactly_one_audit_row() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    let before = audit_rows(&db).await;
+
+    let outcome = crate::commands::change_password_min_len(
+        &db,
+        admin,
+        16,
+        crate::commands::SettingAuthority::Confirmed {
+            session_id: session,
+        },
+        Utc::now(),
+    )
+    .await
+    .expect("change password min len");
+    let crate::commands::SettingValueOutcome::Written(audited) = outcome else {
+        panic!("a real change (12 -> 16) must be Written, not Unchanged");
+    };
     assert_eq!(audited.into_inner(), (12, 16));
 
     let settings = crate::repos::server_settings::get(&db)
@@ -523,9 +888,49 @@ async fn s11_change_password_min_len_appends_exactly_one_audit_row() {
 }
 
 #[tokio::test]
+async fn s11_confirmed_refuses_a_stale_session_and_makes_no_change() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    db.with_conn(move |c| {
+        c.execute(
+            "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
+            rusqlite::params![
+                Utc::now() - TimeDelta::seconds(crate::commands::STEP_UP_FRESHNESS_SECS + 60),
+                session.to_string()
+            ],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("backdate step-up");
+    let before = audit_rows(&db).await;
+
+    let result = crate::commands::change_password_min_len(
+        &db,
+        admin,
+        16,
+        crate::commands::SettingAuthority::Confirmed {
+            session_id: session,
+        },
+        Utc::now(),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(StoreError::StepUpRequired)),
+        "a stale session must refuse the strengthening"
+    );
+    let after = crate::repos::server_settings::get(&db)
+        .await
+        .expect("get settings")
+        .password_min_len;
+    assert_eq!(after, 12, "nothing written");
+    assert_eq!(audit_rows(&db).await, before, "nothing recorded");
+}
+
+#[tokio::test]
 async fn s11_injected_failure_before_append_rolls_back_the_change() {
     let db = fresh_db();
-    let (admin, _session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session(&db).await;
     let before_min = crate::repos::server_settings::get(&db)
         .await
         .expect("get settings")
@@ -533,7 +938,16 @@ async fn s11_injected_failure_before_append_rolls_back_the_change() {
     let before_audit = latest_audit_action(&db).await;
 
     db.fault_injector().fail_before_next_append();
-    let result = crate::commands::change_password_min_len(&db, admin, 16, Utc::now()).await;
+    let result = crate::commands::change_password_min_len(
+        &db,
+        admin,
+        16,
+        crate::commands::SettingAuthority::Confirmed {
+            session_id: session,
+        },
+        Utc::now(),
+    )
+    .await;
     assert!(result.is_err(), "injected failure must surface as Err");
 
     let after_min = crate::repos::server_settings::get(&db)
@@ -543,6 +957,117 @@ async fn s11_injected_failure_before_append_rolls_back_the_change() {
     assert_eq!(after_min, before_min, "the setting must not have changed");
     assert_eq!(latest_audit_action(&db).await, before_audit);
     record_rollback_coverage("S11");
+}
+
+/// With `16` stored, a `StrengthenOnly` change to `12` (lower, weaker)
+/// is refused, and nothing is written or recorded.
+#[tokio::test]
+async fn s11_strengthen_only_refuses_a_weakening_of_the_stored_value() {
+    let db = fresh_db();
+    let (admin, session) = an_admin_session(&db).await;
+    crate::commands::change_password_min_len(
+        &db,
+        admin,
+        16,
+        crate::commands::SettingAuthority::StrengthenOnly,
+        Utc::now(),
+    )
+    .await
+    .expect("set 16");
+    let before = audit_rows(&db).await;
+
+    let result = crate::commands::change_password_min_len(
+        &db,
+        admin,
+        12,
+        crate::commands::SettingAuthority::StrengthenOnly,
+        Utc::now(),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(StoreError::Conflict)),
+        "a weakening must be refused without a confirmed proof"
+    );
+    let after = crate::repos::server_settings::get(&db)
+        .await
+        .expect("get settings")
+        .password_min_len;
+    assert_eq!(after, 16, "nothing written");
+    assert_eq!(audit_rows(&db).await, before, "nothing recorded");
+
+    // A weakening with a confirmed proof still goes through.
+    crate::commands::change_password_min_len(
+        &db,
+        admin,
+        12,
+        crate::commands::SettingAuthority::Confirmed {
+            session_id: session,
+        },
+        Utc::now(),
+    )
+    .await
+    .expect("weaken with a confirmed proof");
+    crate::commands::change_password_min_len(
+        &db,
+        admin,
+        16,
+        crate::commands::SettingAuthority::StrengthenOnly,
+        Utc::now(),
+    )
+    .await
+    .expect("strengthen without it");
+}
+
+/// A real strengthening under `StrengthenOnly` records
+/// `not_required:strengthening`; resaving the value already stored
+/// writes and records nothing, where every save used to record a row
+/// regardless.
+#[tokio::test]
+async fn s11_strengthen_only_records_not_required_and_an_unchanged_value_writes_nothing() {
+    let db = fresh_db();
+    let (admin, _session) = an_admin_session(&db).await;
+    let before = audit_rows(&db).await;
+
+    let outcome = crate::commands::change_password_min_len(
+        &db,
+        admin,
+        16,
+        crate::commands::SettingAuthority::StrengthenOnly,
+        Utc::now(),
+    )
+    .await
+    .expect("strengthen 12 -> 16");
+    assert!(
+        matches!(outcome, crate::commands::SettingValueOutcome::Written(_)),
+        "a real strengthening must be Written"
+    );
+    let tail = crate::repos::audit::recent(&db, 1)
+        .await
+        .expect("audit tail")
+        .into_iter()
+        .next()
+        .expect("row");
+    assert_eq!(tail.action, "settings.password_min_len.changed");
+    assert_eq!(
+        tail.note.as_deref(),
+        Some("old=12 new=16 step_up=not_required:strengthening")
+    );
+    assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
+
+    let outcome = crate::commands::change_password_min_len(
+        &db,
+        admin,
+        16,
+        crate::commands::SettingAuthority::StrengthenOnly,
+        Utc::now(),
+    )
+    .await
+    .expect("resaving the stored value");
+    assert!(
+        matches!(outcome, crate::commands::SettingValueOutcome::Unchanged(_)),
+        "resaving the stored value must be Unchanged"
+    );
+    assert_eq!(audit_rows(&db).await, before + 1, "nothing new recorded");
 }
 
 /// RFC 151 Decision 1 / §4: the command's own half of the stricter-only
@@ -560,7 +1085,14 @@ async fn s11_refuses_11_and_129_and_accepts_12_and_128() {
 
     for bad in [11, 129] {
         let before = audit_rows(&db).await;
-        let result = crate::commands::change_password_min_len(&db, admin, bad, Utc::now()).await;
+        let result = crate::commands::change_password_min_len(
+            &db,
+            admin,
+            bad,
+            crate::commands::SettingAuthority::StrengthenOnly,
+            Utc::now(),
+        )
+        .await;
         let err = match result {
             Ok(_) => panic!("{bad} must be refused"),
             Err(e) => e,
@@ -579,9 +1111,15 @@ async fn s11_refuses_11_and_129_and_accepts_12_and_128() {
     }
 
     for good in [12, 128] {
-        crate::commands::change_password_min_len(&db, admin, good, Utc::now())
-            .await
-            .unwrap_or_else(|e| panic!("{good} must be accepted: {e}"));
+        crate::commands::change_password_min_len(
+            &db,
+            admin,
+            good,
+            crate::commands::SettingAuthority::StrengthenOnly,
+            Utc::now(),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{good} must be accepted: {e}"));
     }
 }
 

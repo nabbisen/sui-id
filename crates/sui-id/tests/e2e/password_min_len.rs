@@ -35,9 +35,15 @@ async fn app() -> (AppState, UserId, String) {
 /// seam the *Authentication* tab's own save calls. Setup, not the
 /// feature under test in most of these.
 async fn raise_minimum_to(state: &AppState, admin: UserId, n: i64) {
-    sui_id_store::commands::change_password_min_len(&state.db, admin, n, chrono::Utc::now())
-        .await
-        .expect("raise the minimum");
+    sui_id_store::commands::change_password_min_len(
+        &state.db,
+        admin,
+        n,
+        sui_id_store::commands::SettingAuthority::StrengthenOnly,
+        chrono::Utc::now(),
+    )
+    .await
+    .expect("raise the minimum");
 }
 
 async fn stored_minimum(state: &AppState) -> i64 {

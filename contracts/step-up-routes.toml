@@ -177,21 +177,39 @@ method = "POST"
 path = "/admin/settings/security/idle-timeout"
 handler = "crate::handlers::settings::idle_timeout_post"
 class = "ungated"
-reason = "a session policy value; it grants no access, and every session still ends at its fixed lifetime"
+reason = "writes a strengthening immediately with no proof needed; a weakening is never written here, only redirected to the gated confirmation screen"
+
+[[route]]
+method = "POST"
+path = "/admin/settings/security/idle-timeout-confirm"
+handler = "crate::handlers::settings::idle_timeout_confirm_post"
+class = "door"
 
 [[route]]
 method = "POST"
 path = "/admin/settings/security/max-sessions"
 handler = "crate::handlers::settings::max_sessions_post"
 class = "ungated"
-reason = "a session policy value; it grants no access"
+reason = "writes a strengthening immediately with no proof needed; a weakening is never written here, only redirected to the gated confirmation screen"
+
+[[route]]
+method = "POST"
+path = "/admin/settings/security/max-sessions-confirm"
+handler = "crate::handlers::settings::max_sessions_confirm_post"
+class = "door"
 
 [[route]]
 method = "POST"
 path = "/admin/settings/authentication/password-min-len"
 handler = "crate::handlers::settings::password_min_len_post"
 class = "ungated"
-reason = "a password policy value bounded below by a fixed floor; it grants no access"
+reason = "writes a strengthening immediately with no proof needed; a weakening is never written here, only redirected to the gated confirmation screen"
+
+[[route]]
+method = "POST"
+path = "/admin/settings/authentication/password-min-len-confirm"
+handler = "crate::handlers::settings::password_min_len_confirm_post"
+class = "door"
 
 [[route]]
 method = "POST"

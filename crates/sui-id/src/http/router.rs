@@ -366,8 +366,18 @@ pub fn build_router(app: AppState) -> Router {
             post(crate::handlers::settings::idle_timeout_post),
         )
         .route(
+            "/admin/settings/security/idle-timeout-confirm",
+            get(crate::handlers::settings::idle_timeout_confirm_get)
+                .post(crate::handlers::settings::idle_timeout_confirm_post),
+        )
+        .route(
             "/admin/settings/security/max-sessions",
             post(crate::handlers::settings::max_sessions_post),
+        )
+        .route(
+            "/admin/settings/security/max-sessions-confirm",
+            get(crate::handlers::settings::max_sessions_confirm_get)
+                .post(crate::handlers::settings::max_sessions_confirm_post),
         )
         .route(
             "/admin/settings/authentication",
@@ -376,6 +386,11 @@ pub fn build_router(app: AppState) -> Router {
         .route(
             "/admin/settings/authentication/password-min-len",
             post(crate::handlers::settings::password_min_len_post),
+        )
+        .route(
+            "/admin/settings/authentication/password-min-len-confirm",
+            get(crate::handlers::settings::password_min_len_confirm_get)
+                .post(crate::handlers::settings::password_min_len_confirm_post),
         )
         .route(
             "/admin/settings/authentication/hibp-mode",

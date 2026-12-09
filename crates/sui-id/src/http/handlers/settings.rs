@@ -192,6 +192,23 @@ pub struct IdleTimeoutForm {
     pub secs: i64,
 }
 
+/// Displays either "off" (`0`) or the raw number, for the confirm
+/// screen's identity line — not localized further; a count has no
+/// grammatical gender or plural form to translate.
+fn idle_timeout_value_label(secs: i64, t: &'static sui_id_i18n::Strings) -> String {
+    if secs == 0 {
+        t.status_off.to_owned()
+    } else {
+        secs.to_string()
+    }
+}
+
+/// `0.99.0` stage 1 §3.3: strengthening (a shorter timeout, or turning
+/// it on from off) saves immediately, like `hibp_mode_post`. A
+/// weakening is never saved here — direction is decided from the
+/// *stored* value and the submitted one, inside this request, never
+/// from anything the form claims about itself — so it redirects to the
+/// confirm screen instead, carrying only the value the person picked.
 pub async fn idle_timeout_post(
     state_ext: AppStateExt,
     CurrentAdmin(admin_id, _, _): CurrentAdmin,
@@ -206,11 +223,126 @@ pub async fn idle_timeout_post(
             "idle_session_timeout_secs out of range".into(),
         )));
     }
-    let now = app.clock.now();
-    sui_id_store::commands::change_idle_session_timeout(&app.db, admin_id, form.secs, now)
+    let current = sui_id_store::repos::server_settings::get(&app.db)
         .await
-        .map_err(|e| HttpError::html(CoreError::from(e)))?;
-    Ok(axum::response::Redirect::to("/admin/settings/security").into_response())
+        .map_err(|e| HttpError::html(CoreError::from(e)))?
+        .idle_session_timeout_secs;
+
+    match sui_id_store::models::classify_idle_timeout_change(current, form.secs) {
+        sui_id_store::models::SettingChange::Unchanged => {
+            Ok(Redirect::to("/admin/settings/security").into_response())
+        }
+        sui_id_store::models::SettingChange::Strengthened => {
+            let now = app.clock.now();
+            match sui_id_store::commands::change_idle_session_timeout(
+                &app.db,
+                admin_id,
+                form.secs,
+                sui_id_store::commands::SettingAuthority::StrengthenOnly,
+                now,
+            )
+            .await
+            {
+                Ok(_outcome) => Ok(Redirect::to("/admin/settings/security").into_response()),
+                Err(sui_id_store::StoreError::Conflict) => Ok(Redirect::to(&format!(
+                    "/admin/settings/security/idle-timeout-confirm?secs={}",
+                    form.secs
+                ))
+                .into_response()),
+                Err(e) => Err(HttpError::html(CoreError::from(e))),
+            }
+        }
+        sui_id_store::models::SettingChange::Weakened => Ok(Redirect::to(&format!(
+            "/admin/settings/security/idle-timeout-confirm?secs={}",
+            form.secs
+        ))
+        .into_response()),
+    }
+}
+
+/// `GET /admin/settings/security/idle-timeout-confirm?secs=<new>` — no
+/// step-up is asked to view it; the confirm `POST` asks for one,
+/// immediately before it saves (same split as `hibp_mode_confirm_get`).
+pub async fn idle_timeout_confirm_get(
+    state_ext: AppStateExt,
+    CurrentAdminOrAuditor(_admin_id, _role, ref actor, admin_username): CurrentAdminOrAuditor,
+    crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
+    jar: CookieJar,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Result<Response, HttpError> {
+    if !actor.can_write() {
+        return Err(crate::errors::HttpError::html_403_auditor());
+    }
+    let State(app) = state_ext;
+    let t = lang.strings();
+    let new_secs: i64 = q
+        .get("secs")
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(|| HttpError::html(CoreError::BadRequest("invalid secs".into())))?;
+    let current = sui_id_store::repos::server_settings::get(&app.db)
+        .await
+        .map_err(|e| HttpError::html(CoreError::from(e)))?
+        .idle_session_timeout_secs;
+    let token = crate::csrf::ensure_token(&jar);
+    let data = sui_id_web::SettingsIdleTimeoutConfirmData {
+        old_label: idle_timeout_value_label(current, t),
+        new_label: idle_timeout_value_label(new_secs, t),
+        new_secs,
+        session_lifetime_hours: sui_id_core::session::SESSION_LIFETIME_HOURS,
+        csrf_token: token.clone(),
+        admin_username,
+    };
+    let resp = Html(sui_id_web::render_settings_idle_timeout_confirm(
+        data,
+        app.is_dev_mode,
+        lang,
+    ))
+    .into_response();
+    Ok(with_csrf_cookie(resp, &app, &token))
+}
+
+/// `POST /admin/settings/security/idle-timeout-confirm` — CSRF,
+/// `confirmed=1`, a fresh step-up, then the same direction check the
+/// save route uses, re-derived from the *current* stored value.
+#[derive(Debug, serde::Deserialize)]
+pub struct IdleTimeoutConfirmForm {
+    #[serde(rename = "_csrf", default)]
+    pub csrf: String,
+    #[serde(default)]
+    pub confirmed: String,
+    pub secs: i64,
+}
+
+pub async fn idle_timeout_confirm_post(
+    state_ext: AppStateExt,
+    CurrentAdmin(admin_id, _, _username): CurrentAdmin,
+    ctx: crate::handlers::SessionContext,
+    jar: CookieJar,
+    axum::Form(form): axum::Form<IdleTimeoutConfirmForm>,
+) -> Result<Response, HttpError> {
+    let State(app) = state_ext;
+    crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
+    crate::handlers::require_confirmed(&form.confirmed)?;
+    let step_up_target = crate::handlers::StepUpTarget::ChangeIdleTimeout(form.secs);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
+        return Ok(redirect);
+    }
+    let now = app.clock.now();
+    if let Err(e) = sui_id_store::commands::change_idle_session_timeout(
+        &app.db,
+        admin_id,
+        form.secs,
+        sui_id_store::commands::SettingAuthority::Confirmed {
+            session_id: ctx.session_id,
+        },
+        now,
+    )
+    .await
+    {
+        return crate::handlers::gated_command_error(CoreError::from(e), &step_up_target);
+    }
+    Ok(Redirect::to("/admin/settings/security").into_response())
 }
 
 /// POST /admin/settings/security/max-sessions
@@ -224,6 +356,18 @@ pub struct MaxSessionsForm {
     pub cap: i64,
 }
 
+/// Displays either "off" (`0`) or the raw number — same convention as
+/// `idle_timeout_value_label`.
+fn max_sessions_value_label(cap: i64, t: &'static sui_id_i18n::Strings) -> String {
+    if cap == 0 {
+        t.status_off.to_owned()
+    } else {
+        cap.to_string()
+    }
+}
+
+/// `0.99.0` stage 1 §3.3: same strengthen-direct / weaken-confirm shape
+/// as `idle_timeout_post`.
 pub async fn max_sessions_post(
     state_ext: AppStateExt,
     CurrentAdmin(admin_id, _, _): CurrentAdmin,
@@ -237,11 +381,121 @@ pub async fn max_sessions_post(
             "max_concurrent_sessions out of range".into(),
         )));
     }
-    let now = app.clock.now();
-    sui_id_store::commands::change_max_concurrent_sessions(&app.db, admin_id, form.cap, now)
+    let current = sui_id_store::repos::server_settings::get(&app.db)
         .await
-        .map_err(|e| HttpError::html(CoreError::from(e)))?;
-    Ok(axum::response::Redirect::to("/admin/settings/security").into_response())
+        .map_err(|e| HttpError::html(CoreError::from(e)))?
+        .max_concurrent_sessions;
+
+    match sui_id_store::models::classify_max_sessions_change(current, form.cap) {
+        sui_id_store::models::SettingChange::Unchanged => {
+            Ok(Redirect::to("/admin/settings/security").into_response())
+        }
+        sui_id_store::models::SettingChange::Strengthened => {
+            let now = app.clock.now();
+            match sui_id_store::commands::change_max_concurrent_sessions(
+                &app.db,
+                admin_id,
+                form.cap,
+                sui_id_store::commands::SettingAuthority::StrengthenOnly,
+                now,
+            )
+            .await
+            {
+                Ok(_outcome) => Ok(Redirect::to("/admin/settings/security").into_response()),
+                Err(sui_id_store::StoreError::Conflict) => Ok(Redirect::to(&format!(
+                    "/admin/settings/security/max-sessions-confirm?cap={}",
+                    form.cap
+                ))
+                .into_response()),
+                Err(e) => Err(HttpError::html(CoreError::from(e))),
+            }
+        }
+        sui_id_store::models::SettingChange::Weakened => Ok(Redirect::to(&format!(
+            "/admin/settings/security/max-sessions-confirm?cap={}",
+            form.cap
+        ))
+        .into_response()),
+    }
+}
+
+/// `GET /admin/settings/security/max-sessions-confirm?cap=<new>`.
+pub async fn max_sessions_confirm_get(
+    state_ext: AppStateExt,
+    CurrentAdminOrAuditor(_admin_id, _role, ref actor, admin_username): CurrentAdminOrAuditor,
+    crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
+    jar: CookieJar,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Result<Response, HttpError> {
+    if !actor.can_write() {
+        return Err(crate::errors::HttpError::html_403_auditor());
+    }
+    let State(app) = state_ext;
+    let t = lang.strings();
+    let new_cap: i64 = q
+        .get("cap")
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(|| HttpError::html(CoreError::BadRequest("invalid cap".into())))?;
+    let current = sui_id_store::repos::server_settings::get(&app.db)
+        .await
+        .map_err(|e| HttpError::html(CoreError::from(e)))?
+        .max_concurrent_sessions;
+    let token = crate::csrf::ensure_token(&jar);
+    let data = sui_id_web::SettingsMaxSessionsConfirmData {
+        old_label: max_sessions_value_label(current, t),
+        new_label: max_sessions_value_label(new_cap, t),
+        new_cap,
+        csrf_token: token.clone(),
+        admin_username,
+    };
+    let resp = Html(sui_id_web::render_settings_max_sessions_confirm(
+        data,
+        app.is_dev_mode,
+        lang,
+    ))
+    .into_response();
+    Ok(with_csrf_cookie(resp, &app, &token))
+}
+
+/// `POST /admin/settings/security/max-sessions-confirm`.
+#[derive(Debug, serde::Deserialize)]
+pub struct MaxSessionsConfirmForm {
+    #[serde(rename = "_csrf", default)]
+    pub csrf: String,
+    #[serde(default)]
+    pub confirmed: String,
+    pub cap: i64,
+}
+
+pub async fn max_sessions_confirm_post(
+    state_ext: AppStateExt,
+    CurrentAdmin(admin_id, _, _username): CurrentAdmin,
+    ctx: crate::handlers::SessionContext,
+    jar: CookieJar,
+    axum::Form(form): axum::Form<MaxSessionsConfirmForm>,
+) -> Result<Response, HttpError> {
+    let State(app) = state_ext;
+    crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
+    crate::handlers::require_confirmed(&form.confirmed)?;
+    let step_up_target = crate::handlers::StepUpTarget::ChangeMaxSessions(form.cap);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
+        return Ok(redirect);
+    }
+    let now = app.clock.now();
+    if let Err(e) = sui_id_store::commands::change_max_concurrent_sessions(
+        &app.db,
+        admin_id,
+        form.cap,
+        sui_id_store::commands::SettingAuthority::Confirmed {
+            session_id: ctx.session_id,
+        },
+        now,
+    )
+    .await
+    {
+        return crate::handlers::gated_command_error(CoreError::from(e), &step_up_target);
+    }
+    Ok(Redirect::to("/admin/settings/security").into_response())
 }
 
 // ---------- 認証 ----------
@@ -321,6 +575,35 @@ pub struct PasswordMinLenForm {
     pub password_min_len: String,
 }
 
+async fn password_min_len_invalid_response(
+    app: &crate::state::AppState,
+    lang: sui_id_i18n::Locale,
+    jar: &CookieJar,
+    username: String,
+) -> Result<Response, HttpError> {
+    let t = lang.strings();
+    let data = authentication_data(app, true, username).await?;
+    let flash = Some(sui_id_web::Flash {
+        kind: sui_id_web::FlashKind::Error,
+        text: (t.settings_auth_min_length_flash_invalid)(
+            sui_id_store::commands::PASSWORD_MIN_LEN_FLOOR as usize,
+            sui_id_store::commands::PASSWORD_MIN_LEN_CEILING as usize,
+        ),
+    });
+    let token = csrf::ensure_token(jar);
+    let html = sui_id_web::render_settings_authentication(data, flash, token.clone(), lang);
+    Ok(with_csrf_cookie(
+        (axum::http::StatusCode::BAD_REQUEST, Html(html)).into_response(),
+        app,
+        &token,
+    ))
+}
+
+/// `0.99.0` stage 1 §3.3: same strengthen-direct / weaken-confirm shape
+/// as `idle_timeout_post`/`max_sessions_post`/`hibp_mode_post`. The
+/// floor/ceiling range (RFC 151) is checked here, before any direction
+/// is decided, so a malformed or out-of-range submission always gets
+/// the existing inline flash, never a redirect to the confirm screen.
 pub async fn password_min_len_post(
     state_ext: AppStateExt,
     CurrentAdmin(admin_id, _, username): CurrentAdmin,
@@ -331,41 +614,136 @@ pub async fn password_min_len_post(
     let State(app) = state_ext;
     crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
 
-    let parsed = form.password_min_len.trim().parse::<i64>().ok();
-    let outcome = match parsed {
-        Some(n) => {
-            let now = app.clock.now();
-            sui_id_store::commands::change_password_min_len(&app.db, admin_id, n, now)
-                .await
-                .map(|_| ())
-        }
-        None => Err(sui_id_store::StoreError::PasswordMinLenOutOfRange {
-            floor: sui_id_store::commands::PASSWORD_MIN_LEN_FLOOR,
-            ceiling: sui_id_store::commands::PASSWORD_MIN_LEN_CEILING,
-        }),
+    let floor = sui_id_store::commands::PASSWORD_MIN_LEN_FLOOR;
+    let ceiling = sui_id_store::commands::PASSWORD_MIN_LEN_CEILING;
+    let Some(new_len) = form
+        .password_min_len
+        .trim()
+        .parse::<i64>()
+        .ok()
+        .filter(|n| (floor..=ceiling).contains(n))
+    else {
+        return password_min_len_invalid_response(&app, lang, &jar, username).await;
     };
 
-    match outcome {
-        Ok(()) => {
-            Ok(axum::response::Redirect::to("/admin/settings/authentication").into_response())
+    let current = sui_id_store::repos::server_settings::get(&app.db)
+        .await
+        .map_err(|e| HttpError::html(CoreError::from(e)))?
+        .password_min_len;
+
+    match sui_id_store::models::classify_password_min_len_change(current, new_len) {
+        sui_id_store::models::SettingChange::Unchanged => {
+            Ok(Redirect::to("/admin/settings/authentication").into_response())
         }
-        Err(sui_id_store::StoreError::PasswordMinLenOutOfRange { floor, ceiling }) => {
-            let t = lang.strings();
-            let data = authentication_data(&app, true, username).await?;
-            let flash = Some(sui_id_web::Flash {
-                kind: sui_id_web::FlashKind::Error,
-                text: (t.settings_auth_min_length_flash_invalid)(floor as usize, ceiling as usize),
-            });
-            let token = csrf::ensure_token(&jar);
-            let html = sui_id_web::render_settings_authentication(data, flash, token.clone(), lang);
-            Ok(with_csrf_cookie(
-                (axum::http::StatusCode::BAD_REQUEST, Html(html)).into_response(),
-                &app,
-                &token,
-            ))
+        sui_id_store::models::SettingChange::Strengthened => {
+            let now = app.clock.now();
+            match sui_id_store::commands::change_password_min_len(
+                &app.db,
+                admin_id,
+                new_len,
+                sui_id_store::commands::SettingAuthority::StrengthenOnly,
+                now,
+            )
+            .await
+            {
+                Ok(_outcome) => Ok(Redirect::to("/admin/settings/authentication").into_response()),
+                Err(sui_id_store::StoreError::Conflict) => Ok(Redirect::to(&format!(
+                    "/admin/settings/authentication/password-min-len-confirm?len={new_len}"
+                ))
+                .into_response()),
+                Err(e) => Err(HttpError::html(CoreError::from(e))),
+            }
         }
-        Err(e) => Err(HttpError::html(CoreError::from(e))),
+        sui_id_store::models::SettingChange::Weakened => Ok(Redirect::to(&format!(
+            "/admin/settings/authentication/password-min-len-confirm?len={new_len}"
+        ))
+        .into_response()),
     }
+}
+
+/// Displays the raw number — there is no "off" sentinel for this
+/// setting, unlike idle timeout / session cap.
+fn password_min_len_value_label(len: i64) -> String {
+    len.to_string()
+}
+
+/// `GET /admin/settings/authentication/password-min-len-confirm?len=<new>`.
+pub async fn password_min_len_confirm_get(
+    state_ext: AppStateExt,
+    CurrentAdminOrAuditor(_admin_id, _role, ref actor, admin_username): CurrentAdminOrAuditor,
+    crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
+    jar: CookieJar,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Result<Response, HttpError> {
+    if !actor.can_write() {
+        return Err(crate::errors::HttpError::html_403_auditor());
+    }
+    let State(app) = state_ext;
+    let new_len: i64 = q
+        .get("len")
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(|| HttpError::html(CoreError::BadRequest("invalid len".into())))?;
+    let current = sui_id_store::repos::server_settings::get(&app.db)
+        .await
+        .map_err(|e| HttpError::html(CoreError::from(e)))?
+        .password_min_len;
+    let token = crate::csrf::ensure_token(&jar);
+    let data = sui_id_web::SettingsPasswordMinLenConfirmData {
+        old_label: password_min_len_value_label(current),
+        new_label: password_min_len_value_label(new_len),
+        new_len,
+        csrf_token: token.clone(),
+        admin_username,
+    };
+    let resp = Html(sui_id_web::render_settings_password_min_len_confirm(
+        data,
+        app.is_dev_mode,
+        lang,
+    ))
+    .into_response();
+    Ok(with_csrf_cookie(resp, &app, &token))
+}
+
+/// `POST /admin/settings/authentication/password-min-len-confirm`.
+#[derive(Debug, serde::Deserialize)]
+pub struct PasswordMinLenConfirmForm {
+    #[serde(rename = "_csrf", default)]
+    pub csrf: String,
+    #[serde(default)]
+    pub confirmed: String,
+    pub len: i64,
+}
+
+pub async fn password_min_len_confirm_post(
+    state_ext: AppStateExt,
+    CurrentAdmin(admin_id, _, _username): CurrentAdmin,
+    ctx: crate::handlers::SessionContext,
+    jar: CookieJar,
+    axum::Form(form): axum::Form<PasswordMinLenConfirmForm>,
+) -> Result<Response, HttpError> {
+    let State(app) = state_ext;
+    crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
+    crate::handlers::require_confirmed(&form.confirmed)?;
+    let step_up_target = crate::handlers::StepUpTarget::ChangePasswordMinLen(form.len);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
+        return Ok(redirect);
+    }
+    let now = app.clock.now();
+    if let Err(e) = sui_id_store::commands::change_password_min_len(
+        &app.db,
+        admin_id,
+        form.len,
+        sui_id_store::commands::SettingAuthority::Confirmed {
+            session_id: ctx.session_id,
+        },
+        now,
+    )
+    .await
+    {
+        return crate::handlers::gated_command_error(CoreError::from(e), &step_up_target);
+    }
+    Ok(Redirect::to("/admin/settings/authentication").into_response())
 }
 
 // ---------- パスワード漏洩チェック (RFC 149 Q3b) ----------
@@ -416,10 +794,10 @@ pub async fn hibp_mode_post(
         .hibp_mode;
 
     match sui_id_store::models::classify_hibp_mode_change(current, new_mode) {
-        sui_id_store::models::HibpModeChange::Unchanged => {
+        sui_id_store::models::SettingChange::Unchanged => {
             Ok(Redirect::to("/admin/settings/authentication").into_response())
         }
-        sui_id_store::models::HibpModeChange::Strengthened => {
+        sui_id_store::models::SettingChange::Strengthened => {
             let now = app.clock.now();
             // The command re-decides the direction inside its own
             // transaction. If another administrator raised the mode since
@@ -443,7 +821,7 @@ pub async fn hibp_mode_post(
                 Err(e) => Err(HttpError::html(CoreError::from(e))),
             }
         }
-        sui_id_store::models::HibpModeChange::Weakened => Ok(Redirect::to(&format!(
+        sui_id_store::models::SettingChange::Weakened => Ok(Redirect::to(&format!(
             "/admin/settings/authentication/hibp-mode-confirm?mode={}",
             new_mode.as_str()
         ))

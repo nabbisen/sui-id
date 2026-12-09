@@ -418,6 +418,10 @@ pub struct Strings {
     pub step_up_action_disable_federation_provider: &'static str,
     pub step_up_action_delete_federation_provider: &'static str,
     pub step_up_action_change_hibp_mode: &'static str,
+    /// `0.99.0` stage 1 §3.3.
+    pub step_up_action_change_idle_timeout: &'static str,
+    pub step_up_action_change_max_sessions: &'static str,
+    pub step_up_action_change_password_min_len: &'static str,
     pub step_up_action_confirm_email_settings: &'static str,
     /// RFC 154 D1: label of the password field on the step-up page, shown
     /// to an account with no second factor.
@@ -1130,6 +1134,22 @@ pub struct Strings {
     // ---- Settings: Security extensions (RFC 051) ----
     pub settings_security_idle_timeout_hint: &'static str,
     pub settings_security_max_sessions_hint: &'static str,
+    // `0.99.0` stage 1 §3.3: weakening either session-limit setting
+    // (idle timeout off or longer; session cap off or higher) redirects
+    // here instead of saving directly.
+    pub settings_security_idle_timeout_confirm_title: &'static str,
+    pub settings_security_idle_timeout_confirm_identity: fn(&str, &str) -> String,
+    /// The argument is [`sui_id_core::session::SESSION_LIFETIME_HOURS`],
+    /// so the sentence states the same number that module enforces.
+    pub settings_security_idle_timeout_confirm_impact_to_off: fn(i64) -> String,
+    pub settings_security_idle_timeout_confirm_impact_longer: &'static str,
+    pub settings_security_idle_timeout_confirm_scope_note: &'static str,
+    pub settings_security_idle_timeout_confirm_button: &'static str,
+    pub settings_security_max_sessions_confirm_title: &'static str,
+    pub settings_security_max_sessions_confirm_identity: fn(&str, &str) -> String,
+    pub settings_security_max_sessions_confirm_impact: &'static str,
+    pub settings_security_max_sessions_confirm_scope_note: &'static str,
+    pub settings_security_max_sessions_confirm_button: &'static str,
     pub settings_security_lockout_hint_1: &'static str,
     pub settings_security_lockout_hint_2_pre: &'static str,
     pub settings_security_lockout_hint_2_post: &'static str,
@@ -1157,6 +1177,14 @@ pub struct Strings {
     pub settings_auth_hibp_confirm_impact_to_off: &'static str,
     pub settings_auth_hibp_confirm_scope_note: &'static str,
     pub settings_auth_hibp_confirm_button: &'static str,
+    // `0.99.0` stage 1 §3.3: lowering the password minimum redirects
+    // here instead of saving directly.
+    pub settings_auth_password_min_len_confirm_title: &'static str,
+    pub settings_auth_password_min_len_confirm_identity: fn(&str, &str) -> String,
+    /// The argument is the new minimum length.
+    pub settings_auth_password_min_len_confirm_impact: fn(i64) -> String,
+    pub settings_auth_password_min_len_confirm_scope_note: &'static str,
+    pub settings_auth_password_min_len_confirm_button: &'static str,
     pub settings_auth_mfa_section: &'static str,
     pub settings_auth_oidc_section: &'static str,
     // Logs tab sections

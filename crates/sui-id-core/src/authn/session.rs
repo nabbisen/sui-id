@@ -18,7 +18,11 @@ use sui_id_store::Database;
 use sui_id_store::models::{AuditLogRow, SessionRow};
 use sui_id_store::repos::{audit, credentials, federation_link, sessions, users};
 
-const SESSION_LIFETIME_HOURS: i64 = 12;
+/// `0.99.0` stage 1 §3.3: `pub` so the idle-timeout-off confirmation
+/// screen's sentence (`crates/sui-id/src/http/handlers/settings.rs`)
+/// states the same number this module enforces, rather than a second
+/// copy of it in the string.
+pub const SESSION_LIFETIME_HOURS: i64 = 12;
 
 /// Progressive backoff curve. Maps a *new* consecutive-failure count
 /// (so n = 1 means "this is the first failure") to an optional lock

@@ -1063,13 +1063,17 @@ impl HibpMode {
     }
 }
 
-/// RFC 149 Q3b §2: lowering the check weakens every account's next
-/// password, and RFC 058 treats that as a dangerous action; raising
-/// it, or leaving it alone, is not. The **one** function that decides
-/// which — every caller asks this, rather than comparing the two
-/// modes itself.
+/// RFC 149 Q3b §2: lowering the HIBP check weakens every account's
+/// next password, and RFC 058 treats that as a dangerous action;
+/// raising it, or leaving it alone, is not. `0.99.0` stage 1 §3.3:
+/// the same three-way classification applies to the idle-session
+/// timeout, the concurrent-session cap, and the password minimum
+/// length — one shared type, not four copies of it. Each setting
+/// keeps its own classifier function (below): the four differ in what
+/// "weaker" means for their own value, never in what the three cases
+/// mean once classified.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HibpModeChange {
+pub enum SettingChange {
     Unchanged,
     Strengthened,
     Weakened,
@@ -1078,11 +1082,51 @@ pub enum HibpModeChange {
 /// Classify a proposed `HibpMode` change. Pure, and total over every
 /// pair of modes — a third mode added later still classifies, by its
 /// own `strength()`, without this function changing.
-pub fn classify_hibp_mode_change(old: HibpMode, new: HibpMode) -> HibpModeChange {
+pub fn classify_hibp_mode_change(old: HibpMode, new: HibpMode) -> SettingChange {
     match new.strength().cmp(&old.strength()) {
-        std::cmp::Ordering::Equal => HibpModeChange::Unchanged,
-        std::cmp::Ordering::Greater => HibpModeChange::Strengthened,
-        std::cmp::Ordering::Less => HibpModeChange::Weakened,
+        std::cmp::Ordering::Equal => SettingChange::Unchanged,
+        std::cmp::Ordering::Greater => SettingChange::Strengthened,
+        std::cmp::Ordering::Less => SettingChange::Weakened,
+    }
+}
+
+/// Shared by [`classify_idle_timeout_change`] and
+/// [`classify_max_sessions_change`]: `0` (off, or uncapped) is the
+/// weakest value either setting can hold — off to any enforced value
+/// is a strengthening, any enforced value to off is a weakening.
+/// Between two enforced (non-zero) values, the smaller one is the
+/// stronger: a shorter idle timeout cuts a session off sooner, and a
+/// lower session cap permits fewer of them.
+fn classify_off_is_weakest(old: i64, new: i64) -> SettingChange {
+    match (old == 0, new == 0) {
+        (false, true) => SettingChange::Weakened,
+        (true, false) => SettingChange::Strengthened,
+        _ if old == new => SettingChange::Unchanged,
+        _ if new < old => SettingChange::Strengthened,
+        _ => SettingChange::Weakened,
+    }
+}
+
+/// `0.99.0` stage 1 §3.3 (S03): classify a proposed idle-session
+/// timeout change. See [`classify_off_is_weakest`].
+pub fn classify_idle_timeout_change(old: i64, new: i64) -> SettingChange {
+    classify_off_is_weakest(old, new)
+}
+
+/// `0.99.0` stage 1 §3.3 (S04): classify a proposed concurrent-session
+/// cap change. See [`classify_off_is_weakest`].
+pub fn classify_max_sessions_change(old: i64, new: i64) -> SettingChange {
+    classify_off_is_weakest(old, new)
+}
+
+/// `0.99.0` stage 1 §3.3 (S11): classify a proposed password-minimum-
+/// length change. Lower is weaker — no `0`/"off" sentinel, unlike
+/// [`classify_idle_timeout_change`] and [`classify_max_sessions_change`].
+pub fn classify_password_min_len_change(old: i64, new: i64) -> SettingChange {
+    match new.cmp(&old) {
+        std::cmp::Ordering::Equal => SettingChange::Unchanged,
+        std::cmp::Ordering::Greater => SettingChange::Strengthened,
+        std::cmp::Ordering::Less => SettingChange::Weakened,
     }
 }
 

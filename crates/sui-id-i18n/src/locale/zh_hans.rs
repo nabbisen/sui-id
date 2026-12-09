@@ -278,6 +278,9 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     step_up_action_disable_federation_provider: "停用此联合登录提供方",
     step_up_action_delete_federation_provider: "删除此联合登录提供方",
     step_up_action_change_hibp_mode: "更改密码泄露检查模式",
+    step_up_action_change_idle_timeout: "更改空闲会话超时",
+    step_up_action_change_max_sessions: "更改并发会话数上限",
+    step_up_action_change_password_min_len: "降低密码最小长度",
     step_up_action_confirm_email_settings: "确认电子邮件设置的更改",
     step_up_password_label: "当前密码",
     step_up_password_hint: "请输入您的当前密码以继续。",
@@ -1020,6 +1023,19 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     // Settings: Security extensions (RFC 051)
     settings_security_idle_timeout_hint: "0 表示禁用。0 < N ≤ 2,592,000（= 30 天）。",
     settings_security_max_sessions_hint: "0 表示禁用。1 ≤ N ≤ 1000。超过时自动撤销最旧的会话（FIFO）。",
+    settings_security_idle_timeout_confirm_title: "要弱化空闲会话超时吗?",
+    settings_security_idle_timeout_confirm_identity: |old, new| format!("{old} \u{2192} {new}"),
+    settings_security_idle_timeout_confirm_impact_to_off: |hours| {
+        format!("空闲会话将不再被自动登出；会话将一直可用，直到达到其固定有效期 {hours} 小时。")
+    },
+    settings_security_idle_timeout_confirm_impact_longer: "未被操作的会话将可用更长时间。",
+    settings_security_idle_timeout_confirm_scope_note: "此设置适用于此后的所有会话，包括已经打开的会话。",
+    settings_security_idle_timeout_confirm_button: "弱化并保存",
+    settings_security_max_sessions_confirm_title: "要弱化并发会话数上限吗?",
+    settings_security_max_sessions_confirm_identity: |old, new| format!("{old} \u{2192} {new}"),
+    settings_security_max_sessions_confirm_impact: "单个账户可同时保持更多会话处于开启状态。",
+    settings_security_max_sessions_confirm_scope_note: "此设置适用于此后的所有账户。",
+    settings_security_max_sessions_confirm_button: "弱化并保存",
     settings_security_lockout_hint_1: "渐进式回退的上限值。失败累计时间不会超过该值。",
     settings_security_lockout_hint_2_pre: "管理员随时可通过 ",
     settings_security_lockout_hint_2_post: " 命令解锁。",
@@ -1044,6 +1060,13 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     settings_auth_hibp_confirm_impact_to_off: "将完全不再与已知泄露数据进行比对。",
     settings_auth_hibp_confirm_scope_note: "此更改适用于此后设置的每一个密码，不会对已在使用的密码重新检查。",
     settings_auth_hibp_confirm_button: "降低并保存",
+    settings_auth_password_min_len_confirm_title: "要降低密码最小长度吗?",
+    settings_auth_password_min_len_confirm_identity: |old, new| format!("{old} \u{2192} {new}"),
+    settings_auth_password_min_len_confirm_impact: |len| {
+        format!("新密码最短可低至 {len} 个字符。现有密码不受影响。")
+    },
+    settings_auth_password_min_len_confirm_scope_note: "此设置适用于此后设置的所有密码，不会缩短或重新检查现有密码。",
+    settings_auth_password_min_len_confirm_button: "降低并保存",
     settings_auth_mfa_section: "双重认证",
     settings_auth_oidc_section: "OIDC / 令牌设置",
     settings_logs_output_section: "日志输出",

@@ -275,6 +275,9 @@ pub static STRINGS_JA: Strings = Strings {
     step_up_action_disable_federation_provider: "このフェデレーションプロバイダーを無効化",
     step_up_action_delete_federation_provider: "このフェデレーションプロバイダーを削除",
     step_up_action_change_hibp_mode: "パスワード漏洩チェックのモードを変更",
+    step_up_action_change_idle_timeout: "アイドルセッションタイムアウトを変更",
+    step_up_action_change_max_sessions: "同時セッション数の上限を変更",
+    step_up_action_change_password_min_len: "パスワードの最小文字数を下げる",
     step_up_action_confirm_email_settings: "メール設定の変更を確認",
     step_up_password_label: "現在のパスワード",
     step_up_password_hint: "続行するには現在のパスワードを入力してください。",
@@ -1038,6 +1041,21 @@ pub static STRINGS_JA: Strings = Strings {
     // Settings: Security extensions (RFC 051)
     settings_security_idle_timeout_hint: "0 = 無効。0 < N ≤ 2,592,000 (= 30 日)。",
     settings_security_max_sessions_hint: "0 = 無効。1 ≤ N ≤ 1000。超過時は最も古いセッションが自動 revoke (FIFO)。",
+    settings_security_idle_timeout_confirm_title: "アイドルタイムアウトを弱めますか?",
+    settings_security_idle_timeout_confirm_identity: |old, new| format!("{old} \u{2192} {new}"),
+    settings_security_idle_timeout_confirm_impact_to_off: |hours| {
+        format!(
+            "アイドルセッションは自動でサインアウトされなくなります。セッションは固定の有効期限である {hours} 時間まで利用可能になります。"
+        )
+    },
+    settings_security_idle_timeout_confirm_impact_longer: "操作されていないセッションがより長く利用可能になります。",
+    settings_security_idle_timeout_confirm_scope_note: "これは今後のすべてのセッションに適用され、既に開いているセッションも含まれます。",
+    settings_security_idle_timeout_confirm_button: "弱めて保存する",
+    settings_security_max_sessions_confirm_title: "同時セッション数の上限を弱めますか?",
+    settings_security_max_sessions_confirm_identity: |old, new| format!("{old} \u{2192} {new}"),
+    settings_security_max_sessions_confirm_impact: "1 つのアカウントが同時に開けるセッション数が増えます。",
+    settings_security_max_sessions_confirm_scope_note: "これは今後のすべてのアカウントに適用されます。",
+    settings_security_max_sessions_confirm_button: "弱めて保存する",
     settings_security_lockout_hint_1: "段階的バックオフの上限値。プログレッシブな失敗時間が積み重なってもこの値を超えません。",
     settings_security_lockout_hint_2_pre: "管理者は ",
     settings_security_lockout_hint_2_post: " コマンドでいつでも解除できます。",
@@ -1062,6 +1080,15 @@ pub static STRINGS_JA: Strings = Strings {
     settings_auth_hibp_confirm_impact_to_off: "漏洩データとの照合自体が行われなくなります。",
     settings_auth_hibp_confirm_scope_note: "この変更は今後設定されるすべてのパスワードに適用されます。既存のパスワードを再チェックするものではありません。",
     settings_auth_hibp_confirm_button: "弱めて保存する",
+    settings_auth_password_min_len_confirm_title: "パスワードの最小文字数を下げますか?",
+    settings_auth_password_min_len_confirm_identity: |old, new| format!("{old} \u{2192} {new}"),
+    settings_auth_password_min_len_confirm_impact: |len| {
+        format!(
+            "新しいパスワードは最短 {len} 文字まで短くできるようになります。既存のパスワードには影響しません。"
+        )
+    },
+    settings_auth_password_min_len_confirm_scope_note: "これは今後設定されるすべてのパスワードに適用されます。既存のパスワードを短縮したり再チェックしたりすることはありません。",
+    settings_auth_password_min_len_confirm_button: "下げて保存する",
     settings_auth_mfa_section: "2 段階認証",
     settings_auth_oidc_section: "OIDC / トークン設定",
     settings_logs_output_section: "ログ出力",

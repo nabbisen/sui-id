@@ -1,6 +1,5 @@
 use super::{
-    HibpMode, HibpModeChange, Role, SignInTimeSource, UserRow, UserSource,
-    classify_hibp_mode_change,
+    HibpMode, Role, SettingChange, SignInTimeSource, UserRow, UserSource, classify_hibp_mode_change,
 };
 use chrono::Utc;
 
@@ -43,13 +42,13 @@ fn every_pair_classifies_as_its_own_direction() {
             let expected = match (old, new) {
                 (HibpMode::Off, HibpMode::Off)
                 | (HibpMode::Warn, HibpMode::Warn)
-                | (HibpMode::Block, HibpMode::Block) => HibpModeChange::Unchanged,
+                | (HibpMode::Block, HibpMode::Block) => SettingChange::Unchanged,
                 (HibpMode::Off, HibpMode::Warn)
                 | (HibpMode::Off, HibpMode::Block)
-                | (HibpMode::Warn, HibpMode::Block) => HibpModeChange::Strengthened,
+                | (HibpMode::Warn, HibpMode::Block) => SettingChange::Strengthened,
                 (HibpMode::Warn, HibpMode::Off)
                 | (HibpMode::Block, HibpMode::Off)
-                | (HibpMode::Block, HibpMode::Warn) => HibpModeChange::Weakened,
+                | (HibpMode::Block, HibpMode::Warn) => SettingChange::Weakened,
             };
             assert_eq!(got, expected, "{old:?} -> {new:?}");
         }

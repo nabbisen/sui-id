@@ -18,6 +18,7 @@
 
 use crate::errors::{CoreError, CoreResult};
 use crate::password::{hash_password, verify_password};
+use crate::session::SESSION_LIFETIME_HOURS;
 use crate::time::SharedClock;
 use crate::tokens::random_token;
 use crate::totp;
@@ -36,7 +37,6 @@ const RECOVERY_CODE_COUNT: usize = 8;
 /// Length of the URL-safe base64 part of a recovery code (encodes 12 bytes).
 const RECOVERY_CODE_BYTES: usize = 12;
 const PENDING_MFA_TTL_SECS: i64 = 5 * 60;
-const SESSION_LIFETIME_HOURS: i64 = 12;
 
 /// True if the user must complete a second factor before a session is
 /// issued. Either TOTP enrolment or at least one registered WebAuthn

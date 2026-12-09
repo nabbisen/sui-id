@@ -775,6 +775,174 @@ pub fn render_settings_hibp_mode_confirm(
     })
 }
 
+// ── `0.99.0` stage 1 §3.3: weakening idle timeout / session cap /
+// password minimum length ─────────────────────────────────────────────
+
+pub struct SettingsIdleTimeoutConfirmData {
+    /// Already-resolved display labels ("off" or "N seconds"), not the
+    /// raw integers — the same split `SettingsHibpModeConfirmData`
+    /// keeps between a resolved label and the carried-through raw value.
+    pub old_label: String,
+    pub new_label: String,
+    pub new_secs: i64,
+    /// `None` when the new value is `0` ("off"): the impact sentence
+    /// is then the fixed-session-lifetime one, parameterized by
+    /// `SESSION_LIFETIME_HOURS`, not this field.
+    pub session_lifetime_hours: i64,
+    pub csrf_token: String,
+    pub admin_username: String,
+}
+
+pub fn render_settings_idle_timeout_confirm(
+    data: SettingsIdleTimeoutConfirmData,
+    dev_mode: bool,
+    lang: sui_id_i18n::Locale,
+) -> String {
+    render(move || {
+        let t = lang.strings();
+        let admin_username = data.admin_username.clone();
+        let impact = if data.new_secs == 0 {
+            (t.settings_security_idle_timeout_confirm_impact_to_off)(data.session_lifetime_hours)
+        } else {
+            t.settings_security_idle_timeout_confirm_impact_longer
+                .to_owned()
+        };
+        let body = confirm_screen(
+            ConfirmScreenData {
+                title: t.settings_security_idle_timeout_confirm_title.into(),
+                identity: (t.settings_security_idle_timeout_confirm_identity)(
+                    &data.old_label,
+                    &data.new_label,
+                ),
+                impact: Some(impact),
+                impact_count: None,
+                impact_link: None,
+                badge: Some(ReversibilityKind::Recoverable),
+                reversibility_text: Some(
+                    t.settings_security_idle_timeout_confirm_scope_note.into(),
+                ),
+                action_url: "/admin/settings/security/idle-timeout-confirm".into(),
+                csrf_token: data.csrf_token.clone(),
+                extra_hidden: vec![("secs".into(), data.new_secs.to_string())],
+                include_reason_field: false,
+                reason_required: false,
+                notice: None,
+                button_label: t.settings_security_idle_timeout_confirm_button.into(),
+                button_danger: true,
+                cancel_url: "/admin/settings/security".into(),
+            },
+            lang,
+        );
+        view! {
+            <Shell title=t.settings_security_idle_timeout_confirm_title.to_string() nav=Chrome::Console{username: admin_username, item: NavItem::SessionsAndLockout} dev_mode=dev_mode lang=lang csrf_token=data.csrf_token.clone()>
+                {body}
+            </Shell>
+        }
+    })
+}
+
+pub struct SettingsMaxSessionsConfirmData {
+    pub old_label: String,
+    pub new_label: String,
+    pub new_cap: i64,
+    pub csrf_token: String,
+    pub admin_username: String,
+}
+
+pub fn render_settings_max_sessions_confirm(
+    data: SettingsMaxSessionsConfirmData,
+    dev_mode: bool,
+    lang: sui_id_i18n::Locale,
+) -> String {
+    render(move || {
+        let t = lang.strings();
+        let admin_username = data.admin_username.clone();
+        let body = confirm_screen(
+            ConfirmScreenData {
+                title: t.settings_security_max_sessions_confirm_title.into(),
+                identity: (t.settings_security_max_sessions_confirm_identity)(
+                    &data.old_label,
+                    &data.new_label,
+                ),
+                impact: Some(t.settings_security_max_sessions_confirm_impact.into()),
+                impact_count: None,
+                impact_link: None,
+                badge: Some(ReversibilityKind::Recoverable),
+                reversibility_text: Some(
+                    t.settings_security_max_sessions_confirm_scope_note.into(),
+                ),
+                action_url: "/admin/settings/security/max-sessions-confirm".into(),
+                csrf_token: data.csrf_token.clone(),
+                extra_hidden: vec![("cap".into(), data.new_cap.to_string())],
+                include_reason_field: false,
+                reason_required: false,
+                notice: None,
+                button_label: t.settings_security_max_sessions_confirm_button.into(),
+                button_danger: true,
+                cancel_url: "/admin/settings/security".into(),
+            },
+            lang,
+        );
+        view! {
+            <Shell title=t.settings_security_max_sessions_confirm_title.to_string() nav=Chrome::Console{username: admin_username, item: NavItem::SessionsAndLockout} dev_mode=dev_mode lang=lang csrf_token=data.csrf_token.clone()>
+                {body}
+            </Shell>
+        }
+    })
+}
+
+pub struct SettingsPasswordMinLenConfirmData {
+    pub old_label: String,
+    pub new_label: String,
+    pub new_len: i64,
+    pub csrf_token: String,
+    pub admin_username: String,
+}
+
+pub fn render_settings_password_min_len_confirm(
+    data: SettingsPasswordMinLenConfirmData,
+    dev_mode: bool,
+    lang: sui_id_i18n::Locale,
+) -> String {
+    render(move || {
+        let t = lang.strings();
+        let admin_username = data.admin_username.clone();
+        let body = confirm_screen(
+            ConfirmScreenData {
+                title: t.settings_auth_password_min_len_confirm_title.into(),
+                identity: (t.settings_auth_password_min_len_confirm_identity)(
+                    &data.old_label,
+                    &data.new_label,
+                ),
+                impact: Some((t.settings_auth_password_min_len_confirm_impact)(
+                    data.new_len,
+                )),
+                impact_count: None,
+                impact_link: None,
+                badge: Some(ReversibilityKind::Recoverable),
+                reversibility_text: Some(
+                    t.settings_auth_password_min_len_confirm_scope_note.into(),
+                ),
+                action_url: "/admin/settings/authentication/password-min-len-confirm".into(),
+                csrf_token: data.csrf_token.clone(),
+                extra_hidden: vec![("len".into(), data.new_len.to_string())],
+                include_reason_field: false,
+                reason_required: false,
+                notice: None,
+                button_label: t.settings_auth_password_min_len_confirm_button.into(),
+                button_danger: true,
+                cancel_url: "/admin/settings/authentication".into(),
+            },
+            lang,
+        );
+        view! {
+            <Shell title=t.settings_auth_password_min_len_confirm_title.to_string() nav=Chrome::Console{username: admin_username, item: NavItem::SignInSettings} dev_mode=dev_mode lang=lang csrf_token=data.csrf_token.clone()>
+                {body}
+            </Shell>
+        }
+    })
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests;

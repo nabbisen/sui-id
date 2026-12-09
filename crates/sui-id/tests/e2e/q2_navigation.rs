@@ -436,9 +436,16 @@ fn expected_current_for(path_template: &str) -> Option<&'static str> {
         "/admin/federation-providers/{id}/delete-confirm" => Some("/admin/federation-providers"),
         "/admin/settings/basic" => Some("/admin/settings/basic"),
         "/admin/settings/security" => Some("/admin/settings/security"),
+        // `0.99.0` stage 1 §3.3: same group as `/admin/settings/security`
+        // itself, mirroring `hibp-mode-confirm`'s own row below.
+        "/admin/settings/security/idle-timeout-confirm" => Some("/admin/settings/security"),
+        "/admin/settings/security/max-sessions-confirm" => Some("/admin/settings/security"),
         "/admin/audit" => Some("/admin/audit"),
         "/admin/settings/authentication" => Some("/admin/settings/authentication"),
         "/admin/settings/authentication/hibp-mode-confirm" => {
+            Some("/admin/settings/authentication")
+        }
+        "/admin/settings/authentication/password-min-len-confirm" => {
             Some("/admin/settings/authentication")
         }
         "/admin/settings/logs" => Some("/admin/settings/logs"),

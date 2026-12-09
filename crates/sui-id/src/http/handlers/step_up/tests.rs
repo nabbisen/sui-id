@@ -212,6 +212,9 @@ every_step_up_target! {
     DisableFederationProvider(FederationProviderId::new()),
     DeleteFederationProvider(FederationProviderId::new()),
     ChangeHibpMode(sui_id_store::models::HibpMode::Block),
+    ChangeIdleTimeout(900),
+    ChangeMaxSessions(5),
+    ChangePasswordMinLen(16),
     ConfirmEmailSettings,
 }
 
