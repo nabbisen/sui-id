@@ -48,25 +48,37 @@ async fn update_client_commits_all_three_events_together() {
         "C02, C03 and C10 each record their own event"
     );
     let recent = repos::audit::recent(&db, 3).await.expect("audit tail");
-    let actions: Vec<&str> = recent.iter().map(|r| r.action.as_str()).collect();
-    assert!(
-        actions.contains(&"client.update"),
-        "C02's event must be among the three: {actions:?}"
+    let by_action: std::collections::BTreeMap<&str, Option<&str>> = recent
+        .iter()
+        .map(|r| (r.action.as_str(), r.note.as_deref()))
+        .collect();
+
+    // RFC 156 §6 row 9, exactly: each of the three notes in full, not
+    // merely a `step_up=` substring -- the mutation this guards is a
+    // constant evidence value standing in for one of the three's real,
+    // freshly-computed `step_up` attribute.
+    assert_eq!(
+        by_action.get("client.update").copied().flatten(),
+        Some("step_up=fresh:password:0"),
+        "C02's note: {by_action:?}"
     );
-    assert!(
-        actions.contains(&"client.update_form"),
-        "C03's event must be among the three: {actions:?}"
+    assert_eq!(
+        by_action.get("client.update_form").copied().flatten(),
+        Some(
+            "allowed_scopes_count=2 post_logout_redirect_uris_count=1 consent_policy=always step_up=fresh:password:0"
+        ),
+        "C03's note: {by_action:?}"
     );
-    assert!(
-        actions.contains(&"client.app_identity_changed"),
-        "C10's event must be among the three: {actions:?}"
+    assert_eq!(
+        by_action
+            .get("client.app_identity_changed")
+            .copied()
+            .flatten(),
+        Some(
+            "homepage_uri_changed=true privacy_policy_uri_changed=true tos_uri_changed=true step_up=fresh:password:0"
+        ),
+        "C10's note: {by_action:?}"
     );
-    for row in &recent {
-        assert!(
-            row.note.as_deref().is_some_and(|n| n.contains("step_up=")),
-            "every one of the three must carry its own step_up attribute: {row:?}"
-        );
-    }
 
     let client = repos::clients::get(&db, client_id)
         .await
