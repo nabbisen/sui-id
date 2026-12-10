@@ -57,6 +57,7 @@ mod n2b_account_menu;
 mod n2b_signed_out;
 mod n2c_account_chrome;
 mod n2e_choice_and_match;
+mod no_shared_e2e_ports;
 mod o1_startup_key_check;
 mod o2a_cli_registry;
 mod o2b_docs_use_new_forms;

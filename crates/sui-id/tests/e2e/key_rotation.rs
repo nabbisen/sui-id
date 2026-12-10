@@ -38,7 +38,7 @@ mod check_mode {
             text = text
                 .replace("./sui-id.sqlite", &self.db().display().to_string())
                 .replace("./sui-id.key", &self.key().display().to_string())
-                .replace("127.0.0.1:8801", "127.0.0.1:18815");
+                .replace("127.0.0.1:8801", "127.0.0.1:18940");
             let path = self.dir.path().join("cfg.toml");
             std::fs::write(&path, text).expect("config");
             path
@@ -652,7 +652,7 @@ mod live {
     #[tokio::test]
     async fn full_rotation_succeeds_end_to_end() {
         let h = Home::new();
-        let cfg = h.config(18819);
+        let cfg = h.config(18943);
         h.create(&cfg).await;
         let old_key_body = std::fs::read_to_string(h.key()).expect("old key");
 
@@ -885,7 +885,7 @@ mod live {
     #[tokio::test]
     async fn a_failed_rotation_never_prints_rotation_complete() {
         let h = Home::new();
-        let cfg = h.config(18823);
+        let cfg = h.config(18944);
         h.create(&cfg).await;
         std::fs::write(
             h.dir.path().join("t.key.new"),
@@ -1078,7 +1078,7 @@ mod recovery {
     #[tokio::test]
     async fn an_admin_command_cleans_a_leftover_and_reports_it_on_stderr_first() {
         let home = Home::new();
-        let cfg = home.config(18816);
+        let cfg = home.config(18941);
         let paths = seed_leftover(&home, JournalState::Intent).await;
 
         let out = home.run(
@@ -1110,7 +1110,7 @@ mod recovery {
         use std::time::{Duration, Instant};
 
         let home = Home::new();
-        let cfg = home.config(18817);
+        let cfg = home.config(18942);
         let paths = seed_leftover(&home, JournalState::Intent).await;
 
         let mut child = Command::new(BIN)
