@@ -9,10 +9,26 @@
   by one (D7).
 - Proposed the same day, and revised before the decision, after a second review against the project's principles.
 
-**Whose turn it is:** the implementation role's, on [`0.99.0` stage 1](0.99.0-stage-1-every-gated-action-records-its-proof-2026-12-09.md),
-dispatched 2026-12-09. It can start now. This RFC is closed; [`0.99.0`'s scope](cycle-and-0.99.0-scope-2026-12-08.md)
-is answered (§4, §8). Stage 1 also carries RFC 156 §8's two items and its closure assessment's three tests. The
-architect writes RFC 155 and M5 stage 2's dispatch meanwhile.
+**Whose turn it is:** the implementation role's, on
+[stage 1's follow-up](0.99.0-stage-1-follow-up-a-real-age-and-a-port-each-2026-12-10.md), dispatched 2026-12-10. It can
+start now. It changes tests only:
+- a real step-up age in the store tests (RFC 156 row 9);
+- a port for each e2e test.
+
+This RFC is closed. [`0.99.0`'s scope](cycle-and-0.99.0-scope-2026-12-08.md) is answered (§4, §8). Meanwhile the
+architect writes RFC 155 and M5 stage 2's dispatch.
+
+**`0.99.0` stage 1 landed 2026-12-10** (`main` at `a4556799`, by fast-forward, after two fix rounds; CI
+`48526425026`, 29 of 29). It delivered:
+- B4 on thirteen commands;
+- C02, C03 and C10 in one transaction;
+- a confirmation screen, with a fresh proof, for a weakening of S03, S04 or S11;
+- passkey completion outcomes;
+- the step-up catalogue check;
+- RFC 156's three closure tests.
+
+Every `door` route is swept with a stale session and a fresh one. The fresh side asserts a recorded step-up age of at
+least 7 seconds, so a constant `0` fails. **RFC 156 rows 7 and 11 now hold. Row 9 holds once the follow-up lands.**
 
 **`serde_json` exposure, published 2026-12-08:**
 [`serde-json-rustsec-2026-0650-exposure-2026-12-08.md`](serde-json-rustsec-2026-0650-exposure-2026-12-08.md).
