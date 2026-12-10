@@ -1,6 +1,9 @@
 # RFC 156 — Every dangerous administrator action asks for a proof
 
-**Status.** Accepted
+**Status.** Implemented (v0.98.1; its last three closure tests landed on `main` after that release)
+**Closure reviewed on.** 2026-12-10, on the architect's [closure record](../handoffs/156-every-dangerous-administrator-action-asks-for-a-proof/closure-completed-2026-12-10.md), after the [assessment at `0.98.1`](../handoffs/156-every-dangerous-administrator-action-asks-for-a-proof/closure-assessment-0.98.1-2026-12-09.md).
+**Closure approved by.** `@nabbisen`, 2026-12-08, accepting this RFC with its closure prerequisites (*Approved by*, below).
+**Closure evidence.** The [assessment at `0.98.1`](../handoffs/156-every-dangerous-administrator-action-asks-for-a-proof/closure-assessment-0.98.1-2026-12-09.md) holds eight §6 conditions; the [closure record](../handoffs/156-every-dangerous-administrator-action-asks-for-a-proof/closure-completed-2026-12-10.md) holds the other three (rows 7, 9 and 11), each with its tests and a mutation that makes them fail. Released in `0.98.1`; the three tests landed in `0.99.0` stage 1 (`a4556799`) and its follow-up (`fb7c62ea`).
 **Accepted on.** 2026-12-08
 **Approved by.** `@nabbisen`, 2026-12-08: *"Accept as written (Recommended)"*. The five points new in this RFC were put to
 `@nabbisen` in the question (S12 and the migration; an unchanged mode records nothing; the system principal widened to dev

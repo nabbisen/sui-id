@@ -9,14 +9,19 @@
   by one (D7).
 - Proposed the same day, and revised before the decision, after a second review against the project's principles.
 
-**Whose turn it is:** the implementation role's, on
-[stage 1's follow-up](0.99.0-stage-1-follow-up-a-real-age-and-a-port-each-2026-12-10.md), dispatched 2026-12-10. It can
-start now. It changes tests only:
-- a real step-up age in the store tests (RFC 156 row 9);
-- a port for each e2e test.
+**Whose turn it is:** the architect's. Next come three items: RFC 155 (a second factor for administrators, which
+becomes stage 2 once accepted), the browser smoke job's dispatch, and M5 stage 2's dispatch. The implementation role has
+nothing queued until one of them is dispatched. This RFC is closed. [`0.99.0`'s scope](cycle-and-0.99.0-scope-2026-12-08.md)
+is answered (§4, §8).
 
-This RFC is closed. [`0.99.0`'s scope](cycle-and-0.99.0-scope-2026-12-08.md) is answered (§4, §8). Meanwhile the
-architect writes RFC 155 and M5 stage 2's dispatch.
+**Stage 1's [follow-up](0.99.0-stage-1-follow-up-a-real-age-and-a-port-each-2026-12-10.md) landed 2026-12-10**
+(`main` at `fb7c62ea`, by fast-forward, first pass; CI `48556353445` on `main`, 29 of 29). It changed tests only:
+- 25 store assertions now seed the proof at `t`, act at `t + 7s` and assert `fresh:password:7`, so a constant `0`
+  fails;
+- each e2e test has its own port, and `every_e2e_port_is_bound_by_at_most_one_test` fails on a repeat.
+
+With it, RFC 156's row 9 holds, and [RFC 156](../../done/156-every-dangerous-administrator-action-asks-for-a-proof.md)
+closed ([closure record](../156-every-dangerous-administrator-action-asks-for-a-proof/closure-completed-2026-12-10.md)).
 
 **`0.99.0` stage 1 landed 2026-12-10** (`main` at `a4556799`, by fast-forward, after two fix rounds; CI
 `48526425026`, 29 of 29). It delivered:
@@ -28,7 +33,7 @@ architect writes RFC 155 and M5 stage 2's dispatch.
 - RFC 156's three closure tests.
 
 Every `door` route is swept with a stale session and a fresh one. The fresh side asserts a recorded step-up age of at
-least 7 seconds, so a constant `0` fails. **RFC 156 rows 7 and 11 now hold. Row 9 holds once the follow-up lands.**
+least 7 seconds, so a constant `0` fails. **RFC 156 rows 7 and 11 hold from here.**
 
 **`serde_json` exposure, published 2026-12-08:**
 [`serde-json-rustsec-2026-0650-exposure-2026-12-08.md`](serde-json-rustsec-2026-0650-exposure-2026-12-08.md).

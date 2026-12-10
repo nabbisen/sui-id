@@ -71,7 +71,6 @@ slot is `104`). One **parallel namespace** also exists:
 | 096 | [Upstream OIDC Federation Validation](./done/096-upstream-oidc-federation-validation.md) | **Implemented (v0.93.0)**; M4-A closed 2026-10-17, M4-B closed 2026-11-23 | the mid-capability model (implementation and testing agent) |
 | 098 | [Documentation Authority and Reconciliation](./done/098-documentation-authority-reconciliation.md) | M5 | mid-capability model |
 | 139 | [Getting Started leaves its warnings in other documents](./accepted/139-getting-started-leaves-its-warnings-elsewhere.md) | cycle C — documentation only | the mid-capability model (implementation and testing agent) |
-| 156 | [Every dangerous administrator action asks for a proof](./accepted/156-every-dangerous-administrator-action-asks-for-a-proof.md) | `0.98.1` — [handoff](./handoffs/156-every-dangerous-administrator-action-asks-for-a-proof/README.md) | the mid-capability model (implementation and testing agent) |
 | 102 | [Authentication that cannot be audited does not succeed](./done/102-authentication-fails-closed-without-audit.md) | **Implemented, closed 2026-09-22** | mid-capability model |
 | 103 | [Administrator-issued account recovery](./done/103-administrator-issued-account-recovery.md) | **Implemented, closed 2026-09-24** | mid-capability model |
 | 110 | [An RFC header may not legislate](./done/110-rfc-header-governance-guard.md) | cycle A | mid-capability model |
@@ -163,6 +162,7 @@ the move. The paths below are current.
 | 152 | [What a relying party asks for, sui-id honours or refuses](./done/152-what-a-relying-party-can-rely-on.md) **(Implemented, v0.96.0)** | [152-what-a-relying-party-can-rely-on](./handoffs/152-what-a-relying-party-can-rely-on/README.md): `prompt`, `max_age` and `auth_time`; userinfo's profile scope; a signing key published before it signs; discovery's claims. Cycle Q, beside RFC 149 |
 | 153 | [The browser returns to the application after a form](./done/153-the-browser-returns-to-the-application.md) **(Implemented, v0.97.1)** | [153-the-browser-returns-to-the-application](./handoffs/153-the-browser-returns-to-the-application/README.md): `form-action 'self'` kept; forms whose next step is an application end on a page that continues by itself. `0.97.0`'s R6, on planeter's report |
 | 154 | [Step-up asks every account for a proof](./done/154-step-up-asks-every-account-for-a-proof.md) **(Implemented, v0.98.0)** | [154-step-up-asks-every-account-for-a-proof](./handoffs/154-step-up-asks-every-account-for-a-proof/README.md) |
+| 156 | [Every dangerous administrator action asks for a proof](./done/156-every-dangerous-administrator-action-asks-for-a-proof.md) **(Implemented, v0.98.1; closed 2026-12-10)** | [156-every-dangerous-administrator-action-asks-for-a-proof](./handoffs/156-every-dangerous-administrator-action-asks-for-a-proof/README.md) |
 
 ### Implemented — Mockup Integration epic (Phase 0 → Phase 8)
 
