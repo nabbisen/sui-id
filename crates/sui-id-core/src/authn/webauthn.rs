@@ -140,6 +140,7 @@ pub async fn start_registration(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn finish_registration(
     db: &Database,
     clock: &SharedClock,

@@ -27,6 +27,7 @@ pub(crate) struct Outcome {
 
 /// Every backtick-quoted, dot-separated event name inside `text`. Used on
 /// the doc's opening paragraph, which the caller has already isolated.
+#[allow(clippy::expect_used)]
 fn backticked_event_names(text: &str) -> BTreeSet<String> {
     let re = regex::Regex::new(r"`([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)`").expect("fixed pattern");
     re.captures_iter(text).map(|c| c[1].to_string()).collect()

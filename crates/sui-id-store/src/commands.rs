@@ -8891,6 +8891,7 @@ impl SealedCommandEvent<C02> for C02Event {
 /// C02's write and event, on a transaction the caller already holds —
 /// shared by [`update_client_basic`]'s own `db.with_tx` and
 /// [`update_client`]'s merged one (`0.99.0` stage 1 §3.2).
+#[allow(clippy::too_many_arguments)]
 fn update_client_basic_within_tx(
     tx: &rusqlite::Transaction<'_>,
     admin: UserId,
