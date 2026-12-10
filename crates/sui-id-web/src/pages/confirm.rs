@@ -857,6 +857,11 @@ pub fn render_settings_max_sessions_confirm(
     render(move || {
         let t = lang.strings();
         let admin_username = data.admin_username.clone();
+        let impact = if data.new_cap == 0 {
+            t.settings_security_max_sessions_confirm_impact_to_off
+        } else {
+            t.settings_security_max_sessions_confirm_impact_higher
+        };
         let body = confirm_screen(
             ConfirmScreenData {
                 title: t.settings_security_max_sessions_confirm_title.into(),
@@ -864,7 +869,7 @@ pub fn render_settings_max_sessions_confirm(
                     &data.old_label,
                     &data.new_label,
                 ),
-                impact: Some(t.settings_security_max_sessions_confirm_impact.into()),
+                impact: Some(impact.into()),
                 impact_count: None,
                 impact_link: None,
                 badge: Some(ReversibilityKind::Recoverable),

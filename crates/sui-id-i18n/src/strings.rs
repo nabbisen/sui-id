@@ -1147,7 +1147,14 @@ pub struct Strings {
     pub settings_security_idle_timeout_confirm_button: &'static str,
     pub settings_security_max_sessions_confirm_title: &'static str,
     pub settings_security_max_sessions_confirm_identity: fn(&str, &str) -> String,
-    pub settings_security_max_sessions_confirm_impact: &'static str,
+    /// Fix round F4 (`0.99.0` stage 1): split from the one sentence this
+    /// field used to cover both cases with, the same reason the idle
+    /// timeout's own to-off case gets
+    /// [`Self::settings_security_idle_timeout_confirm_impact_to_off`]
+    /// instead of its "longer" sentence — "Off" can be misread as "no
+    /// sessions", and "more" understates "any number".
+    pub settings_security_max_sessions_confirm_impact_to_off: &'static str,
+    pub settings_security_max_sessions_confirm_impact_higher: &'static str,
     pub settings_security_max_sessions_confirm_scope_note: &'static str,
     pub settings_security_max_sessions_confirm_button: &'static str,
     pub settings_security_lockout_hint_1: &'static str,
