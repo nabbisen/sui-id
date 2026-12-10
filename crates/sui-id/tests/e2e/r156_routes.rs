@@ -70,6 +70,21 @@ fn fresh_totp_age(note: &str) -> Option<i64> {
         .ok()
 }
 
+/// Asserts a recorded event's note carries `step_up=fresh:totp:<age>`
+/// with a real, non-constant age -- shared by `drive_door_route`'s own
+/// sweep and every hand-written door test below it, so a bare
+/// `contains("step_up=fresh:totp:")` check (which a fixed, wrong
+/// `fresh:totp:0` would equally pass) can't drift back in through a
+/// case not driven by the sweep.
+fn assert_fresh_totp_note(note: Option<&str>, context: &str) {
+    let age = note.and_then(fresh_totp_age);
+    assert!(
+        age.is_some_and(|a| a >= 7),
+        "{context}: note must carry step_up=fresh:totp: with an age of at least 7, \
+         computed from refresh_step_up_for_sweep's 7-second backdate: {note:?}"
+    );
+}
+
 async fn get(state: &AppState, path: &str, session: &str) -> axum::response::Response {
     build_router(state.clone())
         .oneshot(
@@ -1015,17 +1030,12 @@ async fn drive_door_route(
                 "{path}: expected exactly one {action} row among the new ones: {new_rows:?}"
             );
             let row = matches[0];
-            let age = row.note.as_deref().and_then(fresh_totp_age);
-            // At least 7, from `refresh_step_up_for_sweep`'s own backdate --
-            // never a tighter upper bound: the full suite's own scheduling
-            // jitter under load pushed one route's observed age to 18s,
-            // which a narrow 7..=12 band flagged as if it were a bug.
-            // The age can only grow from 7, never shrink below it.
-            assert!(
-                age.is_some_and(|a| a >= 7),
-                "{path}: note must carry step_up=fresh:totp: with an age of at least 7, \
-                 computed from refresh_step_up_for_sweep's 7-second backdate: {row:?}"
-            );
+            // Never a tighter upper bound than assert_fresh_totp_note's own
+            // `>= 7`: the full suite's own scheduling jitter under load
+            // pushed one route's observed age to 18s, which a narrow
+            // 7..=12 band flagged as if it were a bug. The age can only
+            // grow from 7, never shrink below it.
+            assert_fresh_totp_note(row.note.as_deref(), path);
         }
         None => {
             assert_eq!(
@@ -1592,7 +1602,7 @@ async fn door_settings_email_confirm() {
         "a stale confirm must write nothing"
     );
 
-    refresh_step_up(&state, &session).await;
+    refresh_step_up_for_sweep(&state, &session).await;
     let before = audit_count(&state).await;
     let resp = post(
         &state,
@@ -1620,12 +1630,7 @@ async fn door_settings_email_confirm() {
         .next()
         .expect("a row");
     assert_eq!(row.action, "settings.pending_change.applied");
-    assert!(
-        row.note
-            .as_deref()
-            .is_some_and(|n| n.contains("step_up=fresh:totp:")),
-        "note must carry step_up=fresh:totp: : {row:?}"
-    );
+    assert_fresh_totp_note(row.note.as_deref(), "door_settings_email_confirm");
 }
 
 #[tokio::test]
@@ -1718,7 +1723,7 @@ async fn door_me_security_mfa_enroll_confirm() {
         "a stale confirm must write nothing"
     );
 
-    refresh_step_up(&state, &session).await;
+    refresh_step_up_for_sweep(&state, &session).await;
     let csrf = fetch_csrf(&state, &session).await;
     let now = chrono::Utc::now().timestamp();
     let code = totp::code_for_step(&secret, now / 30).await;
@@ -1749,12 +1754,7 @@ async fn door_me_security_mfa_enroll_confirm() {
         .next()
         .expect("a row");
     assert_eq!(row.action, "auth.mfa.factor_added");
-    assert!(
-        row.note
-            .as_deref()
-            .is_some_and(|n| n.contains("step_up=fresh:totp:")),
-        "note must carry step_up=fresh:totp: : {row:?}"
-    );
+    assert_fresh_totp_note(row.note.as_deref(), "door_me_security_mfa_enroll_confirm");
 }
 
 #[tokio::test]
@@ -1878,7 +1878,7 @@ async fn door_me_security_passkey_register_complete() {
     );
 
     // -- fresh: a genuine ceremony through register/start, then complete --
-    refresh_step_up(&state, &session).await;
+    refresh_step_up_for_sweep(&state, &session).await;
     let csrf = fetch_csrf(&state, &session).await;
     let passkey = SoftPasskey::generate(vec![9, 9, 9, 9]);
     let (webauthn_pending, nickname_cookie, credential) =
@@ -1926,11 +1926,9 @@ async fn door_me_security_passkey_register_complete() {
         .next()
         .expect("a row");
     assert_eq!(row.action, "auth.mfa.factor_added");
-    assert!(
-        row.note
-            .as_deref()
-            .is_some_and(|n| n.contains("step_up=fresh:totp:")),
-        "note must carry step_up=fresh:totp: : {row:?}"
+    assert_fresh_totp_note(
+        row.note.as_deref(),
+        "door_me_security_passkey_register_complete",
     );
 }
 
