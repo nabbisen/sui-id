@@ -138,7 +138,7 @@ const AUDIT_EVENTS_MD: &str = "\
 
 ## User management events
 
-Every event below whose own row names a `step_up` attribute records what authorized it, in a `step_up` note field, written in the same transaction as the action: `user.disable` and `mfa.admin_reset`. Other gated actions check the proof when they start, and record no `step_up` field.
+Every event below whose own row names a `step_up` attribute records what authorized it, in a `step_up` note field, written in the same transaction as the action: `user.disable` and `mfa.admin_reset`. Every gated command records it; the two enrolment starts and the two confirmation-screen-only renders write no event at all.
 ";
 
 struct Fixture {

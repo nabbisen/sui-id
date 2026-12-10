@@ -88,7 +88,8 @@ The properties it establishes:
   does.
   `0.99.0` stage 1 extends this further: every gated command re-checks
   inside its own transaction and records what authorized it, in `step_up`
-  — a client's disable, delete and secret rotation; signing-key deletion;
+  — a client's enable, disable, delete and secret rotation; signing-key
+  deletion;
   a person's own TOTP disable, enrolment and recovery-code regeneration;
   passkey registration and deletion; revoking every other session;
   changing an address; and applying a pending SMTP change. And a

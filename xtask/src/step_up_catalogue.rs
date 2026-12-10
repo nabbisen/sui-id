@@ -33,12 +33,15 @@ fn backticked_event_names(text: &str) -> BTreeSet<String> {
 }
 
 /// The doc's own list of events that record `step_up`: the paragraph
-/// between its fixed opening sentence and "Other gated actions check the
-/// proof when they start" (the sentence immediately after the list, in
-/// `docs/src/reference/audit-events.md`).
+/// between its fixed opening sentence and "Every gated command records
+/// it" (the sentence immediately after the list, in
+/// `docs/src/reference/audit-events.md`; fix round F5 -- the previous
+/// marker, "Other gated actions check the proof when they start",
+/// stopped being true once this stage's own fix made every gated
+/// command record the attribute).
 fn doc_step_up_events(text: &str) -> anyhow::Result<BTreeSet<String>> {
     let start_marker = "Every event below whose own row names a `step_up` attribute records";
-    let end_marker = "Other gated actions check the proof";
+    let end_marker = "Every gated command records it";
     let start = text
         .find(start_marker)
         .ok_or_else(|| anyhow::anyhow!("audit-events.md: opening `step_up` sentence not found"))?;

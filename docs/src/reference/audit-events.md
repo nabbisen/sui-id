@@ -60,8 +60,10 @@ the action: `user.disable`, `user.enable`, `user.delete`, `user.role_change`,
 `settings.pending_change.applied`, `settings.pending_change.binding_failed`,
 `settings.hibp_mode.changed`, `settings.idle_timeout.changed`,
 `settings.max_sessions.changed` and `settings.password_min_len.changed`
-(`0.99.0` stage 1 §3.1/§3.3). Other gated actions check the proof when they
-start, and record no `step_up` field (see the threat model).
+(`0.99.0` stage 1 §3.1/§3.3). Every gated command records it; the two
+enrolment starts (MFA, passkey) and the two confirmation-screen-only
+renders (an email change, for a user and for an administrator) write no
+event at all (see the threat model).
 
 - `fresh:<method>:<seconds>`: the actor stepped up with `method` (`totp`,
   `webauthn`, `password` — RFC 154 D1, a not-federated account with no
