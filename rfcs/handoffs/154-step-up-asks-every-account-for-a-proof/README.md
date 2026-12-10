@@ -9,9 +9,10 @@
   by one (D7).
 - Proposed the same day, and revised before the decision, after a second review against the project's principles.
 
-**Whose turn it is:** the architect's. Next come three items: RFC 155 (a second factor for administrators, which
-becomes stage 2 once accepted), the browser smoke job's dispatch, and M5 stage 2's dispatch. The implementation role has
-nothing queued until one of them is dispatched. This RFC is closed. [`0.99.0`'s scope](cycle-and-0.99.0-scope-2026-12-08.md)
+**Whose turn it is:** the implementation role's, on the browser smoke job
+([dispatch](../153-the-browser-returns-to-the-application/0.99.0-browser-smoke-job-2026-12-11.md), 2026-12-11). They
+can start now. The architect's: RFC 155 (a second factor for administrators, which becomes stage 2 once accepted),
+then M5 stage 2's dispatch. This RFC is closed. [`0.99.0`'s scope](cycle-and-0.99.0-scope-2026-12-08.md)
 is answered (§4, §8).
 
 **Stage 1's [follow-up](0.99.0-stage-1-follow-up-a-real-age-and-a-port-each-2026-12-10.md) landed 2026-12-10**

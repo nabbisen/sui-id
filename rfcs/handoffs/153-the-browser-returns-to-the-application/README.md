@@ -8,6 +8,14 @@
 - Reported by the planeter team the same day.
 - Built as `0.97.0`'s **R6**.
 
+**Whose turn it is:** the implementation role's, on the browser smoke job. They can start now.
+
+**Browser smoke job dispatched 2026-12-11:**
+[`0.99.0-browser-smoke-job-2026-12-11.md`](0.99.0-browser-smoke-job-2026-12-11.md). It is §8's follow-up: a lane,
+G25, that signs in through a real Chromium from a second origin, in three cases (E1, E6 and E5). Each case fails when
+its own exit is reverted to a 303, as the architect measured with the
+[prototype](browser-smoke-prototype-2026-12-11.py). The lane adds a section to the RFC that owns it, this one.
+
 **R6 dispatched 2026-12-04:**
 [`0.97.0-r6-the-browser-returns-2026-12-04.md`](0.97.0-r6-the-browser-returns-2026-12-04.md).
 
