@@ -32,6 +32,7 @@ static AUDIT_TOKEN_INTROSPECT_DESCRIPTOR: MustAttemptDescriptor = MustAttemptDes
         name: "kind",
         description: "the token's kind (access/refresh), when known",
         required: false,
+        required_when: None,
     }],
 };
 
@@ -49,6 +50,7 @@ static AUDIT_TOKEN_REVOKE_DESCRIPTOR: MustAttemptDescriptor = MustAttemptDescrip
         name: "token_type_hint",
         description: "the client's token_type_hint, if sent",
         required: false,
+        required_when: None,
     }],
 };
 

@@ -164,6 +164,16 @@ pub struct AttributeSpec {
     /// Class-A runner rolls back an event that omits a required attribute
     /// (RFC 102 B4's `step_up` is the first required attribute).
     pub required: bool,
+    /// `Some((other_name, other_value))`: the attribute is required exactly
+    /// when the event's `other_name` attribute equals `other_value` --
+    /// checked by the same runner, alongside `required` (`0.99.0` stage 1
+    /// fix round, F2). For a descriptor shared by more than one event shape
+    /// (RFC 094's `client.dev_secret_set` row; `auth.sessions.revoked`'s
+    /// `U19_SESSIONS_REVOKED`, shared by `Revoked` and
+    /// `RevokedBySelfService`), this is how one attribute can be mandatory
+    /// for one shape and absent for another without `required: true`
+    /// rolling back the shape that never carries it.
+    pub required_when: Option<(&'static str, &'static str)>,
 }
 
 /// Stable identifier for every distinct audit event name in the registry.
@@ -434,6 +444,11 @@ pub enum AuditEventKind {
     /// emitted; no command can construct this event because no command can
     /// construct a context for that command in the first place.
     ProofOnlySystemPrincipalForbidden,
+    /// Proof-only — see [`ProofOnlyRequiredWhenCommand`] (`0.99.0` stage 1
+    /// fix round, F2). Exists only so this module's own tests can drive
+    /// `required_when` through the real `class_a_body` path; never emitted
+    /// by production code.
+    ProofOnlyRequiredWhen,
     /// `auth.federation.takeover_blocked` — RFC 096-B1 stage 6b, the one
     /// converted Class-B site: an upstream identity's email collides with
     /// a local account already linked to a different provider.
@@ -1301,6 +1316,20 @@ impl Database {
     }
 }
 
+/// Whether `spec` must be present on this event: unconditionally
+/// (`required`), or because `required_when`'s named attribute carries the
+/// value it names. A spec can be neither `required` nor matched by
+/// `required_when` and still be present (an ordinary optional attribute);
+/// this only decides whether its *absence* rolls the transaction back.
+fn attribute_is_required(spec: &AttributeSpec, present: &AuditAttributes) -> bool {
+    spec.required
+        || spec.required_when.is_some_and(|(other_name, other_value)| {
+            present
+                .iter()
+                .any(|(k, v)| k == other_name && v == other_value)
+        })
+}
+
 /// The Class-A audit-and-append body. Shared by [`Database::class_a_in`]
 /// (async, opens its own transaction) and [`run_sealed_command_in_tx`]
 /// (sync, given a transaction already open — a migration's Rust step,
@@ -1343,28 +1372,27 @@ where
     let descriptor = C::descriptor(&event);
     let target = event.target();
     let audit_result = event.result();
-    let attributes = match event.attributes().and_then(|a| {
-        match descriptor
-            .attributes
-            .iter()
-            .find(|spec| spec.required && !a.iter().any(|(k, _)| k == spec.name))
-        {
-            Some(missing) => Err(AuditBuildError::MissingRequiredAttribute(missing.name)),
-            None => Ok(a),
-        }
-    }) {
-        Ok(a) => a,
-        Err(build_err) => {
-            #[allow(clippy::expect_used)]
-            domain_error
-                .lock()
-                .expect("domain_error mutex poisoned")
-                .replace(E::from(StoreError::Integrity(build_err.to_string())));
-            return Err(StoreError::Integrity(
-                "class_a: event-attribute build failed, rolling back".into(),
-            ));
-        }
-    };
+    let attributes =
+        match event.attributes().and_then(|a| {
+            match descriptor.attributes.iter().find(|spec| {
+                attribute_is_required(spec, &a) && !a.iter().any(|(k, _)| k == spec.name)
+            }) {
+                Some(missing) => Err(AuditBuildError::MissingRequiredAttribute(missing.name)),
+                None => Ok(a),
+            }
+        }) {
+            Ok(a) => a,
+            Err(build_err) => {
+                #[allow(clippy::expect_used)]
+                domain_error
+                    .lock()
+                    .expect("domain_error mutex poisoned")
+                    .replace(E::from(StoreError::Integrity(build_err.to_string())));
+                return Err(StoreError::Integrity(
+                    "class_a: event-attribute build failed, rolling back".into(),
+                ));
+            }
+        };
     let row = build_audit_row(descriptor, context, target, audit_result, &attributes);
     #[cfg(test)]
     if fault_injector.is_some_and(|f| f.take_before_append()) {
@@ -1795,6 +1823,67 @@ impl SealedCommandEvent<ProofOnlyForbiddenSystemPrincipalCommand>
 
     fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
         AuditAttributes::builder().build()
+    }
+}
+
+// ── F2 proof scaffolding (`0.99.0` stage 1 fix round) ───────────────────
+
+static PROOF_ONLY_REQUIRED_WHEN_DESCRIPTOR: EventDescriptor = EventDescriptor {
+    kind: AuditEventKind::ProofOnlyRequiredWhen,
+    name: "proof_only.required_when",
+    class: AuditClass::Atomic,
+    actor: ActorRequirement::None,
+    target: TargetRequirement::None,
+    attributes: &[
+        AttributeSpec {
+            name: "mode",
+            description: "`strict` or `lenient`",
+            required: true,
+            required_when: None,
+        },
+        AttributeSpec {
+            name: "proof",
+            description: "required only when `mode` is `strict`",
+            required: false,
+            required_when: Some(("mode", "strict")),
+        },
+    ],
+};
+
+declare_write_command! {
+    /// Exists solely so this module's own tests
+    /// (`attribute_is_required_*` in `registry/tests.rs`) can drive
+    /// `required_when` through the real `class_a_body` path, the same
+    /// reason [`ProofOnlyForbiddenSystemPrincipalCommand`] exists for
+    /// `system_principal: forbidden`. Not a real inventory row, for the
+    /// same reason: `ID` avoids every real category prefix.
+    command ProofOnlyRequiredWhenCommand = "PROOFONLY-NOT-AN-INVENTORY-ROW-2" {
+        system_principal: permitted;
+        enum ProofOnlyRequiredWhenEvent {
+            Occurred { mode: &'static str, proof: Option<&'static str> } => &PROOF_ONLY_REQUIRED_WHEN_DESCRIPTOR,
+        }
+    }
+}
+
+impl SealedCommandEvent<ProofOnlyRequiredWhenCommand> for ProofOnlyRequiredWhenEvent {
+    fn target(&self) -> Option<AuditTarget> {
+        None
+    }
+
+    fn result(&self) -> AuditResult {
+        AuditResult::Ok
+    }
+
+    fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
+        match self {
+            Self::Occurred { mode, proof } => {
+                let mut builder = AuditAttributes::builder().attribute("mode", *mode);
+                if let Some(proof) = proof {
+                    builder = builder.attribute("proof", *proof);
+                }
+                builder.build()
+            }
+        }
     }
 }
 

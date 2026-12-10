@@ -34,11 +34,13 @@ static AUDIT_CHAIN_VERIFICATION_FAILED_DESCRIPTOR: MustAttemptDescriptor = MustA
             name: "limit",
             description: "how many of the most recent rows were checked",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "detail",
             description: "the store error's own message",
             required: true,
+            required_when: None,
         },
     ],
 };

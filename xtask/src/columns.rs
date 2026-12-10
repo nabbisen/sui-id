@@ -112,19 +112,70 @@ fn struct_field<'a>(s: &'a ExprStruct, name: &str) -> Option<&'a Expr> {
         .map(|f| &f.expr)
 }
 
-/// One `AttributeSpec { name: "...", required: ... }` found either inline
-/// in an `attributes: &[…]` array or as a `const` the array names by
-/// identifier.
-fn attribute_from_struct(s: &ExprStruct) -> Option<(String, bool)> {
+/// Whether an `AttributeSpec` is unconditionally required, never required,
+/// or required exactly when another attribute of the same event carries a
+/// named value (`0.99.0` stage 1 fix round, F2 -- `required_when` on the
+/// real type). One enum, not a bare `bool`, so a reader of the parsed
+/// registry sees which shape a name has, the same way the real struct's
+/// two fields do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum AttributeRequirement {
+    Required,
+    Optional,
+    RequiredWhen(String, String),
+}
+
+/// `required_when`'s own value, as the real field's type reads: `None`, or
+/// `Some((other_name, other_value))` with both literal strings. Returns
+/// `None` (the outer `Option`) when `expr` is neither shape -- the same
+/// "not in a shape this reader understands" tolerance `attribute_from_struct`
+/// already has for other fields, not a hard parse error.
+fn option_tuple_of_strs(expr: &Expr) -> Option<Option<(String, String)>> {
+    match expr {
+        Expr::Path(p) if path_last_ident(&p.path).as_deref() == Some("None") => Some(None),
+        Expr::Call(c) => {
+            let is_some = matches!(&*c.func, Expr::Path(p) if path_last_ident(&p.path).as_deref() == Some("Some"));
+            if !is_some || c.args.len() != 1 {
+                return None;
+            }
+            let Expr::Tuple(t) = &c.args[0] else {
+                return None;
+            };
+            if t.elems.len() != 2 {
+                return None;
+            }
+            let a = str_literal(&t.elems[0])?;
+            let b = str_literal(&t.elems[1])?;
+            Some(Some((a, b)))
+        }
+        _ => None,
+    }
+}
+
+/// One `AttributeSpec { name: "...", required: ..., required_when: ... }`
+/// found either inline in an `attributes: &[…]` array or as a `const` the
+/// array names by identifier. `required_when` is read when present;
+/// absent (an older literal, or a fixture predating F2) reads as `None`,
+/// the same default the real field has no implicit default for, but which
+/// this reader tolerates rather than rejecting the whole descriptor over.
+fn attribute_from_struct(s: &ExprStruct) -> Option<(String, AttributeRequirement)> {
     let name = struct_field(s, "name").and_then(str_literal)?;
     let required = struct_field(s, "required").and_then(bool_literal)?;
-    Some((name, required))
+    let required_when = struct_field(s, "required_when")
+        .and_then(option_tuple_of_strs)
+        .flatten();
+    let requirement = match (required, required_when) {
+        (true, _) => AttributeRequirement::Required,
+        (false, Some((k, v))) => AttributeRequirement::RequiredWhen(k, v),
+        (false, None) => AttributeRequirement::Optional,
+    };
+    Some((name, requirement))
 }
 
 /// `const NAME: AttributeSpec = AttributeSpec { .. };`, file-scoped --
 /// `rust_registry.py`'s own `consts` map is rebuilt per file too, so a
 /// same-named const in a different file is never cross-referenced.
-fn attribute_const(item: &syn::ItemConst) -> Option<(String, (String, bool))> {
+fn attribute_const(item: &syn::ItemConst) -> Option<(String, (String, AttributeRequirement))> {
     if !is_type_named(&item.ty, "AttributeSpec") {
         return None;
     }
@@ -134,18 +185,18 @@ fn attribute_const(item: &syn::ItemConst) -> Option<(String, (String, bool))> {
     attribute_from_struct(s).map(|spec| (item.ident.to_string(), spec))
 }
 
-/// Resolve `attributes: &[…]` into a name -> required map. Each element is
-/// either an inline `AttributeSpec { .. }` literal or a bare identifier
+/// Resolve `attributes: &[…]` into a name -> requirement map. Each element
+/// is either an inline `AttributeSpec { .. }` literal or a bare identifier
 /// naming a file-scoped const; anything else contributes nothing (the same
 /// silent skip `rust_registry.py`'s own loop falls through to when neither
 /// shape matches at a position).
 fn resolve_attributes(
     descriptor: &ExprStruct,
-    attribute_consts: &BTreeMap<String, (String, bool)>,
+    attribute_consts: &BTreeMap<String, (String, AttributeRequirement)>,
     failures: &mut Vec<String>,
     where_: &str,
     event_name: &str,
-) -> BTreeMap<String, bool> {
+) -> BTreeMap<String, AttributeRequirement> {
     let mut out = BTreeMap::new();
     let Some(attrs_expr) = struct_field(descriptor, "attributes") else {
         return out;
@@ -160,8 +211,8 @@ fn resolve_attributes(
     for elem in &arr.elems {
         match elem {
             Expr::Struct(s) => {
-                if let Some((name, required)) = attribute_from_struct(s) {
-                    out.insert(name, required);
+                if let Some((name, requirement)) = attribute_from_struct(s) {
+                    out.insert(name, requirement);
                 }
             }
             Expr::Path(p) => {
@@ -169,8 +220,8 @@ fn resolve_attributes(
                     continue;
                 };
                 match attribute_consts.get(&ident) {
-                    Some((name, required)) => {
-                        out.insert(name.clone(), *required);
+                    Some((name, requirement)) => {
+                        out.insert(name.clone(), requirement.clone());
                     }
                     None => failures.push(format!(
                         "{where_}: descriptor {event_name} names attribute `{ident}`, which is \
@@ -197,7 +248,7 @@ pub(crate) struct Descriptor {
     pub(crate) static_name: String,
     pub(crate) klass: String,
     pub(crate) actor: String,
-    pub(crate) attributes: BTreeMap<String, bool>,
+    pub(crate) attributes: BTreeMap<String, AttributeRequirement>,
     pub(crate) file: String,
     pub(crate) line: usize,
 }
@@ -213,7 +264,7 @@ fn read_file(rel: &str, raw: &str, failures: &mut Vec<String>) -> BTreeMap<Strin
         return out;
     };
 
-    let mut attribute_consts: BTreeMap<String, (String, bool)> = BTreeMap::new();
+    let mut attribute_consts: BTreeMap<String, (String, AttributeRequirement)> = BTreeMap::new();
     for item in &file.items {
         if let Item::Const(c) = item
             && let Some((ident, spec)) = attribute_const(c)
@@ -459,13 +510,22 @@ pub(crate) fn check(
 
         if let Some(note) = row.cells.get("note fields") {
             let in_doc = step_up_required.is_match(note);
-            let in_code = d.attributes.get("step_up").copied() == Some(true);
+            let step_up_requirement = d.attributes.get("step_up");
+            let in_code = matches!(step_up_requirement, Some(AttributeRequirement::Required));
             if in_doc && !in_code {
-                failures.push(format!(
-                    "(step_up) line {}: {}: the note says `step_up` (required); the descriptor \
-                     has no required `step_up` attribute",
-                    row.line, row.event
-                ));
+                if let Some(AttributeRequirement::RequiredWhen(k, v)) = step_up_requirement {
+                    failures.push(format!(
+                        "(step_up) line {}: {}: the note says `step_up` (required) \
+                         unconditionally; the descriptor only requires it when `{k}` is `{v}`",
+                        row.line, row.event
+                    ));
+                } else {
+                    failures.push(format!(
+                        "(step_up) line {}: {}: the note says `step_up` (required); the \
+                         descriptor has no required `step_up` attribute",
+                        row.line, row.event
+                    ));
+                }
             }
             if in_code && !in_doc {
                 failures.push(format!(

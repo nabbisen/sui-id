@@ -252,7 +252,7 @@ impl Fixture {
         // for that check's own dedicated coverage.
         f.write(
             "docs/src/reference/audit-events.md",
-            "# Audit event reference\n\nEvery event below whose own row names a `step_up` attribute records what authorized it, in a `step_up` note field, written in the same transaction as the action: `user.disable` and `mfa.admin_reset`. Other gated actions check the proof when they start, and record no `step_up` field.\n",
+            "# Audit event reference\n\nEvery event below whose own row names a `step_up` attribute records what authorized it, in a `step_up` note field, written in the same transaction as the action: `user.disable` and `mfa.admin_reset`. Every gated command records it; the two enrolment starts and the two confirmation-screen-only renders write no event at all.\n",
         );
         f
     }
@@ -484,6 +484,30 @@ fn a_step_up_marker_on_a_command_without_the_attribute_is_caught() {
         "(step_up)",
         "user.create",
         "no required `step_up` attribute",
+    ]);
+}
+
+#[test]
+fn a_doc_claiming_unconditional_step_up_names_the_real_condition() {
+    // `0.99.0` stage 1 fix round, F2: `required_when` lets one descriptor
+    // require `step_up` only for part of its own shape (`auth.sessions.revoked`'s
+    // real case). The matrix's own cell must say so too, not claim a plain
+    // `(required)` -- and when it does, the message names the real condition
+    // rather than just "no required `step_up` attribute", since there is one,
+    // conditionally.
+    let src = COMMANDS_RS.replace(
+        "        },\n        STEP_UP_ATTRIBUTE,\n    ],\n};\n\nstatic U07_RESET",
+        "        },\n        AttributeSpec {\n            name: \"step_up\",\n            \
+         description: \"\",\n            required: false,\n            required_when: \
+         Some((\"reason\", \"forced\")),\n        },\n    ],\n};\n\nstatic U07_RESET",
+    );
+    assert_ne!(src, COMMANDS_RS);
+    let f = Fixture::new();
+    f.source(&src);
+    f.assert_red(&[
+        "(step_up)",
+        "user.disable",
+        "only requires it when `reason` is `forced`",
     ]);
 }
 

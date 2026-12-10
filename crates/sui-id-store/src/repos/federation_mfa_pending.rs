@@ -529,6 +529,7 @@ pub static AUDIT_MFA_REQUIRED_DESCRIPTOR: MustAttemptDescriptor = MustAttemptDes
         name: "provider_id",
         description: "internal id of the federation provider this sign-in was for",
         required: false,
+        required_when: None,
     }],
 };
 
@@ -621,6 +622,7 @@ pub static AUDIT_MFA_REJECTED_DESCRIPTOR: MustAttemptDescriptor = MustAttemptDes
         name: "reason",
         description: "which closed proof-rejection reason this was: totp, recovery, webauthn, malformed, or method_mismatch",
         required: true,
+        required_when: None,
     }],
 };
 
@@ -635,6 +637,7 @@ pub static AUDIT_MFA_EXHAUSTED_DESCRIPTOR: MustAttemptDescriptor = MustAttemptDe
         name: "attempt_limit",
         description: "the fixed cap reached (always 5 — RFC 096 :731)",
         required: true,
+        required_when: None,
     }],
 };
 
@@ -649,6 +652,7 @@ pub static AUDIT_MFA_INVALIDATED_DESCRIPTOR: MustAttemptDescriptor = MustAttempt
         name: "reason",
         description: "which closed invalidation reason this was: expired, provider_changed, provider_disabled, link_changed, user_inactive, factor_changed, or ceremony_invalid",
         required: true,
+        required_when: None,
     }],
 };
 
@@ -672,11 +676,13 @@ pub static AUDIT_MFA_SUCCESS_DESCRIPTOR: MustAttemptDescriptor = MustAttemptDesc
             name: "method",
             description: "the second factor: \"totp\", \"recovery_code\" or \"webauthn\"",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "evicted",
             description: "older sessions revoked to keep the user within the concurrent-session cap",
             required: false,
+            required_when: None,
         },
     ],
 };

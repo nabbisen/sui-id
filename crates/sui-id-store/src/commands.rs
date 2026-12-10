@@ -52,6 +52,7 @@ const STEP_UP_ATTRIBUTE: AttributeSpec = AttributeSpec {
     name: "step_up",
     description: "what authorized the action: \"fresh:<method>:<seconds>\" (method totp, webauthn, or -- RFC 154 D1/D2, an account with no second factor -- password or federated), written by a session-bound caller, or \"not_applicable:system_principal\", written by a caller that took no session at all -- the CLI, or dev mode's own seeding (RFC 156 fix round F5). A row written before RFC 154 stage 2 may instead read \"not_required:no_second_factor\" (stage 1's federated interim); that value no longer occurs for any administrator",
     required: true,
+    required_when: None,
 };
 
 /// The only `step_up` value a system-principal entry records.
@@ -249,6 +250,7 @@ static K01_ROTATED: EventDescriptor = EventDescriptor {
             name: "algorithm",
             description: "the new key's signing algorithm",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "starts_signing_at",
@@ -256,11 +258,13 @@ static K01_ROTATED: EventDescriptor = EventDescriptor {
                 `created_at` plus `JWKS_MAX_AGE_SECS`, since it is newer \
                 than every prior key the moment it is inserted",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "reason",
             description: "operator-supplied reason for the rotation, if given",
             required: false,
+            required_when: None,
         },
         STEP_UP_ATTRIBUTE,
     ],
@@ -374,6 +378,7 @@ static U22_FAILURE: EventDescriptor = EventDescriptor {
         name: "count",
         description: "failed-login counter value after this attempt",
         required: false,
+        required_when: None,
     }],
 };
 
@@ -388,12 +393,14 @@ static U22_LOCKOUT: EventDescriptor = EventDescriptor {
             name: "count",
             description: "failed-login counter value that crossed the threshold",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "locked_for_secs",
             description: "the lock window's length in seconds, as computed by the caller's \
                 backoff policy",
             required: false,
+            required_when: None,
         },
     ],
 };
@@ -573,6 +580,7 @@ static U02_DISABLE: EventDescriptor = EventDescriptor {
             name: "reason",
             description: "operator-supplied reason for the disable, if given",
             required: false,
+            required_when: None,
         },
         STEP_UP_ATTRIBUTE,
     ],
@@ -732,6 +740,7 @@ static U04_DELETE: EventDescriptor = EventDescriptor {
             name: "reason",
             description: "operator-supplied reason for the deletion, if given",
             required: false,
+            required_when: None,
         },
         STEP_UP_ATTRIBUTE,
     ],
@@ -829,11 +838,13 @@ static U05_ROLE_CHANGE: EventDescriptor = EventDescriptor {
             name: "old_role",
             description: "the user's role before the change",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "new_role",
             description: "the user's role after the change",
             required: false,
+            required_when: None,
         },
         STEP_UP_ATTRIBUTE,
     ],
@@ -960,21 +971,25 @@ static U07_ADMIN_RESET: EventDescriptor = EventDescriptor {
             name: "totp",
             description: "whether a TOTP enrollment was removed (\"removed\" or \"absent\")",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "passkeys",
             description: "number of WebAuthn credentials removed",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "reason",
             description: "operator-supplied reason for the reset, if given",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "via",
             description: "\"cli\" when `sui-id admin reset-mfa` issued the reset; absent for the web path",
             required: false,
+            required_when: None,
         },
         STEP_UP_ATTRIBUTE,
     ],
@@ -1250,16 +1265,19 @@ static U09_CHANGED_SELF: EventDescriptor = EventDescriptor {
             name: "sessions_revoked",
             description: "count of other sessions revoked by this change",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "refresh_tokens_revoked",
             description: "count of refresh tokens revoked by this change",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "lockout_cleared",
             description: "the password failure count this change cleared, present only when a counter was non-zero or a lock was live (RFC 118 D5); the second-factor lock and count are never cleared",
             required: false,
+            required_when: None,
         },
     ],
 };
@@ -1383,16 +1401,19 @@ static U10_RESET_COMPLETED: EventDescriptor = EventDescriptor {
             name: "origin",
             description: "where the consumed token came from: \"email\" (forgot-password), \"web\" (an administrator) or \"cli\" (the operator)",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "hibp",
             description: "\"warned\" when the new password appears in a known breach and the deployment's HIBP mode is `warn` (RFC 115 D9); absent otherwise",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "lockout_cleared",
             description: "the password failure count this change cleared, present only when a counter was non-zero or a lock was live (RFC 118 D5); the second-factor lock and count are never cleared",
             required: false,
+            required_when: None,
         },
     ],
 };
@@ -1525,26 +1546,31 @@ static U37_ISSUED: EventDescriptor = EventDescriptor {
             name: "reason",
             description: "the operator's recorded reason for issuing the link",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "via",
             description: "\"web\" (an administrator) or \"cli\" (the operator)",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "expires_at",
             description: "when the link stops working (RFC 3339, UTC)",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "invalidated",
             description: "how many of the target's outstanding links this issuance invalidated",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "provisioning",
             description: "\"1\" when the link was issued for a just-created account and counted against the provisioning ceiling (RFC 115 D11); absent otherwise",
             required: false,
+            required_when: None,
         },
         STEP_UP_ATTRIBUTE,
     ],
@@ -1969,11 +1995,13 @@ static U38_DISPLAY_NAME_CHANGE: EventDescriptor = EventDescriptor {
             name: "old_display_name",
             description: "the user's display name before the change",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "new_display_name",
             description: "the user's display name after the change",
             required: false,
+            required_when: None,
         },
     ],
 };
@@ -2073,11 +2101,13 @@ static U39_LANGUAGE_CHANGE: EventDescriptor = EventDescriptor {
             name: "old_language",
             description: "the user's preferred language before the change",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "new_language",
             description: "the user's preferred language after the change",
             required: false,
+            required_when: None,
         },
     ],
 };
@@ -2180,11 +2210,13 @@ static U40_USERNAME_CHANGE: EventDescriptor = EventDescriptor {
             name: "old_username",
             description: "the user's username before the rename",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "new_username",
             description: "the user's username after the rename",
             required: false,
+            required_when: None,
         },
         STEP_UP_ATTRIBUTE,
     ],
@@ -2317,11 +2349,13 @@ static U41_USERNAME_RELEASE: EventDescriptor = EventDescriptor {
             name: "username",
             description: "the released username",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "last_holder_id",
             description: "the id of the user who last held it",
             required: false,
+            required_when: None,
         },
         STEP_UP_ATTRIBUTE,
     ],
@@ -2439,6 +2473,7 @@ static U42_VERIFIED: EventDescriptor = EventDescriptor {
         name: "token_id",
         description: "the id of the verification token that was consumed",
         required: true,
+        required_when: None,
     }],
 };
 
@@ -2541,6 +2576,7 @@ static U11_SELF: EventDescriptor = EventDescriptor {
             name: "request_id",
             description: "the id of the pending change that was created",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "outcome",
@@ -2548,6 +2584,7 @@ static U11_SELF: EventDescriptor = EventDescriptor {
                 account and no request was created; `directory` when the target is a directory \
                 (LDAP) user; `own_account` when an administrator named their own account",
             required: false,
+            required_when: None,
         },
         STEP_UP_ATTRIBUTE,
     ],
@@ -2564,6 +2601,7 @@ static U11_ADMIN: EventDescriptor = EventDescriptor {
             name: "request_id",
             description: "the id of the pending change that was created",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "outcome",
@@ -2571,6 +2609,7 @@ static U11_ADMIN: EventDescriptor = EventDescriptor {
                 account and no request was created; `directory` when the target is a directory \
                 (LDAP) user; `own_account` when an administrator named their own account",
             required: false,
+            required_when: None,
         },
         STEP_UP_ATTRIBUTE,
     ],
@@ -2806,12 +2845,14 @@ static U44_CHANGED: EventDescriptor = EventDescriptor {
             name: "request_id",
             description: "the id of the change request that was confirmed",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "initiated_by",
             description: "the administrator's user id, when the request was started from the \
                 user's page rather than by the account holder",
             required: false,
+            required_when: None,
         },
     ],
 };
@@ -2999,6 +3040,7 @@ static U45_SELF: EventDescriptor = EventDescriptor {
         name: "request_id",
         description: "the id of the change request that was cancelled",
         required: true,
+        required_when: None,
     }],
 };
 
@@ -3012,6 +3054,7 @@ static U45_ADMIN: EventDescriptor = EventDescriptor {
         name: "request_id",
         description: "the id of the change request that was cancelled",
         required: true,
+        required_when: None,
     }],
 };
 
@@ -3134,6 +3177,7 @@ static T04_ROTATED: EventDescriptor = EventDescriptor {
         name: "family_id",
         description: "the rotation family the presented token belonged to",
         required: false,
+        required_when: None,
     }],
 };
 
@@ -3148,11 +3192,13 @@ static T04_THEFT_DETECTED: EventDescriptor = EventDescriptor {
             name: "family_id",
             description: "the rotation family that was revoked",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "family_revoked_count",
             description: "how many still-active family members were revoked in this sweep",
             required: false,
+            required_when: None,
         },
     ],
 };
@@ -3322,16 +3368,19 @@ static L01_SUCCESS: EventDescriptor = EventDescriptor {
             name: "evicted",
             description: "older sessions revoked to keep the user within the concurrent-session cap",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "source",
             description: "slug of the user source that authenticated a directory sign-in (L03); absent for a local password (L01)",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "stable_id",
             description: "the directory stable id of a directory sign-in (L03), truncated to 255 bytes; absent for L01",
             required: false,
+            required_when: None,
         },
     ],
 };
@@ -3578,11 +3627,13 @@ static L04_SUCCESS: EventDescriptor = EventDescriptor {
             name: "provider",
             description: "slug of the upstream federation provider",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "evicted",
             description: "older sessions revoked to keep the user within the concurrent-session cap",
             required: false,
+            required_when: None,
         },
     ],
 };
@@ -3724,11 +3775,13 @@ static F04_PROVISIONED: EventDescriptor = EventDescriptor {
             name: "provider_id",
             description: "internal id of the upstream federation provider",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "mode",
             description: "the provision mode that ran this command -- always \"provision_on_first_login\", the only mode F04 ever runs under",
             required: false,
+            required_when: None,
         },
     ],
 };
@@ -4785,11 +4838,13 @@ static L02_SUCCESS: EventDescriptor = EventDescriptor {
             name: "method",
             description: "the second factor: \"totp\", \"recovery_code\" or \"webauthn\"",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "evicted",
             description: "older sessions revoked to keep the user within the concurrent-session cap",
             required: false,
+            required_when: None,
         },
     ],
 };
@@ -4924,6 +4979,7 @@ static L07_FAILURE: EventDescriptor = EventDescriptor {
         name: "count",
         description: "consecutive wrong second factors for this user, after this one",
         required: false,
+        required_when: None,
     }],
 };
 
@@ -4938,11 +4994,13 @@ static L07_LOCKOUT: EventDescriptor = EventDescriptor {
             name: "count",
             description: "consecutive wrong second factors that reached the lockout threshold",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "locked_for_secs",
             description: "length of the account lock, from U22's backoff",
             required: false,
+            required_when: None,
         },
     ],
 };
@@ -5089,11 +5147,13 @@ static L05_SUCCESS: EventDescriptor = EventDescriptor {
             name: "method",
             description: "the factor that satisfied the step-up: \"totp\", \"webauthn\", \"password\" (RFC 154 D1/D2), or \"federated\" (RFC 154 stage 2, D4/D5)",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "gate",
             description: "the sanitised return_to path the step-up was for, truncated to 256 bytes",
             required: false,
+            required_when: None,
         },
     ],
 };
@@ -5267,6 +5327,7 @@ static L06_FAILURE: EventDescriptor = EventDescriptor {
         name: "count",
         description: "consecutive failed step-up attempts on this session, after this one",
         required: false,
+        required_when: None,
     }],
 };
 
@@ -5280,6 +5341,7 @@ static L06_SESSION_REVOKED: EventDescriptor = EventDescriptor {
         name: "count",
         description: "consecutive failed step-up attempts that reached the revocation threshold",
         required: false,
+        required_when: None,
     }],
 };
 
@@ -5385,6 +5447,7 @@ static MFA_FACTOR_ADDED: EventDescriptor = EventDescriptor {
             name: "method",
             description: "the factor added: `totp`, `recovery_codes` or `webauthn`",
             required: false,
+            required_when: None,
         },
         STEP_UP_ATTRIBUTE,
     ],
@@ -5602,6 +5665,7 @@ static MFA_FACTOR_REMOVED: EventDescriptor = EventDescriptor {
             name: "method",
             description: "the factor removed: `totp` or `webauthn`",
             required: false,
+            required_when: None,
         },
         STEP_UP_ATTRIBUTE,
     ],
@@ -5755,6 +5819,7 @@ static MFA_FACTOR_RENAMED: EventDescriptor = EventDescriptor {
         name: "method",
         description: "the factor renamed — always `webauthn` today; only passkeys carry a nickname",
         required: false,
+        required_when: None,
     }],
 };
 
@@ -5827,6 +5892,7 @@ static U18_SESSION_REVOKED: EventDescriptor = EventDescriptor {
         name: "trigger",
         description: "why the session was revoked: `idle_timeout`, `self_signout`, `self_service` or `replaced_by_sign_in`",
         required: true,
+        required_when: None,
     }],
 };
 
@@ -6016,23 +6082,28 @@ static U19_SESSIONS_REVOKED: EventDescriptor = EventDescriptor {
             name: "trigger",
             description: "`rp_initiated_logout` or `self_service`",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "count",
             description: "number of sessions revoked",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "identified_by",
             description: "how the user was identified: `session` or `id_token_hint`",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "step_up",
             description: "what authorized a self-service revoke (same shape as \
-                STEP_UP_ATTRIBUTE); absent for RP-initiated logout, which this descriptor \
-                also covers and which is never gated by a step-up proof",
+                STEP_UP_ATTRIBUTE); required when `trigger` is `self_service`, absent for \
+                RP-initiated logout, which this descriptor also covers and which is never \
+                gated by a step-up proof",
             required: false,
+            required_when: Some(("trigger", "self_service")),
         },
     ],
 };
@@ -6091,10 +6162,16 @@ impl SessionsIdentifiedBy {
 // `registry.rs`'s check) -- but `cargo xtask audit-structure` (G23)
 // refuses two descriptors declaring the same event name (the rule
 // `client.dev_secret_set`'s own row documents, for the same reason in
-// reverse: one name, one descriptor). Fixed by giving `step_up` its
-// own `required: false` field on the one shared descriptor instead,
-// the same way a conditionally-present field elsewhere (for example
-// `reason`) already works.
+// reverse: one name, one descriptor). A first fix gave `step_up` a plain
+// `required: false` on the one shared descriptor instead — but that gives
+// up B4's own guarantee: a later regression dropping `step_up` from
+// `RevokedBySelfService`'s own rendered attributes would commit silently,
+// with no roll-back. Fixed round 2 (F2): `step_up`'s `required_when` names
+// the condition (`trigger` = `self_service`), and the runner
+// (`attribute_is_required`, `registry.rs`) rolls the transaction back when
+// that condition holds and the attribute is still missing — the same
+// fail-closed guarantee `required: true` gives an unconditionally-required
+// attribute, scoped to the one event shape that actually needs it.
 crate::declare_write_command! {
     /// U19 — revoke all sessions for a user, with `auth.sessions.revoked`.
     /// `0.99.0` stage 1: the self-service surface's own variant,
@@ -6305,6 +6382,7 @@ static CONSENT_GRANTED: EventDescriptor = EventDescriptor {
         name: "change",
         description: "`granted` for a first approval, `updated` when the user already had a grant for this client",
         required: true,
+        required_when: None,
     }],
 };
 
@@ -6389,6 +6467,7 @@ static C15_DYNAMIC_REGISTER: EventDescriptor = EventDescriptor {
         // descriptor requires anything else) -- not a general-purpose
         // presence guarantee `AuditAttributesBuilder::build` enforces.
         required: false,
+        required_when: None,
     }],
 };
 
@@ -6522,6 +6601,7 @@ static S07_CREATED: EventDescriptor = EventDescriptor {
         description: "the caller-supplied intent string naming what kind of \
             settings change this is (e.g. \"smtp_password_change\")",
         required: true,
+        required_when: None,
     }],
 };
 
@@ -6682,6 +6762,7 @@ static S08_APPLIED: EventDescriptor = EventDescriptor {
             name: "intent",
             description: "the pending change's own intent string",
             required: true,
+            required_when: None,
         },
         STEP_UP_ATTRIBUTE,
     ],
@@ -6698,6 +6779,7 @@ static S08_BINDING_FAILED: EventDescriptor = EventDescriptor {
             name: "intent",
             description: "the pending change's own intent string",
             required: true,
+            required_when: None,
         },
         STEP_UP_ATTRIBUTE,
     ],
@@ -6846,11 +6928,13 @@ static S01_CHANGED: EventDescriptor = EventDescriptor {
             name: "old",
             description: "the previous BCP-47 language tag",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "new",
             description: "the new BCP-47 language tag",
             required: true,
+            required_when: None,
         },
     ],
 };
@@ -6926,11 +7010,13 @@ static S02_CHANGED: EventDescriptor = EventDescriptor {
             name: "old",
             description: "the previous HIBP mode",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "new",
             description: "the new HIBP mode",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "step_up",
@@ -6939,6 +7025,7 @@ static S02_CHANGED: EventDescriptor = EventDescriptor {
                 console's confirmed, stepped-up save), or \"not_applicable:first_run\" (the \
                 setup wizard's first-run exception, RFC 156 D1/D2)",
             required: true,
+            required_when: None,
         },
     ],
 };
@@ -7165,11 +7252,13 @@ static S03_CHANGED: EventDescriptor = EventDescriptor {
             name: "old",
             description: "the previous idle-session-timeout value, in seconds",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "new",
             description: "the new idle-session-timeout value, in seconds",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "step_up",
@@ -7177,6 +7266,7 @@ static S03_CHANGED: EventDescriptor = EventDescriptor {
                 (StrengthenOnly, never a weakening) or \"fresh:<method>:<seconds>\" (the \
                 console's confirmed, stepped-up save)",
             required: true,
+            required_when: None,
         },
     ],
 };
@@ -7295,11 +7385,13 @@ static S04_CHANGED: EventDescriptor = EventDescriptor {
             name: "old",
             description: "the previous concurrent-session cap",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "new",
             description: "the new concurrent-session cap",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "step_up",
@@ -7307,6 +7399,7 @@ static S04_CHANGED: EventDescriptor = EventDescriptor {
                 (StrengthenOnly, never a weakening) or \"fresh:<method>:<seconds>\" (the \
                 console's confirmed, stepped-up save)",
             required: true,
+            required_when: None,
         },
     ],
 };
@@ -7493,21 +7586,25 @@ static S06_CHANGED: EventDescriptor = EventDescriptor {
             name: "enabled",
             description: "whether the SMTP relay is enabled",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "host",
             description: "the SMTP relay host",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "port",
             description: "the SMTP relay port",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "tls_mode",
             description: "the SMTP relay's TLS mode",
             required: true,
+            required_when: None,
         },
     ],
 };
@@ -7602,6 +7699,7 @@ static S10_COMPLETED: EventDescriptor = EventDescriptor {
         name: "authorized_by",
         description: "what authorized the setup: `setup_token` (web wizard) or `filesystem` (CLI, key-file access)",
         required: true,
+        required_when: None,
     }],
 };
 
@@ -7832,11 +7930,13 @@ static S11_CHANGED: EventDescriptor = EventDescriptor {
             name: "old",
             description: "the previous minimum password length",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "new",
             description: "the new minimum password length",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "step_up",
@@ -7844,6 +7944,7 @@ static S11_CHANGED: EventDescriptor = EventDescriptor {
                 (StrengthenOnly, never a weakening) or \"fresh:<method>:<seconds>\" (the \
                 console's confirmed, stepped-up save)",
             required: true,
+            required_when: None,
         },
     ],
 };
@@ -7972,11 +8073,13 @@ static C05_DISABLED: EventDescriptor = EventDescriptor {
             name: "reason",
             description: "operator-supplied reason for the disable, if given",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "refresh_tokens_revoked",
             description: "count of refresh tokens revoked as part of the disable",
             required: true,
+            required_when: None,
         },
         STEP_UP_ATTRIBUTE,
     ],
@@ -8146,11 +8249,13 @@ static C06_DELETED: EventDescriptor = EventDescriptor {
             name: "reason",
             description: "operator-supplied reason for the delete, if given",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "refresh_tokens_revoked",
             description: "count of refresh tokens revoked as part of the delete",
             required: true,
+            required_when: None,
         },
         STEP_UP_ATTRIBUTE,
     ],
@@ -8259,16 +8364,19 @@ static C03_FORM_UPDATED: EventDescriptor = EventDescriptor {
             name: "allowed_scopes_count",
             description: "count of scope tokens in the new allowed_scopes value",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "post_logout_redirect_uris_count",
             description: "count of URIs in the new post_logout_redirect_uris value",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "consent_policy",
             description: "the new consent policy value",
             required: true,
+            required_when: None,
         },
         STEP_UP_ATTRIBUTE,
     ],
@@ -8442,16 +8550,19 @@ static C10_APP_IDENTITY_CHANGED: EventDescriptor = EventDescriptor {
             name: "homepage_uri_changed",
             description: "whether homepage_uri differs from its prior stored value",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "privacy_policy_uri_changed",
             description: "whether privacy_policy_uri differs from its prior stored value",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "tos_uri_changed",
             description: "whether tos_uri differs from its prior stored value",
             required: true,
+            required_when: None,
         },
         STEP_UP_ATTRIBUTE,
     ],
@@ -8617,6 +8728,7 @@ static C01_CREATED: EventDescriptor = EventDescriptor {
             name: "consent_policy",
             description: "the consent policy chosen at creation",
             required: true,
+            required_when: None,
         },
         STEP_UP_ATTRIBUTE,
     ],
@@ -8942,6 +9054,7 @@ static C07_ROTATED: EventDescriptor = EventDescriptor {
             name: "reason",
             description: "operator-supplied reason for the rotation, if given",
             required: false,
+            required_when: None,
         },
         STEP_UP_ATTRIBUTE,
     ],
@@ -9034,6 +9147,7 @@ static K03_DELETED: EventDescriptor = EventDescriptor {
             name: "reason",
             description: "operator-supplied reason for the deletion, if given",
             required: false,
+            required_when: None,
         },
         STEP_UP_ATTRIBUTE,
     ],
@@ -9139,36 +9253,43 @@ static RESEALED_EVENT: EventDescriptor = EventDescriptor {
             name: "signing_keys",
             description: "rows re-sealed in `signing_keys`",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "refresh_tokens",
             description: "rows re-sealed in `refresh_tokens`",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "user_totp_secrets",
             description: "TOTP secrets re-sealed in `user_totp`",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "user_totp_recovery_codes",
             description: "TOTP recovery codes re-sealed in `user_totp`",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "user_webauthn_credentials",
             description: "rows re-sealed in `user_webauthn_credentials`",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "smtp_config",
             description: "rows re-sealed in `smtp_config`",
             required: false,
+            required_when: None,
         },
         AttributeSpec {
             name: "email_outbox_rows",
             description: "rows re-sealed in `email_outbox`",
             required: false,
+            required_when: None,
         },
         // Held finding R: every other registered sealed column that
         // gets resealed (`pending_settings_change`, `federation_login_
@@ -9181,6 +9302,7 @@ static RESEALED_EVENT: EventDescriptor = EventDescriptor {
             name: "other_sealed_rows",
             description: "rows re-sealed across every other registered sealed column",
             required: false,
+            required_when: None,
         },
         // Review fix round 1 (H1): a row one of the columns above
         // could not open under the old key -- left over from a
@@ -9190,6 +9312,7 @@ static RESEALED_EVENT: EventDescriptor = EventDescriptor {
             name: "rows_deleted_as_unopenable",
             description: "rows deleted because the old key could not open them",
             required: false,
+            required_when: None,
         },
         // Review fix round 1 (H1): `federation_provider.client_secret_
         // enc` is never opened here at all; C23 re-seals it from its
@@ -9199,6 +9322,7 @@ static RESEALED_EVENT: EventDescriptor = EventDescriptor {
             name: "federation_provider_secrets_left",
             description: "federation_provider rows with a client secret, left for C23 to re-seal at the next start",
             required: false,
+            required_when: None,
         },
         // RFC 100 `0.94.0` P1 §2, retired P2: named for K08
         // (`reseal_master_key_for_rotation`), the event's only writer
@@ -9208,6 +9332,7 @@ static RESEALED_EVENT: EventDescriptor = EventDescriptor {
             name: "rotation_id",
             description: "the pending rotation this re-seal belongs to (absent from an event a retired K07 wrote)",
             required: false,
+            required_when: None,
         },
     ],
 };
@@ -9517,6 +9642,7 @@ static K05_ROTATED: EventDescriptor = EventDescriptor {
         name: "rotation_id",
         description: "the rotation this completes",
         required: true,
+        required_when: None,
     }],
 };
 
@@ -9630,17 +9756,20 @@ static BACKUP_REMOVED_EVENT: EventDescriptor = EventDescriptor {
             name: "rotation_id",
             description: "the rotation whose pre-rotation backup this retires",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "verification_reference",
             description: "how the backup was confirmed retired or re-encrypted, before removal",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "os_user",
             description: "the OS account that ran the command (uid[:name]) -- sui-id does not \
                           authenticate this; it is read from the process and /etc/passwd",
             required: true,
+            required_when: None,
         },
     ],
 };
@@ -9729,16 +9858,19 @@ static BACKUP_RENEWED_EVENT: EventDescriptor = EventDescriptor {
             name: "rotation_id",
             description: "the rotation whose pre-rotation backup's review date moves forward",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "review_at",
             description: "the new review date (RFC 3339)",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "custody_reference",
             description: "who is accountable for reviewing it by then",
             required: true,
+            required_when: None,
         },
     ],
 };
@@ -10016,11 +10148,13 @@ static C16_CREATED: EventDescriptor = EventDescriptor {
             name: "slug",
             description: "the provider's configured slug",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "issuer",
             description: "the provider's configured issuer URL",
             required: true,
+            required_when: None,
         },
     ],
 };
@@ -10226,26 +10360,31 @@ static C17_ENABLED: EventDescriptor = EventDescriptor {
             name: "config_version",
             description: "the policy version the enabled evidence is bound to (unchanged by enable)",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "old_activation_generation",
             description: "activation_generation before the enable",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "new_activation_generation",
             description: "activation_generation after the enable",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "metadata_fingerprint",
             description: "hex SHA-256 of the exact discovery-document bytes the preflight validated",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "jwks_fingerprint",
             description: "hex SHA-256 of the exact JWKS bytes the preflight validated",
             required: true,
+            required_when: None,
         },
         STEP_UP_ATTRIBUTE,
     ],
@@ -10262,26 +10401,31 @@ static C17_DISABLED: EventDescriptor = EventDescriptor {
             name: "old_activation_generation",
             description: "activation_generation before the disable",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "new_activation_generation",
             description: "activation_generation after the disable",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "invalidated_login_attempts",
             description: "count of pending/exchanging login attempts invalidated",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "invalidated_mfa_pending",
             description: "count of pending federated-MFA continuations invalidated",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "invalidated_ceremonies",
             description: "count of bound WebAuthn ceremonies deleted",
             required: true,
+            required_when: None,
         },
         STEP_UP_ATTRIBUTE,
     ],
@@ -10686,31 +10830,37 @@ static C18_DELETED: EventDescriptor = EventDescriptor {
             name: "old_activation_generation",
             description: "the deleted provider's generation just before this delete",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "new_activation_generation",
             description: "the checked-incremented generation, never persisted (RFC 094 `:536`)",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "deleted_links",
             description: "federation_link rows deleted by the cascade (RFC 096 `:452-454`)",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "invalidated_login_attempts",
             description: "pending/exchanging federation_login_attempt rows terminalized",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "invalidated_mfa_pending",
             description: "pending federation_mfa_pending rows invalidated before the delete",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "invalidated_ceremonies",
             description: "federation_webauthn_ceremony rows removed before the delete",
             required: true,
+            required_when: None,
         },
         STEP_UP_ATTRIBUTE,
     ],
@@ -10911,11 +11061,13 @@ static C20_DELETED: EventDescriptor = EventDescriptor {
             name: "provider_id",
             description: "the provider the deleted link was to",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "invalidated_continuations",
             description: "federation_mfa_pending rows removed by the cascade (0047 `:152-154`)",
             required: true,
+            required_when: None,
         },
         STEP_UP_ATTRIBUTE,
     ],
@@ -11083,41 +11235,49 @@ static C23_POLICY_UPDATED: EventDescriptor = EventDescriptor {
             name: "old_config_version",
             description: "config_version before the replacement",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "new_config_version",
             description: "config_version after the replacement",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "old_activation_generation",
             description: "activation_generation before the replacement",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "new_activation_generation",
             description: "activation_generation after the replacement",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "changed_fields",
             description: "sorted, comma-separated policy-digest field names that changed",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "invalidated_login_attempts",
             description: "count of pending/exchanging login attempts invalidated",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "invalidated_mfa_pending",
             description: "count of pending federated-MFA continuations invalidated",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "invalidated_ceremonies",
             description: "count of bound WebAuthn ceremonies deleted",
             required: true,
+            required_when: None,
         },
     ],
 };
@@ -11377,26 +11537,31 @@ static C25_REMOVED: EventDescriptor = EventDescriptor {
             name: "old_activation_generation",
             description: "activation_generation before the disable",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "new_activation_generation",
             description: "activation_generation after the disable",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "invalidated_login_attempts",
             description: "count of pending/exchanging login attempts invalidated",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "invalidated_mfa_pending",
             description: "count of pending federated-MFA continuations invalidated",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "invalidated_ceremonies",
             description: "count of bound WebAuthn ceremonies deleted",
             required: true,
+            required_when: None,
         },
     ],
 };
@@ -11594,6 +11759,7 @@ static C27_MADE_EXPLICIT: EventDescriptor = EventDescriptor {
         name: "scopes",
         description: "the explicit scope list this app was given, space-separated",
         required: true,
+        required_when: None,
     }],
 };
 
@@ -11684,11 +11850,13 @@ static T10_ENDED_AT_UPGRADE: EventDescriptor = EventDescriptor {
             name: "refresh_tokens_revoked",
             description: "refresh tokens revoked for having no recorded sign-in time",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "codes_deleted",
             description: "authorization codes deleted, used or not, for the same reason",
             required: true,
+            required_when: None,
         },
     ],
 };

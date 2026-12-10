@@ -701,11 +701,13 @@ pub static AUDIT_TAKEOVER_BLOCKED_DESCRIPTOR: MustAttemptDescriptor = MustAttemp
             name: "provider_id",
             description: "internal id of the federation provider the colliding identity came from",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "reason",
             description: "bounded reason token; always \"email_collision\" for this event",
             required: true,
+            required_when: None,
         },
     ],
 };
@@ -735,11 +737,13 @@ pub static AUDIT_SIGNIN_UPSTREAM_FAILURE_DESCRIPTOR: MustAttemptDescriptor =
                 name: "provider_id",
                 description: "internal id of the federation provider the attempt was for",
                 required: true,
+                required_when: None,
             },
             AttributeSpec {
                 name: "reason",
                 description: "bounded reason token naming which transport/token step failed",
                 required: true,
+                required_when: None,
             },
         ],
     };
@@ -761,6 +765,7 @@ pub static AUDIT_LINK_REQUIRED_DESCRIPTOR: MustAttemptDescriptor = MustAttemptDe
             name: "provider_id",
             description: "internal id of the federation provider the unlinked identity came from",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "reason",
@@ -769,6 +774,7 @@ pub static AUDIT_LINK_REQUIRED_DESCRIPTOR: MustAttemptDescriptor = MustAttemptDe
                            AUDIT_TAKEOVER_BLOCKED_DESCRIPTOR's own `reason` is, despite also \
                            never varying: a uniform shape across all four F05 descriptors",
             required: true,
+            required_when: None,
         },
     ],
 };
@@ -800,11 +806,13 @@ pub static AUDIT_SIGNIN_DENIED_DESCRIPTOR: MustAttemptDescriptor = MustAttemptDe
             name: "provider_id",
             description: "internal id of the federation provider the attempt was for",
             required: true,
+            required_when: None,
         },
         AttributeSpec {
             name: "reason",
             description: "bounded reason token naming which post-claim check refused",
             required: true,
+            required_when: None,
         },
     ],
 };
@@ -833,6 +841,7 @@ pub static AUDIT_STEP_UP_FEDERATED_REFUSED_DESCRIPTOR: MustAttemptDescriptor =
                 name: "provider_id",
                 description: "internal id of the federation provider the step-up attempt was for",
                 required: true,
+                required_when: None,
             },
             AttributeSpec {
                 name: "reason",
@@ -840,6 +849,7 @@ pub static AUDIT_STEP_UP_FEDERATED_REFUSED_DESCRIPTOR: MustAttemptDescriptor =
                                \"not_confirmed_fresh\", \"provider_unavailable\", or \
                                \"not_completed\"",
                 required: true,
+                required_when: None,
             },
         ],
     };

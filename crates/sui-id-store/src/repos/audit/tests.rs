@@ -438,6 +438,7 @@ static TEST_MUST_ATTEMPT: crate::registry::MustAttemptDescriptor =
             name: "reason",
             description: "test attribute",
             required: true,
+            required_when: None,
         }],
     };
 
