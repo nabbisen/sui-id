@@ -33,6 +33,43 @@ async fn make_step_up_stale(state: &AppState, session: &str) {
         .expect("backdate step-up");
 }
 
+/// Sweep-only (`0.99.0` stage 1 fix round, F6): backdates the step-up
+/// proof by 7 seconds rather than setting it to right now the way
+/// `refresh_step_up` does. The sweep's own fresh-side check
+/// (`drive_door_route`'s own assertion below) parses the recorded age
+/// out of `step_up=fresh:<method>:<seconds>` and asserts it is in a
+/// range that could only come from a real computed age -- a bare
+/// `contains("step_up=fresh:totp:")` check would equally pass a fixed,
+/// wrong `fresh:totp:0`, which is also the age `refresh_step_up` itself
+/// most likely produces in a fast, in-memory test (inferred, not
+/// measured).
+async fn refresh_step_up_for_sweep(state: &AppState, session: &str) {
+    let now = state.clock.now() - chrono::Duration::seconds(7);
+    let session = session.to_owned();
+    state
+        .db
+        .with_conn(move |c| {
+            c.execute(
+                "UPDATE sessions SET last_step_up_at = ?1, last_step_up_method = 'totp' WHERE id = ?2",
+                rusqlite::params![now, session],
+            )?;
+            Ok(())
+        })
+        .await
+        .expect("backdate step-up for sweep");
+}
+
+/// The integer age out of a `step_up=fresh:<method>:<seconds>` note, or
+/// `None` if the note does not carry that shape at all.
+fn fresh_totp_age(note: &str) -> Option<i64> {
+    note.split("step_up=fresh:totp:")
+        .nth(1)?
+        .split(|c: char| !c.is_ascii_digit())
+        .next()?
+        .parse()
+        .ok()
+}
+
 async fn get(state: &AppState, path: &str, session: &str) -> axum::response::Response {
     build_router(state.clone())
         .oneshot(
@@ -951,7 +988,7 @@ async fn drive_door_route(
         "{path}: a stale request must write nothing"
     );
 
-    refresh_step_up(state, session).await;
+    refresh_step_up_for_sweep(state, session).await;
     let csrf = fetch_csrf(state, session).await;
     let before = audit_count(state).await;
     let resp = post(state, path, session, &csrf, body).await;
@@ -978,11 +1015,16 @@ async fn drive_door_route(
                 "{path}: expected exactly one {action} row among the new ones: {new_rows:?}"
             );
             let row = matches[0];
+            let age = row.note.as_deref().and_then(fresh_totp_age);
+            // At least 7, from `refresh_step_up_for_sweep`'s own backdate --
+            // never a tighter upper bound: the full suite's own scheduling
+            // jitter under load pushed one route's observed age to 18s,
+            // which a narrow 7..=12 band flagged as if it were a bug.
+            // The age can only grow from 7, never shrink below it.
             assert!(
-                row.note
-                    .as_deref()
-                    .is_some_and(|n| n.contains("step_up=fresh:totp:")),
-                "{path}: note must carry step_up=fresh:totp: : {row:?}"
+                age.is_some_and(|a| a >= 7),
+                "{path}: note must carry step_up=fresh:totp: with an age of at least 7, \
+                 computed from refresh_step_up_for_sweep's 7-second backdate: {row:?}"
             );
         }
         None => {
