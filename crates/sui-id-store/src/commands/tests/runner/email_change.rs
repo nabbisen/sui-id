@@ -24,12 +24,22 @@ async fn seed_user(db: &Database, email: Option<&str>) -> UserId {
 /// `0.99.0` stage 1 (B4): a step-up-fresh session for an already-seeded
 /// `user_id`, for `request_email_change`'s own in-transaction re-check.
 async fn seed_stepped_up_session(db: &Database, user_id: UserId) -> sui_id_shared::ids::SessionId {
+    seed_stepped_up_session_at(db, user_id, Utc::now()).await
+}
+
+/// Same as [`seed_stepped_up_session`], but the proof's instant is the
+/// caller's to choose -- see `an_admin_session_stepped_up_at`.
+async fn seed_stepped_up_session_at(
+    db: &Database,
+    user_id: UserId,
+    at: chrono::DateTime<Utc>,
+) -> sui_id_shared::ids::SessionId {
     let session = seed_active_session(db, user_id).await;
     db.with_conn(move |c| {
         c.execute(
             "UPDATE sessions SET last_step_up_at = ?1, last_step_up_method = 'password' \
              WHERE id = ?2",
-            rusqlite::params![Utc::now(), session.to_string()],
+            rusqlite::params![at, session.to_string()],
         )?;
         Ok(())
     })
@@ -143,12 +153,18 @@ async fn u11_an_address_already_in_use_inserts_a_row_born_cancelled() {
     let now = Utc::now();
     let row = a_change_row(user_id, "taken@test.invalid", now);
     let before = audit_rows(&db).await;
-    let session = seed_stepped_up_session(&db, user_id).await;
+    let session = seed_stepped_up_session_at(&db, user_id, now).await;
 
-    let audited =
-        crate::commands::request_email_change(&db, user_id, session, None, row.clone(), Utc::now())
-            .await
-            .expect("request");
+    let audited = crate::commands::request_email_change(
+        &db,
+        user_id,
+        session,
+        None,
+        row.clone(),
+        now + TimeDelta::seconds(7),
+    )
+    .await
+    .expect("request");
     assert_eq!(
         audited.into_inner(),
         crate::commands::RequestEmailChangeOutcome::AddressInUse
@@ -185,7 +201,7 @@ async fn u11_an_address_already_in_use_inserts_a_row_born_cancelled() {
     assert_eq!(tail.action, "auth.email.change_requested");
     assert_eq!(
         tail.note.as_deref(),
-        Some("outcome=address_in_use step_up=fresh:password:0")
+        Some("outcome=address_in_use step_up=fresh:password:7")
     );
     assert_eq!(
         audit_rows(&db).await,

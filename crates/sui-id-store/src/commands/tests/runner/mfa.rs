@@ -23,7 +23,8 @@ async fn seed_passkey(db: &Database, user_id: UserId) {
 #[tokio::test]
 async fn u07_reset_removes_totp_and_passkeys_and_appends_event() {
     let db = fresh_db();
-    let (admin, session) = an_admin_session(&db).await;
+    let t = Utc::now();
+    let (admin, session) = an_admin_session_stepped_up_at(&db, t).await;
     let user = a_user();
     repos::users::create(&db, &user).await.expect("create user");
     repos::user_totp::upsert_pending(&db, user.id, b"totp-secret-placeholder")
@@ -39,7 +40,7 @@ async fn u07_reset_removes_totp_and_passkeys_and_appends_event() {
         session,
         user.id,
         Some("lost authenticator".to_string()),
-        Utc::now(),
+        t + TimeDelta::seconds(7),
     )
     .await
     .expect("reset");
@@ -71,7 +72,7 @@ async fn u07_reset_removes_totp_and_passkeys_and_appends_event() {
     assert_eq!(tail.action, "mfa.admin_reset");
     assert_eq!(
         tail.note.as_deref(),
-        Some("totp=removed passkeys=2 reason=lost%20authenticator step_up=fresh:password:0")
+        Some("totp=removed passkeys=2 reason=lost%20authenticator step_up=fresh:password:7")
     );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_exactly_once_coverage("U07");
@@ -80,13 +81,21 @@ async fn u07_reset_removes_totp_and_passkeys_and_appends_event() {
 #[tokio::test]
 async fn u07_reset_with_no_factors_reports_absent_and_zero() {
     let db = fresh_db();
-    let (admin, session) = an_admin_session(&db).await;
+    let t = Utc::now();
+    let (admin, session) = an_admin_session_stepped_up_at(&db, t).await;
     let user = a_user();
     repos::users::create(&db, &user).await.expect("create user");
 
-    let audited = admin_reset_mfa(&db, admin, session, user.id, None, Utc::now())
-        .await
-        .expect("reset");
+    let audited = admin_reset_mfa(
+        &db,
+        admin,
+        session,
+        user.id,
+        None,
+        t + TimeDelta::seconds(7),
+    )
+    .await
+    .expect("reset");
     let (totp_removed, passkeys_removed) = audited.into_inner();
     assert!(!totp_removed);
     assert_eq!(passkeys_removed, 0);
@@ -99,7 +108,7 @@ async fn u07_reset_with_no_factors_reports_absent_and_zero() {
         .expect("row");
     assert_eq!(
         tail.note.as_deref(),
-        Some("totp=absent passkeys=0 step_up=fresh:password:0")
+        Some("totp=absent passkeys=0 step_up=fresh:password:7")
     );
 }
 
@@ -204,7 +213,8 @@ async fn u07_injected_failure_before_append_rolls_back_totp_and_passkey_removal(
 #[tokio::test]
 async fn u12_injected_failure_before_append_leaves_enrollment_unconfirmed() {
     let db = fresh_db();
-    let (user_id, session) = an_actor_session(&db).await;
+    let t = Utc::now();
+    let (user_id, session) = an_actor_session_stepped_up_at(&db, t).await;
     repos::user_totp::upsert_pending(&db, user_id, b"totp-secret-placeholder")
         .await
         .expect("seed pending totp");
@@ -231,7 +241,7 @@ async fn u12_injected_failure_before_append_leaves_enrollment_unconfirmed() {
     // Control: the same call, with no failure injected, confirms the
     // enrollment and writes the event.
     let before = audit_rows(&db).await;
-    confirm_totp_enrollment(&db, user_id, session, sealed, 0, Utc::now())
+    confirm_totp_enrollment(&db, user_id, session, sealed, 0, t + TimeDelta::seconds(7))
         .await
         .expect("the control succeeds");
     let row = repos::user_totp::get(&db, user_id)
@@ -248,7 +258,7 @@ async fn u12_injected_failure_before_append_leaves_enrollment_unconfirmed() {
     assert_eq!(tail.action, "auth.mfa.factor_added");
     assert_eq!(
         tail.note.as_deref(),
-        Some("method=totp step_up=fresh:password:0")
+        Some("method=totp step_up=fresh:password:7")
     );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_rollback_coverage("U12");
@@ -413,7 +423,8 @@ async fn u14_refuses_a_stale_session_and_makes_no_change() {
 #[tokio::test]
 async fn u15_injected_failure_before_append_registers_no_passkey() {
     let db = fresh_db();
-    let (user_id, session) = an_actor_session(&db).await;
+    let t = Utc::now();
+    let (user_id, session) = an_actor_session_stepped_up_at(&db, t).await;
     let row = || crate::models::UserWebauthnCredentialRow {
         id: sui_id_shared::ids::WebauthnCredentialId::new(),
         user_id,
@@ -442,7 +453,7 @@ async fn u15_injected_failure_before_append_registers_no_passkey() {
 
     // Control: with no failure injected the same registration lands.
     let before_count = audit_rows(&db).await;
-    register_passkey(&db, session, row(), Utc::now())
+    register_passkey(&db, session, row(), t + TimeDelta::seconds(7))
         .await
         .expect("the control succeeds");
     assert_eq!(count(&db).await, 1);
@@ -455,7 +466,7 @@ async fn u15_injected_failure_before_append_registers_no_passkey() {
     assert_eq!(tail.action, "auth.mfa.factor_added");
     assert_eq!(
         tail.note.as_deref(),
-        Some("method=webauthn step_up=fresh:password:0")
+        Some("method=webauthn step_up=fresh:password:7")
     );
     assert_eq!(audit_rows(&db).await, before_count + 1, "exactly one event");
     record_rollback_coverage("U15");

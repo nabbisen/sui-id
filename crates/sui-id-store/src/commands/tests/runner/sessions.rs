@@ -290,11 +290,12 @@ async fn u19_rp_initiated_via_id_token_hint_records_no_actor() {
 #[tokio::test]
 async fn u19_self_service_except_keeps_the_named_session_and_counts_the_rest() {
     let db = fresh_db();
-    let (user_id, keep) = an_actor_session(&db).await;
+    let t = Utc::now();
+    let (user_id, keep) = an_actor_session_stepped_up_at(&db, t).await;
     let other1 = seed_active_session(&db, user_id).await;
     let other2 = seed_active_session(&db, user_id).await;
 
-    let audited = revoke_other_sessions_for_user(&db, user_id, keep, Utc::now())
+    let audited = revoke_other_sessions_for_user(&db, user_id, keep, t + TimeDelta::seconds(7))
         .await
         .expect("revoke others");
     assert_eq!(
@@ -335,7 +336,7 @@ async fn u19_self_service_except_keeps_the_named_session_and_counts_the_rest() {
     assert_eq!(tail.action, "auth.sessions.revoked");
     assert_eq!(
         tail.note.as_deref(),
-        Some("trigger=self_service count=2 identified_by=session step_up=fresh:password:0"),
+        Some("trigger=self_service count=2 identified_by=session step_up=fresh:password:7"),
         "retires the best-effort auth.sessions.bulk_revoke_self this surface used to append"
     );
 }
@@ -343,10 +344,11 @@ async fn u19_self_service_except_keeps_the_named_session_and_counts_the_rest() {
 #[tokio::test]
 async fn u19_with_no_other_sessions_counts_zero_and_still_records_the_attempt() {
     let db = fresh_db();
-    let (user_id, keep) = an_actor_session(&db).await;
+    let t = Utc::now();
+    let (user_id, keep) = an_actor_session_stepped_up_at(&db, t).await;
     let before = audit_rows(&db).await;
 
-    let audited = revoke_other_sessions_for_user(&db, user_id, keep, Utc::now())
+    let audited = revoke_other_sessions_for_user(&db, user_id, keep, t + TimeDelta::seconds(7))
         .await
         .expect("revoke others, none to revoke");
     assert_eq!(audited.into_inner(), 0);
@@ -359,7 +361,7 @@ async fn u19_with_no_other_sessions_counts_zero_and_still_records_the_attempt() 
             .expect("row")
             .note
             .as_deref(),
-        Some("trigger=self_service count=0 identified_by=session step_up=fresh:password:0"),
+        Some("trigger=self_service count=0 identified_by=session step_up=fresh:password:7"),
         "a zero-count attempt is still a fact worth recording, not a silent no-op"
     );
     assert_eq!(audit_rows(&db).await, before + 1);

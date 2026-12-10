@@ -20,7 +20,8 @@ async fn seed_client(db: &Database) -> ClientId {
 #[tokio::test]
 async fn update_client_commits_all_three_events_together() {
     let db = fresh_db();
-    let (admin, session) = an_admin_session(&db).await;
+    let t = Utc::now();
+    let (admin, session) = an_admin_session_stepped_up_at(&db, t).await;
     let client_id = seed_client(&db).await;
     let before = audit_rows(&db).await;
 
@@ -37,7 +38,7 @@ async fn update_client_commits_all_three_events_together() {
         Some("https://home.example".into()),
         Some("https://privacy.example".into()),
         Some("https://tos.example".into()),
-        Utc::now(),
+        t + TimeDelta::seconds(7),
     )
     .await
     .expect("update_client");
@@ -59,13 +60,13 @@ async fn update_client_commits_all_three_events_together() {
     // freshly-computed `step_up` attribute.
     assert_eq!(
         by_action.get("client.update").copied().flatten(),
-        Some("step_up=fresh:password:0"),
+        Some("step_up=fresh:password:7"),
         "C02's note: {by_action:?}"
     );
     assert_eq!(
         by_action.get("client.update_form").copied().flatten(),
         Some(
-            "allowed_scopes_count=2 post_logout_redirect_uris_count=1 consent_policy=always step_up=fresh:password:0"
+            "allowed_scopes_count=2 post_logout_redirect_uris_count=1 consent_policy=always step_up=fresh:password:7"
         ),
         "C03's note: {by_action:?}"
     );
@@ -75,7 +76,7 @@ async fn update_client_commits_all_three_events_together() {
             .copied()
             .flatten(),
         Some(
-            "homepage_uri_changed=true privacy_policy_uri_changed=true tos_uri_changed=true step_up=fresh:password:0"
+            "homepage_uri_changed=true privacy_policy_uri_changed=true tos_uri_changed=true step_up=fresh:password:7"
         ),
         "C10's note: {by_action:?}"
     );

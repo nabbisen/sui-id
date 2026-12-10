@@ -3,7 +3,7 @@ use crate::crypto::MasterKey;
 use crate::models::{EmailOutboxRow, EmailOutboxState, SessionRow, UserRow};
 use crate::repos;
 use crate::{Database, StoreError};
-use chrono::{TimeDelta, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 
 fn fresh_db() -> Database {
     Database::open_in_memory(MasterKey::generate()).expect("db")
@@ -122,6 +122,19 @@ async fn seed_active_session(db: &Database, user_id: UserId) -> sui_id_shared::i
 /// evidence this produces is `fresh:password:0`, not `not_required` (that
 /// free pass is gone).
 async fn an_admin_session(db: &Database) -> (UserId, sui_id_shared::ids::SessionId) {
+    an_admin_session_stepped_up_at(db, Utc::now()).await
+}
+
+/// Same as [`an_admin_session`], but the proof's instant is the caller's
+/// to choose: asserting the evidence's age against a constant (`0`) that
+/// a regression could also produce is not a real check (0.99.0 stage 1
+/// follow-up, item 1) -- a caller that wants a non-zero, non-constant age
+/// seeds here at a fixed `t` and passes `t + TimeDelta::seconds(7)` as the
+/// command's `now`.
+async fn an_admin_session_stepped_up_at(
+    db: &Database,
+    at: DateTime<Utc>,
+) -> (UserId, sui_id_shared::ids::SessionId) {
     let mut admin = a_user();
     admin.is_admin = true;
     admin.role = crate::models::Role::Admin;
@@ -139,7 +152,7 @@ async fn an_admin_session(db: &Database) -> (UserId, sui_id_shared::ids::Session
             created_at: now,
             revoked_at: None,
             auth_methods: vec![],
-            last_step_up_at: Some(now),
+            last_step_up_at: Some(at),
             last_step_up_method: Some("password".to_owned()),
             last_used_at: None,
             authenticated_at: now,
@@ -159,6 +172,15 @@ async fn an_admin_session(db: &Database) -> (UserId, sui_id_shared::ids::Session
 /// authorization decision ("is this actor allowed to act at all") is
 /// `sui-id-core`'s, resolved before the command is ever called.
 async fn an_actor_session(db: &Database) -> (UserId, sui_id_shared::ids::SessionId) {
+    an_actor_session_stepped_up_at(db, Utc::now()).await
+}
+
+/// Same as [`an_actor_session`], but the proof's instant is the caller's
+/// to choose -- see [`an_admin_session_stepped_up_at`].
+async fn an_actor_session_stepped_up_at(
+    db: &Database,
+    at: DateTime<Utc>,
+) -> (UserId, sui_id_shared::ids::SessionId) {
     let actor = a_user();
     repos::users::create(db, &actor)
         .await
@@ -174,7 +196,7 @@ async fn an_actor_session(db: &Database) -> (UserId, sui_id_shared::ids::Session
             created_at: now,
             revoked_at: None,
             auth_methods: vec![],
-            last_step_up_at: Some(now),
+            last_step_up_at: Some(at),
             last_step_up_method: Some("password".to_owned()),
             last_used_at: None,
             authenticated_at: now,

@@ -102,7 +102,8 @@ async fn u01_injected_failure_after_append_rolls_back_the_user_insert_and_the_ap
 #[tokio::test]
 async fn u02_disable_flips_flag_revokes_session_and_records_reason() {
     let db = fresh_db();
-    let (admin, session) = an_admin_session(&db).await;
+    let t = Utc::now();
+    let (admin, session) = an_admin_session_stepped_up_at(&db, t).await;
     let user = a_user();
     repos::users::create(&db, &user).await.expect("create user");
     let session_id = seed_active_session(&db, user.id).await;
@@ -114,7 +115,7 @@ async fn u02_disable_flips_flag_revokes_session_and_records_reason() {
         session,
         user.id,
         Some("policy violation".to_string()),
-        Utc::now(),
+        t + TimeDelta::seconds(7),
     )
     .await
     .expect("disable");
@@ -140,7 +141,7 @@ async fn u02_disable_flips_flag_revokes_session_and_records_reason() {
     assert_eq!(tail.action, "user.disable");
     assert_eq!(
         tail.note.as_deref(),
-        Some("reason=policy%20violation step_up=fresh:password:0")
+        Some("reason=policy%20violation step_up=fresh:password:7")
     );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_exactly_once_coverage("U02");
@@ -149,13 +150,21 @@ async fn u02_disable_flips_flag_revokes_session_and_records_reason() {
 #[tokio::test]
 async fn u02_disable_without_reason_records_only_the_step_up_evidence() {
     let db = fresh_db();
-    let (admin, session) = an_admin_session(&db).await;
+    let t = Utc::now();
+    let (admin, session) = an_admin_session_stepped_up_at(&db, t).await;
     let user = a_user();
     repos::users::create(&db, &user).await.expect("create user");
 
-    disable_user(&db, admin, session, user.id, None, Utc::now())
-        .await
-        .expect("disable");
+    disable_user(
+        &db,
+        admin,
+        session,
+        user.id,
+        None,
+        t + TimeDelta::seconds(7),
+    )
+    .await
+    .expect("disable");
 
     let tail = repos::audit::recent(&db, 1)
         .await
@@ -163,7 +172,7 @@ async fn u02_disable_without_reason_records_only_the_step_up_evidence() {
         .into_iter()
         .next()
         .expect("row");
-    assert_eq!(tail.note.as_deref(), Some("step_up=fresh:password:0"));
+    assert_eq!(tail.note.as_deref(), Some("step_up=fresh:password:7"));
 }
 
 #[tokio::test]
@@ -238,13 +247,14 @@ async fn u02_stale_password_proof_on_a_totp_admin_rolls_back_at_the_gate() {
 #[tokio::test]
 async fn u03_enable_clears_disabled_flag_and_appends_event() {
     let db = fresh_db();
-    let (admin, session) = an_admin_session(&db).await;
+    let t = Utc::now();
+    let (admin, session) = an_admin_session_stepped_up_at(&db, t).await;
     let mut user = a_user();
     user.is_disabled = true;
     repos::users::create(&db, &user).await.expect("create user");
     let before = audit_rows(&db).await;
 
-    let audited = enable_user(&db, admin, session, user.id, Utc::now())
+    let audited = enable_user(&db, admin, session, user.id, t + TimeDelta::seconds(7))
         .await
         .expect("enable");
     audited.into_inner();
@@ -259,7 +269,7 @@ async fn u03_enable_clears_disabled_flag_and_appends_event() {
         .next()
         .expect("row");
     assert_eq!(tail.action, "user.enable");
-    assert_eq!(tail.note.as_deref(), Some("step_up=fresh:password:0"));
+    assert_eq!(tail.note.as_deref(), Some("step_up=fresh:password:7"));
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_exactly_once_coverage("U03");
 }
@@ -295,7 +305,8 @@ async fn u03_injected_failure_before_append_rolls_back_the_enable() {
 #[tokio::test]
 async fn u04_delete_soft_deletes_revokes_session_and_records_reason() {
     let db = fresh_db();
-    let (admin, session) = an_admin_session(&db).await;
+    let t = Utc::now();
+    let (admin, session) = an_admin_session_stepped_up_at(&db, t).await;
     let user = a_user();
     repos::users::create(&db, &user).await.expect("create user");
     let session_id = seed_active_session(&db, user.id).await;
@@ -307,7 +318,7 @@ async fn u04_delete_soft_deletes_revokes_session_and_records_reason() {
         session,
         user.id,
         Some("gdpr request".to_string()),
-        Utc::now(),
+        t + TimeDelta::seconds(7),
     )
     .await
     .expect("delete");
@@ -331,7 +342,7 @@ async fn u04_delete_soft_deletes_revokes_session_and_records_reason() {
     assert_eq!(tail.action, "user.delete");
     assert_eq!(
         tail.note.as_deref(),
-        Some("reason=gdpr%20request step_up=fresh:password:0")
+        Some("reason=gdpr%20request step_up=fresh:password:7")
     );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_exactly_once_coverage("U04");
@@ -366,7 +377,8 @@ async fn u04_injected_failure_before_append_rolls_back_delete_and_session_revoke
 #[tokio::test]
 async fn u05_role_change_updates_role_and_records_old_and_new_role() {
     let db = fresh_db();
-    let (actor, session) = an_admin_session(&db).await;
+    let t = Utc::now();
+    let (actor, session) = an_admin_session_stepped_up_at(&db, t).await;
     let mut admin_a = a_user();
     admin_a.role = crate::models::Role::Admin;
     admin_a.is_admin = true;
@@ -385,7 +397,7 @@ async fn u05_role_change_updates_role_and_records_old_and_new_role() {
         session,
         admin_a.id,
         crate::models::Role::User,
-        Utc::now(),
+        t + TimeDelta::seconds(7),
     )
     .await
     .expect("role change");
@@ -403,7 +415,7 @@ async fn u05_role_change_updates_role_and_records_old_and_new_role() {
     assert_eq!(tail.action, "user.role_change");
     assert_eq!(
         tail.note.as_deref(),
-        Some("old_role=admin new_role=user step_up=fresh:password:0")
+        Some("old_role=admin new_role=user step_up=fresh:password:7")
     );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_exactly_once_coverage("U05");
@@ -518,7 +530,8 @@ async fn u05_refuses_a_stale_session_for_every_target_role() {
 #[tokio::test]
 async fn u05_a_fresh_change_to_auditor_records_fresh_step_up() {
     let db = fresh_db();
-    let (actor, session) = an_admin_session(&db).await;
+    let t = Utc::now();
+    let (actor, session) = an_admin_session_stepped_up_at(&db, t).await;
     let target = a_user();
     repos::users::create(&db, &target)
         .await
@@ -531,7 +544,7 @@ async fn u05_a_fresh_change_to_auditor_records_fresh_step_up() {
         session,
         target.id,
         crate::models::Role::Auditor,
-        Utc::now(),
+        t + TimeDelta::seconds(7),
     )
     .await
     .expect("role change");
@@ -548,7 +561,7 @@ async fn u05_a_fresh_change_to_auditor_records_fresh_step_up() {
     assert_eq!(tail.action, "user.role_change");
     assert_eq!(
         tail.note.as_deref(),
-        Some("old_role=user new_role=auditor step_up=fresh:password:0")
+        Some("old_role=user new_role=auditor step_up=fresh:password:7")
     );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
 }
@@ -969,15 +982,23 @@ async fn create_refuses_a_retired_username() {
 #[tokio::test]
 async fn u40_rename_updates_username_and_retires_the_old_one_recording_old_and_new() {
     let db = fresh_db();
-    let (admin, session) = an_admin_session(&db).await;
+    let t = Utc::now();
+    let (admin, session) = an_admin_session_stepped_up_at(&db, t).await;
     let user = a_user();
     let old_username = user.username.clone();
     repos::users::create(&db, &user).await.expect("create");
     let before = audit_rows(&db).await;
 
-    let audited = change_username(&db, admin, session, user.id, "renamed".into(), Utc::now())
-        .await
-        .expect("rename");
+    let audited = change_username(
+        &db,
+        admin,
+        session,
+        user.id,
+        "renamed".into(),
+        t + TimeDelta::seconds(7),
+    )
+    .await
+    .expect("rename");
     audited.into_inner();
 
     let row = repos::users::get(&db, user.id).await.expect("get");
@@ -995,7 +1016,7 @@ async fn u40_rename_updates_username_and_retires_the_old_one_recording_old_and_n
         Some(
             format!(
                 "old_username={old_username} new_username=renamed \
-                 step_up=fresh:password:0"
+                 step_up=fresh:password:7"
             )
             .as_str()
         )
@@ -1219,7 +1240,8 @@ async fn u40_injected_failure_before_append_rolls_back_the_rename() {
 #[tokio::test]
 async fn u41_releases_a_renamed_away_name_removing_its_retired_row() {
     let db = fresh_db();
-    let (admin, session) = an_admin_session(&db).await;
+    let t = Utc::now();
+    let (admin, session) = an_admin_session_stepped_up_at(&db, t).await;
     let user = a_user();
     let old_username = user.username.clone();
     repos::users::create(&db, &user).await.expect("create");
@@ -1236,9 +1258,15 @@ async fn u41_releases_a_renamed_away_name_removing_its_retired_row() {
     .into_inner();
     let before = audit_rows(&db).await;
 
-    let audited = release_username(&db, admin, session, old_username.clone(), Utc::now())
-        .await
-        .expect("release");
+    let audited = release_username(
+        &db,
+        admin,
+        session,
+        old_username.clone(),
+        t + TimeDelta::seconds(7),
+    )
+    .await
+    .expect("release");
     audited.into_inner();
 
     let tail = repos::audit::recent(&db, 1)
@@ -1253,7 +1281,7 @@ async fn u41_releases_a_renamed_away_name_removing_its_retired_row() {
         Some(
             format!(
                 "username={old_username} last_holder_id={} \
-                 step_up=fresh:password:0",
+                 step_up=fresh:password:7",
                 user.id
             )
             .as_str()

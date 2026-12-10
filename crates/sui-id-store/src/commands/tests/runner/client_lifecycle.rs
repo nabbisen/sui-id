@@ -63,7 +63,8 @@ async fn last_event(db: &Database) -> crate::models::AuditLogRow {
 #[tokio::test]
 async fn a_c05_disable() {
     let db = fresh_db();
-    let (admin, session) = an_admin_session(&db).await;
+    let t = Utc::now();
+    let (admin, session) = an_admin_session_stepped_up_at(&db, t).await;
     let client_id = seed_client_with_tokens(&db, 2, false).await;
     let before = audit_rows(&db).await;
 
@@ -73,7 +74,7 @@ async fn a_c05_disable() {
         session,
         client_id,
         Some("spam reports".into()),
-        Utc::now(),
+        t + TimeDelta::seconds(7),
     )
     .await
     .expect("disable client");
@@ -102,7 +103,7 @@ async fn a_c05_disable() {
     );
     assert_eq!(
         crate::registry::note_field(&note, "step_up").as_deref(),
-        Some("fresh:password:0")
+        Some("fresh:password:7")
     );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_exactly_once_coverage("C05");
@@ -178,13 +179,15 @@ async fn c05_injected_failure_before_append_rolls_back_the_disable_and_the_revok
 #[tokio::test]
 async fn a_c21_enable() {
     let db = fresh_db();
-    let (admin, session) = an_admin_session(&db).await;
+    let t = Utc::now();
+    let (admin, session) = an_admin_session_stepped_up_at(&db, t).await;
     let client_id = seed_client_with_tokens(&db, 2, true).await;
     let before = audit_rows(&db).await;
 
-    let audited = crate::commands::enable_client(&db, admin, session, client_id, Utc::now())
-        .await
-        .expect("enable client");
+    let audited =
+        crate::commands::enable_client(&db, admin, session, client_id, t + TimeDelta::seconds(7))
+            .await
+            .expect("enable client");
     audited.into_inner();
 
     let client = repos::clients::get(&db, client_id)
@@ -201,7 +204,7 @@ async fn a_c21_enable() {
     assert_eq!(event.action, "client.enable");
     assert_eq!(
         event.note.as_deref(),
-        Some("step_up=fresh:password:0"),
+        Some("step_up=fresh:password:7"),
         "enable carries only step_up -- in particular no refresh_tokens_revoked"
     );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
@@ -265,7 +268,8 @@ async fn c21_injected_failure_before_append_rolls_back_the_enable() {
 #[tokio::test]
 async fn a_c06_delete() {
     let db = fresh_db();
-    let (admin, session) = an_admin_session(&db).await;
+    let t = Utc::now();
+    let (admin, session) = an_admin_session_stepped_up_at(&db, t).await;
     let client_id = seed_client_with_tokens(&db, 3, false).await;
     let before = audit_rows(&db).await;
 
@@ -275,7 +279,7 @@ async fn a_c06_delete() {
         session,
         client_id,
         Some("owner requested".into()),
-        Utc::now(),
+        t + TimeDelta::seconds(7),
     )
     .await
     .expect("delete client");
@@ -308,7 +312,7 @@ async fn a_c06_delete() {
     );
     assert_eq!(
         crate::registry::note_field(&note, "step_up").as_deref(),
-        Some("fresh:password:0")
+        Some("fresh:password:7")
     );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_exactly_once_coverage("C06");

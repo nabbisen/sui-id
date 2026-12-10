@@ -188,13 +188,14 @@ async fn s09_injected_failure_before_append_rolls_back_the_cancel() {
 #[tokio::test]
 async fn s08_apply_writes_smtp_config_and_appends_exactly_one_audit_row() {
     let db = fresh_db();
-    let (admin, session) = an_admin_session(&db).await;
+    let t = Utc::now();
+    let (admin, session) = an_admin_session_stepped_up_at(&db, t).await;
     let row = sample_row(admin, session);
     let id = row.id;
     crate::repos::pending_settings_change::insert(&db, &row)
         .await
         .expect("seed row");
-    let now = Utc::now();
+    let now = t + TimeDelta::seconds(7);
     let new_config = sample_smtp_config(now);
     let before = audit_rows(&db).await;
 
@@ -236,7 +237,7 @@ async fn s08_apply_writes_smtp_config_and_appends_exactly_one_audit_row() {
     assert_eq!(event.action, "settings.pending_change.applied");
     assert_eq!(
         crate::registry::note_field(event.note.as_deref().expect("note"), "step_up").as_deref(),
-        Some("fresh:password:0")
+        Some("fresh:password:7")
     );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_exactly_once_coverage("S08");

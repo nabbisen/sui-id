@@ -19,14 +19,16 @@ async fn last_event(db: &Database) -> crate::models::AuditLogRow {
 #[tokio::test]
 async fn a_c01_create() {
     let db = fresh_db();
-    let (admin, session) = an_admin_session(&db).await;
+    let t = Utc::now();
+    let (admin, session) = an_admin_session_stepped_up_at(&db, t).await;
     let row = a_client();
     let client_id = row.id;
     let before = audit_rows(&db).await;
 
-    let audited = crate::commands::create_client(&db, admin, session, row, Utc::now())
-        .await
-        .expect("create client");
+    let audited =
+        crate::commands::create_client(&db, admin, session, row, t + TimeDelta::seconds(7))
+            .await
+            .expect("create client");
     audited.into_inner();
 
     let stored = repos::clients::get(&db, client_id)
@@ -42,7 +44,7 @@ async fn a_c01_create() {
     // same as every other gated command.
     assert_eq!(
         event.note.as_deref(),
-        Some("consent_policy=none step_up=fresh:password:0")
+        Some("consent_policy=none step_up=fresh:password:7")
     );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_exactly_once_coverage("C01");
@@ -292,7 +294,8 @@ async fn c02_against_a_nonexistent_client_is_notfound_and_writes_no_record() {
 #[tokio::test]
 async fn a_c07_secret() {
     let db = fresh_db();
-    let (admin, session) = an_admin_session(&db).await;
+    let t = Utc::now();
+    let (admin, session) = an_admin_session_stepped_up_at(&db, t).await;
     let mut row = a_client();
     row.confidential = true;
     row.secret_hash = Some("old-hash".into());
@@ -309,7 +312,7 @@ async fn a_c07_secret() {
         client_id,
         "new-hash".into(),
         Some("scheduled".into()),
-        Utc::now(),
+        t + TimeDelta::seconds(7),
     )
     .await
     .expect("rotate secret");
@@ -329,7 +332,7 @@ async fn a_c07_secret() {
     );
     assert_eq!(
         crate::registry::note_field(&note, "step_up").as_deref(),
-        Some("fresh:password:0")
+        Some("fresh:password:7")
     );
     assert!(
         !note.contains("new-hash") && !note.contains("old-hash"),

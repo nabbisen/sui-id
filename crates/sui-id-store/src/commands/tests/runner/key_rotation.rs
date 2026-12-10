@@ -206,13 +206,20 @@ async fn seed_a_retired_key(db: &Database) -> (SigningKeyId, chrono::DateTime<ch
 #[tokio::test]
 async fn a_k03_signing_delete() {
     let db = fresh_db();
-    let (admin, session) = an_admin_session(&db).await;
     let (id, now) = seed_a_retired_key(&db).await;
+    let (admin, session) = an_admin_session_stepped_up_at(&db, now).await;
     let before = audit_rows(&db).await;
 
-    let audited = delete_signing_key(&db, admin, session, id, Some("cleanup".into()), now)
-        .await
-        .expect("delete");
+    let audited = delete_signing_key(
+        &db,
+        admin,
+        session,
+        id,
+        Some("cleanup".into()),
+        now + TimeDelta::seconds(7),
+    )
+    .await
+    .expect("delete");
     audited.into_inner();
 
     assert!(
@@ -233,7 +240,7 @@ async fn a_k03_signing_delete() {
     );
     assert_eq!(
         crate::registry::note_field(&note, "step_up").as_deref(),
-        Some("fresh:password:0")
+        Some("fresh:password:7")
     );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_exactly_once_coverage("K03");
