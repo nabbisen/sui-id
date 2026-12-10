@@ -21,10 +21,14 @@ pub struct PasskeyNoticeQuery {
     pub passkey_notice: Option<String>,
 }
 
-/// `added`, `lapsed` and `refused` are the only values this handler's
-/// own redirect ever sends; an unrecognised one (a stale bookmark, a
-/// typo) is silently ignored — never a flash claiming an outcome that
-/// didn't happen.
+/// `added`, `lapsed` and `refused` are the only values this handler's own
+/// redirect ever sends in `path`, chosen by `passkey_register_complete`'s
+/// own answer, never typed by a person. The query string itself is not
+/// protected from a hand-typed or bookmarked value, though — fix round F3
+/// corrects an earlier claim here that it was: a hand-typed
+/// `?passkey_notice=added` shows the "added" flash exactly as if it had
+/// really happened. An unrecognised value (anything but the three above)
+/// shows no flash at all.
 fn passkey_notice_flash(
     notice: &PasskeyNoticeQuery,
     t: &'static sui_id_i18n::Strings,
@@ -34,9 +38,20 @@ fn passkey_notice_flash(
             kind: sui_id_web::FlashKind::Info,
             text: t.me_passkey_added_notice.to_owned(),
         }),
-        Some("lapsed") | Some("refused") => Some(sui_id_web::Flash {
+        // Fix round F3: these two used to share one sentence promising
+        // "adding it again now will work" -- true after a lapse (the
+        // person has just stepped up to reach this page), not
+        // necessarily true after a refusal (a failing authenticator
+        // fails again). The dispatch's "the same sentence about the
+        // authenticator" meant that one sentence alone, not the whole
+        // notice.
+        Some("lapsed") => Some(sui_id_web::Flash {
             kind: sui_id_web::FlashKind::Warn,
             text: t.me_passkey_not_added_notice.to_owned(),
+        }),
+        Some("refused") => Some(sui_id_web::Flash {
+            kind: sui_id_web::FlashKind::Warn,
+            text: t.me_passkey_refused_notice.to_owned(),
         }),
         _ => None,
     }
@@ -278,7 +293,13 @@ pub async fn passkey_register_complete(
     {
         Ok(_row) => "/me/security/passkeys?passkey_notice=added".to_owned(),
         Err(CoreError::Store(sui_id_store::StoreError::StepUpRequired)) => lapsed_path,
-        Err(_e) => PASSKEY_REFUSED_PATH.to_owned(),
+        Err(e) => {
+            // Fix round F3: "refused" previously swallowed this error
+            // with no record at all -- including a database failure,
+            // which is not the person's authenticator refusing anything.
+            tracing::warn!(error = %e, "passkey registration completion refused");
+            PASSKEY_REFUSED_PATH.to_owned()
+        }
     };
     let jar = jar.add(clear_pending);
     Ok((jar, axum::Json(PasskeyRegisterCompleteAnswer { path })).into_response())

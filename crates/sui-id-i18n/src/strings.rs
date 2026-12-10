@@ -1327,9 +1327,20 @@ pub struct Strings {
     // `0.99.0` stage 1 §3.4: the registration completion's three
     // outcomes, read by the list page from `?passkey_notice=`.
     pub me_passkey_added_notice: &'static str,
-    /// Shared by both the "proof lapsed" and "ceremony refused"
-    /// outcomes — the dispatch gives them the same wording.
+    /// The "proof lapsed" outcome: true that trying again now will work,
+    /// since the person has just stepped up to reach this page at all.
+    /// Fix round F3: no longer shared with "refused" -- see
+    /// [`Self::me_passkey_refused_notice`], whose own promise does not
+    /// hold here.
     pub me_passkey_not_added_notice: &'static str,
+    /// The "ceremony refused" outcome (the completion's own refusal, or
+    /// the registration ceremony failing before it ever reaches the
+    /// completion endpoint — `sui-id-web`'s passkey page renders the same
+    /// text for the latter, client-side). Fix round F3: does not promise
+    /// "adding it again now will work" the way
+    /// [`Self::me_passkey_not_added_notice`] does — a failing
+    /// authenticator fails again.
+    pub me_passkey_refused_notice: &'static str,
     // Language tab
     pub me_language_title: &'static str,
     pub me_language_lede: &'static str,

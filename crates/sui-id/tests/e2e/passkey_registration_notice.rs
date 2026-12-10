@@ -3,9 +3,13 @@
 //! same-origin path to the script, never an opaque redirect, and the
 //! list page renders the notice that path's query carries.
 //!
-//! **Mutation** (§4): `passkey_register_complete` returning a bare
-//! `Redirect::to("/me/security/passkeys")` again -- every assertion
-//! below that reads the JSON body fails, since there is none.
+//! **Mutation** (§4), confirmed on this head: `passkey_register_complete`
+//! returning a bare `Redirect::to("/me/security/passkeys")` at its final
+//! line again. Of the four tests below, exactly one reaches that line --
+//! `completion_answers_added_with_a_path_to_the_list_with_its_notice` --
+//! and fails on its own `StatusCode::OK` assertion (303, not 200); the
+//! lapsed and refused cases return through an earlier branch the
+//! mutation does not touch, so they stay green.
 
 use super::common::*;
 use super::webauthn_softauth::SoftPasskey;
@@ -202,36 +206,54 @@ async fn completion_answers_refused_with_a_path_to_the_list_with_its_notice() {
 
 /// Whether a `class="flash ..."` banner carrying `text` is in the
 /// page -- distinct from the page's own pre-rendered, normally-hidden
-/// `#passkey-register-error` box, which carries the same "not added"
-/// sentence for a client-side ceremony failure regardless of
-/// `?passkey_notice=`.
+/// `#passkey-register-error` box, which (fix round F3) carries the
+/// "refused" sentence for a client-side ceremony failure regardless of
+/// `?passkey_notice=`, since a ceremony the browser itself rejects is
+/// the same shape as a server-side refusal, not a lapse.
 fn has_flash(body: &str, kind_class: &str, text: &str) -> bool {
     let needle = format!("class=\"flash {kind_class}\"");
-    body.find(&needle).is_some_and(|i| body[i..].contains(text))
+    body.find(&needle).is_some_and(|i| {
+        let rest = &body[i..];
+        let end = rest.find("</div>").unwrap_or(rest.len());
+        rest[..end].contains(text)
+    })
 }
 
-/// The list page's three notices, one per `?passkey_notice=` value --
-/// `lapsed` and `refused` share the dispatch's own wording.
+/// The list page's three notices, one per `?passkey_notice=` value.
+/// Fix round F3: `lapsed` and `refused` no longer share one sentence --
+/// "adding it again now will work" is true after a lapse (the person
+/// just proved they can step up, to reach this page at all) but not
+/// necessarily after a refusal (a failing authenticator fails again).
 #[tokio::test]
 async fn the_list_page_renders_each_of_the_three_notices() {
     let state = test_app();
     let session = complete_setup_and_login(&state).await;
-    const NOT_ADDED: &str = "The passkey was not added. Your authenticator may still hold it";
+    const LAPSED_ONLY: &str = "and adding it again now will work";
+    const REFUSED_ONLY: &str = "Try again, or use a different authenticator";
 
     let added = passkeys_page_en(&state, &session, "added").await;
     assert!(has_flash(&added, "info", "Passkey added."), "{added}");
 
     let lapsed = passkeys_page_en(&state, &session, "lapsed").await;
-    assert!(has_flash(&lapsed, "warn", NOT_ADDED), "{lapsed}");
+    assert!(has_flash(&lapsed, "warn", LAPSED_ONLY), "{lapsed}");
+    assert!(
+        !has_flash(&lapsed, "warn", REFUSED_ONLY),
+        "the lapsed outcome's flash must not show the refused sentence: {lapsed}"
+    );
 
     let refused = passkeys_page_en(&state, &session, "refused").await;
-    assert!(has_flash(&refused, "warn", NOT_ADDED), "{refused}");
+    assert!(has_flash(&refused, "warn", REFUSED_ONLY), "{refused}");
+    assert!(
+        !has_flash(&refused, "warn", LAPSED_ONLY),
+        "the refused outcome's flash must not show the lapsed sentence: {refused}"
+    );
 
     // An unrecognised value: never a flash claiming an outcome that
     // didn't happen -- the page's own pre-rendered, hidden box still
-    // carries the same sentence for a client-side failure, so this
+    // carries the refused sentence for a client-side failure, so this
     // checks for the absence of the *flash*, not of the sentence.
     let unknown = passkeys_page_en(&state, &session, "bogus").await;
     assert!(!has_flash(&unknown, "info", "Passkey added."), "{unknown}");
-    assert!(!has_flash(&unknown, "warn", NOT_ADDED), "{unknown}");
+    assert!(!has_flash(&unknown, "warn", LAPSED_ONLY), "{unknown}");
+    assert!(!has_flash(&unknown, "warn", REFUSED_ONLY), "{unknown}");
 }
