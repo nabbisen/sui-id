@@ -8,7 +8,17 @@
 - Reported by the planeter team the same day.
 - Built as `0.97.0`'s **R6**.
 
-**Whose turn it is:** the implementation role's, on the browser smoke job. They can start now.
+**Whose turn it is:** the implementation role's, on the browser smoke job's fix round. They can start now.
+
+**Browser smoke job returned 2026-12-11** (`stage/0.99.0-browser-smoke` at `bd7a6d25`; CI `48679928105`, 30 of 30,
+G25 green on the runner's Chrome 158 without `--no-sandbox`). The four mutations reproduce the dispatch's table. The
+architect's review asks for one fix round of six small items:
+- wire the script's unit tests into CI;
+- make e1's consent check reachable. It could never fire: a defect of the architect's prototype;
+- refuse a given `--driver` that does not exist, instead of replacing it;
+- drop an unneeded `--no-sandbox` option;
+- use the dispatch's text for the RFC section;
+- print a setup failure as one line.
 
 **Browser smoke job dispatched 2026-12-11:**
 [`0.99.0-browser-smoke-job-2026-12-11.md`](0.99.0-browser-smoke-job-2026-12-11.md). It is §8's follow-up: a lane,
