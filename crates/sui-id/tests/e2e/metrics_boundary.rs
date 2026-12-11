@@ -82,7 +82,10 @@ async fn a_wrong_bearer_token_is_refused() {
 
     let status = get_metrics(
         &state,
-        &[(header::AUTHORIZATION, "Bearer a-guessed-wrong-token".to_string())],
+        &[(
+            header::AUTHORIZATION,
+            "Bearer a-guessed-wrong-token".to_string(),
+        )],
     )
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
