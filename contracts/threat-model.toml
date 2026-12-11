@@ -11,7 +11,19 @@
 # boundary (method §2's gate requires both of every boundary, which
 # cannot hold yet -- the architect's own reading of the stage split,
 # per this stage's dispatch).
-schema_version = 1
+#
+# schema_version = 2 (stage 2 part 1, this stage's own dispatch §3):
+# a control's `stride` and `keys_on` are now required, non-empty; a
+# control is "evidenced" only by a `test:`/`record:`/`run:` link, never
+# `code:`/`rfc:` alone; an "analysed" boundary's STRIDE row is one of two
+# exact shapes (`not_applicable` or `threat` with named controls and/or
+# residuals, checked for existence, boundary ownership, and agreement
+# with each control's own `stride`); a `test:` link resolves by the
+# module path `cargo test` prints, not the directory path a `#[path]`
+# attribute may place the file at; a residual's `likelihood` and
+# `impact` are now required, and its stored `rating` must equal the
+# rubric's own computation from them.
+schema_version = 2
 
 # ── actors ──────────────────────────────────────────────────────────────
 
@@ -384,7 +396,16 @@ stores = []
 id = "metrics"
 name = "Prometheus metrics exposure"
 owner = "RFC 006"
-status = "inventoried"
+status = "analysed"
+# Stage 2 part 1 (this stage's own dispatch, the template boundary).
+# One route, two ways in (a console session, or a bearer token compared
+# in constant time), and a route that is not mounted when disabled.
+stride.S = { threat = "An attacker without a valid admin/auditor session or a valid bearer token presents forged, borrowed or absent credentials to read operational metrics.", controls = ["metrics-no-credential-401", "metrics-session-role-gate", "metrics-bearer-constant-time"] }
+stride.T = { not_applicable = "GET /metrics only reads the in-process Prometheus registry and encodes it; the handler never writes to any store, so there is nothing for an attacker to tamper with through this boundary." }
+stride.R = { not_applicable = "The handler issues no sealed command and writes no audit record; it performs no state-changing action, so RFC 094's audit chain (built for mutations) does not apply here, and there is no action for an actor to repudiate." }
+stride.I = { threat = "An unauthenticated or wrongly-authenticated caller reads metrics content, or distinguishes an enabled endpoint (401) from a disabled one (404), without presenting a valid credential.", controls = ["metrics-no-credential-401", "metrics-session-role-gate", "metrics-bearer-constant-time", "metrics-route-disabled"], residuals = ["metrics-enabled-state-disclosure"] }
+stride.D = { threat = "An unauthenticated caller sends many requests carrying a plausible-looking but invalid credential, each costing one database read before being refused, with no endpoint-specific rate limit.", residuals = ["metrics-unauthed-db-read-cost"] }
+stride.E = { threat = "A signed-in self-service user (role `user`), not an admin or auditor, uses their own valid session to read administrative metrics.", controls = ["metrics-session-role-gate"] }
 entry_points = ["GET /metrics"]
 outbound = []
 stores = []
@@ -468,3 +489,84 @@ stores = [
   "master_key_rotation",
   "master_key_sentinel",
 ]
+
+# ── controls (stage 2 part 1: `metrics`) ─────────────────────────────────
+
+[[control]]
+id = "metrics-no-credential-401"
+boundary = "metrics"
+stride = ["S", "I"]
+claim = "No credential -> 401: `let authed = is_session_authed(&app, &jar).await || is_bearer_authed(&app, &headers).await; if !authed { return Err(StatusCode::UNAUTHORIZED); }`"
+keys_on = ["the session cookie", "the Authorization header"]
+evidence = [
+  "rfc:006#security-properties-invariants",
+  "test:sui-id::e2e::metrics_boundary::a_request_with_no_credential_is_refused",
+  "code:crates/sui-id/src/http/handlers/metrics.rs::metrics_get",
+]
+
+[[control]]
+id = "metrics-session-role-gate"
+boundary = "metrics"
+stride = ["S", "I", "E"]
+claim = "A session cookie is admitted only when it resolves (through the same path, and the same expiry/revocation/disabled/deleted checks, as every other admin page) to a live user whose role permits administrative read access: `Ok(user) => user.role.can_read_admin(), Err(_) => false,`"
+keys_on = ["the session cookie", "sessions.revoked_at", "sessions.expires_at", "users.is_disabled", "users.is_deleted", "users.role"]
+evidence = [
+  "rfc:006#security-properties-invariants",
+  "test:sui-id::e2e::metrics_session_validity::a_revoked_session_is_refused",
+  "test:sui-id::e2e::metrics_session_validity::an_expired_session_is_refused",
+  "test:sui-id::e2e::metrics_session_validity::a_disabled_users_session_is_refused",
+  "test:sui-id::e2e::metrics_session_validity::a_deleted_users_session_is_refused",
+  "test:sui-id::e2e::metrics_session_validity::a_live_auditors_session_is_admitted",
+  "test:sui-id::e2e::metrics_boundary::a_self_service_users_session_is_refused",
+  "code:crates/sui-id/src/http/handlers/metrics.rs::is_session_authed",
+]
+
+[[control]]
+id = "metrics-bearer-constant-time"
+boundary = "metrics"
+stride = ["S", "I"]
+claim = "The bearer token is hashed and compared against `server_settings.metrics_token_hash` in constant time, after a length check: `if stored_bytes.len() != supplied_bytes.len() { return false; } stored_bytes.ct_eq(supplied_bytes).into()`. A missing header, a missing `Bearer ` prefix, an empty token, or no configured hash each refuse before reaching the comparison."
+keys_on = ["server_settings.metrics_token_hash", "the Authorization header"]
+evidence = [
+  "rfc:006#security-properties-invariants",
+  "test:sui-id::e2e::metrics_boundary::a_valid_bearer_token_is_admitted",
+  "test:sui-id::e2e::metrics_boundary::a_wrong_bearer_token_is_refused",
+  "test:sui-id::e2e::metrics_boundary::bearer_auth_is_unavailable_when_no_token_is_configured",
+  "code:crates/sui-id/src/http/handlers/metrics.rs::is_bearer_authed",
+]
+
+[[control]]
+id = "metrics-route-disabled"
+boundary = "metrics"
+stride = ["I"]
+claim = "When `metrics_enabled = false`, the route is not registered at all: `let router = if app.config.server.metrics_enabled { router.route(\"/metrics\", get(crate::handlers::metrics::metrics_get)) } else { router };`"
+keys_on = ["server.metrics_enabled"]
+evidence = [
+  "rfc:006#security-properties-invariants",
+  "test:sui-id::e2e::metrics_boundary::the_route_is_not_mounted_when_disabled",
+  "code:crates/sui-id/src/http/router.rs::build_router",
+]
+
+# ── residuals (stage 2 part 1: `metrics`) ────────────────────────────────
+
+[[residual]]
+id = "metrics-enabled-state-disclosure"
+boundary = "metrics"
+risk = "When metrics_enabled = true, an unauthenticated caller can distinguish /metrics being mounted (401 Unauthorized) from it not existing (404 Not Found, as for any other unmounted path), learning that metrics collection is turned on -- though not its contents."
+likelihood = "high"
+impact = "low"
+rating = "high"
+accepted_by = ""
+accepted_words = ""
+revisit_when = "the owner reviews the rubric's High-from-(High-likelihood,Low-impact) arithmetic before stage 4 (this stage's dispatch §2.4 and §6), or accepts this specific residual"
+
+[[residual]]
+id = "metrics-unauthed-db-read-cost"
+boundary = "metrics"
+risk = "An unauthenticated caller who presents a non-empty session-cookie value or an Authorization header forces one database read (session resolution, or a server_settings fetch for the bearer check) before being refused with 401; /metrics carries no endpoint-specific rate limit bounding how many such requests one caller can send."
+likelihood = "high"
+impact = "low"
+rating = "high"
+accepted_by = ""
+accepted_words = ""
+revisit_when = "a rate-limit layer is added ahead of credential-shaped-but-unverified requests, or the owner accepts this residual"
