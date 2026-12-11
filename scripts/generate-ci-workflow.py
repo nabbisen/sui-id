@@ -68,7 +68,19 @@ ACTION_REPOS = {
     "rust_toolchain": "dtolnay/rust-toolchain",
     "setup_python": "actions/setup-python",
 }
-PROFILE_KEYS = {"title", "setup", "toolchain", "apt", "cache", "mdbook", "tz", "bash", "fetch_depth", "paths"}
+PROFILE_KEYS = {
+    "title",
+    "setup",
+    "toolchain",
+    "apt",
+    "cache",
+    "mdbook",
+    "tz",
+    "bash",
+    "python",
+    "fetch_depth",
+    "paths",
+}
 # RFC 130 D2: exactly these lanes may carry a real scope; every other lane
 # must declare paths = ["**"] (D4 -- an omission is a generation error, on
 # any lane, never an implied "always"). Kept here, not derived from `setup
@@ -175,7 +187,7 @@ def lane_job(lane: str, prof: dict, inp: Inputs) -> str:
     for key in prof:
         if key not in PROFILE_KEYS:
             inp.fail(f"{where}: unknown key `{key}`")
-    for flag in ("bash",):
+    for flag in ("bash", "python"):
         if flag in prof and prof[flag] is not True:
             inp.fail(f"{where}: `{flag}` is either true or absent")
     setup = prof.get("setup")
@@ -269,23 +281,38 @@ def lane_job(lane: str, prof: dict, inp: Inputs) -> str:
             out.append(f"        run: cargo install mdbook --version {tools['mdbook']} --locked")
         check_toolchain(lane, command, version, tc, inp)
     elif setup == "python":
-        inp.tools_used.add("python")
-        out += [
-            f"      - name: Install Python {tools['python']}",
-            f"        uses: {uses(inp, 'setup_python_v7')}",
-            "        with:",
-            f'          python-version: "{tools["python"]}"',
-        ]
-        for found in re.findall(r"\bpython(3\.\d+)\b", command):
-            if found != tools["python"]:
-                inp.fail(
-                    f"{where}: the command runs python{found}, but [tools] python is {tools['python']}"
-                )
+        out += python_setup_steps(inp, tools, command, where)
+
+    if prof.get("python"):
+        if setup != "rust":
+            inp.fail(f"{where}: `python` is only valid with setup = rust")
+        else:
+            out += python_setup_steps(inp, tools, command, where)
     out += [f"      - name: {lane}", f"        run: bash scripts/ci-gate.sh {lane}"]
     # `tz` is not emitted: scripts/ci-gate.sh reads it from [lane_profiles] and
     # exports it, so a lane runs the same on a laptop and on a runner and the fact
     # lives in one place (RFC 116 stage 3b).
     return "\n".join(out)
+
+
+def python_setup_steps(inp: Inputs, tools: dict, command: str, where: str) -> list[str]:
+    """The "Install Python" step, and the check that a `python3.N` literal
+    in the command agrees with [tools]' version -- shared by a `python`
+    setup lane and a `rust` setup lane with `python = true` (RFC 153 S8,
+    G25's own shape)."""
+    inp.tools_used.add("python")
+    steps = [
+        f"      - name: Install Python {tools['python']}",
+        f"        uses: {uses(inp, 'setup_python_v7')}",
+        "        with:",
+        f'          python-version: "{tools["python"]}"',
+    ]
+    for found in re.findall(r"\bpython(3\.\d+)\b", command):
+        if found != tools["python"]:
+            inp.fail(
+                f"{where}: the command runs python{found}, but [tools] python is {tools['python']}"
+            )
+    return steps
 
 
 def cache_step(inp: Inputs) -> list[str]:
