@@ -39,6 +39,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 from typing import Callable
 
 DEADLINE = 30.0
@@ -442,7 +443,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     driver_path = resolve_driver(args.driver, dict(os.environ))
-    return run(args.bin, driver_path, no_sandbox=args.no_sandbox)
+    # Smoke.start() launches sui-id with cwd=the temp work dir, so a
+    # relative --bin must be resolved against the invocation directory
+    # first, or it resolves against the wrong one instead.
+    bin_path = str(Path(args.bin).resolve())
+    return run(bin_path, driver_path, no_sandbox=args.no_sandbox)
 
 
 if __name__ == "__main__":
