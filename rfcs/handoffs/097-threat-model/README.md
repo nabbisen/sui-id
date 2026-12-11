@@ -14,7 +14,18 @@ inventory) is **dispatched 2026-11-25** as `0.94.0` P6:
 `contracts/threat-model.toml` (12 boundaries, all `status = "inventoried"`); the gate is **G24**
 (`scripts/check-threat-model.py`).
 
-**Whose turn it is:** the implementation role's, on stage 2's part 1. They can start now.
+**Whose turn it is:** the implementation role's, on stage 2 part 1's fix round. They can start now.
+
+**Part 1 returned 2026-12-11** (`stage/0.99.0-m5-stage-2` at `6387d6d3`; CI `48784029103`, 30 of 30), **and reviewed
+2026-12-12: one fix round asked, of six items.** The gate's `test:` links resolve as `cargo test` names them. Still to do:
+- correct the `T` and `R` rows of `metrics`: a scrape with an idle session's cookie ends that session, and audits it;
+- cover RFC 006's P3, P4 and P6;
+- state the database-read residual's conditions as the code has them;
+- keep each claim within its evidence;
+- give every gate rule a fixture that fails without it: 20 of 44 have none;
+- refuse blank values and stray STRIDE letters.
+
+Part 2 starts after this round is accepted.
 
 **Stage 2 dispatched 2026-12-11** for seven boundaries, as [`0.99.0`'s scope](../154-step-up-asks-every-account-for-a-proof/cycle-and-0.99.0-scope-2026-12-08.md)
 Q6 authorized: [`0.99.0-m5-stage-2-seven-worksheets-2026-12-11.md`](0.99.0-m5-stage-2-seven-worksheets-2026-12-11.md). Part 1 hardens G24, which today passes a worksheet made of filler, and analyses
