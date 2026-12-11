@@ -61,31 +61,38 @@ class Fail(Exception):
 
 def resolve_driver(explicit: str | None, environ: dict) -> str:
     """`--driver`, else `$CHROMEWEBDRIVER/chromedriver`, else `chromedriver`
-    on PATH. Exits 2, naming all three, if none resolves to a real
-    executable -- there is no fourth, silent way to skip the job."""
-    tried = []
-    if explicit:
-        tried.append(f"--driver {explicit}")
+    on PATH. A source that is *given* (`--driver`, or a set
+    `CHROMEWEBDRIVER`) is used as-is: if it does not resolve to an
+    executable, that is exit 2, naming that source -- it does not fall
+    through to the next one. Only a genuinely absent source falls
+    through; if every source is absent or empty, exit 2 names all
+    three -- there is no fourth, silent way to skip the job."""
+    if explicit is not None:
         if os.path.isfile(explicit) and os.access(explicit, os.X_OK):
             return explicit
-    else:
-        tried.append("--driver (not given)")
+        print(f"browser-smoke: no chromedriver found: --driver {explicit} does not exist or is not executable", file=sys.stderr)
+        sys.exit(2)
 
     chromewebdriver = environ.get("CHROMEWEBDRIVER")
     if chromewebdriver:
         candidate = os.path.join(chromewebdriver, "chromedriver")
-        tried.append(f"$CHROMEWEBDRIVER/chromedriver ({candidate})")
         if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
             return candidate
-    else:
-        tried.append("$CHROMEWEBDRIVER/chromedriver (CHROMEWEBDRIVER not set)")
+        print(
+            f"browser-smoke: no chromedriver found: $CHROMEWEBDRIVER/chromedriver ({candidate}) "
+            "does not exist or is not executable",
+            file=sys.stderr,
+        )
+        sys.exit(2)
 
     found = shutil.which("chromedriver", path=environ.get("PATH"))
     if found:
         return found
-    tried.append("chromedriver on PATH (not found)")
-
-    print("browser-smoke: no chromedriver found: " + "; ".join(tried), file=sys.stderr)
+    print(
+        "browser-smoke: no chromedriver found: --driver (not given); "
+        "$CHROMEWEBDRIVER (not set); chromedriver on PATH (not found)",
+        file=sys.stderr,
+    )
     sys.exit(2)
 
 
@@ -292,11 +299,11 @@ class Smoke:
         browser_version = session_value.get("capabilities", {}).get("browserVersion", "?")
         status = self.wd("GET", "/status")
         driver_version = status.get("build", {}).get("version", "?")
-        print(f"browser {browser_version}; chromedriver {driver_version}", file=sys.stderr)
+        print(f"browser {browser_version}; chromedriver {driver_version} ({self.driver_path})", file=sys.stderr)
 
     # -- one case: a fresh profile, a sign-in, an assertion on the exit --
 
-    def run_case(self, name: str, client_id: str, prompt_consent: bool, decision: str, no_sandbox: bool) -> str:
+    def run_case(self, name: str, client_id: str, prompt_consent: bool, decision: str) -> str:
         App.callbacks = []
         verifier = secrets.token_urlsafe(48)
         challenge = (
@@ -317,8 +324,6 @@ class Smoke:
             params["prompt"] = "consent"
 
         args = ["--headless=new", "--no-first-run", f"--user-data-dir={os.path.join(self.work, 'profile-' + name)}"]
-        if no_sandbox:
-            args.append("--no-sandbox")
         caps = {
             "capabilities": {
                 "alwaysMatch": {"browserName": "chrome", "goog:chromeOptions": {"args": args}}
@@ -362,10 +367,22 @@ class Smoke:
                 if prompt_consent:
                     self.wait_until(lambda: find(consent_btn), "the consent page (after E1, same origin)")
                     click(consent_btn)
+                    self.wait_until(lambda: App.callbacks, "the application's callback")
+                else:
+                    # e1 expects no consent page. Race the callback against
+                    # the consent button, whichever comes first -- waiting
+                    # for the callback alone would time out if a consent
+                    # page appeared instead (nothing clicks it), and
+                    # checking for the button only after the callback
+                    # arrived could never see it (by then the browser has
+                    # already left for the application).
+                    outcome = self.wait_until(
+                        lambda: "callback" if App.callbacks else ("consent" if find(consent_btn) else None),
+                        "the application's callback",
+                    )
+                    if outcome == "consent":
+                        raise Fail("a consent page appeared, so E1 was not the exit that crossed")
 
-                self.wait_until(lambda: App.callbacks, "the application's callback")
-                if not prompt_consent and find(consent_btn):
-                    raise Fail("a consent page appeared, so E1 was not the exit that crossed")
                 self.wait_until(
                     lambda: url().startswith(self.redirect), "the browser's address on the application"
                 )
@@ -413,41 +430,40 @@ class Smoke:
                 pass
 
 
-def run(bin_path: str, driver_path: str, no_sandbox: bool) -> int:
+def run(bin_path: str, driver_path: str) -> int:
     with tempfile.TemporaryDirectory(prefix="browser-smoke-") as work:
         smoke = Smoke(bin_path, driver_path, work)
         smoke.start()
-        failed = 0
         try:
-            client_id = smoke.wait_ready()
+            try:
+                client_id = smoke.wait_ready()
+            except Fail as e:
+                print(f"FAIL setup: {e}")
+                return 1
+            failed = 0
             for name, prompt_consent, decision in CASES:
                 try:
-                    result = smoke.run_case(name, client_id, prompt_consent, decision, no_sandbox)
+                    result = smoke.run_case(name, client_id, prompt_consent, decision)
                     print(f"PASS {name}: {result}")
                 except Fail as e:
                     failed += 1
                     print(f"FAIL {name}: {e}")
+            return 1 if failed else 0
         finally:
             smoke.stop()
-        return 1 if failed else 0
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", required=True, help="path to the sui-id binary")
     parser.add_argument("--driver", default=None, help="path to chromedriver")
-    parser.add_argument(
-        "--no-sandbox",
-        action="store_true",
-        help="pass --no-sandbox to Chrome (only if the runner needs it; see RFC 153 S2.4)",
-    )
     args = parser.parse_args(argv)
     driver_path = resolve_driver(args.driver, dict(os.environ))
     # Smoke.start() launches sui-id with cwd=the temp work dir, so a
     # relative --bin must be resolved against the invocation directory
     # first, or it resolves against the wrong one instead.
     bin_path = str(Path(args.bin).resolve())
-    return run(bin_path, driver_path, no_sandbox=args.no_sandbox)
+    return run(bin_path, driver_path)
 
 
 if __name__ == "__main__":

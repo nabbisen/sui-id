@@ -13,7 +13,6 @@ architect's own mutation table (RFC 153 S2.3) for that evidence.
 from __future__ import annotations
 
 import importlib.util
-import os
 import stat
 import tempfile
 import unittest
@@ -60,28 +59,32 @@ class ResolveDriver(unittest.TestCase):
             exe = make_executable(Path(d) / "chromedriver")
             self.assertEqual(bs.resolve_driver(exe, {}), exe)
 
-    def test_falls_through_to_chromewebdriver_when_explicit_is_missing(self) -> None:
+    def test_an_explicit_but_missing_driver_exits_2_even_with_a_good_path(self) -> None:
+        # A *given* --driver is used as-is -- it must not silently fall
+        # through to PATH just because it happens to also have one.
+        with tempfile.TemporaryDirectory() as d:
+            make_executable(Path(d) / "chromedriver")
+            with self.assertRaises(SystemExit) as ctx:
+                bs.resolve_driver("/does/not/exist", {"PATH": d})
+            self.assertEqual(ctx.exception.code, 2)
+
+    def test_a_set_but_empty_chromewebdriver_exits_2(self) -> None:
+        # Likewise, a *set* CHROMEWEBDRIVER must not fall through to PATH.
+        with tempfile.TemporaryDirectory() as empty, tempfile.TemporaryDirectory() as path_dir:
+            make_executable(Path(path_dir) / "chromedriver")
+            with self.assertRaises(SystemExit) as ctx:
+                bs.resolve_driver(None, {"CHROMEWEBDRIVER": empty, "PATH": path_dir})
+            self.assertEqual(ctx.exception.code, 2)
+
+    def test_falls_through_to_path_when_neither_explicit_nor_chromewebdriver_is_set(self) -> None:
         with tempfile.TemporaryDirectory() as d:
             exe = make_executable(Path(d) / "chromedriver")
-            got = bs.resolve_driver("/does/not/exist", {"CHROMEWEBDRIVER": d})
+            got = bs.resolve_driver(None, {"PATH": d})
             self.assertEqual(got, exe)
 
-    def test_falls_through_to_path_when_neither_explicit_nor_env_resolves(self) -> None:
-        with tempfile.TemporaryDirectory() as d:
-            exe = make_executable(Path(d) / "chromedriver")
-            old_path = os.environ.get("PATH", "")
-            try:
-                os.environ["PATH"] = d + os.pathsep + old_path
-                got = bs.resolve_driver(None, dict(os.environ))
-            finally:
-                os.environ["PATH"] = old_path
-            self.assertEqual(got, exe)
-
-    def test_exits_2_naming_all_three_when_none_resolves(self) -> None:
+    def test_exits_2_naming_all_three_when_none_is_given_set_or_found(self) -> None:
         with self.assertRaises(SystemExit) as ctx:
-            bs.resolve_driver(
-                "/does/not/exist", {"CHROMEWEBDRIVER": "/also/does/not/exist", "PATH": "/empty"}
-            )
+            bs.resolve_driver(None, {"PATH": "/empty"})
         self.assertEqual(ctx.exception.code, 2)
 
 
