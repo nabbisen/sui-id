@@ -24,7 +24,6 @@ ROADMAP.md	0cc3b4a1f8aa52ae6f4f201fc4520c924b82b64620697ae02b5bc0972c3532eb	1	1 
 ROADMAP.md	143ef4c8c8f193cfee8632e0b6ab9051b75abcf8cdd29bc9337f068598eb529c	1	### Dated windows are withdrawn — ruled by @nabbisen , 2026-10-02
 ROADMAP.md	1b3a96873972f91e93b530c12e0abaf27e126513785c3b8b0aad49c13972d401	1	Under this ruling the second half is not what the project does, so that sentence is a promise the project does not keep — the architect's pr
 ROADMAP.md	1c0bbcc766c630250dfcd81e20264696168b038038db8eeac65a406c57de59e7	1	Accepted 2026-12-06 ( @nabbisen : "0.98.0, two stages (Recommended)" ).
-ROADMAP.md	1d2962bf0de60e2407ee8542bf209710b4f1a7e1939aec0bdb7fa1b321a2ed18	1	A browser smoke job in CI : one headless-Chromium sign-in from a second origin [RFC 153](rfcs/done/153-the-browser-returns-to-the-applicatio
 ROADMAP.md	25a346cb68d8409c2ad9772051dda7bda7bd1fe3099479b3c1ac26c4d1b32088	1	#### S1d — Disclosure for the 0.79.0 flaw classes, ruled by @nabbisen on 2026-10-01
 ROADMAP.md	2636ad08eb9e597ede73bccdc24e0b3cd3011bd3659d1b66c1144846611b195a	1	R4 MSRV 1.95 leaves four releases of headroom below current stable ( 1.99.0, re-measured 2026-10-01 ; was three against 1.98.1 on 2026-09-16
 ROADMAP.md	26de88e14f6fa11f02c4846c6a1a577eaf8cb96761082e7c37663009ee51ade0	1	The owner and independent reviewer decide whether a narrower change resets a targeted exercise or the complete four-week window.
@@ -49,6 +48,7 @@ ROADMAP.md	4682dafde0a54772dd01c44edfaa1bae0eeb258438b0e65da112a67a074e164a	1	Ow
 ROADMAP.md	478b2edc255b26cf3931e29081d2830bc809a422b17fd74f62aabb639f1408dd	1	096-B1 stage 14 (the live run against a real upstream) is deferred ( @nabbisen : "Authorized.
 ROADMAP.md	49dbfcab44b8ec3a2978613ef519cb233fb5c91c5e0ab44211be15c4f749b3bd	1	Recording a proposal as an owner ruling removes the owner's decision without their knowledge.
 ROADMAP.md	4c13be87c9cd301126e224cb8a1f947e693bb723402b21dcd2f85f83df07e5d9	1	This is recorded, not resolved. It reads against the owner decision of 2026-08-26 above, which routes a design to the role that must build a
+ROADMAP.md	4f8edee9171dec6a252387ba77a8c4804130ddf145cf76851850b3126af871fb	1	A browser smoke job in CI : one headless-Chromium sign-in from a second origin [RFC 153](rfcs/done/153-the-browser-returns-to-the-applicatio
 ROADMAP.md	51d83c78c92ecb1ab8f6f8bc8b4f55f9eb9186270f7a3d2cd902f480365d5473	1	None of those clauses was an owner decision.
 ROADMAP.md	51ea0e2a365e1b856a68e2567c60b5e7d519f53c504b98b29bffd24913bce8de	1	#### S1c — Self-review, ruled by @nabbisen on 2026-10-01
 ROADMAP.md	55b36a2083ef058286a69ae2ff3c34b65e1801342daa3518c5d7f69327adb269	1	Work is gated on @nabbisen 's decisions and on prerequisites being met — never on elapsed time.

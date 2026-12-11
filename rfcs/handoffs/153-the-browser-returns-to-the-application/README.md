@@ -8,7 +8,12 @@
 - Reported by the planeter team the same day.
 - Built as `0.97.0`'s **R6**.
 
-**Whose turn it is:** the implementation role's, on the browser smoke job's fix round. They can start now.
+**Whose turn it is:** nobody's on this RFC. Its §8 follow-up, the browser smoke job, has landed.
+
+**Browser smoke job landed 2026-12-11** (`9dc30b15`, by a rebase onto `main`; CI `48743680278`, 30 of 30, on the
+branch head `da0362cb`), after one fix round. G25 signs in through a real Chromium from a second origin in three cases
+(E1, E6 and E5), and the script's unit tests run in `gate-matrix-fixtures`. With every client forced to ask for
+consent, e1 now fails with its own sentence, "a consent page appeared", instead of a 30-second timeout.
 
 **Browser smoke job returned 2026-12-11** (`stage/0.99.0-browser-smoke` at `bd7a6d25`; CI `48679928105`, 30 of 30,
 G25 green on the runner's Chrome 158 without `--no-sandbox`). The four mutations reproduce the dispatch's table. The
