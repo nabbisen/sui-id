@@ -1,0 +1,449 @@
+#!/usr/bin/env python3.14
+"""Browser smoke job (RFC 153 S8, G25). Signs in through a real headless
+Chromium, driven over raw W3C WebDriver HTTP (no Selenium), against a
+`sui-id dev` server and a second-origin stub application, to catch a
+regression of RFC 153's redirect chain back to a plain 303 -- a property
+only a real browser enforces (CSP `form-action 'self'`, a `Refresh`
+header, the browser's own address bar), so no oneshot or unit test sees
+it. Built from the architect's prototype at
+rfcs/handoffs/153-the-browser-returns-to-the-application/browser-smoke-prototype-2026-12-11.py.
+
+Three cases, each a fresh browser profile (a first sign-in):
+  e1  no prompt: the dev client's ConsentPolicy is None, so sign-in
+      crosses RFC 153's E1 straight to the application.
+  e6  prompt=consent, approve: E1 lands on sui-id's own consent page
+      instead; approving crosses E6.
+  e5  prompt=consent, deny: as e6, but denying crosses E5
+      (error=access_denied, same state, no code).
+
+Stdlib only. Usage: python3.14 scripts/browser-smoke.py --bin PATH
+[--driver PATH]
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import http.server
+import json
+import os
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Callable
+
+DEADLINE = 30.0
+
+# The three RFC 153 S8 cases: (name, prompt_consent, decision).
+CASES: tuple[tuple[str, bool, str], ...] = (
+    ("e1", False, "approve"),
+    ("e6", True, "approve"),
+    ("e5", True, "deny"),
+)
+
+
+class Fail(Exception):
+    pass
+
+
+# ---------- Pure helpers (unit-tested without a browser) ------------------
+
+
+def resolve_driver(explicit: str | None, environ: dict) -> str:
+    """`--driver`, else `$CHROMEWEBDRIVER/chromedriver`, else `chromedriver`
+    on PATH. Exits 2, naming all three, if none resolves to a real
+    executable -- there is no fourth, silent way to skip the job."""
+    tried = []
+    if explicit:
+        tried.append(f"--driver {explicit}")
+        if os.path.isfile(explicit) and os.access(explicit, os.X_OK):
+            return explicit
+    else:
+        tried.append("--driver (not given)")
+
+    chromewebdriver = environ.get("CHROMEWEBDRIVER")
+    if chromewebdriver:
+        candidate = os.path.join(chromewebdriver, "chromedriver")
+        tried.append(f"$CHROMEWEBDRIVER/chromedriver ({candidate})")
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    else:
+        tried.append("$CHROMEWEBDRIVER/chromedriver (CHROMEWEBDRIVER not set)")
+
+    found = shutil.which("chromedriver", path=environ.get("PATH"))
+    if found:
+        return found
+    tried.append("chromedriver on PATH (not found)")
+
+    print("browser-smoke: no chromedriver found: " + "; ".join(tried), file=sys.stderr)
+    sys.exit(2)
+
+
+def parse_client_id(log_text: str) -> str | None:
+    """The seeded client's id, from the dev summary's tab-separated
+    `client` line (RFC 047's format): `client<TAB>name<TAB>client_id<TAB>...`."""
+    for line in log_text.splitlines():
+        parts = line.split("\t")
+        if parts[0] == "client" and len(parts) >= 3:
+            return parts[2]
+    return None
+
+
+def tail_text(path: str, n: int = 40) -> str:
+    try:
+        with open(path, "r", errors="replace") as f:
+            lines = f.readlines()
+        return "".join(lines[-n:]) or "(empty)"
+    except OSError as e:
+        return f"(could not read {path}: {e})"
+
+
+def indent(text: str, prefix: str = "    ") -> str:
+    return "\n".join(prefix + line for line in text.splitlines())
+
+
+# ---------- The stub application (second origin) ---------------------------
+
+
+class App(http.server.BaseHTTPRequestHandler):
+    callbacks: list[dict[str, str]] = []
+
+    def log_message(self, *a) -> None:
+        pass
+
+    def do_GET(self) -> None:
+        u = urllib.parse.urlparse(self.path)
+        if u.path == "/callback":
+            App.callbacks.append(dict(urllib.parse.parse_qsl(u.query)))
+        body = b"<!doctype html><title>app</title><p>landed"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def free_port() -> int:
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+def http_ok(url: str) -> bool:
+    try:
+        with urllib.request.urlopen(url, timeout=2) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+# ---------- The run, wired to real processes and a real browser -----------
+
+
+class Smoke:
+    def __init__(self, bin_path: str, driver_path: str, work: str) -> None:
+        self.bin_path = bin_path
+        self.driver_path = driver_path
+        self.work = work
+        self.idp_port = free_port()
+        self.wd_port = free_port()
+        self.idp_origin = f"http://127.0.0.1:{self.idp_port}"
+        self.redirect = ""  # set once the app's port is known
+        self.app_srv: http.server.ThreadingHTTPServer | None = None
+        self.idp_proc: subprocess.Popen | None = None
+        self.drv_proc: subprocess.Popen | None = None
+        self.idp_log_path = os.path.join(work, "sui-id.log")
+        self.driver_log_path = os.path.join(work, "chromedriver.log")
+        self.versions_printed = False
+
+    # -- process/process-group lifecycle --------------------------------
+
+    def start(self) -> None:
+        App.callbacks = []
+        self.app_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), App)
+        threading.Thread(target=self.app_srv.serve_forever, daemon=True).start()
+        app_port = self.app_srv.server_address[1]
+        self.redirect = f"http://127.0.0.1:{app_port}/callback"
+
+        seed_path = os.path.join(self.work, "seed.toml")
+        with open(seed_path, "w") as f:
+            f.write(
+                "[[user]]\n"
+                'username = "smoke"\n'
+                'password = "smoke-smoke-smoke"\n'
+                "\n"
+                "[[client]]\n"
+                'name = "Smoke application"\n'
+                f'redirect_uris = ["{self.redirect}"]\n'
+                "public = true\n"
+                'allowed_scopes = "openid"\n'
+            )
+
+        idp_log = open(self.idp_log_path, "w")
+        self.idp_proc = subprocess.Popen(
+            [self.bin_path, "dev", "--bind", f"127.0.0.1:{self.idp_port}", "--seed", seed_path],
+            stdout=idp_log,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            cwd=self.work,
+        )
+        idp_log.close()
+
+        self.drv_proc = subprocess.Popen(
+            [self.driver_path, f"--port={self.wd_port}", f"--log-path={self.driver_log_path}"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+        )
+
+    def stop(self) -> None:
+        for proc in (self.drv_proc, self.idp_proc):
+            if proc is None:
+                continue
+            proc.terminate()
+        for proc in (self.drv_proc, self.idp_proc):
+            if proc is None:
+                continue
+            try:
+                proc.wait(10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(10)
+        if self.app_srv is not None:
+            self.app_srv.shutdown()
+
+    # -- condition-based waits; a dead process fails at once, not after
+    # the deadline, since nothing it was gating will ever become true -----
+
+    def _watch(self) -> list[tuple[str, subprocess.Popen, str]]:
+        watch = []
+        if self.idp_proc is not None:
+            watch.append(("sui-id", self.idp_proc, self.idp_log_path))
+        if self.drv_proc is not None:
+            watch.append(("chromedriver", self.drv_proc, self.driver_log_path))
+        return watch
+
+    def wait_until(self, pred: Callable[[], object], what: str):
+        end = time.monotonic() + DEADLINE
+        while time.monotonic() < end:
+            for name, proc, log_path in self._watch():
+                code = proc.poll()
+                if code is not None:
+                    raise Fail(
+                        f"{name} exited ({code}) before {what}:\n{indent(tail_text(log_path))}"
+                    )
+            v = pred()
+            if v:
+                return v
+            time.sleep(0.1)
+        raise Fail(f"timed out after {DEADLINE:.0f}s waiting for {what}")
+
+    def wait_ready(self) -> str:
+        """Block until sui-id, the seed, and chromedriver are all ready.
+        Returns the seeded client's id."""
+        self.wait_until(
+            lambda: http_ok(f"{self.idp_origin}/.well-known/openid-configuration"),
+            "sui-id discovery",
+        )
+        client_id = self.wait_until(
+            lambda: parse_client_id(tail_text(self.idp_log_path, n=10_000)),
+            "the seed summary's client line",
+        )
+        self.wait_until(lambda: http_ok(f"http://127.0.0.1:{self.wd_port}/status"), "chromedriver")
+        return client_id
+
+    # -- raw W3C WebDriver JSON-over-HTTP --------------------------------
+
+    def wd(self, method: str, path: str, body: dict | None = None):
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.wd_port}{path}",
+            data=data,
+            method=method,
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return json.loads(r.read())["value"]
+        except urllib.error.HTTPError as e:
+            body_text = e.read().decode("utf-8", "replace")
+            try:
+                message = json.loads(body_text).get("value", {}).get("message", body_text)
+            except json.JSONDecodeError:
+                message = body_text
+            raise Fail(f"chromedriver refused {method} {path}: {message}") from None
+
+    def report_versions_once(self, session_value: dict) -> None:
+        if self.versions_printed:
+            return
+        self.versions_printed = True
+        browser_version = session_value.get("capabilities", {}).get("browserVersion", "?")
+        status = self.wd("GET", "/status")
+        driver_version = status.get("build", {}).get("version", "?")
+        print(f"browser {browser_version}; chromedriver {driver_version}", file=sys.stderr)
+
+    # -- one case: a fresh profile, a sign-in, an assertion on the exit --
+
+    def run_case(self, name: str, client_id: str, prompt_consent: bool, decision: str, no_sandbox: bool) -> str:
+        App.callbacks = []
+        verifier = secrets.token_urlsafe(48)
+        challenge = (
+            base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+        )
+        state, nonce = secrets.token_urlsafe(16), secrets.token_urlsafe(16)
+        params = dict(
+            response_type="code",
+            client_id=client_id,
+            redirect_uri=self.redirect,
+            scope="openid",
+            state=state,
+            nonce=nonce,
+            code_challenge=challenge,
+            code_challenge_method="S256",
+        )
+        if prompt_consent:
+            params["prompt"] = "consent"
+
+        args = ["--headless=new", "--no-first-run", f"--user-data-dir={os.path.join(self.work, 'profile-' + name)}"]
+        if no_sandbox:
+            args.append("--no-sandbox")
+        caps = {
+            "capabilities": {
+                "alwaysMatch": {"browserName": "chrome", "goog:chromeOptions": {"args": args}}
+            }
+        }
+        session = self.wd("POST", "/session", caps)
+        sid = session["sessionId"]
+        self.report_versions_once(session)
+
+        def find(css: str):
+            try:
+                found = self.wd("POST", f"/session/{sid}/element", {"using": "css selector", "value": css})
+                return next(iter(found.values()))
+            except Fail:
+                return None
+
+        def url() -> str:
+            return self.wd("GET", f"/session/{sid}/url")
+
+        def click(css: str) -> None:
+            element = find(css)
+            self.wd("POST", f"/session/{sid}/element/{element}/click", {})
+
+        try:
+            try:
+                self.wd(
+                    "POST",
+                    f"/session/{sid}/url",
+                    {"url": f"{self.idp_origin}/oauth2/authorize?{urllib.parse.urlencode(params)}"},
+                )
+                user = self.wait_until(lambda: find("input#username"), "the sign-in form")
+                self.wd("POST", f"/session/{sid}/element/{user}/value", {"text": "smoke"})
+                self.wd(
+                    "POST",
+                    f"/session/{sid}/element/{find('input#password')}/value",
+                    {"text": "smoke-smoke-smoke"},
+                )
+                click("form:has(input#password) button[type=submit]")
+
+                consent_btn = f"form:has(input[name=decision][value={decision}]) button[type=submit]"
+                if prompt_consent:
+                    self.wait_until(lambda: find(consent_btn), "the consent page (after E1, same origin)")
+                    click(consent_btn)
+
+                self.wait_until(lambda: App.callbacks, "the application's callback")
+                if not prompt_consent and find(consent_btn):
+                    raise Fail("a consent page appeared, so E1 was not the exit that crossed")
+                self.wait_until(
+                    lambda: url().startswith(self.redirect), "the browser's address on the application"
+                )
+
+                callback = App.callbacks[-1]
+                if callback.get("state") != state:
+                    raise Fail(f"state mismatch: sent {state}, got {callback.get('state')}")
+                if decision == "deny":
+                    if callback.get("error") != "access_denied" or "code" in callback:
+                        raise Fail(f"expected error=access_denied and no code, got {sorted(callback)}")
+                    return "error=access_denied, state matches"
+                if "code" not in callback:
+                    raise Fail(f"no code in the callback: {sorted(callback)}")
+                token_req = urllib.request.Request(
+                    f"{self.idp_origin}/oauth2/token",
+                    data=urllib.parse.urlencode(
+                        dict(
+                            grant_type="authorization_code",
+                            code=callback["code"],
+                            redirect_uri=self.redirect,
+                            client_id=client_id,
+                            code_verifier=verifier,
+                        )
+                    ).encode(),
+                )
+                with urllib.request.urlopen(token_req, timeout=10) as tok:
+                    if "id_token" not in json.loads(tok.read()):
+                        raise Fail("the token response has no id_token")
+                return "code exchanged, id_token present"
+            except Fail as e:
+                try:
+                    where = url()
+                except Exception:
+                    where = "(unknown; the session may already be gone)"
+                raise Fail(
+                    f"{e}\n"
+                    f"  browser address: {where}\n"
+                    f"  sui-id log (tail):\n{indent(tail_text(self.idp_log_path))}\n"
+                    f"  chromedriver log (tail):\n{indent(tail_text(self.driver_log_path))}"
+                ) from None
+        finally:
+            try:
+                self.wd("DELETE", f"/session/{sid}")
+            except Fail:
+                pass
+
+
+def run(bin_path: str, driver_path: str, no_sandbox: bool) -> int:
+    with tempfile.TemporaryDirectory(prefix="browser-smoke-") as work:
+        smoke = Smoke(bin_path, driver_path, work)
+        smoke.start()
+        failed = 0
+        try:
+            client_id = smoke.wait_ready()
+            for name, prompt_consent, decision in CASES:
+                try:
+                    result = smoke.run_case(name, client_id, prompt_consent, decision, no_sandbox)
+                    print(f"PASS {name}: {result}")
+                except Fail as e:
+                    failed += 1
+                    print(f"FAIL {name}: {e}")
+        finally:
+            smoke.stop()
+        return 1 if failed else 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bin", required=True, help="path to the sui-id binary")
+    parser.add_argument("--driver", default=None, help="path to chromedriver")
+    parser.add_argument(
+        "--no-sandbox",
+        action="store_true",
+        help="pass --no-sandbox to Chrome (only if the runner needs it; see RFC 153 S2.4)",
+    )
+    args = parser.parse_args(argv)
+    driver_path = resolve_driver(args.driver, dict(os.environ))
+    return run(args.bin, driver_path, no_sandbox=args.no_sandbox)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

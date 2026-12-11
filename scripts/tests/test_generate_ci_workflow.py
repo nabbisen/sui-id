@@ -68,10 +68,10 @@ class GenerateCiWorkflow(unittest.TestCase):
         r = self.run_gen()
         self.assertEqual(r.returncode, 0, r.stderr)
         # Bump when a gate lane is added (G19/G20 took this 24 -> 26; G21 26 -> 27;
-        # G22 27 -> 28; G24 28 -> 29). A new lane turning this red is the intended
-        # signal, not a nuisance: it is how a lane added to [gates] without a
-        # regenerated ci.yml is caught.
-        self.assertIn("29 jobs", r.stdout)
+        # G22 27 -> 28; G24 28 -> 29; G25 29 -> 30). A new lane turning this red is
+        # the intended signal, not a nuisance: it is how a lane added to [gates]
+        # without a regenerated ci.yml is caught.
+        self.assertIn("30 jobs", r.stdout)
 
     def test_the_real_repository_is_a_fresh_generation(self) -> None:
         # The check CI runs, on the real tree rather than the copy.
@@ -238,6 +238,39 @@ class GenerateCiWorkflow(unittest.TestCase):
     def test_a_command_that_needs_a_component_its_lane_lacks_fails(self) -> None:
         self.mutate("contracts/gate-inputs.toml", 'G07 = ["clippy"]', "G07 = []")
         self.assert_red("[rust_components] G07 = [], but its command needs ['clippy']")
+
+    # ── RFC 153 S8: `python = true` on a `rust` lane (G25) ────────────────
+
+    def test_python_true_on_a_rust_lane_emits_the_install_step(self) -> None:
+        text = self.read(".github/workflows/ci.yml")
+        g25 = text[text.index("\n  G25:\n") : text.index("\n  changes:\n")]
+        self.assertIn("Install Rust stable", g25)
+        self.assertIn("Install Python 3.14", g25)
+        self.assertIn("actions/setup-python@", g25)
+        # After the Rust toolchain's own steps, not before.
+        self.assertLess(g25.index("Install Rust stable"), g25.index("Install Python 3.14"))
+
+    def test_python_true_on_a_python_or_none_lane_is_a_generation_error(self) -> None:
+        self.mutate(
+            "contracts/gate-inputs.toml",
+            'G24 = { title = "threat-model inventory (Python {python})", setup = "python", paths = ["**"] }',
+            'G24 = { title = "threat-model inventory (Python {python})", setup = "python", python = true, paths = ["**"] }',
+        )
+        self.assert_red("[lane_profiles] G24: `python` is only valid with setup = rust")
+        self.mutate(
+            "contracts/gate-inputs.toml",
+            'G12 = { title = "UI invariants v1", setup = "none", bash = true, paths = ["**"] }',
+            'G12 = { title = "UI invariants v1", setup = "none", bash = true, python = true, paths = ["**"] }',
+        )
+        self.assert_red("[lane_profiles] G12: `python` is only valid with setup = rust")
+
+    def test_a_mismatched_python_on_a_rust_lane_with_python_true_is_caught(self) -> None:
+        self.mutate(
+            "contracts/gate-inputs.toml",
+            "python3.14 scripts/browser-smoke.py",
+            "python3.13 scripts/browser-smoke.py",
+        )
+        self.assert_red("the command runs python3.13, but [tools] python is 3.14")
 
     # ── profile hygiene, and the unreadable ──────────────────────────────
 

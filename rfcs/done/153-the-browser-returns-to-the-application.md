@@ -19,7 +19,8 @@ header unchanged on purpose.
 **Tracks.** None: a defect repair, reported by a relying party's team, carried by `0.97.0` beside cycle R.
 **Touches.** `crates/sui-id/src/http/handlers/admin/auth.rs`, `crates/sui-id/src/http/handlers/admin/webauthn.rs`,
 `crates/sui-id/src/http/handlers/oidc.rs`, `crates/sui-id/src/http/security_headers.rs` (a test only),
-`crates/sui-id-web/src/pages/`, `crates/sui-id-i18n/src/locale/*.rs`, `.github/workflows/` (the dispatch's §3.5).
+`crates/sui-id-web/src/pages/`, `crates/sui-id-i18n/src/locale/*.rs`, `.github/workflows/` (the dispatch's §3.5),
+`scripts/browser-smoke.py` (2026-12-11).
 **Independent design review.** [The analysis, 2026-12-04](../handoffs/153-the-browser-returns-to-the-application/analysis-2026-12-04.md),
 reviewed by `@nabbisen`, who did not author it.
 **Accountable owner and approver.** `@nabbisen`.
@@ -27,6 +28,8 @@ reviewed by `@nabbisen`, who did not author it.
 **Handoff.** [`../handoffs/153-the-browser-returns-to-the-application/README.md`](../handoffs/153-the-browser-returns-to-the-application/README.md)
 **Corrected.** 2026-12-04, by the architect, on the implementation role's re-derivation in R6: §3 missed a third exit
 of `consent_post` (E6b, below). D2 covers it unchanged, so no decision changes.
+**Amendment summary (2026-12-11).** Added §Gate Matrix lane owned by RFC 153, with one row: G25, §8's browser
+smoke job. It changes no decision, requirement or closure condition.
 **Closure prerequisites.** Each of §3's exits (eight, with E6b) ends in the continue page. Each is tested by a walk of its redirect
 chain that fails under that exit's own mutation (§6). `form-action 'self'` is unchanged and guarded by a test. Released.
 
@@ -202,3 +205,16 @@ redirection as acceptable for an authorization server.
 - **Referrer.** Unchanged. The application receives only sui-id's origin (`Referrer-Policy:
   strict-origin-when-cross-origin`).
 - **Framing.** Unchanged (`frame-ancestors 'none'`, `X-Frame-Options: DENY`). The page cannot be staged in a frame.
+
+## Gate Matrix lane owned by RFC 153
+
+Registered through the multi-source lane registry (RFC 094 R10), as RFC
+098, 116, 117, 134 and 137 do. The heading above is the recorded source
+heading and is matched by plain equality; do not rename it without
+changing the manifest in the same commit. Column layout mirrors RFC
+093's table so one parser reads both. Added 2026-12-11, a follow-up to
+§8.
+
+| ID | Toolchain | Features | Blocking command / assertion |
+|---|---|---|---|
+| G25 | stable + Python 3.14 | default | `cargo +stable build -p sui-id --bin sui-id --locked` and `python3.14 scripts/browser-smoke.py --bin target/debug/sui-id` |
