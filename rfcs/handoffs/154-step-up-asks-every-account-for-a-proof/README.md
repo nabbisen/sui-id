@@ -9,10 +9,9 @@
   by one (D7).
 - Proposed the same day, and revised before the decision, after a second review against the project's principles.
 
-**Whose turn it is:** the architect's. The browser smoke job
-([dispatch](../153-the-browser-returns-to-the-application/0.99.0-browser-smoke-job-2026-12-11.md)) landed 2026-12-11.
-Next, M5 stage 2's dispatch, so the implementation role has work while RFC 155 (a second factor for administrators,
-which becomes stage 2 once accepted) is written and decided. This RFC is closed. [`0.99.0`'s scope](cycle-and-0.99.0-scope-2026-12-08.md)
+**Whose turn it is:** the implementation role's, on M5 stage 2's part 1
+([dispatch](../097-threat-model/0.99.0-m5-stage-2-seven-worksheets-2026-12-11.md), 2026-12-11). They can start now. The architect's: RFC 155
+(a second factor for administrators, which becomes stage 2 once accepted). The browser smoke job landed 2026-12-11. This RFC is closed. [`0.99.0`'s scope](cycle-and-0.99.0-scope-2026-12-08.md)
 is answered (§4, §8).
 
 **Stage 1's [follow-up](0.99.0-stage-1-follow-up-a-real-age-and-a-port-each-2026-12-10.md) landed 2026-12-10**

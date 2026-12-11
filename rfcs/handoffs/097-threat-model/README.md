@@ -10,11 +10,15 @@ inventory) is **dispatched 2026-11-25** as `0.94.0` P6:
 
 **Stage 1 is built.** Returned to
 `.git-exclude/review-requests/0.94.0-p6-the-inventory-and-its-gate-2026-11-26.md`
-(gitignored), and **reviewed 2026-11-26: accepted, with two fold-ins**. Stages 2–5
-are not dispatched; [`0.99.0`'s scope](../154-step-up-asks-every-account-for-a-proof/cycle-and-0.99.0-scope-2026-12-08.md)
-§6 proposes stage 2 for the nine boundaries that release leaves unchanged. The contract is `contracts/threat-model.toml`
-(12 boundaries, all `status = "inventoried"`); the gate is **G24**
-(`scripts/check-threat-model.py`). Stages 2–5 remain.
+(gitignored), and **reviewed 2026-11-26: accepted, with two fold-ins**. The contract is
+`contracts/threat-model.toml` (12 boundaries, all `status = "inventoried"`); the gate is **G24**
+(`scripts/check-threat-model.py`).
+
+**Whose turn it is:** the implementation role's, on stage 2's part 1. They can start now.
+
+**Stage 2 dispatched 2026-12-11** for seven boundaries, as [`0.99.0`'s scope](../154-step-up-asks-every-account-for-a-proof/cycle-and-0.99.0-scope-2026-12-08.md)
+Q6 authorized: [`0.99.0-m5-stage-2-seven-worksheets-2026-12-11.md`](0.99.0-m5-stage-2-seven-worksheets-2026-12-11.md). Part 1 hardens G24, which today passes a worksheet made of filler, and analyses
+`metrics` as the template. Part 2 analyses the other six. Stages 3–5 remain.
 
 ## Entry gate
 
@@ -44,6 +48,7 @@ delivered it.
 | [`review-checklist.md`](./review-checklist.md) | Boundary inventory, STRIDE coverage, and the residual-risk contract |
 | [`method-2026-11-23.md`](./method-2026-11-23.md) | **The method, drafted for acceptance (2026-11-23)**: the entry gate measured, the inventory contract and its gate, evidence-link syntax, the STRIDE worksheet, the 3 × 3 rubric, diagrams, and the five stages |
 | [`0.94.0-p6-the-inventory-and-its-gate-2026-11-25.md`](./0.94.0-p6-the-inventory-and-its-gate-2026-11-25.md) | **Stage 1's dispatch**: the inventory contract, and G24, which keeps it complete against the routes, tables and CLI commands |
+| [`0.99.0-m5-stage-2-seven-worksheets-2026-12-11.md`](./0.99.0-m5-stage-2-seven-worksheets-2026-12-11.md) | **Stage 2's dispatch**: G24 made to check a worksheet's claims, and the STRIDE worksheets for seven boundaries |
 
 ## Known boundaries the current model omits
 
