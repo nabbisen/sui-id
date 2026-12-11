@@ -209,11 +209,10 @@ redirection as acceptable for an authorization server.
 ## Gate Matrix lane owned by RFC 153
 
 Registered through the multi-source lane registry (RFC 094 R10), as RFC
-098, 116, 117, 134 and 137 do. The heading above is the recorded source
-heading and is matched by plain equality; do not rename it without
-changing the manifest in the same commit. Column layout mirrors RFC
-093's table so one parser reads both. Added 2026-12-11, a follow-up to
-§8.
+097 does. The heading above is the recorded source heading and is matched
+by plain equality; do not rename it without changing the manifest in the
+same commit. Column layout mirrors RFC 093's table so one parser reads
+both. Added 2026-12-11 for §8's browser smoke job.
 
 | ID | Toolchain | Features | Blocking command / assertion |
 |---|---|---|---|
