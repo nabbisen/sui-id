@@ -9,7 +9,7 @@
   by one (D7).
 - Proposed the same day, and revised before the decision, after a second review against the project's principles.
 
-**Whose turn it is:** the implementation role's, on the fix round of M5 stage 2's part 1
+**Whose turn it is:** the implementation role's, on M5 stage 2's part 2
 ([dispatch](../097-threat-model/0.99.0-m5-stage-2-seven-worksheets-2026-12-11.md), 2026-12-11). They can start now. The architect's: RFC 155
 (a second factor for administrators, which becomes stage 2 once accepted). The browser smoke job landed 2026-12-11. This RFC is closed. [`0.99.0`'s scope](cycle-and-0.99.0-scope-2026-12-08.md)
 is answered (§4, §8).
