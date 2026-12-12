@@ -470,7 +470,7 @@ stores = ["audit_log"]
 id = "master-key"
 name = "The master key and its rotation artifacts"
 owner = "RFC 100"
-status = "inventoried"
+status = "analysed"
 entry_points = [
   "cli: sui-id init",
   "cli: sui-id serve",
@@ -489,6 +489,12 @@ stores = [
   "master_key_rotation",
   "master_key_sentinel",
 ]
+stride.S = { threat = "A caller supplies a wrong or mismatched key, or rotation is pointed at an environment- or provider-supplied active key, to open the database under an identity it did not generate.", controls = ["master-key-startup-sentinel-check"] }
+stride.T = { threat = "The journal, a published artifact (the staged key, backup, or workspace entry), is tampered with between writes, or substituted with a symlink.", controls = ["master-key-journal-tamper-detected", "master-key-no-symlink-artifacts"] }
+stride.R = { threat = "The audit log is made to overstate completion -- claiming the rotation finished (`admin.master_key.rotated`) before the activation that alone may assert it, or omitting the database-phase event (`admin.master_key.resealed`) that precedes it.", controls = ["master-key-two-event-truthful-audit"] }
+stride.I = { threat = "Key material leaks via the rotation journal, the key file is created briefly world-readable, or an old key is retained past its reviewable disposition.", controls = ["master-key-journal-no-key-material", "master-key-file-mode-0600", "master-key-bounded-custody"] }
+stride.D = { threat = "A rotation's liveness lock (the reserved workspace) is bypassed, letting two rotations, or a rotation and a running server, race each other over the same key file.", controls = ["master-key-liveness-lock"] }
+stride.E = { not_applicable = "Every entry point is a local CLI command or `serve`; sui-id enforces no privilege tier of its own above the host OS user able to run them (confirmed: `run_init`, `run_backup`, and the `admin master-key` handlers in `crates/sui-id/src/cli/handlers.rs` are plain `pub(crate) fn`s reached only by argv dispatch, with no session or role check -- that check exists only for HTTP handlers)." }
 
 # ── controls (stage 2 part 1: `metrics`) ─────────────────────────────────
 
@@ -633,3 +639,119 @@ rating = "low"
 accepted_by = ""
 accepted_words = ""
 revisit_when = "an expiring or short-lived token design is adopted, or the owner accepts this residual"
+
+# ── controls (stage 2 part 2: `master-key`) ──────────────────────────────
+
+[[control]]
+id = "master-key-startup-sentinel-check"
+boundary = "master-key"
+stride = ["S"]
+claim = "`KeyCheckDecision::VerifyAgainstSentinel`'s own arm in `resolve_checked`: `if master_key_check::sentinel_opens(&resolved.key, &row.sealed) { Ok(resolved) } else { Err(...wrong_key_line...) }` -- the sentinel decides, not the caller; every `open_checked` caller (every CLI command that opens the database) goes through this before readiness."
+keys_on = ["the sentinel row sealed under the active key", "the supplied key"]
+evidence = [
+  "rfc:100",
+  "test:sui-id::e2e::o1_startup_key_check::a_wrong_key_at_startup_exits_nonzero_names_both_fingerprints_and_leaves_the_database_untouched",
+  "test:sui-id::keyring::tests::a_missing_key_over_a_sealed_database_touches_the_key_path_not_at_all",
+  "code:crates/sui-id/src/runtime/keyring.rs::resolve_checked",
+]
+
+[[control]]
+id = "master-key-no-symlink-artifacts"
+boundary = "master-key"
+stride = ["T"]
+claim = "`check_published_artifact`, recovery's one check of every published artifact (`next`, backup): `if meta.is_symlink { bail!(...) }`, then `if meta.uid != expected_uid || meta.mode != expected_mode { bail!(...) }` -- a symlink or an owner/mode mismatch fails closed before the artifact is trusted."
+keys_on = ["the artifact path's own metadata (symlink bit, uid, mode)"]
+evidence = [
+  "rfc:100",
+  "test:sui-id::rotate::recovery::tests::a_next_key_that_is_a_symlink_fails_closed",
+  "test:sui-id::rotate::recovery::tests::row2_a_symlink_named_intent_write_fails_closed",
+  "test:sui-id::rotate::recovery::tests::workspace_with_the_wrong_mode_fails_closed",
+  "test:sui-id::rotate::recovery::tests::workspace_owned_by_another_uid_fails_closed",
+  "test:sui-id::e2e::key_rotation::check_mode::a_symlinked_key_file_refuses_and_names_the_link",
+  "code:crates/sui-id/src/runtime/rotate/recovery.rs::check_published_artifact",
+]
+
+[[control]]
+id = "master-key-journal-tamper-detected"
+boundary = "master-key"
+stride = ["T"]
+claim = "`journal::read`: the body is re-parsed and `crypto::verify_journal_tags(candidate_key, &canonical_body_bytes(&envelope.body), &envelope.tag_old, &envelope.tag_new)` must return a role, or the journal is refused as authenticating under neither key -- a one-byte change to a parsed *value* (not a field name, which fails at parsing and proves nothing about the tags) is refused by the tags themselves."
+keys_on = ["the journal envelope's body and tags", "the candidate key"]
+evidence = [
+  "rfc:100",
+  "test:sui-id::rotate::journal::tests::read_rejects_a_published_body_changed_by_one_byte",
+  "test:sui-id::rotate::journal::tests::read_refuses_a_field_it_does_not_know",
+  "code:crates/sui-id/src/runtime/rotate/journal.rs::read",
+]
+
+[[control]]
+id = "master-key-journal-no-key-material"
+boundary = "master-key"
+stride = ["I"]
+claim = "The published `intent.json` contains no raw or base64-encoded key bytes -- checked against the actual bytes on disk, not the `JournalBody` type's field list alone (it has no key-bearing field: `rotation_id`, fingerprints, paths, disposition, state)."
+keys_on = ["the published journal's bytes"]
+evidence = [
+  "rfc:100",
+  "test:sui-id::rotate::journal::tests::the_published_journal_holds_no_key_material_raw_or_base64",
+  "code:crates/sui-id/src/runtime/rotate/journal.rs::JournalBody",
+]
+
+[[control]]
+id = "master-key-file-mode-0600"
+boundary = "master-key"
+stride = ["I"]
+claim = "`Real::create_new` (the key file's one creation path): `OpenOptions::new().create_new(true).write(true).mode(0o600).open(path)` -- the file is never briefly world- or group-readable between creation and any later chmod, because there is no later chmod: the mode is set at creation."
+keys_on = ["the key file's mode at creation"]
+evidence = [
+  "rfc:100",
+  "test:sui-id::keyring::tests::write_key_file_creates_0600_with_create_new_and_the_given_contents",
+  "code:crates/sui-id/src/runtime/key_adapter.rs::Real",
+]
+
+[[control]]
+id = "master-key-liveness-lock"
+boundary = "master-key"
+stride = ["D"]
+claim = "`journal::lock_workspace`: `create_dir` the workspace, and `AlreadyExists` is refused as a held lock (\"may not have completed... do not remove it by hand\"), never silently treated as already-acquired. A rotation also refuses while the live database is open (RFC 100 `0.94.0` P7), the same as a running server."
+keys_on = ["the workspace directory's existence", "whether the database is currently open"]
+evidence = [
+  "rfc:100",
+  "test:sui-id::rotate::journal::tests::lock_refuses_a_second_creation_and_changes_nothing",
+  "test:sui-id::rotate::preconditions::tests::p3_refuses_when_a_rotation_workspace_is_already_present",
+  "test:sui-id::e2e::key_rotation::concurrency::a_rotation_refuses_while_a_real_server_runs_and_changes_nothing",
+  "test:sui-id::rotate::recovery::tests::recovery_refuses_while_the_lock_is_held_by_another_process_and_changes_nothing",
+  "code:crates/sui-id/src/runtime/rotate/journal.rs::lock_workspace",
+]
+
+[[control]]
+id = "master-key-two-event-truthful-audit"
+boundary = "master-key"
+stride = ["R"]
+claim = "`admin.master_key.resealed` is appended only by K08 (the database phase) and asserts only that; `admin.master_key.rotated` is appended only by K05, after activation, and is the only event that may assert completion. Both run inside RFC 094's Class-A seam -- a failure before either's append rolls back the whole transaction, leaving no event and no row change."
+keys_on = ["the master_key_rotation row's state", "which K-command ran"]
+evidence = [
+  "rfc:100",
+  "test:sui-id-store::commands::tests::runner::master_key::k08_reseal_for_rotation_appends_exactly_one_audit_row_and_writes_the_row",
+  "test:sui-id-store::commands::tests::runner::master_key::k05_a_failure_before_the_append_rolls_back_the_completion",
+  "test:sui-id-store::commands::tests::runner::master_key::k05_run_twice_is_idempotent_with_no_duplicate_event",
+  "test:sui-id::e2e::key_rotation::live::a_failed_rotation_never_prints_rotation_complete",
+  "record:rfcs/handoffs/100-master-key-rotation/m2c-closure-assessment-2026-11-25.md",
+]
+
+[[control]]
+id = "master-key-bounded-custody"
+boundary = "master-key"
+stride = ["I"]
+claim = "K09/K10's own rows: `insert_refuses_when_already_pending`-guarded disposition is required before `Intent` (RemoveAfterVerified or RetainUntil, both `CHECK`-constrained), and `overdue_backup_review` raises a finding once `review_at` has passed, repeatedly, until renewed or removed. A retained old-key backup is never selected as an active-key candidate at startup."
+keys_on = ["master_key_rotation.disposition", "master_key_rotation.review_at"]
+evidence = [
+  "rfc:100",
+  "test:sui-id-store::master_key_rotation::tests::a_row_with_no_disposition_fields_at_all_violates_the_check_constraint",
+  "test:sui-id-store::master_key_rotation::tests::overdue_backup_review_is_some_once_review_at_has_passed",
+  "test:sui-id::e2e::key_rotation::custody::the_check_subcommand_reports_the_overdue_finding",
+  "test:sui-id::e2e::key_rotation::custody::the_server_itself_logs_the_overdue_finding_at_every_start",
+  "record:rfcs/handoffs/100-master-key-rotation/m2c-closure-assessment-2026-11-25.md",
+]
+
+# `master-key` names no residual: every STRIDE row's controls are evidenced.
+
