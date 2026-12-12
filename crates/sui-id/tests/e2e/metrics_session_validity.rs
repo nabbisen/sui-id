@@ -136,6 +136,78 @@ async fn a_deleted_users_session_is_refused() {
     );
 }
 
+/// F1 (review of the M5 stage 2 part 1 return, 2026-12-12): `session::resolve`
+/// revokes a session past its idle timeout (U18, system actor,
+/// `auth.session.revoked`) before refusing it -- the one write this route can
+/// cause. Asserts the write, not just the 401.
+#[tokio::test]
+async fn an_idle_session_is_refused_and_the_revocation_is_audited() {
+    let mut state = test_app();
+    enable_metrics(&mut state);
+    let session = complete_setup_and_login(&state).await;
+
+    state
+        .db
+        .with_conn(|c| {
+            Ok(c.execute(
+                "UPDATE server_settings SET idle_session_timeout_secs = 60",
+                [],
+            )?)
+        })
+        .await
+        .expect("set idle timeout");
+
+    let row = sui_id_store::repos::sessions::get(&state.db, session_id(&session))
+        .await
+        .expect("session row");
+    let reference = row.last_used_at.unwrap_or(row.created_at);
+
+    let before: (i64, i64) = state
+        .db
+        .with_conn(|c| {
+            let revoked: i64 = c.query_row(
+                "SELECT COUNT(*) FROM sessions WHERE revoked_at IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )?;
+            let audited: i64 = c.query_row(
+                "SELECT COUNT(*) FROM audit_log WHERE action = 'auth.session.revoked'",
+                [],
+                |r| r.get(0),
+            )?;
+            Ok((revoked, audited))
+        })
+        .await
+        .expect("before counts");
+    assert_eq!(before, (0, 0));
+
+    state.clock = Arc::new(MockClock::at(reference + chrono::Duration::seconds(61)));
+
+    assert_eq!(
+        get_metrics_status(&state, &session).await,
+        StatusCode::UNAUTHORIZED
+    );
+
+    let after: (i64, i64) = state
+        .db
+        .with_conn(|c| {
+            let revoked: i64 = c.query_row(
+                "SELECT COUNT(*) FROM sessions WHERE revoked_at IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )?;
+            let audited: i64 = c.query_row(
+                "SELECT COUNT(*) FROM audit_log WHERE action = 'auth.session.revoked'",
+                [],
+                |r| r.get(0),
+            )?;
+            Ok((revoked, audited))
+        })
+        .await
+        .expect("after counts");
+    assert_eq!(after, (1, 1));
+}
+
 #[tokio::test]
 async fn a_live_auditors_session_is_admitted() {
     let mut state = test_app();
