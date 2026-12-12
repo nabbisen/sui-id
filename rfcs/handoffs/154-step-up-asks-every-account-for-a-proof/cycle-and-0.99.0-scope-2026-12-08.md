@@ -316,3 +316,8 @@ and one decision is new.**
 
 **Answered 2026-12-08**, by `@nabbisen`, each as recommended: *"Amend B4 with both (Recommended)"*, *"Seven now
 (Recommended)"*, *"Keep it in 0.99.0 (Recommended)"*.
+
+## §9: re-scoped, 2026-12-12
+
+`@nabbisen`, 2026-12-12: *"Yes."*, to shipping the finished work as `0.99.0` and moving RFC 155 and the rest of M5 to
+`0.100.0`. This replaces §4's first answer and §8's sixth. §4's Q1 named stage 1 alone as the alternative.

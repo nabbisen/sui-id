@@ -14,7 +14,9 @@ inventory) is **dispatched 2026-11-25** as `0.94.0` P6:
 `contracts/threat-model.toml` (12 boundaries, one `analysed`); the gate is **G24**
 (`scripts/check-threat-model.py`).
 
-**Whose turn it is:** the implementation role's, on stage 2's part 2. They can start now.
+**Whose turn it is:** the implementation role's, on the fix round of stage 2's part 2. It belongs to `0.100.0`, and the work
+left in `0.99.0` comes first. Part 2 was returned and reviewed 2026-12-12; `ldap` and `dynamic-registration` follow in a
+later package.
 
 **Part 1 landed 2026-12-12** (`eef1bf11`, by a rebase onto `main`; CI `48903886892`, 30 of 30, on the branch head `cc0b5e14`),
 after one fix round. G24 checks what a worksheet claims, and each of its rules has a fixture that fails without it.

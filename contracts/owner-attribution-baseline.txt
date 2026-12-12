@@ -22,9 +22,9 @@ ROADMAP.md	0c0300dfd3c18fe4f402b7ae73f174a0c29eb13ea8d8cd5451cb798010259c86	1	Th
 ROADMAP.md	0c81f3419a775229d96ce56bbf97aa9e8fa871c816f6d3007ff90fb08dd5a202	1	Independence means role independence, defined and routed in RFC 000: a design is reviewed by the role that must build against it; an impleme
 ROADMAP.md	0cc3b4a1f8aa52ae6f4f201fc4520c924b82b64620697ae02b5bc0972c3532eb	1	1 Corrective fixes: ldap3 rustls provider, mdBook icon A none — owner-authorized [093 M1a](rfcs/handoffs/093-build-toolchain-release-gates/m
 ROADMAP.md	143ef4c8c8f193cfee8632e0b6ab9051b75abcf8cdd29bc9337f068598eb529c	1	### Dated windows are withdrawn — ruled by @nabbisen , 2026-10-02
+ROADMAP.md	181902b5468055077f8aff454beac696bab2dafd6ff0481c57eb08fbd0bce68d	1	097 accepted 2026-11-23 ( @nabbisen : "Your recommendation is accepted." ), with its [method](rfcs/handoffs/097-threat-model/method-2026-11-
 ROADMAP.md	1b3a96873972f91e93b530c12e0abaf27e126513785c3b8b0aad49c13972d401	1	Under this ruling the second half is not what the project does, so that sentence is a promise the project does not keep — the architect's pr
 ROADMAP.md	1c0bbcc766c630250dfcd81e20264696168b038038db8eeac65a406c57de59e7	1	Accepted 2026-12-06 ( @nabbisen : "0.98.0, two stages (Recommended)" ).
-ROADMAP.md	1edf30bcf525992772aec498ce0a35096375f0e89d6a42ee268dd748978bfc45	1	097 accepted 2026-11-23 ( @nabbisen : "Your recommendation is accepted." ), with its [method](rfcs/handoffs/097-threat-model/method-2026-11-
 ROADMAP.md	25a346cb68d8409c2ad9772051dda7bda7bd1fe3099479b3c1ac26c4d1b32088	1	#### S1d — Disclosure for the 0.79.0 flaw classes, ruled by @nabbisen on 2026-10-01
 ROADMAP.md	2636ad08eb9e597ede73bccdc24e0b3cd3011bd3659d1b66c1144846611b195a	1	R4 MSRV 1.95 leaves four releases of headroom below current stable ( 1.99.0, re-measured 2026-10-01 ; was three against 1.98.1 on 2026-09-16
 ROADMAP.md	26de88e14f6fa11f02c4846c6a1a577eaf8cb96761082e7c37663009ee51ade0	1	The owner and independent reviewer decide whether a narrower change resets a targeted exercise or the complete four-week window.
