@@ -446,6 +446,180 @@ async fn introspect_other_clients_token_returns_inactive() {
     );
 }
 
+/// Same shape as [`obtain_tokens`], but also registers a second client
+/// under the same admin session and returns its credentials -- for a test
+/// that needs one client's token and a *different* client's credentials to
+/// introspect or revoke it with.
+async fn obtain_tokens_with_another_client(
+    state: &AppState,
+) -> (String, String, String, String, String, String) {
+    let session = complete_setup_and_login(state).await;
+    let (client_a, secret_a) = create_client(state, &session).await;
+    let (client_b, secret_b) = create_client(state, &session).await;
+    let (verifier, challenge) = pkce_pair();
+    let auth_url = format!(
+        "/oauth2/authorize?client_id={client_a}&redirect_uri=https%3A%2F%2Frp.test%2Fcb\
+         &response_type=code&scope=openid&code_challenge={challenge}&code_challenge_method=S256"
+    );
+    let router = build_router(state.clone());
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri(&auth_url)
+        .header(header::COOKIE, format!("sui_id_session={session}"))
+        .body(Body::empty())
+        .expect("req");
+    let resp = router.oneshot(req).await.expect("authorize");
+    let loc = resp
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap()
+        .to_owned();
+    let code = Url::parse(&loc)
+        .unwrap()
+        .query_pairs()
+        .find(|(k, _)| k == "code")
+        .map(|(_, v)| v.into_owned())
+        .unwrap();
+    let body = format!(
+        "grant_type=authorization_code&code={code}&redirect_uri=https%3A%2F%2Frp.test%2Fcb\
+         &client_id={client_a}&client_secret={secret_a}&code_verifier={verifier}"
+    );
+    let router = build_router(state.clone());
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/oauth2/token")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(body))
+        .expect("req");
+    let resp = router.oneshot(req).await.expect("token");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let v: serde_json::Value = serde_json::from_slice(&read_body(resp.into_body()).await).unwrap();
+    let access = v["access_token"].as_str().unwrap().to_owned();
+    let refresh = v["refresh_token"].as_str().unwrap().to_owned();
+    (client_a, secret_a, client_b, secret_b, access, refresh)
+}
+
+/// `try_introspect_refresh`'s own cross-client check (`oauth_token.rs`):
+/// `if row.client_id != authenticating_client { return Ok(IntrospectionResponse::inactive()) }`.
+/// `introspect_other_clients_token_returns_inactive` above proves the same
+/// property for an access token; this is the refresh-token half RFC 097's
+/// `oauth-token-endpoint` worksheet named as uncovered.
+#[tokio::test]
+async fn introspect_other_clients_refresh_token_returns_inactive() {
+    let state = test_app();
+    let (_client_a, _secret_a, client_b, secret_b, _access, refresh) =
+        obtain_tokens_with_another_client(&state).await;
+
+    let body = format!(
+        "token={refresh}&token_type_hint=refresh_token\
+         &client_id={client_b}&client_secret={secret_b}"
+    );
+    let router = build_router(state.clone());
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/oauth2/introspect")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(body))
+        .expect("req");
+    let resp = router.oneshot(req).await.expect("introspect");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let v: serde_json::Value = serde_json::from_slice(&read_body(resp.into_body()).await).unwrap();
+    assert_eq!(
+        v["active"].as_bool(),
+        Some(false),
+        "client B must not see client A's refresh token"
+    );
+}
+
+/// `try_revoke_access`'s cross-client check: `if aud_id != authenticating_client
+/// { return Ok(false) }`, so `revoke` does not insert a deny-list row -- RFC
+/// 7009 §2.2's "pretend it worked" 200 still comes back, but the token the
+/// caller does not own is not the one that gets revoked.
+#[tokio::test]
+async fn revoke_by_another_client_leaves_the_access_token_valid() {
+    let state = test_app();
+    let (_client_a, _secret_a, client_b, secret_b, access, _refresh) =
+        obtain_tokens_with_another_client(&state).await;
+
+    let body =
+        format!("token={access}&token_type_hint=access_token&client_id={client_b}&client_secret={secret_b}");
+    let router = build_router(state.clone());
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/oauth2/revoke")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(body))
+        .expect("req");
+    let resp = router.oneshot(req).await.expect("revoke");
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "RFC 7009 2.2: still 200, even though nothing of client B's was revoked"
+    );
+
+    let router = build_router(state.clone());
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri("/oauth2/userinfo")
+        .header(header::AUTHORIZATION, format!("Bearer {access}"))
+        .body(Body::empty())
+        .expect("req");
+    let resp = router.oneshot(req).await.expect("userinfo");
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "client A's access token must still work; client B's revoke call did not touch it"
+    );
+}
+
+/// `try_revoke_refresh`'s cross-client check: `if row.client_id != authenticating_client
+/// { return Ok(false) }`, so `refresh_tokens::revoke` is never called -- the
+/// same "pretend it worked, touch nothing" shape as the access-token half
+/// above.
+#[tokio::test]
+async fn revoke_by_another_client_leaves_the_refresh_token_valid() {
+    let state = test_app();
+    let (client_a, secret_a, client_b, secret_b, _access, refresh) =
+        obtain_tokens_with_another_client(&state).await;
+
+    let body = format!(
+        "token={refresh}&token_type_hint=refresh_token\
+         &client_id={client_b}&client_secret={secret_b}"
+    );
+    let router = build_router(state.clone());
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/oauth2/revoke")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(body))
+        .expect("req");
+    let resp = router.oneshot(req).await.expect("revoke");
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "RFC 7009 2.2: still 200, even though nothing of client B's was revoked"
+    );
+
+    let body = format!(
+        "grant_type=refresh_token&refresh_token={refresh}\
+         &client_id={client_a}&client_secret={secret_a}"
+    );
+    let router = build_router(state.clone());
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/oauth2/token")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(body))
+        .expect("req");
+    let resp = router.oneshot(req).await.expect("refresh");
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "client A's refresh token must still be usable; client B's revoke call did not touch it"
+    );
+}
+
 #[tokio::test]
 async fn discovery_advertises_introspect_and_revoke_endpoints() {
     let state = test_app();

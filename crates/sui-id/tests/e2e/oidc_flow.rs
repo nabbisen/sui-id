@@ -429,3 +429,43 @@ async fn gc_purges_expired_auth_codes() {
         .expect("query");
     assert_eq!(count_after, 0, "expired auth code should have been GCed");
 }
+
+/// RFC 123 D1's per-IP bucket applies to `/oauth2/token` too, not only
+/// `/oauth2/introspect` and `/oauth2/revoke` -- `enforce_rate_limit` with
+/// `RateLimitKey::Token` runs first in the `token` handler, before the
+/// request body is even parsed into a grant, so any repeated POST trips
+/// it. Modelled on `r123.rs`'s `shrink_client_endpoint_limits`: the
+/// production budget (60/60s, `ratelimit.rs`'s `Limiters::default`) is too
+/// large to exhaust quickly, so this shrinks `AppState::limiters.token`
+/// immediately after construction, before the state is ever cloned.
+#[tokio::test]
+async fn token_endpoint_refuses_past_its_own_per_ip_limit() {
+    let mut state = test_app();
+    {
+        let limiters = std::sync::Arc::get_mut(&mut state.limiters)
+            .expect("limiters must be uniquely owned before first use");
+        limiters.token = sui_id::ratelimit::Limiter::new(3, 60);
+    }
+
+    let mut saw_429 = false;
+    for _ in 0..6 {
+        let body = "grant_type=authorization_code&code=garbage&redirect_uri=https%3A%2F%2Frp.test%2Fcb\
+                     &client_id=00000000-0000-4000-8000-000000000099&client_secret=garbage";
+        let router = build_router(state.clone());
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/oauth2/token")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(body))
+            .expect("req");
+        let resp = router.oneshot(req).await.expect("token");
+        if resp.status() == StatusCode::TOO_MANY_REQUESTS {
+            saw_429 = true;
+            break;
+        }
+    }
+    assert!(
+        saw_429,
+        "six requests from one IP all accepted; /oauth2/token's own per-IP limit did not fire"
+    );
+}
