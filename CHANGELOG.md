@@ -7,6 +7,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.99.0] — 2026-12-12
+
+**Added:** a confirmation screen before lengthening the idle timeout, raising or removing the session cap, or
+lowering the password minimum; a message after adding a passkey saying what happened; `/metrics` on its own
+address when `metrics_listen_addr` is set; two more gates (G24, G25). **Changed:** a lapsed proof stops a save
+for thirteen more gated actions; a client's save is complete or not made at all; `/oauth2/register` answers
+429 past its limit; a timeout of `0` stops startup, naming the setting. **Security:** directory sign-in and an
+empty password, an unknown directory username, and directory timeouts; client registration's token check and
+rate limit; `/metrics` on its own address; thirteen more gated actions re-checking their proof. Not a 1.0
+candidate; `0.100.0` follows.
+
+### Added
+
+- **A confirmation screen precedes lengthening the idle timeout, raising or removing the session cap, or
+  lowering the password minimum**, naming what changes. Tightening any of them saves at once.
+- **After adding a passkey, a message states what happened**: added; not added, because the confirmation
+  expired; or refused.
+- **`/metrics` is served on its own address** when `metrics_listen_addr` is set; the main listener answers
+  404 for it.
+- **G24 checks each analysed boundary's worksheet** against the claims it records.
+- **G25 signs in through a real Chromium in three cases**, catching a redirect-chain regression no oneshot
+  or unit test can see.
+
+### Changed
+
+- **A proof that lapses between opening a page and saving stops the save**, for the thirteen gated actions
+  below.
+- **A client's save is complete, or not made at all.** The messages about some fields being saved are gone.
+- **`/oauth2/register` answers `429`, in the OAuth error format, past 10 requests a minute from one address.**
+- **A `connect_timeout_secs` or `search_timeout_secs` of `0` stops startup**, naming the setting.
+
+### Security
+
+- **Directory sign-in refuses an empty password before any directory is asked.** For a directory user who has
+  signed in before, it counts as a failed attempt, the same as a wrong password. The LDAP source never sends
+  a simple bind with an empty password — RFC 4513 §5.1.2 names that an unauthenticated bind — whatever the
+  directory would answer.
+- **An unknown directory username takes the same steps as a known one with a wrong password**: one search
+  and one bind.
+- **`search_timeout_secs` bounds each directory bind and each whole search.** A timeout of `0`, for it or for
+  `connect_timeout_secs`, stops startup.
+- **`POST /oauth2/register` checks the registration token before it reads the request body or hashes a new
+  client secret**, and is limited to 10 requests a minute per client address.
+- **With `metrics_listen_addr` set, `/metrics` is served only on that address**, and the main listener answers
+  404.
+- **Thirteen more gated actions re-check the proof inside their own transaction and record what satisfied
+  it**: disabling, enabling, or deleting a client, or rotating its secret; deleting a signing key; confirming
+  two-factor enrolment or disabling it; regenerating recovery codes; registering or deleting a passkey;
+  revoking every other session; applying a pending email-server change; and requesting an address change.
+  Saving a client's edit page runs its three commands in one transaction: all three are saved, or none is,
+  and each still records its own event. Lengthening the idle timeout, raising or removing the session cap,
+  or lowering the password minimum asks for a fresh proof.
+
 ## [0.98.1] — 2026-12-09
 
 **Added:** a read-only client page for administrators and auditors; a confirmation screen before a role change.

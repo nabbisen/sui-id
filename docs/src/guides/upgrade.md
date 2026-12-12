@@ -58,6 +58,9 @@ before upgrading across more than one or two of them.
 
 ### v0.99.x
 
+See the [`0.99.0` CHANGELOG
+entry](https://github.com/nabbisen/sui-id/blob/0.99.0/CHANGELOG.md#0990--2026-12-12).
+
 **`/metrics` with `metrics_listen_addr` set.** If your config sets both
 `metrics_enabled = true` and a non-empty `metrics_listen_addr`, `/metrics`
 is served only on that address; the main listener answers 404, even with a
@@ -68,11 +71,19 @@ overlap `listen_addr`; a value that is not an `IP:port`, or that overlaps
 naming the setting).
 
 **`[[user_sources]]` timeouts must be at least 1.** A `connect_timeout_secs`
-or `search_timeout_secs` of `0` now stops startup (`config check` and
-`serve` both exit 1, naming the setting).
+or `search_timeout_secs` of `0` stops startup (`config check` and `serve`
+both exit 1, naming the setting).
 
-**`/oauth2/register` is now rate-limited**, 10 requests a minute per
-client address, the same as sign-in.
+**`/oauth2/register` is rate-limited**, 10 requests a minute per client
+address, the same as sign-in.
+
+**A fresh proof is required before lengthening the idle timeout, raising or
+removing the session cap, or lowering the password minimum**, through a
+confirmation screen that names what changes; tightening any of them saves
+at once. If the proof lapses between opening a settings or client page and
+saving it, the save stops; for a client's edit page, all three of its
+saved parts land together or not at all, so the *"some fields were
+saved"* messages are gone.
 
 ### v0.98.x
 
