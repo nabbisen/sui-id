@@ -403,7 +403,7 @@ status = "analysed"
 stride.S = { threat = "An attacker without a valid admin/auditor session or a valid bearer token presents forged, borrowed or absent credentials to read operational metrics, or replays a bearer token after it should have stopped working.", controls = ["metrics-no-credential-401", "metrics-session-role-gate", "metrics-bearer-token-match", "metrics-token-rotation-immediate"], residuals = ["metrics-token-no-expiry"] }
 stride.T = { not_applicable = "GET /metrics issues no write of its own. The one write this route can cause is ending the presented session once it is past its idle timeout: session::resolve (shared with every other admin page) calls sui_id_store::commands::revoke_session_idle_timeout (U18), which owns that write; it is not reachable with attacker-chosen content, so there is nothing for an attacker to tamper with through this boundary." }
 stride.R = { not_applicable = "The handler issues no sealed command directly and performs no state-changing action of its own. The one write this route can cause -- the idle-timeout session revocation via session::resolve's call to revoke_session_idle_timeout (U18) -- is audited (`auth.session.revoked`) with the system actor as the trigger, not a human actor whose action could be repudiated." }
-stride.I = { threat = "An unauthenticated or wrongly-authenticated caller reads metrics content, or distinguishes an enabled endpoint (401) from a disabled one (404), without presenting a valid credential; or a legitimate scraper, or a stolen token, reads personal data out of the metrics content itself because an unbounded label crept into the catalog.", controls = ["metrics-no-credential-401", "metrics-session-role-gate", "metrics-bearer-token-match", "metrics-route-disabled", "metrics-label-catalog-bounded"], residuals = ["metrics-enabled-state-disclosure"] }
+stride.I = { threat = "An unauthenticated or wrongly-authenticated caller reads metrics content, or distinguishes an enabled endpoint (401) from a disabled one (404), without presenting a valid credential; or a legitimate scraper, or a stolen token, reads personal data out of the metrics content itself because an unbounded label crept into the catalog; or, with `metrics_listen_addr` set, reads metrics content by reaching the main listener instead of the private address.", controls = ["metrics-no-credential-401", "metrics-session-role-gate", "metrics-bearer-token-match", "metrics-route-disabled", "metrics-label-catalog-bounded", "metrics-own-listener"], residuals = ["metrics-enabled-state-disclosure"] }
 stride.D = { threat = "An unauthenticated caller presents a well-formed session id as the cookie and/or a non-empty bearer token after a `Bearer ` prefix, each forcing one database read before being refused with 401 (zero reads if neither credential parses; one if exactly one does; two if both do, since the checks are joined by `||`), with no endpoint-specific rate limit bounding how many such requests one caller can send.", residuals = ["metrics-unauthed-db-read-cost"] }
 stride.E = { threat = "A signed-in self-service user (role `user`), not an admin or auditor, uses their own valid session to read administrative metrics.", controls = ["metrics-session-role-gate"] }
 entry_points = ["GET /metrics"]
@@ -565,12 +565,38 @@ evidence = [
 id = "metrics-route-disabled"
 boundary = "metrics"
 stride = ["I"]
-claim = "When `metrics_enabled = false`, the route is not registered at all: `let router = if app.config.server.metrics_enabled { router.route(\"/metrics\", get(crate::handlers::metrics::metrics_get)) } else { router };`"
-keys_on = ["server.metrics_enabled"]
+claim = "The main listener mounts `/metrics` only when `ServerConfig::metrics_placement()` returns `MainListener` (`metrics_enabled = true` and `metrics_listen_addr` empty) -- disabled, or placed on its own listener instead, the route is not registered at all, so its existence is not leaked: `let router = if matches!(app.config.server.metrics_placement(), Ok(MetricsPlacement::MainListener)) { router.route(\"/metrics\", get(crate::handlers::metrics::metrics_get)) } else { router };`"
+keys_on = ["server.metrics_enabled", "server.metrics_listen_addr"]
 evidence = [
   "rfc:006#security-properties-invariants",
   "test:sui-id::e2e::metrics_boundary::the_route_is_not_mounted_when_disabled",
   "code:crates/sui-id/src/http/router.rs::build_router",
+]
+
+[[control]]
+id = "metrics-own-listener"
+boundary = "metrics"
+stride = ["I"]
+claim = "When `metrics_listen_addr` is set, `/metrics` is served only on its own listener (`build_metrics_router`) and never falls back to the main listener, even with a valid token; the own listener serves that one route and nothing else, under the same outer layers (security headers, request id, access log) as the main router. `ServerConfig::metrics_placement()` is the one function that decides this -- no other code reads `metrics_enabled` or `metrics_listen_addr` to choose placement -- and refuses a `metrics_listen_addr` that is not an `IP:port` or that overlaps `listen_addr` (same non-zero port, with equal canonicalised IPs or either address unspecified), stopping startup rather than serving an ambiguous or unintended placement. `serve` binds both listeners before any background worker is spawned, so a bind failure is the last line printed; this ordering is established by reading `serve`, not by a test -- a test of process-startup ordering would depend on timing."
+keys_on = ["server.metrics_enabled", "server.metrics_listen_addr", "server.listen_addr"]
+evidence = [
+  "rfc:006#configuration",
+  "test:sui-id::config::tests::disabled_is_off_whatever_the_address_is",
+  "test:sui-id::config::tests::enabled_with_a_distinct_address_is_its_own_listener",
+  "test:sui-id::config::tests::a_hostname_is_refused_not_only_an_ip",
+  "test:sui-id::config::tests::the_same_address_as_the_main_listener_overlaps",
+  "test:sui-id::config::tests::the_same_port_on_an_unspecified_main_address_overlaps",
+  "test:sui-id::config::tests::the_same_port_on_an_unspecified_metrics_address_overlaps",
+  "test:sui-id::config::tests::an_ipv4_mapped_ipv6_address_overlaps_its_ipv4_form",
+  "test:sui-id::config::tests::port_zero_never_overlaps",
+  "test:sui-id::config::tests::a_malformed_address_stops_load_when_enabled",
+  "test:sui-id::e2e::metrics_listener::the_main_router_404s_with_a_valid_token_when_its_own_address_is_set",
+  "test:sui-id::e2e::metrics_listener::the_own_router_requires_a_credential_and_serves_nothing_else",
+  "test:sui-id::e2e::metrics_listener::the_wiring_serves_each_router_on_its_own_address_and_stops_both_on_signal",
+  "test:sui-id::e2e::metrics_listener::an_occupied_own_address_stops_startup",
+  "code:crates/sui-id/src/runtime/config.rs::metrics_placement",
+  "code:crates/sui-id/src/http/router.rs::build_metrics_router",
+  "code:crates/sui-id/src/cli/handlers.rs::serve",
 ]
 
 # ── residuals (stage 2 part 1: `metrics`) ────────────────────────────────

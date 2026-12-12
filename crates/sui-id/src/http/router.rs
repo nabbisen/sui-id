@@ -1,15 +1,23 @@
 //! Axum router construction.
 
 use crate::AppState;
+use crate::config::MetricsPlacement;
 use crate::handlers::{admin, index, oidc, setup};
 use crate::security_headers::SecurityHeaderConfig;
 use axum::Router;
 use axum::routing::{get, post};
 use tower_http::trace::TraceLayer;
 
-pub fn build_router(app: AppState) -> Router {
-    let hsts_enabled = app.config.server.cookie_secure;
+/// RFC 006: the router for `/metrics`'s own listener
+/// when `metrics_listen_addr` is set -- that one route, and nothing else.
+/// Carries the same outer layers (security headers, request id, access log)
+/// as the main router, from the shared `with_common_layers`.
+pub fn build_metrics_router(app: AppState) -> Router {
+    let router = Router::new().route("/metrics", get(crate::handlers::metrics::metrics_get));
+    with_common_layers(router, app)
+}
 
+pub fn build_router(app: AppState) -> Router {
     // Routes that emit fully-public bodies and want browsers from any
     // origin to be able to fetch them. We attach `cors::public_read`
     // here so the OPTIONS preflight is answered with `*`.
@@ -559,15 +567,26 @@ pub fn build_router(app: AppState) -> Router {
         )
         .route("/static/{*path}", get(crate::assets::serve));
 
-    // RFC 006: mount /metrics only when metrics_enabled = true (P5).
-    // When disabled, the route is not registered — returns 404, not an
-    // empty endpoint, so the endpoint's existence is not leaked.
-    let router = if app.config.server.metrics_enabled {
+    // RFC 006: mount /metrics on the main listener only when it is enabled
+    // and metrics_listen_addr is empty (P5). When disabled, the route is
+    // not registered — returns 404, not an empty endpoint, so the
+    // endpoint's existence is not leaked. When metrics_listen_addr is set,
+    // /metrics is served only on its own listener (build_metrics_router)
+    // and never falls back to this one, even with a valid token.
+    let router = if matches!(
+        app.config.server.metrics_placement(),
+        Ok(MetricsPlacement::MainListener)
+    ) {
         router.route("/metrics", get(crate::handlers::metrics::metrics_get))
     } else {
         router
     };
 
+    with_common_layers(router, app)
+}
+
+fn with_common_layers(router: Router<AppState>, app: AppState) -> Router {
+    let hsts_enabled = app.config.server.cookie_secure;
     let router = router
         .with_state(app.clone())
         // Security-headers middleware applies to *every* response,

@@ -52,6 +52,7 @@ mod lockout;
 mod logout_jwks;
 mod me_security;
 mod metrics_boundary;
+mod metrics_listener;
 mod metrics_session_validity;
 mod mfa;
 mod n2b_account_menu;

@@ -55,8 +55,64 @@ pub struct ServerConfig {
     /// Empty string (the default) mounts `/metrics` on the same listener
     /// as the main application. Set to e.g. `"127.0.0.1:9090"` to bind
     /// a private management port (strongly recommended for production).
+    /// Must be an `IP:port`, and must not overlap `listen_addr`; when set,
+    /// `/metrics` is served there and *only* there -- the main listener
+    /// never serves it, even with a valid token.
     #[serde(default)]
     pub metrics_listen_addr: String,
+}
+
+/// Where `/metrics` is served (RFC 006). The one place that decides this;
+/// `validate`, `build_router` and `serve` all go through it, so no other
+/// code reads `metrics_enabled` or `metrics_listen_addr` to decide placement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MetricsPlacement {
+    /// `metrics_enabled = false`: `/metrics` is not mounted anywhere.
+    Off,
+    /// `metrics_listen_addr` is empty: mounted on the main listener, as before.
+    MainListener,
+    /// `metrics_listen_addr` is set: mounted there, and only there.
+    OwnListener(std::net::SocketAddr),
+}
+
+impl ServerConfig {
+    /// Where `/metrics` is served, or an error if `metrics_listen_addr` is
+    /// set but malformed or overlaps `listen_addr`. The address is checked
+    /// only when `metrics_enabled = true`, so an unused stray value does
+    /// not stop an upgrade.
+    pub fn metrics_placement(&self) -> anyhow::Result<MetricsPlacement> {
+        if !self.metrics_enabled {
+            return Ok(MetricsPlacement::Off);
+        }
+        if self.metrics_listen_addr.is_empty() {
+            return Ok(MetricsPlacement::MainListener);
+        }
+        let parse = |key: &str, value: &str| {
+            value.parse::<std::net::SocketAddr>().map_err(|_| {
+                anyhow::anyhow!(
+                    "server.{key} must be an IP address and a port, such as \"127.0.0.1:9091\"; got {value:?}"
+                )
+            })
+        };
+        let metrics = parse("metrics_listen_addr", &self.metrics_listen_addr)?;
+        let main = parse("listen_addr", &self.listen_addr)?;
+        // Overlap is the same non-zero port, with equal IPs (canonicalised,
+        // so an IPv4-mapped IPv6 address matches its IPv4 form) or either
+        // IP unspecified. Binding alone would not catch this on every
+        // platform: some allow a specific address beside a wildcard one,
+        // and /metrics would then take the main listener's loopback traffic.
+        let (m, l) = (metrics.ip().to_canonical(), main.ip().to_canonical());
+        if metrics.port() != 0
+            && metrics.port() == main.port()
+            && (m == l || m.is_unspecified() || l.is_unspecified())
+        {
+            anyhow::bail!(
+                "server.metrics_listen_addr ({metrics}) overlaps server.listen_addr ({main}); \
+                 give /metrics its own port, or leave metrics_listen_addr empty to serve it on the main listener"
+            );
+        }
+        Ok(MetricsPlacement::OwnListener(metrics))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -288,6 +344,7 @@ impl Config {
     }
 
     fn validate(&self) -> anyhow::Result<()> {
+        self.server.metrics_placement()?;
         if self.tokens.access_lifetime_secs <= 0 {
             anyhow::bail!("tokens.access_lifetime_secs must be positive");
         }

@@ -39,7 +39,20 @@ const NOT_A_BIND_PORT: &[u16] = &[0, 8801, 49152, 51234];
 /// and replaces that address with a different one before serving --
 /// the second occurrence is a `replace` source, consumed before any
 /// server starts, never a second bind.
-const INTRA_FILE_REWRITE: &[(u16, &str)] = &[(18816, "o2a_cli_registry.rs")];
+///
+/// `metrics_listener.rs`'s two real-process tests each bind one address
+/// once and then write it again only as a request target or an
+/// occupying bind against that same, single bind -- `the_wiring_...`
+/// owns 18960 (its main listener) and 18961 (its own metrics listener);
+/// `an_occupied_own_address_stops_startup` owns 18962 and 18963, its
+/// own disjoint pair, so the two tests never share a port between them.
+const INTRA_FILE_REWRITE: &[(u16, &str)] = &[
+    (18816, "o2a_cli_registry.rs"),
+    (18960, "metrics_listener.rs"),
+    (18961, "metrics_listener.rs"),
+    (18962, "metrics_listener.rs"),
+    (18963, "metrics_listener.rs"),
+];
 
 fn e2e_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/e2e")

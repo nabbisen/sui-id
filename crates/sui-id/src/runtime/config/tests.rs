@@ -465,3 +465,218 @@ fn the_example_template_names_every_key_the_sample_serializes() {
     cfg.validate()
         .expect("the template's own values must validate");
 }
+
+// RFC 006: `ServerConfig::metrics_placement` is the
+// one function that decides where `/metrics` is served. One test per
+// placement it can return, plus every way two addresses can overlap.
+
+#[test]
+fn disabled_is_off_whatever_the_address_is() {
+    for addr in ["", "garbage", "127.0.0.1:9090"] {
+        let mut c = Config::sample();
+        c.server.metrics_enabled = false;
+        c.server.metrics_listen_addr = addr.into();
+        assert_eq!(
+            c.server.metrics_placement().expect("disabled never errors"),
+            MetricsPlacement::Off,
+            "addr={addr:?}"
+        );
+        c.validate()
+            .expect("a disabled, unused address must not block load");
+    }
+}
+
+#[test]
+fn enabled_with_an_empty_address_is_the_main_listener() {
+    let mut c = Config::sample();
+    c.server.metrics_enabled = true;
+    c.server.metrics_listen_addr = "".into();
+    assert_eq!(
+        c.server
+            .metrics_placement()
+            .expect("empty address is valid"),
+        MetricsPlacement::MainListener
+    );
+}
+
+#[test]
+fn enabled_with_a_distinct_address_is_its_own_listener() {
+    let mut c = Config::sample();
+    c.server.metrics_enabled = true;
+    c.server.metrics_listen_addr = "127.0.0.1:9090".into();
+    assert_eq!(
+        c.server
+            .metrics_placement()
+            .expect("a distinct address is valid"),
+        MetricsPlacement::OwnListener("127.0.0.1:9090".parse().unwrap())
+    );
+}
+
+#[test]
+fn enabled_with_an_ipv6_address_is_its_own_listener() {
+    let mut c = Config::sample();
+    c.server.metrics_enabled = true;
+    c.server.metrics_listen_addr = "[::1]:9090".into();
+    assert_eq!(
+        c.server
+            .metrics_placement()
+            .expect("an ipv6 address is valid"),
+        MetricsPlacement::OwnListener("[::1]:9090".parse().unwrap())
+    );
+}
+
+#[test]
+fn a_hostname_is_refused_not_only_an_ip() {
+    let mut c = Config::sample();
+    c.server.metrics_enabled = true;
+    for bad in ["localhost:18812", "127.0.0.1", " "] {
+        c.server.metrics_listen_addr = bad.into();
+        let msg = c.server.metrics_placement().expect_err(bad).to_string();
+        assert!(
+            msg.contains("server.metrics_listen_addr must be an IP address and a port"),
+            "{bad:?}: {msg}"
+        );
+        assert!(msg.contains(&format!("{bad:?}")), "{bad:?}: {msg}");
+    }
+}
+
+#[test]
+fn the_same_address_as_the_main_listener_overlaps() {
+    let mut c = Config::sample();
+    c.server.metrics_enabled = true;
+    c.server.metrics_listen_addr = c.server.listen_addr.clone();
+    let msg = c
+        .server
+        .metrics_placement()
+        .expect_err("identical address must overlap")
+        .to_string();
+    assert!(msg.contains("overlaps server.listen_addr"), "{msg}");
+}
+
+#[test]
+fn the_same_port_on_an_unspecified_main_address_overlaps() {
+    let mut c = Config::sample();
+    c.server.metrics_enabled = true;
+    c.server.listen_addr = "0.0.0.0:8801".into();
+    c.server.metrics_listen_addr = "127.0.0.1:8801".into();
+    assert!(
+        c.server
+            .metrics_placement()
+            .expect_err("0.0.0.0 is unspecified; same port overlaps")
+            .to_string()
+            .contains("overlaps")
+    );
+
+    let mut c = Config::sample();
+    c.server.metrics_enabled = true;
+    c.server.listen_addr = "[::]:8801".into();
+    c.server.metrics_listen_addr = "[::1]:8801".into();
+    assert!(
+        c.server
+            .metrics_placement()
+            .expect_err("[::] is unspecified; same port overlaps")
+            .to_string()
+            .contains("overlaps")
+    );
+}
+
+/// The sibling of `the_same_port_on_an_unspecified_main_address_overlaps`,
+/// isolating `m.is_unspecified()` (the *metrics* address) on its own: the
+/// main address here is specific, not unspecified, so only this half of
+/// the overlap check's `||` can be what fires.
+#[test]
+fn the_same_port_on_an_unspecified_metrics_address_overlaps() {
+    let mut c = Config::sample();
+    c.server.metrics_enabled = true;
+    c.server.listen_addr = "127.0.0.1:8801".into();
+    c.server.metrics_listen_addr = "0.0.0.0:8801".into();
+    assert!(
+        c.server
+            .metrics_placement()
+            .expect_err("0.0.0.0 is unspecified; same port overlaps")
+            .to_string()
+            .contains("overlaps")
+    );
+
+    let mut c = Config::sample();
+    c.server.metrics_enabled = true;
+    c.server.listen_addr = "[::1]:8801".into();
+    c.server.metrics_listen_addr = "[::]:8801".into();
+    assert!(
+        c.server
+            .metrics_placement()
+            .expect_err("[::] is unspecified; same port overlaps")
+            .to_string()
+            .contains("overlaps")
+    );
+}
+
+#[test]
+fn an_ipv4_mapped_ipv6_address_overlaps_its_ipv4_form() {
+    let mut c = Config::sample();
+    c.server.metrics_enabled = true;
+    c.server.listen_addr = "127.0.0.1:8801".into();
+    c.server.metrics_listen_addr = "[::ffff:127.0.0.1]:8801".into();
+    let msg = c
+        .server
+        .metrics_placement()
+        .expect_err("an IPv4-mapped IPv6 address canonicalises to the same IP")
+        .to_string();
+    assert!(msg.contains("overlaps"), "{msg}");
+}
+
+#[test]
+fn port_zero_never_overlaps() {
+    // metrics.port() != 0 guards the overlap check: a request for an
+    // ephemeral port is never flagged as an overlap, even against a main
+    // listener whose own port happens to be 0 too, on the same IP (without
+    // the guard, 0 == 0 and the IPs match, so this would wrongly overlap).
+    let mut c = Config::sample();
+    c.server.metrics_enabled = true;
+    c.server.listen_addr = "127.0.0.1:0".into();
+    c.server.metrics_listen_addr = "127.0.0.1:0".into();
+    assert_eq!(
+        c.server.metrics_placement().expect("port 0 never overlaps"),
+        MetricsPlacement::OwnListener("127.0.0.1:0".parse().unwrap())
+    );
+
+    let mut c = Config::sample();
+    c.server.metrics_enabled = true;
+    c.server.metrics_listen_addr = "127.0.0.1:0".into();
+    assert_eq!(
+        c.server
+            .metrics_placement()
+            .expect("port 0 never overlaps the main listener's real port either"),
+        MetricsPlacement::OwnListener("127.0.0.1:0".parse().unwrap())
+    );
+}
+
+#[test]
+fn a_different_port_on_the_same_ip_does_not_overlap() {
+    let mut c = Config::sample();
+    c.server.metrics_enabled = true;
+    c.server.metrics_listen_addr = "127.0.0.1:9090".into();
+    assert_eq!(
+        c.server
+            .metrics_placement()
+            .expect("distinct ports do not overlap"),
+        MetricsPlacement::OwnListener("127.0.0.1:9090".parse().unwrap())
+    );
+}
+
+#[test]
+fn an_unused_malformed_address_does_not_stop_an_upgrade() {
+    let mut c = Config::sample();
+    c.server.metrics_enabled = false;
+    c.server.metrics_listen_addr = "not-an-address".into();
+    c.validate()
+        .expect("metrics_enabled = false must not validate the unused address");
+}
+
+#[test]
+fn a_malformed_address_stops_load_when_enabled() {
+    let mut c = Config::sample();
+    c.server.metrics_enabled = true;
+    c.server.metrics_listen_addr = "not-an-address".into();
+    assert!(c.validate().is_err());
+}

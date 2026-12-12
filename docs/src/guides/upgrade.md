@@ -56,6 +56,17 @@ before upgrading across more than one or two of them.
 
 ## Version-specific notes
 
+### v0.99.x
+
+**`/metrics` with `metrics_listen_addr` set.** If your config sets both
+`metrics_enabled = true` and a non-empty `metrics_listen_addr`, `/metrics`
+is served only on that address; the main listener answers 404, even with a
+valid token. Point your scraper at `metrics_listen_addr`.
+`metrics_listen_addr` must be an `IP:port` (not a hostname) and must not
+overlap `listen_addr`; a value that is not an `IP:port`, or that overlaps
+`listen_addr`, stops startup (`config check` and `serve` both exit 1,
+naming the setting).
+
 ### v0.98.x
 
 See the [`0.98.1` CHANGELOG

@@ -33,7 +33,7 @@ Controls the listening address and the public OIDC identity.
 | `cookie_secure` | bool | no | `false` | Set the `Secure` attribute on session cookies. Must be `true` in production behind HTTPS. When `false` the dashboard shows a "cookie insecure" warning. |
 | `trusted_proxies` | array of strings | no | `[]` | CIDR ranges of reverse proxies whose `X-Forwarded-For` header is trusted for rate-limiting. Empty = always use the socket peer IP. An over-broad value lets clients spoof their IP and bypass rate limits. Example: `["10.0.0.0/8", "172.16.0.0/12"]`. |
 | `metrics_enabled` | bool | no | `false` | Expose the Prometheus endpoint at `GET /metrics` (RFC 006). When `false` the route is not registered and returns 404, so the endpoint's existence is not revealed. See [Prometheus metrics](#prometheus-metrics-rfc-006). |
-| `metrics_listen_addr` | string | no | `""` | Separate `host:port` for `/metrics`. Empty mounts it on the main listener. A private address such as `"127.0.0.1:9091"` is strongly recommended in production. |
+| `metrics_listen_addr` | string | no | `""` | Separate `IP:port` for `/metrics` (an IP address, not a hostname -- same as `listen_addr`). Empty mounts it on the main listener; set, `/metrics` is served there and *only* there -- the main listener never serves it, even with a valid token. A private address such as `"127.0.0.1:9091"` is strongly recommended in production. A value that is not an `IP:port`, or that overlaps `listen_addr`, stops startup (`config check` and `serve` both exit 1, naming the setting). |
 
 **Startup validation.** `issuer` must be an absolute `http://` or `https://` URL.
 Each entry in `trusted_proxies` must be a valid CIDR block.
@@ -350,7 +350,11 @@ sui-id admin metrics-token rotate --config sui-id.toml
 ```
 
 Present the token as `Authorization: Bearer <token>` or as a session cookie
-(for browser access via the admin panel).
+(for browser access via the admin panel) -- but a browser only holds that
+cookie for the console's own host. On a private `metrics_listen_addr`,
+there is no admin panel to sign in through, so use the bearer token there,
+for example `curl -H "Authorization: Bearer <token>"
+http://127.0.0.1:9091/metrics`.
 
 ```toml
 [server]

@@ -2135,6 +2135,12 @@ metrics_enabled     = true
 metrics_listen_addr = "127.0.0.1:9091"   # Restrict to internal interface.
 ```
 
+With `metrics_listen_addr` set, point your scraper at that private
+address, not the main listener -- `GET /metrics` on the main listener
+answers 404 unconditionally, even with a valid token; it never falls back
+there. Leave `metrics_listen_addr` empty to keep `/metrics` on the main
+listener instead.
+
 Issue or rotate the bearer token:
 
 ```sh

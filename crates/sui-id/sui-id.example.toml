@@ -51,10 +51,13 @@ trusted_proxies = []
 # endpoint's existence is not leaked.
 #metrics_enabled = false
 
-# Optional separate listen address for /metrics. Empty (the default)
-# mounts /metrics on the same listener as the main application; set to
-# e.g. "127.0.0.1:9090" to bind a private management port instead
-# (strongly recommended if metrics_enabled is true in production).
+# Optional separate IP:port for /metrics (an IP address, not a hostname --
+# same as listen_addr). Empty (the default) mounts /metrics on the same
+# listener as the main application; set to e.g. "127.0.0.1:9090" to bind
+# a private management port instead (strongly recommended if
+# metrics_enabled is true in production) -- /metrics is then served only
+# there, never falling back to the main listener. A value that is not an
+# IP:port, or that overlaps listen_addr, stops startup.
 #metrics_listen_addr = ""
 
 # ----- storage ------------------------------------------------------------

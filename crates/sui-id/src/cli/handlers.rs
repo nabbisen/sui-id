@@ -1482,7 +1482,36 @@ pub(crate) async fn serve(config_path: &Path, policy: PreMigrationBackup) -> Res
         .with_context(|| format!("loading config from {}", config_path.display()))?;
 
     let startup = crate::startup::prepare(cfg, policy).await?;
+
+    // RFC 006: both addresses are bound here, before
+    // any background worker is spawned, so a bind failure is the last
+    // thing printed -- not followed by an unrelated worker's own error
+    // line, which would bury the real cause from an operator reading the
+    // last line.
+    let addr: std::net::SocketAddr = startup
+        .listen_addr
+        .parse()
+        .with_context(|| format!("invalid listen_addr {}", startup.listen_addr))?;
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .with_context(|| format!("binding {addr}"))?;
+
+    let metrics_placement = startup.state.config.server.metrics_placement()?;
+    let metrics_listener = match metrics_placement {
+        crate::config::MetricsPlacement::OwnListener(metrics_addr) => Some(
+            tokio::net::TcpListener::bind(metrics_addr)
+                .await
+                .with_context(|| format!("binding server.metrics_listen_addr {metrics_addr}"))?,
+        ),
+        crate::config::MetricsPlacement::Off | crate::config::MetricsPlacement::MainListener => {
+            None
+        }
+    };
+
     let router = crate::build_router(startup.state.clone());
+    let metrics_router = metrics_listener
+        .is_some()
+        .then(|| crate::build_metrics_router(startup.state.clone()));
 
     crate::gc::spawn(startup.state.clone());
     {
@@ -1520,22 +1549,49 @@ pub(crate) async fn serve(config_path: &Path, policy: PreMigrationBackup) -> Res
         });
     }
 
-    let addr: std::net::SocketAddr = startup
-        .listen_addr
-        .parse()
-        .with_context(|| format!("invalid listen_addr {}", startup.listen_addr))?;
-    let listener = tokio::net::TcpListener::bind(addr)
-        .await
-        .with_context(|| format!("binding {addr}"))?;
     tracing::info!(%addr, "sui-id listening");
+    if let Some(ref metrics_listener) = metrics_listener {
+        let metrics_addr = metrics_listener
+            .local_addr()
+            .context("reading the metrics listener's address")?;
+        tracing::info!(%metrics_addr, "/metrics listening, on this address only");
+    }
 
-    axum::serve(
+    // One shutdown signal stops both listeners: shutdown_signal() itself
+    // logs once, so it is awaited exactly once here and fanned out to
+    // whichever listeners are running through a watch channel.
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(());
+    tokio::spawn(async move {
+        shutdown_signal().await;
+        drop(stop_tx);
+    });
+    let wait_for_stop = |mut rx: tokio::sync::watch::Receiver<()>| async move {
+        let _ = rx.changed().await;
+    };
+
+    let main_server = axum::serve(
         listener,
         router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
-    .with_graceful_shutdown(shutdown_signal())
-    .await
-    .context("running server")?;
+    .with_graceful_shutdown(wait_for_stop(stop_rx.clone()));
+
+    match (metrics_listener, metrics_router) {
+        (Some(metrics_listener), Some(metrics_router)) => {
+            let metrics_server = axum::serve(
+                metrics_listener,
+                metrics_router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            )
+            .with_graceful_shutdown(wait_for_stop(stop_rx));
+            // If either server ends with an error, the process ends with it.
+            tokio::try_join!(
+                async { main_server.await.context("running server") },
+                async { metrics_server.await.context("running the metrics server") },
+            )?;
+        }
+        _ => {
+            main_server.await.context("running server")?;
+        }
+    }
     Ok(())
 }
 

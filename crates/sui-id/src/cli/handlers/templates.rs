@@ -51,8 +51,9 @@ trusted_proxies = {trusted_proxies:?}
 # exist at all (404), so its existence is not leaked.
 #metrics_enabled = {metrics_enabled}
 
-# Separate listen address for /metrics. Empty mounts it on the main
-# listener instead.
+# Separate IP:port for /metrics (not a hostname -- same as listen_addr).
+# Empty mounts it on the main listener instead; set, /metrics is served
+# only there, never on the main listener. Must not overlap listen_addr.
 #metrics_listen_addr = {metrics_listen_addr:?}
 
 [storage]

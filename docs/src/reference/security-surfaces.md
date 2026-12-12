@@ -69,7 +69,7 @@ caller away rather than trusting the classification alone.
 | `GET` | `/confirm-email-change` | renders different content signed in vs signed out; the page itself reads no actor |
 | `GET` | `/auth/federated/{slug}/start` | upstream sign-in start |
 | `GET` | `/auth/federated/callback` | upstream sign-in callback; a signed state cookie, a browser-binding cookie compared in constant time, and a one-time attempt row |
-| `GET` | `/metrics` | a bearer token or an administrator session, inline; mounted only when enabled |
+| `GET` | `/metrics` | a bearer token or an administrator session, inline; mounted only when enabled, and only on the main listener when `metrics_listen_addr` is empty -- set, it is mounted on that address instead, and not here (this route never falls back) |
 
 ## Surfaces that show a secret once
 
