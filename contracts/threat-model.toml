@@ -323,7 +323,11 @@ stores = [
 id = "oauth-token-endpoint"
 name = "OAuth/OIDC client <-> token endpoint"
 owner = "RFC 123"
-status = "inventoried"
+# RFC 123 owns only client-authentication cost (D1-D4); the controls
+# below also cite RFC 079 (code lifecycle), RFC 080 (refresh rotation
+# atomicity) and RFC 094 T04 (the rotation/reuse transaction), each the
+# real source of the property its claim quotes.
+status = "analysed"
 entry_points = [
   "GET /.well-known/openid-configuration",
   "GET /.well-known/jwks.json",
@@ -335,6 +339,12 @@ entry_points = [
 ]
 outbound = []
 stores = ["auth_codes", "refresh_tokens", "signing_keys", "revoked_access_tokens", "scope_definition"]
+stride.S = { threat = "A caller claims to be a confidential client it is not, by guessing or brute-forcing its client_secret; or a public client presents a client_secret anyway.", controls = ["token-client-auth-secret-match"], residuals = ["token-public-client-no-secret-untested"] }
+stride.T = { threat = "An authorization code is redeemed by a client other than the one it was issued to, or with a code_verifier that does not match its PKCE challenge.", controls = ["token-code-binding", "token-pkce-verify"] }
+stride.R = { threat = "A revocation or a refresh-token rotation happens with no durable record, or the audit trail cannot distinguish a normal rotation from a detected reuse.", controls = ["token-refresh-rotation-exactly-one-winner", "token-revoke-audited"] }
+stride.I = { threat = "Client-authentication timing or response shape distinguishes an unknown/disabled client from a wrong secret (RFC 123 D1-D4); or introspection reveals one client's token state to a different, unrelated client.", controls = ["token-client-auth-timing-uniform", "token-introspect-cross-client-opaque"] }
+stride.D = { threat = "An unauthenticated or low-cost caller drives unlimited Argon2 verifications against /oauth2/introspect or /oauth2/revoke.", controls = ["token-rate-limit-buckets"] }
+stride.E = { threat = "A stolen, already-rotated refresh token is replayed to keep obtaining access after the legitimate client rotated past it; or a refresh exchange returns scope broader than the client's current policy.", controls = ["token-refresh-rotation-exactly-one-winner", "token-refresh-scope-recheck"] }
 
 [[boundary]]
 id = "dynamic-registration"
@@ -754,4 +764,136 @@ evidence = [
 ]
 
 # `master-key` names no residual: every STRIDE row's controls are evidenced.
+
+# ── controls (stage 2 part 2: `oauth-token-endpoint`) ────────────────────
+
+[[control]]
+id = "token-client-auth-secret-match"
+boundary = "oauth-token-endpoint"
+stride = ["S"]
+claim = "`authenticate_client`'s one confidential-path exit: `crate::password::verify_password(provided, stored).await.map_err(|_| ...invalid_client(\"client authentication failed\"))` -- a wrong secret is the only way this returns an error for a confidential client whose channel and auth method match."
+keys_on = ["the provided client_secret", "client.secret_hash"]
+evidence = [
+  "rfc:123",
+  "test:sui-id::e2e::rfc6749_error_format::token_wrong_client_secret_returns_invalid_client_401",
+  "code:crates/sui-id-core/src/oidc/authorize.rs::authenticate_client",
+]
+
+[[control]]
+id = "token-client-auth-timing-uniform"
+boundary = "oauth-token-endpoint"
+stride = ["I"]
+claim = "RFC 123 D4: every pre-authentication rejection (unknown client, disabled/deleted, wrong secret) runs `dummy_reject`/`pre_auth_reject`, which always calls `crate::password::verify_password(secret, DUMMY_PHC)` before returning the one shared `\"client authentication failed\"` description -- no rejecting branch returns cheaper or with a distinguishing message."
+keys_on = ["which rejecting branch was taken"]
+evidence = [
+  "rfc:123",
+  "test:sui-id::e2e::r123_d4_token_endpoint::pre_authentication_failures_are_byte_identical_responses_code_grant",
+  "test:sui-id::e2e::r123_d4_token_endpoint::pre_authentication_failures_are_byte_identical_responses_refresh_grant",
+  "test:sui-id::e2e::r123_d4_token_endpoint::every_pre_authentication_failure_still_costs_a_verification",
+  "code:crates/sui-id-core/src/oidc/authorize.rs::pre_auth_reject",
+]
+
+[[control]]
+id = "token-pkce-verify"
+boundary = "oauth-token-endpoint"
+stride = ["T"]
+claim = "`tokens::verify_pkce`: only `S256` is accepted (`\"plain\"` and anything else refused by the same path); the recomputed challenge is compared to the stored one with `subtle::ConstantTimeEq`, never a plain `==`."
+keys_on = ["the code's stored code_challenge/code_challenge_method", "the presented code_verifier"]
+evidence = [
+  "rfc:079",
+  "test:sui-id::e2e::oidc_flow::pkce_mismatch_is_rejected",
+  "code:crates/sui-id-core/src/oidc/tokens.rs::verify_pkce",
+]
+
+[[control]]
+id = "token-code-binding"
+boundary = "oauth-token-endpoint"
+stride = ["T"]
+claim = "`bind_code`, RFC 079 pipeline step 2: `if consumed.0.client_id != req.client_id { ...invalid_grant... }` and the same for `redirect_uri` -- an authorization code is bound to the client and redirect it was issued under, re-checked at exchange, not only at `/authorize` time."
+keys_on = ["the consumed code row's client_id and redirect_uri"]
+evidence = [
+  "rfc:079",
+  "test:sui-id::e2e::oidc_flow::a_code_redeemed_by_a_different_client_than_issued_to_is_rejected",
+  "code:crates/sui-id-core/src/oidc/authorize.rs::bind_code",
+]
+
+[[control]]
+id = "token-refresh-rotation-exactly-one-winner"
+boundary = "oauth-token-endpoint"
+stride = ["R", "E"]
+claim = "`begin_rotation_within_tx`'s guarded arbitration: `UPDATE refresh_tokens SET revoked_at = ?1 WHERE id = ?2 AND revoked_at IS NULL` -- `affected == 1` is the one winner (`RotatedHere`); otherwise every remaining family member is revoked in the same transaction (`ReuseDetected`), and T04 appends `theft_detected`, never issuing a token set on that branch."
+keys_on = ["refresh_tokens.revoked_at", "refresh_tokens.family_id"]
+evidence = [
+  "rfc:080",
+  "test:sui-id-store::commands::tests::runner::refresh::t04_normal_rotation_revokes_old_inserts_successor_and_appends_rotated",
+  "test:sui-id-store::commands::tests::runner::refresh::t04_reuse_revokes_family_and_appends_theft_detected",
+  "test:sui-id::e2e::refresh_theft::replaying_a_rotated_refresh_token_revokes_the_whole_family",
+  "test:sui-id::e2e::refresh_theft::theft_detection_writes_audit_event",
+  "code:crates/sui-id-store/src/repos/refresh_tokens.rs::begin_rotation_within_tx",
+]
+
+[[control]]
+id = "token-revoke-audited"
+boundary = "oauth-token-endpoint"
+stride = ["R"]
+claim = "`/oauth2/revoke`'s handler always appends its audit event after a successful core revoke call -- `emit_must_attempt`, not a best-effort call skipped on a side error -- recording exactly one row per revocation."
+keys_on = ["the revoke outcome"]
+evidence = [
+  "rfc:094",
+  "test:sui-id::e2e::r094_cycle_j_stage10_r1_must_attempt::revoke_records_the_event_when_nothing_is_broken",
+  "test:sui-id::e2e::r094_cycle_j_stage10_r1_must_attempt::revoke_still_revokes_and_logs_when_the_audit_append_fails",
+  "code:crates/sui-id/src/http/handlers/oauth_token.rs::revoke",
+]
+
+[[control]]
+id = "token-introspect-cross-client-opaque"
+boundary = "oauth-token-endpoint"
+stride = ["I"]
+claim = "`try_introspect_access`: `if aud_id != authenticating_client { return Ok(IntrospectionResponse::inactive()) }` -- a token belonging to a different client reads as `active: false`, the same shape as every other RFC 7662 §2.2 \"no\", never an error naming whose token it is."
+keys_on = ["the access token's aud claim", "the authenticating client"]
+evidence = [
+  "rfc:123",
+  "test:sui-id::e2e::introspection::introspect_other_clients_token_returns_inactive",
+  "test:sui-id::e2e::introspection::introspect_rejects_unauthenticated_request",
+  "code:crates/sui-id-core/src/oidc/oauth_token.rs::try_introspect_access",
+]
+
+[[control]]
+id = "token-rate-limit-buckets"
+boundary = "oauth-token-endpoint"
+stride = ["D"]
+claim = "`enforce_client_endpoint_rate_limits`: a per-IP bucket (`RateLimitKey::IntrospectRevoke`) is checked before a per-claimed-client-id bucket, both before `authenticate_client`'s Argon2 verification ever runs -- RFC 123 D1."
+keys_on = ["the caller's IP", "the claimed client_id"]
+evidence = [
+  "rfc:123",
+  "test:sui-id::e2e::r123::introspect_refuses_past_its_per_ip_limit",
+  "test:sui-id::e2e::r123::introspect_refuses_past_its_per_client_id_limit",
+  "test:sui-id::e2e::r123::revoke_takes_the_same_two_buckets_as_introspect",
+  "code:crates/sui-id/src/http/handlers/oauth_token.rs::enforce_client_endpoint_rate_limits",
+]
+
+[[control]]
+id = "token-refresh-scope-recheck"
+boundary = "oauth-token-endpoint"
+stride = ["E"]
+claim = "`exchange_refresh` calls `enforce_scope_policy(&client.allowed_scopes, &preliminary.scope, &client.name)` against the client's *current* allowed_scopes, not the scope stamped on the refresh-token row at issuance -- narrowing a client's policy after tokens were issued takes effect on their next refresh."
+keys_on = ["client.allowed_scopes", "the refresh token row's stamped scope"]
+evidence = [
+  "rfc:095",
+  "test:sui-id::e2e::r095_m3_stage4b_enforce_matrix::refresh_is_refused_after_the_clients_scope_policy_is_narrowed",
+  "code:crates/sui-id-core/src/oidc/authorize.rs::exchange_refresh",
+]
+
+# ── residuals (stage 2 part 2: `oauth-token-endpoint`) ───────────────────
+
+[[residual]]
+id = "token-public-client-no-secret-untested"
+boundary = "oauth-token-endpoint"
+risk = "`authenticate_client`'s row 1 (RFC 095 M3 stage 4b §3): a public client presenting a client_secret anyway is refused via `dummy_reject`, not silently accepted -- correct by code read, but no test exercises this specific branch (confirmed: no test anywhere asserts a public client's own presented secret is refused rather than ignored). The RFC's own design note calls the underlying gap, if it ever regressed, \"low severity, a conformance gap and not a bypass\": a public client has no secret to check against, so a presented one authenticates nobody who could not already authenticate without it."
+likelihood = "low"
+impact = "low"
+rating = "low"
+accepted_by = ""
+accepted_words = ""
+revisit_when = "a test is added for this branch, or the owner accepts this residual"
 
