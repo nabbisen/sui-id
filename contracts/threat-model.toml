@@ -350,10 +350,16 @@ stride.E = { threat = "A stolen, already-rotated refresh token is replayed to ke
 id = "dynamic-registration"
 name = "Dynamic client registration (RFC 7591)"
 owner = "RFC 095"
-status = "inventoried"
+status = "analysed"
 entry_points = ["POST /oauth2/register"]
 outbound = []
 stores = ["client_registration_token"]
+stride.S = { threat = "a caller presents an unapproved `software_statement` to have sui-id trust metadata it did not itself validate, or registers a confidential client under the native-app loopback redirect profile meant only for public clients.", controls = ["dynreg-software-statement-and-profile-rejected"] }
+stride.T = { threat = "the registration envelope or a redirect_uri is crafted to smuggle a second value past the closed-profile validation (a duplicate member, a mixed https/loopback profile, a non-numeric \"localhost\").", controls = ["dynreg-metadata-closed-profile-validated"] }
+stride.R = { threat = "two concurrent requests both consume the same one-time registration token and both create a client, or a spent/expired/revoked token is accepted a second time.", controls = ["dynreg-token-single-use-atomic"] }
+stride.I = { threat = "the registration response, or an error path, leaks the bearer token or another caller's data through caching or a URL.", controls = ["dynreg-response-no-store-no-url-leak"] }
+stride.D = { not_applicable = "A rejected or malformed request costs one bounded-size parse and validation pass, already covered by the same request-body bounds every other JSON-accepting endpoint has (RFC 096's `response_bounds`-style caps); this boundary names no cost property of its own beyond that." }
+stride.E = { threat = "a malformed request, which could never have produced a client, still consumes the one-time token, letting a caller exhaust another legitimate holder's registration budget for free.", controls = ["dynreg-malformed-body-does-not-burn-the-token"] }
 
 [[boundary]]
 id = "federation-upstream"
@@ -1231,4 +1237,76 @@ rating = "low"
 accepted_by = ""
 accepted_words = ""
 revisit_when = "a test LDAP fixture (e.g. a local slapd or an embedded test server, under --features ldap) exercises a wrong-password bind's real rc, or the owner accepts this residual"
+
+# ── controls (stage 2 part 3: `dynamic-registration`) ────────────────────
+
+[[control]]
+id = "dynreg-token-single-use-atomic"
+boundary = "dynamic-registration"
+stride = ["R"]
+claim = "`register_client_dynamically` (RFC 094 C15): `consume_within_tx` and `clients::create_within_tx` run inside the same Class-A transaction. `consume_within_tx` refuses (returns `false`, mapped to `StoreError::NotFound`) a token that is unknown, revoked, expired, or already at `max_uses` -- no client row is created on any of those branches, and the whole transaction's own isolation (not a second guard) is what two concurrent requests against the same token serialize against."
+keys_on = ["the token row's revoked_at, expires_at, max_uses and used_count"]
+evidence = [
+  "rfc:095",
+  "rfc:094",
+  "test:sui-id-store::repos::client_registration_token::tests::consume_exhausted_token_returns_false",
+  "test:sui-id-store::repos::client_registration_token::tests::revoke_blocks_consume",
+  "test:sui-id-store::commands::tests::runner::dynamic_registration::c15_an_invalid_token_rolls_back_and_writes_nothing",
+  "test:sui-id::e2e::r094_m2a_c15_dynamic_register::an_exhausted_token_is_refused",
+  "code:crates/sui-id-store/src/repos/client_registration_token.rs::consume_within_tx",
+]
+
+[[control]]
+id = "dynreg-malformed-body-does-not-burn-the-token"
+boundary = "dynamic-registration"
+stride = ["E"]
+claim = "`dynamic_register`'s token is extracted and hashed, but never consumed, before the body is parsed and validated -- consumption happens only inside `register_client_dynamically`'s own transaction, after every validation step has already passed. A request that fails parsing, metadata validation, or redirect-profile derivation leaves the token's `used_count` untouched (RFC 094 M2a fix: before this, the token was consumed ahead of validation and never restored on a failure)."
+keys_on = ["whether the request body passes envelope/metadata/redirect-profile validation"]
+evidence = [
+  "rfc:095",
+  "rfc:094",
+  "test:sui-id::e2e::r094_m2a_c15_dynamic_register::the_burn_is_gone_an_invalid_body_leaves_the_token_unspent",
+  "test:sui-id::e2e::r094_m2a_c15_dynamic_register::an_invalid_redirect_uri_also_leaves_the_token_unspent",
+  "code:crates/sui-id/src/http/handlers/dynamic_register.rs::dynamic_register",
+]
+
+[[control]]
+id = "dynreg-metadata-closed-profile-validated"
+boundary = "dynamic-registration"
+stride = ["T"]
+claim = "`parse_envelope` bounds and rejects a duplicate top-level member before typed deserialization; `derive_closed_profile` refuses more than `MAX_REDIRECT_URIS`, a duplicate redirect_uri, and a mixed https/loopback profile in the same request, and treats `localhost` by name as distinct from a numeric loopback literal (not accepted as the native profile)."
+keys_on = ["the envelope's top-level members", "redirect_uris' shapes (https / numeric loopback / named localhost)"]
+evidence = [
+  "rfc:095",
+  "test:sui-id::dynamic_registration_validation::tests::a_duplicate_declared_member_is_rejected",
+  "test:sui-id::dynamic_registration_validation::tests::mixed_https_and_loopback_is_rejected",
+  "test:sui-id::dynamic_registration_validation::tests::named_localhost_is_rejected_not_treated_as_numeric_loopback",
+  "code:crates/sui-id/src/http/dynamic_registration_validation.rs::derive_closed_profile",
+]
+
+[[control]]
+id = "dynreg-software-statement-and-profile-rejected"
+boundary = "dynamic-registration"
+stride = ["S"]
+claim = "`parse_envelope` refuses any request naming `software_statement` outright, with its own `unapproved_software_statement` error, before the body is even typed -- this deployment approves none, so none is trusted; `derive_closed_profile` separately refuses a confidential client (any `token_endpoint_auth_method` other than `none`) under the numeric-loopback profile reserved for public native clients."
+keys_on = ["whether the envelope names software_statement", "token_endpoint_auth_method combined with the redirect_uris' shape"]
+evidence = [
+  "rfc:095",
+  "test:sui-id::dynamic_registration_validation::tests::software_statement_is_rejected_with_its_own_error_not_invalid_client_metadata",
+  "test:sui-id::dynamic_registration_validation::tests::confidential_with_any_http_loopback_is_rejected",
+  "code:crates/sui-id/src/http/dynamic_registration_validation.rs::parse_envelope",
+  "code:crates/sui-id/src/http/dynamic_registration_validation.rs::derive_closed_profile",
+]
+
+[[control]]
+id = "dynreg-response-no-store-no-url-leak"
+boundary = "dynamic-registration"
+stride = ["I"]
+claim = "The registration response (which echoes the client's own newly-issued secret, where applicable) is sent with `Cache-Control: no-store`, and the secret never appears in a URL -- an intermediary cache or a browser history/referrer leak cannot capture it."
+keys_on = ["the response's Cache-Control header and body shape"]
+evidence = [
+  "rfc:122",
+  "test:sui-id::e2e::r122::dynamic_registration_response_is_no_store_and_never_a_url",
+  "code:crates/sui-id/src/http/handlers/dynamic_register.rs::dynamic_register",
+]
 
