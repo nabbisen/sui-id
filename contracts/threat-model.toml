@@ -400,11 +400,11 @@ status = "analysed"
 # Stage 2 part 1 (this stage's own dispatch, the template boundary).
 # One route, two ways in (a console session, or a bearer token compared
 # in constant time), and a route that is not mounted when disabled.
-stride.S = { threat = "An attacker without a valid admin/auditor session or a valid bearer token presents forged, borrowed or absent credentials to read operational metrics.", controls = ["metrics-no-credential-401", "metrics-session-role-gate", "metrics-bearer-constant-time"] }
-stride.T = { not_applicable = "GET /metrics only reads the in-process Prometheus registry and encodes it; the handler never writes to any store, so there is nothing for an attacker to tamper with through this boundary." }
-stride.R = { not_applicable = "The handler issues no sealed command and writes no audit record; it performs no state-changing action, so RFC 094's audit chain (built for mutations) does not apply here, and there is no action for an actor to repudiate." }
-stride.I = { threat = "An unauthenticated or wrongly-authenticated caller reads metrics content, or distinguishes an enabled endpoint (401) from a disabled one (404), without presenting a valid credential.", controls = ["metrics-no-credential-401", "metrics-session-role-gate", "metrics-bearer-constant-time", "metrics-route-disabled"], residuals = ["metrics-enabled-state-disclosure"] }
-stride.D = { threat = "An unauthenticated caller sends many requests carrying a plausible-looking but invalid credential, each costing one database read before being refused, with no endpoint-specific rate limit.", residuals = ["metrics-unauthed-db-read-cost"] }
+stride.S = { threat = "An attacker without a valid admin/auditor session or a valid bearer token presents forged, borrowed or absent credentials to read operational metrics, or replays a bearer token after it should have stopped working.", controls = ["metrics-no-credential-401", "metrics-session-role-gate", "metrics-bearer-token-match", "metrics-token-rotation-immediate"], residuals = ["metrics-token-no-expiry"] }
+stride.T = { not_applicable = "GET /metrics issues no write of its own. The one write this route can cause is ending the presented session once it is past its idle timeout: session::resolve (shared with every other admin page) calls sui_id_store::commands::revoke_session_idle_timeout (U18), which owns that write; it is not reachable with attacker-chosen content, so there is nothing for an attacker to tamper with through this boundary." }
+stride.R = { not_applicable = "The handler issues no sealed command directly and performs no state-changing action of its own. The one write this route can cause -- the idle-timeout session revocation via session::resolve's call to revoke_session_idle_timeout (U18) -- is audited (`auth.session.revoked`) with the system actor as the trigger, not a human actor whose action could be repudiated." }
+stride.I = { threat = "An unauthenticated or wrongly-authenticated caller reads metrics content, or distinguishes an enabled endpoint (401) from a disabled one (404), without presenting a valid credential; or a legitimate scraper, or a stolen token, reads personal data out of the metrics content itself because an unbounded label crept into the catalog.", controls = ["metrics-no-credential-401", "metrics-session-role-gate", "metrics-bearer-token-match", "metrics-route-disabled", "metrics-label-catalog-bounded"], residuals = ["metrics-enabled-state-disclosure"] }
+stride.D = { threat = "An unauthenticated caller presents a well-formed session id as the cookie and/or a non-empty bearer token after a `Bearer ` prefix, each forcing one database read before being refused with 401 (zero reads if neither credential parses; one if exactly one does; two if both do, since the checks are joined by `||`), with no endpoint-specific rate limit bounding how many such requests one caller can send.", residuals = ["metrics-unauthed-db-read-cost"] }
 stride.E = { threat = "A signed-in self-service user (role `user`), not an admin or auditor, uses their own valid session to read administrative metrics.", controls = ["metrics-session-role-gate"] }
 entry_points = ["GET /metrics"]
 outbound = []
@@ -508,8 +508,8 @@ evidence = [
 id = "metrics-session-role-gate"
 boundary = "metrics"
 stride = ["S", "I", "E"]
-claim = "A session cookie is admitted only when it resolves (through the same path, and the same expiry/revocation/disabled/deleted checks, as every other admin page) to a live user whose role permits administrative read access: `Ok(user) => user.role.can_read_admin(), Err(_) => false,`"
-keys_on = ["the session cookie", "sessions.revoked_at", "sessions.expires_at", "users.is_disabled", "users.is_deleted", "users.role"]
+claim = "A session cookie is admitted only when it resolves (through the same path, and the same expiry/revocation/disabled/deleted/idle-timeout checks, as every other admin page) to a live user whose role permits administrative read access: `Ok(user) => user.role.can_read_admin(), Err(_) => false,`. Idle timeout: session::resolve revokes and refuses a session once `(now - last_used_at.unwrap_or(created_at)).num_seconds() > idle_session_timeout_secs`."
+keys_on = ["the session cookie", "sessions.revoked_at", "sessions.expires_at", "sessions.last_used_at", "users.is_disabled", "users.is_deleted", "users.role", "server_settings.idle_session_timeout_secs"]
 evidence = [
   "rfc:006#security-properties-invariants",
   "test:sui-id::e2e::metrics_session_validity::a_revoked_session_is_refused",
@@ -517,15 +517,16 @@ evidence = [
   "test:sui-id::e2e::metrics_session_validity::a_disabled_users_session_is_refused",
   "test:sui-id::e2e::metrics_session_validity::a_deleted_users_session_is_refused",
   "test:sui-id::e2e::metrics_session_validity::a_live_auditors_session_is_admitted",
+  "test:sui-id::e2e::metrics_session_validity::an_idle_session_is_refused_and_the_revocation_is_audited",
   "test:sui-id::e2e::metrics_boundary::a_self_service_users_session_is_refused",
   "code:crates/sui-id/src/http/handlers/metrics.rs::is_session_authed",
 ]
 
 [[control]]
-id = "metrics-bearer-constant-time"
+id = "metrics-bearer-token-match"
 boundary = "metrics"
 stride = ["S", "I"]
-claim = "The bearer token is hashed and compared against `server_settings.metrics_token_hash` in constant time, after a length check: `if stored_bytes.len() != supplied_bytes.len() { return false; } stored_bytes.ct_eq(supplied_bytes).into()`. A missing header, a missing `Bearer ` prefix, an empty token, or no configured hash each refuse before reaching the comparison."
+claim = "A supplied bearer token, present as `Authorization: Bearer <token>` with a non-empty token after the `Bearer ` prefix and trimming, is hashed (SHA-256, hex) and compared against the stored `server_settings.metrics_token_hash`: `if stored_bytes.len() != supplied_bytes.len() { return false; } stored_bytes.ct_eq(supplied_bytes).into()`. A missing header, a missing `Bearer ` prefix, or no configured hash each refuse before reaching the comparison; a non-matching token refuses at the comparison itself. The comparison's constant-time property (`ct_eq`) is established by reading the code, not by any test here: no status-code assertion can observe timing."
 keys_on = ["server_settings.metrics_token_hash", "the Authorization header"]
 evidence = [
   "rfc:006#security-properties-invariants",
@@ -533,6 +534,31 @@ evidence = [
   "test:sui-id::e2e::metrics_boundary::a_wrong_bearer_token_is_refused",
   "test:sui-id::e2e::metrics_boundary::bearer_auth_is_unavailable_when_no_token_is_configured",
   "code:crates/sui-id/src/http/handlers/metrics.rs::is_bearer_authed",
+]
+
+[[control]]
+id = "metrics-token-rotation-immediate"
+boundary = "metrics"
+stride = ["S"]
+claim = "Rotating the bearer token takes effect at once: the comparison reads `server_settings.metrics_token_hash` fresh on every request, and `rotate_metrics_token` overwrites that single column within one Class-A transaction, so the previous hash no longer matches as soon as rotation commits -- there is no grace window where both the old and new token are valid (RFC 006 P6)."
+keys_on = ["server_settings.metrics_token_hash"]
+evidence = [
+  "rfc:006#security-properties-invariants",
+  "test:sui-id::e2e::metrics_boundary::the_old_token_is_refused_after_rotation",
+  "code:crates/sui-id/src/http/handlers/metrics.rs::is_bearer_authed",
+  "code:crates/sui-id-store/src/commands.rs::rotate_metrics_token",
+]
+
+[[control]]
+id = "metrics-label-catalog-bounded"
+boundary = "metrics"
+stride = ["I"]
+claim = "The registered metric families carry exactly the published label names (RFC 006 P3/P4: no per-user, per-client or per-IP label), checked by gathering the live registry and comparing each family's label-name set against the catalog in `sui_id_store::metrics`'s own module doc comment."
+keys_on = ["the Metrics registry's registered families and their label names"]
+evidence = [
+  "rfc:006#security-properties-invariants",
+  "test:sui-id-store::metrics::tests::published_label_names_match_the_catalog_exactly",
+  "code:crates/sui-id-store/src/metrics.rs::new",
 ]
 
 [[control]]
@@ -563,10 +589,21 @@ revisit_when = "the owner reviews the rubric's High-from-(High-likelihood,Low-im
 [[residual]]
 id = "metrics-unauthed-db-read-cost"
 boundary = "metrics"
-risk = "An unauthenticated caller who presents a non-empty session-cookie value or an Authorization header forces one database read (session resolution, or a server_settings fetch for the bearer check) before being refused with 401; /metrics carries no endpoint-specific rate limit bounding how many such requests one caller can send."
+risk = "An unauthenticated caller who presents a well-formed session id as the cookie (parses as a SessionId, costing one session::resolve database read) and/or a non-empty bearer token after a `Bearer ` prefix (costing one server_settings read for the bearer check) forces up to two database reads per request before being refused with 401 -- zero if neither credential parses, one if exactly one does, two if both do, since the checks are joined by `||` and a session id that fails to resolve still lets the bearer check run. /metrics carries no endpoint-specific rate limit bounding how many such requests one caller can send."
 likelihood = "high"
 impact = "low"
 rating = "high"
 accepted_by = ""
 accepted_words = ""
 revisit_when = "a rate-limit layer is added ahead of credential-shaped-but-unverified requests, or the owner accepts this residual"
+
+[[residual]]
+id = "metrics-token-no-expiry"
+boundary = "metrics"
+risk = "The bearer token does not expire on its own; a copy leaked earlier (logs, a committed scrape config, a compromised monitoring host) keeps working, with no PII exposure, until an operator notices and rotates it."
+likelihood = "medium"
+impact = "low"
+rating = "low"
+accepted_by = ""
+accepted_words = ""
+revisit_when = "an expiring or short-lived token design is adopted, or the owner accepts this residual"

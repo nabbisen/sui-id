@@ -643,7 +643,7 @@ def check_contract(root: Path, contract: dict) -> list[str]:
     #    above), claim, stride, keys_on, evidence.
     for c in controls:
         cid = c.get("id", "?")
-        if not c.get("claim"):
+        if not str(c.get("claim") or "").strip():
             failures.append(f"control {cid!r} has no claim")
         stride = c.get("stride")
         if not stride:
@@ -653,6 +653,8 @@ def check_contract(root: Path, contract: dict) -> list[str]:
         keys_on = c.get("keys_on")
         if not keys_on or not isinstance(keys_on, list):
             failures.append(f"control {cid!r} has no keys_on (a non-empty list)")
+        elif not all(str(k).strip() for k in keys_on):
+            failures.append(f"control {cid!r}: keys_on entries must be non-empty")
 
     # 7. evidenced iff at least one test:/record:/run: link; 9. every
     #    evidence link resolves.
@@ -698,10 +700,20 @@ def check_contract(root: Path, contract: dict) -> list[str]:
             failures.append(f"boundary {bid!r} is 'analysed' but has no control")
 
         stride = b.get("stride", {})
+        if isinstance(stride, dict):
+            stray = set(stride.keys()) - set(STRIDE_LETTERS)
+            if stray:
+                failures.append(f"boundary {bid!r}: stride has unknown key(s) {sorted(stray)}")
         residual_named_by_a_row: set[str] = set()
         for letter in STRIDE_LETTERS:
             row = stride.get(letter)
-            if not isinstance(row, dict) or not row:
+            if row is None:
+                failures.append(f"boundary {bid!r} is 'analysed' but its STRIDE row {letter!r} is not filled")
+                continue
+            if not isinstance(row, dict):
+                failures.append(f"boundary {bid!r} row {letter!r}: must be an inline table, got {row!r}")
+                continue
+            if not row:
                 failures.append(f"boundary {bid!r} is 'analysed' but its STRIDE row {letter!r} is not filled")
                 continue
             has_na = "not_applicable" in row
@@ -775,9 +787,9 @@ def check_contract(root: Path, contract: dict) -> list[str]:
     pending: list[str] = []
     for r in residuals:
         rid = r.get("id", "?")
-        if not r.get("risk"):
+        if not str(r.get("risk") or "").strip():
             failures.append(f"residual {rid!r} has no risk")
-        if not r.get("revisit_when"):
+        if not str(r.get("revisit_when") or "").strip():
             failures.append(f"residual {rid!r} has no revisit_when")
         likelihood = r.get("likelihood")
         impact = r.get("impact")

@@ -91,6 +91,48 @@ async fn a_wrong_bearer_token_is_refused() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
+/// F2 (review of the M5 stage 2 part 1 return, 2026-12-12): RFC 006 P6,
+/// rotation is immediate -- there is no grace window where both the old
+/// and new token are valid.
+#[tokio::test]
+async fn the_old_token_is_refused_after_rotation() {
+    let mut state = test_app();
+    enable_metrics(&mut state);
+
+    let old_token = "old-scrape-token";
+    let old_hash = sha256_hex(old_token);
+    sui_id_store::commands::rotate_metrics_token(&state.db, Some(old_hash), chrono::Utc::now())
+        .await
+        .expect("set old token");
+
+    let status_old_before = get_metrics(
+        &state,
+        &[(header::AUTHORIZATION, format!("Bearer {old_token}"))],
+    )
+    .await;
+    assert_eq!(status_old_before, StatusCode::OK);
+
+    let new_token = "new-scrape-token";
+    let new_hash = sha256_hex(new_token);
+    sui_id_store::commands::rotate_metrics_token(&state.db, Some(new_hash), chrono::Utc::now())
+        .await
+        .expect("rotate");
+
+    let status_old_after = get_metrics(
+        &state,
+        &[(header::AUTHORIZATION, format!("Bearer {old_token}"))],
+    )
+    .await;
+    assert_eq!(status_old_after, StatusCode::UNAUTHORIZED);
+
+    let status_new = get_metrics(
+        &state,
+        &[(header::AUTHORIZATION, format!("Bearer {new_token}"))],
+    )
+    .await;
+    assert_eq!(status_new, StatusCode::OK);
+}
+
 #[tokio::test]
 async fn bearer_auth_is_unavailable_when_no_token_is_configured() {
     let mut state = test_app();

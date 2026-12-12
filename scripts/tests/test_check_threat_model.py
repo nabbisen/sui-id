@@ -1077,6 +1077,531 @@ class CheckThreatModel(unittest.TestCase):
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("asset 'widget-data': stores entry 'ghost-store' is in no boundary's stores", r.stderr)
 
+    # ── fix round 2026-12-12, F5: one fixture per surviving rule, message ──
+    # asserted (not just exit 1) — .git-exclude/tasks/architect/mutate-g24-
+    # rules.py named these 20 lines as the ones whose own failures.append/
+    # return f"..." could be deleted with the 45-test suite still green.
+
+    def test_a_test_link_naming_a_nonexistent_crate_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            contract = BASE_CONTRACT + textwrap.dedent(
+                """
+                [[control]]
+                id = "c-no-crate"
+                boundary = "web"
+                stride = ["S"]
+                claim = "..."
+                keys_on = ["x"]
+                evidence = ["test:nonexistent_crate::some_test"]
+                """
+            )
+            make_tree(root, contract=contract)
+            r = run(root)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("crate 'nonexistent_crate' does not exist", r.stderr)
+
+    def test_a_test_link_resolving_in_two_roots_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            crate_src = root / "crates" / "demo" / "src"
+            crate_src.mkdir(parents=True)
+            (crate_src / "lib.rs").write_text("mod dup {}\n", encoding="utf-8")
+            tests_dir = root / "crates" / "demo" / "tests"
+            tests_dir.mkdir(parents=True)
+            (tests_dir / "dup.rs").write_text("fn placeholder() {}\n", encoding="utf-8")
+            contract = BASE_CONTRACT + textwrap.dedent(
+                """
+                [[control]]
+                id = "c-ambiguous"
+                boundary = "web"
+                stride = ["S"]
+                claim = "..."
+                keys_on = ["x"]
+                evidence = ["test:demo::dup::t"]
+                """
+            )
+            make_tree(root, contract=contract)
+            r = run(root)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("resolves in more than one root", r.stderr)
+
+    def test_an_rfc_link_with_an_anchor_that_does_not_exist_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rfcs_dir = root / "rfcs" / "accepted"
+            rfcs_dir.mkdir(parents=True)
+            (rfcs_dir / "1-widgets.md").write_text("# RFC 1\n\n## Scope\n", encoding="utf-8")
+            contract = BASE_CONTRACT + textwrap.dedent(
+                """
+                [[control]]
+                id = "c-bad-anchor"
+                boundary = "web"
+                stride = ["S"]
+                claim = "..."
+                keys_on = ["x"]
+                evidence = ["rfc:1#no-such-anchor"]
+                """
+            )
+            make_tree(root, contract=contract)
+            r = run(root)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("anchor not found in", r.stderr)
+
+    def test_a_malformed_test_link_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            contract = BASE_CONTRACT + textwrap.dedent(
+                """
+                [[control]]
+                id = "c-malformed-test"
+                boundary = "web"
+                stride = ["S"]
+                claim = "..."
+                keys_on = ["x"]
+                evidence = ["test:onlyonepart"]
+                """
+            )
+            make_tree(root, contract=contract)
+            r = run(root)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("expected <crate>::<path>::<name>", r.stderr)
+
+    def test_a_malformed_code_link_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            contract = BASE_CONTRACT + textwrap.dedent(
+                """
+                [[control]]
+                id = "c-malformed-code"
+                boundary = "web"
+                stride = ["S"]
+                claim = "..."
+                keys_on = ["x"]
+                evidence = ["code:some/path/nocolon"]
+                """
+            )
+            make_tree(root, contract=contract)
+            r = run(root)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("expected <path>::<symbol>", r.stderr)
+
+    def test_an_evidence_link_of_an_unknown_form_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            contract = BASE_CONTRACT + textwrap.dedent(
+                """
+                [[control]]
+                id = "c-unknown-form"
+                boundary = "web"
+                stride = ["S"]
+                claim = "..."
+                keys_on = ["x"]
+                evidence = ["ftp:something"]
+                """
+            )
+            make_tree(root, contract=contract)
+            r = run(root)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("not one of", r.stderr)
+
+    def test_a_row_with_no_id_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            contract = BASE_CONTRACT + textwrap.dedent(
+                """
+                [[actor]]
+                name = "Nameless"
+                """
+            )
+            make_tree(root, contract=contract)
+            r = run(root)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("a actor row has no id", r.stderr)
+
+    def test_a_residuals_boundary_that_does_not_resolve_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            contract = BASE_CONTRACT + textwrap.dedent(
+                """
+                [[residual]]
+                id = "r1"
+                boundary = "no-such-boundary"
+                risk = "..."
+                likelihood = "low"
+                impact = "low"
+                rating = "low"
+                accepted_by = ""
+                accepted_words = ""
+                revisit_when = "..."
+                """
+            )
+            make_tree(root, contract=contract)
+            r = run(root)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("residual 'r1': boundary 'no-such-boundary' does not resolve", r.stderr)
+
+    def test_a_boundary_with_no_owner_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            contract = BASE_CONTRACT + textwrap.dedent(
+                """
+                [[boundary]]
+                id = "no-owner"
+                name = "No owner"
+                status = "inventoried"
+                entry_points = []
+                outbound = []
+                stores = []
+                """
+            )
+            make_tree(root, contract=contract)
+            r = run(root)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("boundary 'no-owner' has no owner", r.stderr)
+
+    def test_a_control_with_an_empty_stride_list_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            contract = BASE_CONTRACT + textwrap.dedent(
+                """
+                [[control]]
+                id = "c-no-stride"
+                boundary = "web"
+                stride = []
+                claim = "..."
+                keys_on = ["x"]
+                evidence = ["record:README.md"]
+                """
+            )
+            (root / "README.md").write_text("x", encoding="utf-8")
+            make_tree(root, contract=contract)
+            r = run(root)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("control 'c-no-stride' has no stride", r.stderr)
+
+    def test_a_control_with_an_empty_evidence_list_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            contract = BASE_CONTRACT + textwrap.dedent(
+                """
+                [[control]]
+                id = "c-no-evidence"
+                boundary = "web"
+                stride = ["S"]
+                claim = "..."
+                keys_on = ["x"]
+                evidence = []
+                """
+            )
+            make_tree(root, contract=contract)
+            r = run(root)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("control 'c-no-evidence' has no evidence link at all", r.stderr)
+
+    def test_a_boundary_with_an_invalid_status_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            contract = BASE_CONTRACT + textwrap.dedent(
+                """
+                [[boundary]]
+                id = "bad-status"
+                name = "..."
+                owner = "RFC 1"
+                status = "bogus"
+                entry_points = []
+                outbound = []
+                stores = []
+                """
+            )
+            make_tree(root, contract=contract)
+            r = run(root)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("boundary 'bad-status': status must be 'inventoried' or 'analysed', got 'bogus'", r.stderr)
+
+    def test_an_analysed_boundary_missing_a_stride_row_entirely_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            contract = BASE_CONTRACT.replace('status = "inventoried"', 'status = "analysed"').replace(
+                'stores = ["widgets"]\n',
+                'stores = ["widgets"]\n'
+                'stride.S = { not_applicable = "n/a" }\n'
+                'stride.R = { not_applicable = "n/a" }\n'
+                'stride.I = { not_applicable = "n/a" }\n'
+                'stride.D = { not_applicable = "n/a" }\n'
+                'stride.E = { not_applicable = "n/a" }\n',
+                # 'T' is omitted entirely -- distinct from an empty dict.
+            )
+            make_tree(root, contract=contract)
+            r = run(root)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("boundary 'web' is 'analysed' but its STRIDE row 'T' is not filled", r.stderr)
+
+    def test_an_empty_stride_row_dict_is_not_filled(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            contract = self._analysed_contract({"S": "{}"})
+            make_tree(root, contract=contract)
+            r = run(root)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("boundary 'web' is 'analysed' but its STRIDE row 'S' is not filled", r.stderr)
+
+    def test_a_not_applicable_rows_reason_cannot_be_blank(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            contract = self._analysed_contract({"S": '{ not_applicable = "   " }'})
+            make_tree(root, contract=contract)
+            r = run(root)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("row 'S': 'not_applicable' is empty", r.stderr)
+
+    def test_a_threat_rows_text_cannot_be_blank(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            contract = self._analysed_contract(
+                {"S": '{ threat = "   ", controls = ["c1"] }'},
+                textwrap.dedent(
+                    """
+                    [[control]]
+                    id = "c1"
+                    boundary = "web"
+                    stride = ["S"]
+                    claim = "..."
+                    keys_on = ["x"]
+                    evidence = ["record:README.md"]
+                    """
+                ),
+            )
+            (root / "README.md").write_text("x", encoding="utf-8")
+            make_tree(root, contract=contract)
+            r = run(root)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("row 'S': 'threat' is empty", r.stderr)
+
+    def test_a_threat_row_with_an_unexpected_key_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            contract = self._analysed_contract(
+                {"S": '{ threat = "x", controls = ["c1"], bogus = "y" }'},
+                textwrap.dedent(
+                    """
+                    [[control]]
+                    id = "c1"
+                    boundary = "web"
+                    stride = ["S"]
+                    claim = "..."
+                    keys_on = ["x"]
+                    evidence = ["record:README.md"]
+                    """
+                ),
+            )
+            (root / "README.md").write_text("x", encoding="utf-8")
+            make_tree(root, contract=contract)
+            r = run(root)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("row 'S': unexpected key(s) ['bogus']", r.stderr)
+
+    def test_a_row_naming_a_residual_that_does_not_exist_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            contract = self._analysed_contract({"S": '{ threat = "x", residuals = ["no-such-residual"] }'})
+            make_tree(root, contract=contract)
+            r = run(root)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn(
+                "row 'S': residual 'no-such-residual' does not exist or does not belong to this boundary", r.stderr
+            )
+
+    def test_a_residual_with_no_risk_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            contract = BASE_CONTRACT + textwrap.dedent(
+                """
+                [[residual]]
+                id = "r-no-risk"
+                boundary = "web"
+                likelihood = "low"
+                impact = "low"
+                rating = "low"
+                accepted_by = ""
+                accepted_words = ""
+                revisit_when = "something"
+                """
+            )
+            make_tree(root, contract=contract)
+            r = run(root)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("residual 'r-no-risk' has no risk", r.stderr)
+
+    def test_a_residual_with_no_revisit_when_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            contract = BASE_CONTRACT + textwrap.dedent(
+                """
+                [[residual]]
+                id = "r-no-revisit"
+                boundary = "web"
+                risk = "something"
+                likelihood = "low"
+                impact = "low"
+                rating = "low"
+                accepted_by = ""
+                accepted_words = ""
+                """
+            )
+            make_tree(root, contract=contract)
+            r = run(root)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("residual 'r-no-revisit' has no revisit_when", r.stderr)
+
+    def test_a_residual_with_an_invalid_impact_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            contract = BASE_CONTRACT + textwrap.dedent(
+                """
+                [[residual]]
+                id = "r-bad-impact"
+                boundary = "web"
+                risk = "something"
+                likelihood = "low"
+                impact = "extreme"
+                rating = "low"
+                accepted_by = ""
+                accepted_words = ""
+                revisit_when = "something"
+                """
+            )
+            make_tree(root, contract=contract)
+            r = run(root)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("residual 'r-bad-impact': impact must be one of", r.stderr)
+            self.assertIn("got 'extreme'", r.stderr)
+
+    # ── fix round 2026-12-12, F6: blank/stray values, and the row-shape ──
+    # message naming what was found and what is wanted.
+
+    def test_a_seventh_stride_letter_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            contract = BASE_CONTRACT.replace('status = "inventoried"', 'status = "analysed"').replace(
+                'stores = ["widgets"]\n',
+                'stores = ["widgets"]\n'
+                'stride.S = { not_applicable = "n/a" }\n'
+                'stride.T = { not_applicable = "n/a" }\n'
+                'stride.R = { not_applicable = "n/a" }\n'
+                'stride.I = { not_applicable = "n/a" }\n'
+                'stride.D = { not_applicable = "n/a" }\n'
+                'stride.E = { not_applicable = "n/a" }\n'
+                'stride.Q = { not_applicable = "n/a" }\n',
+            )
+            make_tree(root, contract=contract)
+            r = run(root)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("boundary 'web': stride has unknown key(s) ['Q']", r.stderr)
+
+    def test_a_stride_row_that_is_a_string_names_the_wrong_shape(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            contract = BASE_CONTRACT.replace('status = "inventoried"', 'status = "analysed"').replace(
+                'stores = ["widgets"]\n',
+                'stores = ["widgets"]\n'
+                'stride.S = "no-such-control"\n'
+                'stride.T = { not_applicable = "n/a" }\n'
+                'stride.R = { not_applicable = "n/a" }\n'
+                'stride.I = { not_applicable = "n/a" }\n'
+                'stride.D = { not_applicable = "n/a" }\n'
+                'stride.E = { not_applicable = "n/a" }\n',
+            )
+            make_tree(root, contract=contract)
+            r = run(root)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("row 'S': must be an inline table, got 'no-such-control'", r.stderr)
+            self.assertNotIn("row 'S' is not filled", r.stderr)
+
+    def test_a_blank_claim_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            contract = BASE_CONTRACT + textwrap.dedent(
+                """
+                [[control]]
+                id = "c-blank-claim"
+                boundary = "web"
+                stride = ["S"]
+                claim = "   "
+                keys_on = ["x"]
+                evidence = ["record:README.md"]
+                """
+            )
+            (root / "README.md").write_text("x", encoding="utf-8")
+            make_tree(root, contract=contract)
+            r = run(root)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("control 'c-blank-claim' has no claim", r.stderr)
+
+    def test_a_blank_keys_on_entry_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            contract = BASE_CONTRACT + textwrap.dedent(
+                """
+                [[control]]
+                id = "c-blank-keys-on"
+                boundary = "web"
+                stride = ["S"]
+                claim = "x"
+                keys_on = [""]
+                evidence = ["record:README.md"]
+                """
+            )
+            (root / "README.md").write_text("x", encoding="utf-8")
+            make_tree(root, contract=contract)
+            r = run(root)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("control 'c-blank-keys-on': keys_on entries must be non-empty", r.stderr)
+
+    def test_a_blank_risk_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            contract = BASE_CONTRACT + textwrap.dedent(
+                """
+                [[residual]]
+                id = "r-blank-risk"
+                boundary = "web"
+                risk = "   "
+                likelihood = "low"
+                impact = "low"
+                rating = "low"
+                accepted_by = ""
+                accepted_words = ""
+                revisit_when = "x"
+                """
+            )
+            make_tree(root, contract=contract)
+            r = run(root)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("residual 'r-blank-risk' has no risk", r.stderr)
+
+    def test_a_blank_revisit_when_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            contract = BASE_CONTRACT + textwrap.dedent(
+                """
+                [[residual]]
+                id = "r-blank-revisit"
+                boundary = "web"
+                risk = "x"
+                likelihood = "low"
+                impact = "low"
+                rating = "low"
+                accepted_by = ""
+                accepted_words = ""
+                revisit_when = "   "
+                """
+            )
+            make_tree(root, contract=contract)
+            r = run(root)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("residual 'r-blank-revisit' has no revisit_when", r.stderr)
+
     # ── the real tree ──────────────────────────────────────────────────────
 
     def test_a_real_tree_passes(self) -> None:
