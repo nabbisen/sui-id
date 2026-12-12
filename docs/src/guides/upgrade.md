@@ -80,10 +80,11 @@ address, the same as sign-in.
 **A fresh proof is required before lengthening the idle timeout, raising or
 removing the session cap, or lowering the password minimum**, through a
 confirmation screen that names what changes; tightening any of them saves
-at once. If the proof lapses between opening a settings or client page and
-saving it, the save stops; for a client's edit page, all three of its
-saved parts land together or not at all, so the *"some fields were
-saved"* messages are gone.
+at once. For the thirteen gated actions the CHANGELOG lists (client,
+signing-key, two-factor, passkey, session, email-server and address
+changes), a proof that lapses between opening the page and saving stops
+the save. A client's edit page saves all three of its parts together or
+none of them, so the *"some fields were saved"* messages are gone.
 
 ### v0.98.x
 
