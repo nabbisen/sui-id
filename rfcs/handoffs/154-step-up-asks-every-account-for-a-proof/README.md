@@ -9,8 +9,8 @@
   by one (D7).
 - Proposed the same day, and revised before the decision, after a second review against the project's principles.
 
-**Whose turn it is:** the implementation role's, on what is left of `0.99.0`; then the architect's, on its release
-preparation. **Re-scoped 2026-12-12** (`@nabbisen`: *"Yes."*): `0.99.0` ships the finished work. RFC 155 (a second factor
+**Whose turn it is:** the architect's, on RFC 155 (a second factor for administrators), for `0.100.0`. **`0.99.0` was
+released and published 2026-12-13** (`c2688277`). **Re-scoped 2026-12-12** (`@nabbisen`: *"Yes."*): `0.99.0` ships the finished work. RFC 155 (a second factor
 for administrators) and the rest of M5 move to `0.100.0`. The browser smoke job landed 2026-12-11, and `/metrics` on its
 own address on 2026-12-12 (`18d1c942`). This RFC is closed. [`0.99.0`'s scope](cycle-and-0.99.0-scope-2026-12-08.md)
 is answered (§4, §8).

@@ -14,9 +14,14 @@ inventory) is **dispatched 2026-11-25** as `0.94.0` P6:
 `contracts/threat-model.toml` (12 boundaries, one `analysed`); the gate is **G24**
 (`scripts/check-threat-model.py`).
 
-**Whose turn it is:** the implementation role's, on the fix round of stage 2's part 2. It belongs to `0.100.0`, and the work
-left in `0.99.0` comes first. Part 2 was returned and reviewed 2026-12-12; `ldap` and `dynamic-registration` follow in a
+**Whose turn it is:** the implementation role's, on the fix round of stage 2's part 2, for `0.100.0`. They can start now:
+the [review](0.99.0-m5-stage-2-part-2-review-2026-12-12.md) is the dispatch. `ldap` and `dynamic-registration` follow in a
 later package.
+
+**`0.99.0`, released 2026-12-13**, carries fixes for five defects that the stage 2 reviews found in shipped code: an empty
+password at directory sign-in, the directory search timeout, a username timing difference, client registration's
+hashing order, and `metrics_listen_addr`. They were held until the publish. The [exposure note](exposure-0.99.0-2026-12-12.md)
+lists each, the first release that had it, and links the findings, dispatches and reviews.
 
 **Part 1 landed 2026-12-12** (`eef1bf11`, by a rebase onto `main`; CI `48903886892`, 30 of 30, on the branch head `cc0b5e14`),
 after one fix round. G24 checks what a worksheet claims, and each of its rules has a fixture that fails without it.
