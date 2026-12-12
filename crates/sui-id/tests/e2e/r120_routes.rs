@@ -172,7 +172,7 @@ const EXPECTED_WITHOUT_ACTOR: &[(&str, &str, &str)] = &[
     (
         "GET",
         "/metrics",
-        "a bearer token or an administrator session, inline; mounted only when enabled",
+        "a bearer token or an administrator session, inline; mounted only when enabled, and only on the main listener when `metrics_listen_addr` is empty -- set, it is mounted on that address instead, and not here (this route never falls back)",
     ),
 ];
 
