@@ -385,7 +385,7 @@ stride.E = { threat = "the federation egress client is used to reach an internal
 id = "ldap"
 name = "sui-id <-> upstream LDAP directory"
 owner = "RFC 005"
-status = "inventoried"
+status = "analysed"
 # No HTTP entry point of its own: a bind attempt happens inside
 # browser-application's POST /admin/login when the configured
 # user_source is "ldap". The shadow-user upsert it cascades into
@@ -394,6 +394,12 @@ status = "inventoried"
 entry_points = []
 outbound = ["ldaps bind"]
 stores = []
+stride.S = { threat = "sui-id's own service bind authenticates to the directory with no credential (anonymous bind), or over a connection an on-path attacker could also complete.", controls = ["ldap-tls-and-bind-dn-required"] }
+stride.T = { threat = "a signed-in username is used, unescaped, to build the LDAP search filter, letting a crafted username widen or redirect the search (classic LDAP injection); or the bind connection itself is unencrypted, letting an on-path attacker rewrite directory traffic.", controls = ["ldap-filter-injection-escaped", "ldap-tls-and-bind-dn-required"] }
+stride.R = { not_applicable = "A successful directory sign-in commits through the same RFC 094 Class-A transaction (L03/L08) as a local sign-in, with its own audit event -- already covered by that control's own boundary, not a property specific to the directory round-trip itself. A cascade source's transport error is logged at WARN but deliberately generates no audit row (P4, see `ldap-cascade-fails-soft-on-outage`'s claim): it is not an action by an identified actor." }
+stride.I = { threat = "the directory's response to a search miss vs. a wrong-password bind is exposed to the caller, letting a caller distinguish an unknown username from a known one with the wrong password.", residuals = ["ldap-bind-rc-handling-untested"] }
+stride.D = { threat = "an unreachable or slow directory blocks every sign-in attempt, including ones a different, working user-source could have answered, or ties up the request indefinitely.", controls = ["ldap-cascade-fails-soft-on-outage"] }
+stride.E = { threat = "a directory (or a compromised/misbehaving one among several configured) returns a different person's identity for the stable id sui-id already has on file for a returning user, letting that response sign in as the wrong local account.", controls = ["ldap-shadow-identity-fail-closed"] }
 
 [[boundary]]
 id = "smtp"
@@ -1157,3 +1163,72 @@ evidence = [
   "test:sui-id::e2e::r096_b1_stage6e::the_fed_error_value_is_never_reflected_into_the_page",
   "code:crates/sui-id/src/http/handlers/federation.rs::complete_federated_signin",
 ]
+
+# ── controls (stage 2 part 3: `ldap`) ────────────────────────────────────
+
+[[control]]
+id = "ldap-filter-injection-escaped"
+boundary = "ldap"
+stride = ["T"]
+claim = "`escape_filter_value` (RFC 4515 §3): every `* ( ) \\` and NUL byte in a presented username is percent-escaped before it is substituted into `user_search_filter`'s `{username}` placeholder (`LdapUserSource::authenticate`) -- a filter-closing payload like `alice)(|(objectClass=*)` cannot inject a clause."
+keys_on = ["the presented username"]
+evidence = [
+  "rfc:005",
+  "test:sui-id-store::ldap_filter::tests::metacharacters_are_escaped",
+  "test:sui-id-store::ldap_filter::tests::plain_value_passes_through",
+  "code:crates/sui-id-store/src/ldap_filter.rs::escape_filter_value",
+]
+
+[[control]]
+id = "ldap-tls-and-bind-dn-required"
+boundary = "ldap"
+stride = ["S", "T"]
+claim = "`UserSourceConfig::validate_and_resolve_password`, checked before any environment lookup: a `url` not starting `ldaps://` is refused (P2, TLS required), and an empty `bind_dn` is refused (no anonymous service bind) -- both fail before `LdapUserSource::connect` or `service_bind` ever runs; `require_ldaps` repeats the TLS refusal as defence in depth inside the live bind path itself."
+keys_on = ["user_sources[].url", "user_sources[].bind_dn"]
+evidence = [
+  "rfc:005",
+  "test:sui-id::config::tests::a_cleartext_ldap_url_is_refused_before_touching_the_environment",
+  "test:sui-id::config::tests::an_empty_bind_dn_is_refused_before_touching_the_environment",
+  "code:crates/sui-id/src/runtime/config.rs::validate_and_resolve_password",
+  "code:crates/sui-id-store/src/ldap_source.rs::require_ldaps",
+]
+
+[[control]]
+id = "ldap-cascade-fails-soft-on-outage"
+boundary = "ldap"
+stride = ["D"]
+claim = "`cascade_sources` (P4): a source returning `Err` (transport/config failure) is logged at `warn` and the loop continues to the next configured source, rather than aborting the whole sign-in attempt -- one unreachable directory cannot block a user a different, working source would have answered."
+keys_on = ["which configured source(s) return Err vs Ok(None) vs Ok(Some(_))"]
+evidence = [
+  "rfc:005",
+  "test:sui-id-store::user_source::tests::cascade_continues_past_transport_error",
+  "test:sui-id::e2e::ldap_returning_signin::ldap_unreachable_directory_refuses_without_counting",
+  "code:crates/sui-id-store/src/user_source.rs::cascade_sources",
+]
+
+[[control]]
+id = "ldap-shadow-identity-fail-closed"
+boundary = "ldap"
+stride = ["E"]
+claim = "`directory_sign_in`'s loop only accepts a source's answer for a returning user when `record.stable_id == stable_id` (the row's own, already-stored id); a mismatched reply falls through to a uniform refusal, never a sign-in under the existing row. Observed by mutation: with that guard disabled, a mismatched reply does not reach a signed-in session either -- `upsert_shadow`'s own store-side check (`username_state_within_tx`, since the mismatched reply's stable id matches no existing row) independently refuses with `Conflict` before any row is touched, because the existing user's own username is never free. The test below cannot isolate the handler guard's own necessity from this store-side backstop; both layers were observed fail-closed together, not separately."
+keys_on = ["the directory record's own reported stable_id", "the local row's stored external_stable_id", "the local row's username"]
+evidence = [
+  "rfc:005",
+  "test:sui-id::e2e::ldap_returning_signin::ldap_record_with_another_stable_id_is_refused_and_not_counted",
+  "code:crates/sui-id/src/http/handlers/admin/auth.rs::directory_sign_in",
+  "code:crates/sui-id-store/src/repos/users.rs::upsert_shadow",
+]
+
+# ── residuals (stage 2 part 3: `ldap`) ───────────────────────────────────
+
+[[residual]]
+id = "ldap-bind-rc-handling-untested"
+boundary = "ldap"
+risk = "`LdapUserSource::user_bind` treats any non-zero LDAP result code as a failed bind (P3: a search miss and a wrong-password bind are both `Ok(None)`, never distinguished to the caller). This is correct by code read, but no test exercises it: `ldap_source.rs`'s own live-connection tests are limited to `ldap_smoke.rs`'s rustls crypto-provider precondition, not a real bind's rc handling, and `ldap_returning_signin.rs`'s tests all use an in-memory `UserSource` stub that bypasses `user_bind` entirely."
+likelihood = "low"
+impact = "low"
+rating = "low"
+accepted_by = ""
+accepted_words = ""
+revisit_when = "a test LDAP fixture (e.g. a local slapd or an embedded test server, under --features ldap) exercises a wrong-password bind's real rc, or the owner accepts this residual"
+

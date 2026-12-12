@@ -465,6 +465,45 @@ fn a_config_file_that_fails_to_parse_keeps_its_own_message() {
     );
 }
 
+// ── RFC 005 P2: a user_source's TLS and anonymous-bind checks ──────────────
+
+fn a_ldap_user_source() -> UserSourceConfig {
+    UserSourceConfig {
+        kind: "ldap".into(),
+        slug: "corp".into(),
+        url: "ldaps://ldap.example.test:636".into(),
+        bind_dn: "cn=svc,dc=example,dc=test".into(),
+        bind_password_env: "SUI_ID_TEST_LDAP_BIND_PASSWORD".into(),
+        user_search_base: "dc=example,dc=test".into(),
+        user_search_filter: "(uid={username})".into(),
+        stable_id_attribute: "entryUUID".into(),
+        display_name_attribute: None,
+        email_attribute: None,
+        connect_timeout_secs: 5,
+        search_timeout_secs: 10,
+    }
+}
+
+#[test]
+fn a_cleartext_ldap_url_is_refused_before_touching_the_environment() {
+    let mut cfg = a_ldap_user_source();
+    cfg.url = "ldap://ldap.example.test:389".into();
+    let err = cfg
+        .validate_and_resolve_password()
+        .expect_err("cleartext must be refused");
+    assert!(format!("{err:#}").contains("ldaps://"), "{err:#}");
+}
+
+#[test]
+fn an_empty_bind_dn_is_refused_before_touching_the_environment() {
+    let mut cfg = a_ldap_user_source();
+    cfg.bind_dn = String::new();
+    let err = cfg
+        .validate_and_resolve_password()
+        .expect_err("anonymous bind must be refused");
+    assert!(format!("{err:#}").contains("anonymous bind"), "{err:#}");
+}
+
 // ── RFC 147 §4: the production template names every key the sample does ───
 
 fn collect_toml_keys(value: &toml::Value, out: &mut std::collections::BTreeSet<String>) {
