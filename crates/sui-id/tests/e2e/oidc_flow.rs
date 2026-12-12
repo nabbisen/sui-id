@@ -249,6 +249,67 @@ async fn a_code_redeemed_by_a_different_client_than_issued_to_is_rejected() {
     );
 }
 
+/// `authorize::bind_code`'s other half: `if consumed.0.redirect_uri !=
+/// req.redirect_uri { ...invalid_grant... }`. The authorize-time check
+/// (`redirect_uri_mismatch_is_rejected_at_authorize`, below) only proves a
+/// mismatch is refused before a code is even issued; this is the one that
+/// runs again at exchange, against the registered `client_id`'s own code,
+/// isolating `redirect_uri` from the `client_id` comparison the sibling
+/// test above isolates.
+#[tokio::test]
+async fn a_code_redeemed_with_a_different_redirect_uri_than_issued_to_is_rejected() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let (client_id, client_secret) = create_client(&state, &session).await;
+
+    let (verifier, challenge) = pkce_pair();
+    let auth_url = format!(
+        "/oauth2/authorize?client_id={client_id}&redirect_uri=https%3A%2F%2Frp.test%2Fcb\
+         &response_type=code&scope=openid&code_challenge={challenge}&code_challenge_method=S256"
+    );
+    let router = build_router(state.clone());
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri(&auth_url)
+        .header(header::COOKIE, format!("sui_id_session={session}"))
+        .body(Body::empty())
+        .expect("req");
+    let resp = router.oneshot(req).await.expect("authorize");
+    let location = resp
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_owned();
+    let parsed = Url::parse(&location).expect("redirect");
+    let code = parsed
+        .query_pairs()
+        .find(|(k, _)| k == "code")
+        .map(|(_, v)| v.into_owned())
+        .expect("code");
+
+    // Redeem with the right client and verifier, at a redirect_uri the
+    // code was not issued under -- the only wrong thing here is which
+    // redirect_uri is presented.
+    let body = format!(
+        "grant_type=authorization_code&code={code}&redirect_uri=https%3A%2F%2Frp.test%2Fother\
+         &client_id={client_id}&client_secret={client_secret}&code_verifier={verifier}"
+    );
+    let router = build_router(state.clone());
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/oauth2/token")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(body))
+        .expect("req");
+    let resp = router.oneshot(req).await.expect("token");
+    assert_eq!(
+        resp.status(),
+        StatusCode::BAD_REQUEST,
+        "a different redirect_uri must not redeem this code"
+    );
+}
+
 #[tokio::test]
 async fn redirect_uri_mismatch_is_rejected_at_authorize() {
     let state = test_app();
