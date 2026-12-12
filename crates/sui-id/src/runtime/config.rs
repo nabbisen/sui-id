@@ -421,6 +421,9 @@ impl Config {
             )
             .map_err(|e| anyhow::anyhow!("federation_provider[{}]: {e}", provider.slug))?;
         }
+        for user_source in &self.user_sources {
+            user_source.validate_timeouts()?;
+        }
         Ok(())
     }
 }
@@ -479,6 +482,27 @@ fn default_search_timeout() -> u64 {
 }
 
 impl UserSourceConfig {
+    /// `connect_timeout_secs` and `search_timeout_secs` must each be at
+    /// least 1: a `0` would make `ldap3`/`tokio::time::timeout` apply
+    /// immediately, refusing every directory sign-in. Pure (no
+    /// environment access), so `config check` and `serve` can both run
+    /// it before anything else.
+    fn validate_timeouts(&self) -> anyhow::Result<()> {
+        if self.connect_timeout_secs == 0 {
+            anyhow::bail!(
+                "user_source[{}]: connect_timeout_secs must be at least 1",
+                self.slug
+            );
+        }
+        if self.search_timeout_secs == 0 {
+            anyhow::bail!(
+                "user_source[{}]: search_timeout_secs must be at least 1",
+                self.slug
+            );
+        }
+        Ok(())
+    }
+
     /// Validate the config block, reading the bind password from the environment.
     /// Returns an error if `url` is not `ldaps://`, if `kind` is unknown, or if
     /// the environment variable is absent.
@@ -503,6 +527,7 @@ impl UserSourceConfig {
                 self.slug
             );
         }
+        self.validate_timeouts()?;
         let password = std::env::var(&self.bind_password_env).map_err(|_| {
             anyhow::anyhow!(
                 "user_source[{}]: env var {:?} not set; the service-account \

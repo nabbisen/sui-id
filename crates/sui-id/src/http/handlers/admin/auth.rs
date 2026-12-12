@@ -282,6 +282,16 @@ pub async fn try_login_with_cascade(
                 return Err(CoreError::InvalidCredentials);
             }
 
+            if password.is_empty() {
+                // An empty password is LDAP's "unauthenticated bind" (RFC
+                // 4513 §5.1.2); many directories (a default Active
+                // Directory among them) answer it with success without
+                // checking anything. Refuse it here, before any source is
+                // asked -- no local row exists yet for this username, so
+                // there is nothing to count a failure against.
+                return Err(CoreError::InvalidCredentials);
+            }
+
             // Unknown locally: try the external cascade.
             match cascade_sources(&app.user_sources, username, password).await {
                 CascadeOutcome::Matched(record) => {
@@ -352,6 +362,28 @@ async fn directory_sign_in(
         return refused("directory user without a stable id").await;
     };
 
+    // A counted failure (U22): shared by the empty-password refusal below
+    // and the loop's tail, once every source has answered and at least one
+    // said the password was wrong -- not the loop's "no source could check
+    // the password" refusal below, which stays uncounted.
+    let counted_failure = || async {
+        let max_lockout = app.config.security.max_lockout.as_secs();
+        sui_id_store::commands::record_login_failure(&app.db, user.id, move |count| {
+            sui_id_core::session::lockout_backoff(count, max_lockout)
+        })
+        .await?;
+        Err(CoreError::InvalidCredentials)
+    };
+
+    if password.is_empty() {
+        // An empty password is LDAP's "unauthenticated bind" (RFC 4513
+        // §5.1.2); many directories answer it with success without
+        // checking anything. Refuse it here, before any source is asked --
+        // counted exactly as a wrong password is (U22), not the uncounted
+        // "no source could answer" path below.
+        return counted_failure().await;
+    }
+
     let mut answered = false;
     for source in &app.user_sources {
         match source.authenticate_stable_id(stable_id, password).await {
@@ -401,12 +433,7 @@ async fn directory_sign_in(
             "no user source could authenticate a returning directory user".into(),
         ));
     }
-    let max_lockout = app.config.security.max_lockout.as_secs();
-    sui_id_store::commands::record_login_failure(&app.db, user.id, move |count| {
-        sui_id_core::session::lockout_backoff(count, max_lockout)
-    })
-    .await?;
-    Err(CoreError::InvalidCredentials)
+    counted_failure().await
 }
 
 /// The end of a directory sign-in (first or returning), after a user source

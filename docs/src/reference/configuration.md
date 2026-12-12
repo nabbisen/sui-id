@@ -214,8 +214,8 @@ authentication cascade. Currently only LDAP is supported.
 | `stable_id_attribute` | string | **yes** | — | Attribute holding the user's stable unique identity, such as `entryUUID` or `objectGUID`. |
 | `display_name_attribute` | string | no | none | Attribute to use as the display name, such as `cn` or `displayName`. |
 | `email_attribute` | string | no | none | Attribute to use as the email address, such as `mail` or `userPrincipalName`. |
-| `connect_timeout_secs` | integer | no | `5` | TCP connect timeout. |
-| `search_timeout_secs` | integer | no | `10` | LDAP search/bind timeout. |
+| `connect_timeout_secs` | integer | no | `5` | TCP connect timeout. At least 1; `0` is refused at config load. |
+| `search_timeout_secs` | integer | no | `10` | Bind and search timeout: covers each bind, and each whole search (not just the gap between replies). At least 1; `0` is refused at config load. |
 
 ```toml
 [[user_sources]]

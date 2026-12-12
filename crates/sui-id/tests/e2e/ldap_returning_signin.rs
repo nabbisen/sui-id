@@ -81,6 +81,46 @@ impl UserSource for OtherIdentity {
     }
 }
 
+/// A directory that accepts any password, including empty -- the shape of
+/// an LDAP server answering an *unauthenticated* bind (RFC 4513 §5.1.2)
+/// with success. Used to prove the two independent empty-password
+/// refusals hold regardless of what a (possibly misconfigured) directory
+/// would do: this stand-in never itself rejects anything.
+struct AcceptsAnyPassword;
+
+#[async_trait::async_trait]
+impl UserSource for AcceptsAnyPassword {
+    async fn authenticate(
+        &self,
+        username: &str,
+        _password: &str,
+    ) -> Result<Option<ExternalUserRecord>, UserSourceError> {
+        Ok(Some(ExternalUserRecord {
+            stable_id: BOB_ID.into(),
+            display_username: username.to_owned(),
+            email: None,
+            display_name: None,
+            source_slug: "any".into(),
+        }))
+    }
+    async fn authenticate_stable_id(
+        &self,
+        stable_id: &str,
+        _password: &str,
+    ) -> Result<Option<ExternalUserRecord>, UserSourceError> {
+        Ok(Some(ExternalUserRecord {
+            stable_id: stable_id.to_owned(),
+            display_username: "bob".into(),
+            email: None,
+            display_name: None,
+            source_slug: "any".into(),
+        }))
+    }
+    fn slug(&self) -> &str {
+        "any"
+    }
+}
+
 /// A directory that cannot be reached.
 struct Unreachable;
 
@@ -437,6 +477,56 @@ async fn ldap_known_local_user_with_a_wrong_password_never_reaches_the_directory
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
     assert!(r.session.is_none());
     assert_eq!(calls.load(Ordering::SeqCst), 0, "directory not consulted");
+}
+
+#[tokio::test]
+async fn ldap_first_sign_in_with_an_empty_password_is_refused() {
+    let mut state = test_app();
+    complete_setup_and_login(&state).await;
+    state.user_sources = vec![Arc::new(AcceptsAnyPassword)];
+
+    let r = login(&state, "carol", "").await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert!(r.session.is_none());
+    assert!(
+        sui_id_store::repos::users::find_by_username(&state.db, "carol")
+            .await
+            .is_err(),
+        "no shadow row created -- the directory was never asked"
+    );
+
+    // The right password afterwards still signs carol in, through the same
+    // directory.
+    assert!(
+        login(&state, "carol", "anything-non-empty")
+            .await
+            .session
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn ldap_returning_sign_in_with_an_empty_password_is_refused_and_counted() {
+    let mut state = test_app();
+    complete_setup_and_login(&state).await;
+    state.user_sources = vec![Arc::new(AcceptsAnyPassword)];
+    assert!(
+        login(&state, "bob", BOB_PW).await.session.is_some(),
+        "first sign-in creates the shadow row"
+    );
+
+    let r = login(&state, "bob", "").await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert!(r.session.is_none());
+    assert_eq!(
+        user(&state, "bob").await.failed_login_count,
+        1,
+        "counted exactly as a wrong password is (U22)"
+    );
+
+    // The right password afterwards still works, and clears the count.
+    assert!(login(&state, "bob", BOB_PW).await.session.is_some());
+    assert_eq!(user(&state, "bob").await.failed_login_count, 0);
 }
 
 // ── L08: a kept wrapper must not silently regain its production caller ──

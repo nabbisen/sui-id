@@ -67,6 +67,10 @@ overlap `listen_addr`; a value that is not an `IP:port`, or that overlaps
 `listen_addr`, stops startup (`config check` and `serve` both exit 1,
 naming the setting).
 
+**`[[user_sources]]` timeouts must be at least 1.** A `connect_timeout_secs`
+or `search_timeout_secs` of `0` now stops startup (`config check` and
+`serve` both exit 1, naming the setting).
+
 ### v0.98.x
 
 See the [`0.98.1` CHANGELOG

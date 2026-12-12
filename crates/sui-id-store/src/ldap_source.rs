@@ -85,7 +85,8 @@ impl LdapUserSource {
 
     /// Bind as the service account.
     async fn service_bind(&self, ldap: &mut Ldap) -> Result<(), UserSourceError> {
-        let result = ldap
+        let result = self
+            .with_search_timeout(ldap)
             .simple_bind(&self.cfg.bind_dn, &self.cfg.bind_password)
             .await
             .map_err(|e| UserSourceError::Transport(e.to_string()))?;
@@ -93,6 +94,14 @@ impl LdapUserSource {
             .success()
             .map_err(|e| UserSourceError::ServiceBind(e.to_string()))?;
         Ok(())
+    }
+
+    /// Apply `search_timeout_secs` to the next bind on `ldap` (a bind has
+    /// exactly one reply, so `ldap3`'s per-reply `with_timeout` already
+    /// bounds the whole operation). A search goes through `first_entry`'s
+    /// own `tokio::time::timeout` instead -- see its doc comment.
+    fn with_search_timeout<'a>(&self, ldap: &'a mut Ldap) -> &'a mut Ldap {
+        ldap.with_timeout(std::time::Duration::from_secs(self.cfg.search_timeout_secs))
     }
 }
 
@@ -121,6 +130,13 @@ impl LdapUserSource {
     }
 
     /// Run one search and return its first entry, if any.
+    ///
+    /// `ldap3`'s `with_timeout` (used for every bind) resets with each
+    /// reply a search receives, so it bounds the gap between replies, not
+    /// the search as a whole -- a directory that keeps sending entries,
+    /// never finishing, would never trip it. The whole call is wrapped in
+    /// `tokio::time::timeout` instead, so `search_timeout_secs` is a bound
+    /// on the entire search.
     async fn first_entry(
         &self,
         ldap: &mut Ldap,
@@ -129,10 +145,12 @@ impl LdapUserSource {
         filter: &str,
     ) -> Result<Option<SearchEntry>, UserSourceError> {
         let attrs = self.attributes();
-        let result = ldap
-            .search(base, scope, filter, attrs.as_slice())
-            .await
-            .map_err(|e| UserSourceError::Transport(e.to_string()))?;
+        let limit = std::time::Duration::from_secs(self.cfg.search_timeout_secs);
+        let result =
+            tokio::time::timeout(limit, ldap.search(base, scope, filter, attrs.as_slice()))
+                .await
+                .map_err(|_| UserSourceError::Transport("search timed out".into()))?
+                .map_err(|e| UserSourceError::Transport(e.to_string()))?;
         // A base-object search on a DN that does not exist is rc 32
         // (noSuchObject): an ordinary miss, not a transport failure.
         if result.1.rc == 32 {
@@ -172,13 +190,25 @@ impl LdapUserSource {
     }
 
     /// Bind as `dn` with `password`; `true` only for a successful bind.
+    ///
+    /// Refuses, sending nothing, when [`is_unauthenticated_bind`] says the
+    /// password is empty: an LDAP simple bind with a name and an empty
+    /// password is defined as an *unauthenticated* bind (RFC 4513 §5.1.2),
+    /// which many directories answer with success without checking
+    /// anything -- this is the second, independent place that refusal is
+    /// made (the sign-in handlers in the `sui-id` crate make the first;
+    /// neither depends on the other running).
     async fn user_bind(
         &self,
         ldap: &mut Ldap,
         dn: &str,
         password: &str,
     ) -> Result<bool, UserSourceError> {
-        let bind_result = ldap
+        if is_unauthenticated_bind(password) {
+            return Ok(false);
+        }
+        let bind_result = self
+            .with_search_timeout(ldap)
             .simple_bind(dn, password)
             .await
             .map_err(|e| UserSourceError::Transport(e.to_string()))?;
@@ -188,22 +218,35 @@ impl LdapUserSource {
     }
 }
 
-#[async_trait::async_trait]
-impl UserSource for LdapUserSource {
-    async fn authenticate(
+/// `true` when `password` would make `simple_bind` an LDAP *unauthenticated*
+/// bind (RFC 4513 §5.1.2: a non-empty name with an empty password) rather
+/// than an authentication attempt. Split out from [`LdapUserSource::
+/// user_bind`] so this rule has a test that needs no live connection.
+fn is_unauthenticated_bind(password: &str) -> bool {
+    password.is_empty()
+}
+
+impl LdapUserSource {
+    /// The body of `authenticate`, over a connection the caller already
+    /// has. Split out so a test can hand it a plain connection to a local
+    /// stand-in, without `require_ldaps`/`connect`'s TLS requirement in
+    /// the way.
+    async fn authenticate_on(
         &self,
+        mut ldap: Ldap,
         username: &str,
         password: &str,
     ) -> Result<Option<ExternalUserRecord>, UserSourceError> {
-        self.require_ldaps()?;
-        let mut ldap = self.connect().await?;
         self.service_bind(&mut ldap).await?;
 
         // Build the search filter with RFC 4515 escaping of the username (P1).
         let escaped = escape_filter_value(username);
         let filter = self.cfg.user_search_filter.replace("{username}", &escaped);
 
-        // P3: even on a search miss, we proceed (and return Ok(None)).
+        // P3: even on a search miss, we proceed to a decoy bind (and
+        // return Ok(None)) -- the same shape `authenticate_stable_id`
+        // uses, so an unknown username costs the same as a known one
+        // with the wrong password.
         let Some(entry) = self
             .first_entry(
                 &mut ldap,
@@ -213,6 +256,8 @@ impl UserSource for LdapUserSource {
             )
             .await?
         else {
+            let decoy = format!("cn=sui-id-no-such-entry,{}", self.cfg.user_search_base);
+            let _ = self.user_bind(&mut ldap, &decoy, password).await?;
             return Ok(None);
         };
 
@@ -225,19 +270,21 @@ impl UserSource for LdapUserSource {
         Ok(Some(self.record(&entry, username.to_owned())))
     }
 
-    /// Search by stable id **and** the configured user filter (with
+    /// The body of `authenticate_stable_id`, over a connection the caller
+    /// already has. Split out for the same reason as `authenticate_on`.
+    ///
+    /// Searches by stable id **and** the configured user filter (with
     /// `{username}` as `*`), so the directory's own restrictions still
     /// apply (ruling 2); a stored DN is searched as a base object, only
     /// under `user_search_base` (ruling 3). A miss and a wrong password
     /// both run a search and a bind attempt, and both are `Ok(None)`
-    /// (ruling 4). Compile-checked only: no live directory in this lane.
-    async fn authenticate_stable_id(
+    /// (ruling 4).
+    async fn authenticate_stable_id_on(
         &self,
+        mut ldap: Ldap,
         stable_id: &str,
         password: &str,
     ) -> Result<Option<ExternalUserRecord>, UserSourceError> {
-        self.require_ldaps()?;
-        let mut ldap = self.connect().await?;
         self.service_bind(&mut ldap).await?;
         let base = self.cfg.user_search_base.as_str();
 
@@ -293,6 +340,30 @@ impl UserSource for LdapUserSource {
             record.stable_id = stable_id.to_owned();
         }
         Ok(Some(record))
+    }
+}
+
+#[async_trait::async_trait]
+impl UserSource for LdapUserSource {
+    async fn authenticate(
+        &self,
+        username: &str,
+        password: &str,
+    ) -> Result<Option<ExternalUserRecord>, UserSourceError> {
+        self.require_ldaps()?;
+        let ldap = self.connect().await?;
+        self.authenticate_on(ldap, username, password).await
+    }
+
+    async fn authenticate_stable_id(
+        &self,
+        stable_id: &str,
+        password: &str,
+    ) -> Result<Option<ExternalUserRecord>, UserSourceError> {
+        self.require_ldaps()?;
+        let ldap = self.connect().await?;
+        self.authenticate_stable_id_on(ldap, stable_id, password)
+            .await
     }
 
     fn slug(&self) -> &str {

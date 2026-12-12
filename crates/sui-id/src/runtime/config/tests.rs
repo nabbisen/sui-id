@@ -53,6 +53,65 @@ refresh_lifetime_secs = 86400
     cfg.validate().expect("and validates");
 }
 
+fn a_user_source() -> UserSourceConfig {
+    UserSourceConfig {
+        kind: "ldap".into(),
+        slug: "corp".into(),
+        url: "ldaps://ldap.example.com".into(),
+        bind_dn: "cn=svc,dc=example,dc=com".into(),
+        bind_password_env: "SUI_ID_LDAP_BIND_PASSWORD".into(),
+        user_search_base: "dc=example,dc=com".into(),
+        user_search_filter: "(uid={username})".into(),
+        stable_id_attribute: "entryUUID".into(),
+        display_name_attribute: None,
+        email_attribute: None,
+        connect_timeout_secs: default_connect_timeout(),
+        search_timeout_secs: default_search_timeout(),
+    }
+}
+
+/// A `0` would make the timeout apply at once, refusing every directory
+/// sign-in -- caught at `config check` (`Config::validate`) as well as at
+/// `serve` (`validate_and_resolve_password`, which cannot be reached
+/// without an env var this test does not set, so it is exercised
+/// directly).
+#[test]
+fn a_connect_timeout_of_zero_is_refused() {
+    let mut c = Config::sample();
+    let mut source = a_user_source();
+    source.connect_timeout_secs = 0;
+    c.user_sources.push(source.clone());
+    let err = c.validate().expect_err("config check must refuse it");
+    assert!(err.to_string().contains("connect_timeout_secs"), "{err}");
+
+    let err = source
+        .validate_timeouts()
+        .expect_err("serve's own check must refuse it too");
+    assert!(err.to_string().contains("connect_timeout_secs"), "{err}");
+}
+
+#[test]
+fn a_search_timeout_of_zero_is_refused() {
+    let mut c = Config::sample();
+    let mut source = a_user_source();
+    source.search_timeout_secs = 0;
+    c.user_sources.push(source.clone());
+    let err = c.validate().expect_err("config check must refuse it");
+    assert!(err.to_string().contains("search_timeout_secs"), "{err}");
+
+    let err = source
+        .validate_timeouts()
+        .expect_err("serve's own check must refuse it too");
+    assert!(err.to_string().contains("search_timeout_secs"), "{err}");
+}
+
+#[test]
+fn the_default_timeouts_are_accepted() {
+    let mut c = Config::sample();
+    c.user_sources.push(a_user_source());
+    c.validate().expect("the defaults are at least 1");
+}
+
 fn a_federation_provider() -> FederationProviderConfig {
     FederationProviderConfig {
         slug: "idp".into(),
