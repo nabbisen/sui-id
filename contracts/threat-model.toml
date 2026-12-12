@@ -424,15 +424,25 @@ stores = []
 id = "filesystem-environment"
 name = "Filesystem and environment (database/config files, secret sourcing)"
 owner = "RFC 076"
-status = "inventoried"
+status = "analysed"
 # RFC 076 (configuration reference) is the closest identifiable owner
 # found by grepping rfcs/ for this boundary; it documents the config
 # surface rather than asserting the security controls over it (file
 # modes, env-sourced secrets). Recorded with that caveat in this
-# stage's own review-request package.
+# stage's own review-request package. Per the part 2 dispatch's §6,
+# this boundary may be redone more thoroughly later under RFC 155;
+# this worksheet covers only what §4.2 lists ("database/config file
+# modes, config and secret sourcing"), thinly, as a known-incomplete
+# first pass.
 entry_points = []
 outbound = []
 stores = ["sui_meta", "file:<db_path>", "file:<config>", "env:bind_password_env", "env:client_secret_env"]
+stride.S = { not_applicable = "This boundary has no caller identity to spoof -- it is sui-id's own process reading its own files and environment at startup, not a request from anyone." }
+stride.T = { threat = "the config or database file is corrupted, truncated, or edited on disk (accidentally or by an attacker with filesystem write access); sui-id must not silently run on a malformed or partially-parsed config rather than refuse to start.", controls = ["fs-env-config-fails-closed"], residuals = ["fs-env-file-modes-not-enforced"] }
+stride.R = { not_applicable = "A misconfiguration or a missing secret is refused or logged at startup (see `fs-env-config-fails-closed` and the `fs-env-secret-resolution-untested` residual), not an action by an identified actor needing an audit trail." }
+stride.I = { threat = "the LDAP bind password and a federation provider's client secret are sourced from the environment rather than written into the config file, so reading the config file alone does not disclose them; but neither the resolution path itself nor the operating system's own environment confidentiality is otherwise enforced by sui-id.", residuals = ["fs-env-secret-resolution-untested"] }
+stride.D = { not_applicable = "A config or database problem here fails the whole process closed at startup (refuses to serve), which is the intended behaviour, not a denial-of-service against a running server -- `D` for a running server's exposed surface is `metrics-unauthed-db-read-cost` in the `metrics` boundary, not this one." }
+stride.E = { not_applicable = "There is no privilege level below \"runs this process\" for a config or database file to escalate out of." }
 
 [[boundary]]
 id = "operator-cli"
@@ -896,4 +906,43 @@ rating = "low"
 accepted_by = ""
 accepted_words = ""
 revisit_when = "a test is added for this branch, or the owner accepts this residual"
+
+# ── controls (stage 2 part 2: `filesystem-environment`) ─────────────────
+
+[[control]]
+id = "fs-env-config-fails-closed"
+boundary = "filesystem-environment"
+stride = ["T"]
+claim = "`Config::load`: a missing file, an unreadable file, or one that fails `toml::from_str` or the subsequent `validate()` all return `Err` with the specific problem named -- `load` never falls back to `Self::sample()` or any other default on a bad file, and the process never starts serving on one."
+keys_on = ["the config file's own readability and parsed content"]
+evidence = [
+  "rfc:076",
+  "test:sui-id::config::tests::a_missing_config_file_names_how_to_create_one",
+  "test:sui-id::config::tests::a_config_file_that_fails_to_parse_keeps_its_own_message",
+  "code:crates/sui-id/src/runtime/config.rs::load",
+]
+
+# ── residuals (stage 2 part 2: `filesystem-environment`) ────────────────
+
+[[residual]]
+id = "fs-env-file-modes-not-enforced"
+boundary = "filesystem-environment"
+risk = "Neither `Database::open` (`crates/sui-id-store/src/db.rs`, a plain `Connection::open(path)`) nor `Config::load` (`std::fs::read_to_string`) sets or checks the created/opened file's mode -- both rely entirely on the operator's umask. This is unlike the master-key artifacts, which `key_adapter.rs`'s `Real::create_new` explicitly creates with `.mode(0o600)` (see `master-key-file-mode-0600` in the `master-key` boundary). A world- or group-readable database or config file discloses user data (database) or an LDAP/federation client identifier and its env-var name, though never the secret value itself (config)."
+likelihood = "medium"
+impact = "medium"
+rating = "medium"
+accepted_by = ""
+accepted_words = ""
+revisit_when = "RFC 155 (named in the part 2 dispatch's §6 as this boundary's planned redo), or the owner accepts this residual"
+
+[[residual]]
+id = "fs-env-secret-resolution-untested"
+boundary = "filesystem-environment"
+risk = "`UserSourceConfig::validate_and_resolve_password` and `FederationProviderConfig::resolve_secret` (`crates/sui-id/src/runtime/config.rs`) both read a named environment variable at startup and return `Err` (never panic) when it is absent; `startup::prepare` logs the error and skips that one source rather than failing the whole process. No test exercises either function's env-var branch: `std::env::set_var` requires `unsafe` under this toolchain's edition, and `crates/sui-id/src/lib.rs` has `#![forbid(unsafe_code)]` for the whole crate, so a unit test cannot set the variable without a product-code change (an injectable env-lookup seam) that this stage's §6 rules out. The behaviour was read directly from source, not observed under test."
+likelihood = "low"
+impact = "low"
+rating = "low"
+accepted_by = ""
+accepted_words = ""
+revisit_when = "a test exercises this via the real binary in a separate test crate (e.g. an e2e test using `std::process::Command::env`, which needs no unsafe), or an injectable seam is added and reviewed, or the owner accepts this residual"
 
