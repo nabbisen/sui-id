@@ -1,7 +1,7 @@
 # Directory sign-in, client registration and `/metrics`: sui-id's exposure (fixed in `0.99.0`)
 
 **Written.** 2026-12-12, by the architect.
-**Status.** **Fixed in `0.99.0`**, released and published 2026-12-12: the tag `0.99.0` at `c2688277`, publish run
+**Status.** **Fixed in `0.99.0`**, tagged 2026-12-12 and published 2026-12-13: the tag `0.99.0` at `c2688277`, publish run
 `48990449892`.
 **`0.98.1` and earlier are affected: upgrade.** Each finding below names the first release that has it.
 **Disclosure.**
@@ -18,16 +18,22 @@ in part 2's `ldap` and `dynamic-registration` worksheets.
 
 | # | What | First release | Who can use it | Weight |
 |---|---|---|---|---|
-| **H1** | A directory user could be signed in with an **empty password**, when the directory answers an LDAP unauthenticated bind (RFC 4513 §5.1.2) with success. | `0.76.1` | anyone who knows a directory username | **authentication bypass**, conditional on the directory |
+| **H1** | A directory user could be signed in with an **empty password**, when the directory answers an LDAP unauthenticated bind (RFC 4513 §5.1.2) with success. | `0.76.9` | anyone who knows a directory username | **authentication bypass**, conditional on the directory |
 | **H2** | `POST /oauth2/register` hashed a new client secret with Argon2 before looking at the registration token, with no rate limit. | `0.80.0` | anyone, with no credential | denial of service: it shares its hashing slots with sign-in |
-| **H3** | `search_timeout_secs` had no effect. A directory that accepted the connection and never answered held the sign-in open. | `0.76.1` | a failing or hostile directory | availability |
-| **H4** | On a first directory sign-in, an unknown username cost one search; a known one cost a search and a bind. | `0.76.1` | anyone who can time sign-in | tells directory usernames apart; low |
+| **H3** | `search_timeout_secs` had no effect. A directory that accepted the connection and never answered held the sign-in open. | `0.76.9` | a failing or hostile directory | availability |
+| **H4** | On a first directory sign-in, an unknown username cost one search; a known one cost a search and a bind. | `0.76.9` | anyone who can time sign-in | tells directory usernames apart; low |
 | **M1** | `metrics_listen_addr` had no effect: `/metrics` stayed on the main listener, behind its usual authentication, and nothing listened on the private address. | `0.76.0` | anyone who can reach the main listener | the documented isolation was absent; `/metrics` still required a session or the bearer token |
 
 ### H1, in detail
 
-- **Who is affected:** a deployment with a `[[user_sources]]` LDAP block, on a build with the `ldap` feature. The
-  GitHub Release binaries are built with it.
+- **Who is affected:** a deployment with a `[[user_sources]]` LDAP block, on a build with the `ldap` feature:
+  - **The GitHub Release binaries** are built with it, from `0.89.0`.
+  - **A build from source** with `--features ldap` is affected, from `0.76.9`.
+  - **`0.76.1` to `0.76.8` are not affected.** The directory code is in `sui-id-store` from `0.76.1`, but the `sui-id`
+    crate had no `ldap` feature until `0.76.9`, so its startup ignored every `[[user_sources]]` block, with a warning.
+  - **Correction, 2026-12-13:** this note first gave `0.76.1` as the first release for H1, H3 and H4, from the date the
+    code shipped. Measured since: `git show 0.76.1:crates/sui-id/Cargo.toml` has no `ldap` feature, and the release
+    workflow passes `--features ldap` from `0.89.0`.
 - **Whether a directory accepts it:**
   - **OpenLDAP refuses by default.** Measured 2026-12-12 on `osixia/openldap` (the release check's pinned image):
     *"unwilling to perform (53): unauthenticated bind (DN with no password) disallowed"*. It accepts once `olcAllows`
