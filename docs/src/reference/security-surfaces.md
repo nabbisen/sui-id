@@ -46,7 +46,7 @@ caller away rather than trusting the classification alone.
 | `GET` | `/oauth2/authorize` | resolves the session inline and sends an anonymous user to sign in |
 | `GET` | `/oauth2/logout` | RP-initiated logout: an id_token_hint or the session cookie, inline |
 | `POST` | `/oauth2/token` | client authentication and a one-time code or refresh token |
-| `POST` | `/oauth2/register` | RFC 7591: an initial-access token |
+| `POST` | `/oauth2/register` | RFC 7591: an initial-access token; rate limit |
 | `POST` | `/oauth2/introspect` | client authentication |
 | `POST` | `/oauth2/revoke` | client authentication |
 | `GET` | `/oauth2/userinfo` | bearer access token |

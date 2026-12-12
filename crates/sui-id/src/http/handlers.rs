@@ -533,6 +533,7 @@ pub fn enforce_rate_limit(
         RateLimitKey::EmailChange => &limiters.email_change,
         RateLimitKey::StepUp => &limiters.step_up,
         RateLimitKey::IntrospectRevoke => &limiters.introspect_revoke_ip,
+        RateLimitKey::DynamicRegister => &limiters.dynamic_register,
     };
     let decision = limiter.check(key.as_str(), ip, clock.now());
     if decision.allowed {
@@ -614,6 +615,8 @@ pub enum RateLimitKey {
     /// two buckets. The per-claimed-client-id half is a different `Limiter<Id>`
     /// type ([`enforce_client_rate_limit`]) and has no `RateLimitKey` variant.
     IntrospectRevoke,
+    /// Per-IP throttle on `POST /oauth2/register`.
+    DynamicRegister,
 }
 
 impl RateLimitKey {
@@ -627,6 +630,7 @@ impl RateLimitKey {
             Self::EmailChange => "email_change",
             Self::StepUp => "step_up",
             Self::IntrospectRevoke => "introspect_revoke",
+            Self::DynamicRegister => "dynamic_register",
         }
     }
 }

@@ -136,6 +136,14 @@ pub struct Limiters {
     /// client. Defends the shape `introspect_revoke_ip` alone would miss —
     /// one attacker rotating source addresses against a single known id.
     pub introspect_revoke_client: Limiter<String>,
+    /// Per-IP throttle on `POST /oauth2/register`: the route is always
+    /// mounted and needs no credential, and (for a confidential client)
+    /// a successful request hashes a new secret with Argon2, sharing its
+    /// slots with sign-in. Checking the registration token before that
+    /// hash runs is the handler's own defense against an unusable token;
+    /// this bucket bounds a caller who nonetheless holds, or repeatedly
+    /// brute-forces, a real one.
+    pub dynamic_register: Limiter<IpAddr>,
 }
 
 impl Default for Limiters {
@@ -161,6 +169,9 @@ impl Default for Limiters {
             step_up: Limiter::new(10, 60),
             introspect_revoke_ip: Limiter::new(300, 60),
             introspect_revoke_client: Limiter::new(600, 60),
+            // Conservative, like `login`: each request can cost one Argon2
+            // hashing slot (shared with sign-in) when it reaches that far.
+            dynamic_register: Limiter::new(10, 60),
         }
     }
 }

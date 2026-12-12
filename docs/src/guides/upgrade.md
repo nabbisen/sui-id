@@ -71,6 +71,9 @@ naming the setting).
 or `search_timeout_secs` of `0` now stops startup (`config check` and
 `serve` both exit 1, naming the setting).
 
+**`/oauth2/register` is now rate-limited**, 10 requests a minute per
+client address, the same as sign-in.
+
 ### v0.98.x
 
 See the [`0.98.1` CHANGELOG

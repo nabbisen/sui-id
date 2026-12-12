@@ -7,6 +7,7 @@ use axum::http::{Method, Request, StatusCode, header};
 use chrono::Utc;
 use sha2::{Digest, Sha256};
 use sui_id::{AppState, build_router};
+use sui_id_core::password::hash_password;
 use sui_id_shared::ids::RegistrationTokenId;
 use sui_id_store::repos::client_registration_token::RegistrationTokenRow;
 
@@ -418,4 +419,99 @@ async fn a_malformed_application_uri_is_not_echoed_in_the_error() {
             .unwrap()
             .contains("logo_uri")
     );
+}
+
+// ── the token is checked, read-only, before any hashing ───────────────────
+
+#[tokio::test]
+async fn an_unknown_token_costs_a_small_fraction_of_one_hash() {
+    let state = test_app();
+    // A confidential-client-shaped body: were the token valid, this would
+    // reach `hash_password` for the new client secret.
+    let body = r#"{"client_name":"Example","scope":"openid","redirect_uris":["https://rp.test/cb"],"token_endpoint_auth_method":"client_secret_basic"}"#;
+
+    // Measure one real hash on this machine, in this run, rather than a
+    // fixed duration -- the point is the ratio, not an absolute number.
+    let hash_started = std::time::Instant::now();
+    hash_password("some-plaintext-secret").await.expect("hash");
+    let one_hash = hash_started.elapsed();
+
+    let req_started = std::time::Instant::now();
+    let r = register_raw(&state, &"a".repeat(64), body).await;
+    let elapsed = req_started.elapsed();
+
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{}", r.json);
+    assert!(
+        elapsed < one_hash / 4,
+        "an unknown token with a confidential body took {elapsed:?}, not under a quarter of \
+         one hash_password ({one_hash:?}) -- the token must be checked before hashing"
+    );
+}
+
+#[tokio::test]
+async fn too_many_registration_attempts_from_one_ip_get_429() {
+    let state = test_app();
+    let body =
+        r#"{"client_name":"Example","scope":"openid","redirect_uris":["https://rp.test/cb"]}"#;
+    let unknown = "a".repeat(64);
+
+    // Burn the budget directly, in-process, the same way
+    // `oidc_flow.rs`'s `login_rate_limit_returns_429_with_retry_after` does
+    // -- `ClientIp`'s fallback for a request with no `ConnectInfo` (what
+    // `router.oneshot` produces) is `127.0.0.1`, the same key a real
+    // request gets.
+    let ip: std::net::IpAddr = "127.0.0.1".parse().expect("loopback");
+    for i in 0..10 {
+        let decision =
+            state
+                .limiters
+                .dynamic_register
+                .check("dynamic_register", ip, state.clock.now());
+        assert!(decision.allowed, "request {i} unexpectedly throttled");
+    }
+
+    let r = register_raw(&state, &unknown, body).await;
+    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS, "{}", r.json);
+    assert_eq!(r.json["error"], "temporarily_unavailable");
+    assert!(r.headers.get(header::RETRY_AFTER).is_some());
+}
+
+#[tokio::test]
+async fn a_token_spent_between_the_early_check_and_commit_still_creates_one_client() {
+    let state = test_app();
+    let token = seed_token_with_max_uses(&state, 1).await;
+    let body =
+        r#"{"client_name":"Example","scope":"openid","redirect_uris":["https://rp.test/cb"]}"#;
+
+    // Two concurrent requests racing the same single-use token: the early
+    // read-only lookup can pass for both before either commits. The
+    // transaction inside `register_client_dynamically` is what must still
+    // let only one through.
+    let (a, b) = tokio::join!(
+        register_raw(&state, &token, body),
+        register_raw(&state, &token, body)
+    );
+    let statuses = [a.status, b.status];
+    assert_eq!(
+        statuses
+            .iter()
+            .filter(|s| **s == StatusCode::CREATED)
+            .count(),
+        1,
+        "exactly one request wins: {statuses:?}"
+    );
+    assert_eq!(
+        statuses
+            .iter()
+            .filter(|s| **s == StatusCode::UNAUTHORIZED)
+            .count(),
+        1,
+        "{statuses:?}"
+    );
+    let client_count: i64 = state
+        .db
+        .with_conn(|c| Ok(c.query_row("SELECT COUNT(*) FROM clients", [], |r| r.get(0))?))
+        .await
+        .expect("count clients");
+    assert_eq!(client_count, 1, "only the winner created a client row");
 }

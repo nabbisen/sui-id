@@ -265,10 +265,22 @@ fn public_response_types_rejection(e: &validation::ResponseTypesRejection) -> St
 /// `POST /oauth2/register` — RFC 7591 dynamic client registration.
 pub async fn dynamic_register(
     state_ext: AppStateExt,
+    crate::handlers::ClientIp(ip): crate::handlers::ClientIp,
     headers: HeaderMap,
     body_bytes: Bytes,
 ) -> Result<Response, HttpError> {
     let State(app) = state_ext;
+
+    // Per-IP, ahead of everything else -- the route needs no credential,
+    // so this is the only throttle available before a caller is identified
+    // by anything.
+    crate::handlers::enforce_rate_limit(
+        &app.limiters,
+        &app.clock,
+        crate::handlers::RateLimitKey::DynamicRegister,
+        ip,
+        crate::handlers::ErrorAs::OAuth,
+    )?;
 
     // ── P4/P5: the token must be present, but is not spent yet ────────────────
     //
@@ -288,6 +300,24 @@ pub async fn dynamic_register(
     };
     // SHA-256 the supplied token for constant-time comparison.
     let token_hash = sha256_hex(&tok);
+
+    // Read-only, ahead of the body and (for a confidential client) the
+    // Argon2 hash below -- both cost real work this request cannot recover
+    // from if the token turns out unusable. The transaction inside
+    // `register_client_dynamically` is still the authoritative check: a
+    // token that passes here can still be spent, revoked, or expired by
+    // the time that runs, and is refused there, the same way, when it is.
+    if !sui_id_store::repos::client_registration_token::looks_valid(
+        &app.db,
+        &token_hash,
+        app.clock.now(),
+    )
+    .await
+    .map_err(|e| HttpError::api(CoreError::from(e)))?
+    {
+        tracing::debug!("dynamic registration: token is unknown, expired, revoked, or exhausted");
+        return Ok(invalid_token_response());
+    }
 
     // ── RFC 095 M3 stage 1, 1b: the envelope ───────────────────────────────────
     //

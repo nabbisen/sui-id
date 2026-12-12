@@ -90,7 +90,7 @@ const EXPECTED_WITHOUT_ACTOR: &[(&str, &str, &str)] = &[
     (
         "POST",
         "/oauth2/register",
-        "RFC 7591: an initial-access token",
+        "RFC 7591: an initial-access token; rate limit",
     ),
     ("POST", "/oauth2/introspect", "client authentication"),
     ("POST", "/oauth2/revoke", "client authentication"),

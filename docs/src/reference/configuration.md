@@ -116,6 +116,7 @@ The limits are fixed in the code and cannot be configured. Each counts requests 
 | *Forgot password* | 5 | client address |
 | Introspection and revocation (`/oauth2/introspect`, `/oauth2/revoke`) | 300 | client address |
 | Introspection and revocation, again | 600 | the `client_id` the request claims |
+| Client registration (`/oauth2/register`) | 10 | client address |
 
 **The client address is the connection's own address**, unless the connection comes from a proxy listed in
 `trusted_proxies`, whose `X-Forwarded-For` is then used. **Behind a reverse proxy that is not listed, every user counts as

@@ -129,6 +129,35 @@ pub async fn find_by_hash(
     .await
 }
 
+/// `true` when `row`, as of `now`, is not revoked, not expired, and has not
+/// hit `max_uses`. The same rule [`consume_within_tx`] enforces atomically;
+/// split out so a caller can ask it read-only, with no write lock held.
+fn is_valid(row: &RegistrationTokenRow, now: DateTime<Utc>) -> bool {
+    if row.revoked_at.is_some() {
+        return false;
+    }
+    if row.expires_at.is_some_and(|exp| now > exp) {
+        return false;
+    }
+    if row.max_uses > 0 && row.used_count >= row.max_uses {
+        return false;
+    }
+    true
+}
+
+/// A read-only, non-authoritative check: `false` for an unknown, revoked,
+/// expired, or exhausted token hash. A caller still consuming the token
+/// (`consume`/`consume_within_tx`) must do so atomically — a token this
+/// returns `true` for can still be spent, revoked, or expired by the time
+/// that runs. This exists only to let an unusable token be refused before
+/// a caller does expensive work (hashing a client secret) on a request
+/// that cannot succeed.
+pub async fn looks_valid(db: &Database, token_hash: &str, now: DateTime<Utc>) -> StoreResult<bool> {
+    Ok(find_by_hash(db, token_hash)
+        .await?
+        .is_some_and(|row| is_valid(&row, now)))
+}
+
 /// Atomically check that the token is valid and consume one use.
 ///
 /// Returns `Ok(true)` if the token was valid and the use was recorded.
@@ -165,13 +194,7 @@ pub fn consume_within_tx(
         Some(r) => r,
     };
     // Validate
-    if row.revoked_at.is_some() {
-        return Ok(false);
-    }
-    if row.expires_at.is_some_and(|exp| now > exp) {
-        return Ok(false);
-    }
-    if row.max_uses > 0 && row.used_count >= row.max_uses {
+    if !is_valid(&row, now) {
         return Ok(false);
     }
     // Consume
