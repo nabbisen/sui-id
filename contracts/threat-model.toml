@@ -359,7 +359,12 @@ stores = ["client_registration_token"]
 id = "federation-upstream"
 name = "sui-id <-> upstream OIDC provider"
 owner = "RFC 096"
-status = "inventoried"
+# RFC 134 (egress), RFC 143 (TLS client construction) and the RFC 096-B1
+# stage reviews (signature/time/nonce/discovery, each a numbered stage
+# under rfcs/handoffs/096-upstream-oidc-federation/) share ownership of
+# the controls below; RFC 096 is kept as the boundary's single `owner`
+# field, each control's own `claim` names its real source.
+status = "analysed"
 entry_points = ["GET /auth/federated/{slug}/start", "GET /auth/federated/callback"]
 outbound = ["discovery", "jwks", "token", "userinfo"]
 stores = [
@@ -369,6 +374,12 @@ stores = [
   "federation_mfa_pending",
   "federation_webauthn_ceremony",
 ]
+stride.S = { threat = "a hostile or on-path party impersonates the configured provider: a discovery document claims an issuer sui-id did not configure, or an ID token is accepted without its signature being checked against that provider's own keys.", controls = ["fed-discovery-issuer-and-origin-pinned", "fed-id-token-cryptographically-verified"] }
+stride.T = { threat = "a hostile or compromised provider redirects the egress client somewhere else, or an ID token's claims (signature, exp, nbf) are tampered with in transit or forged.", controls = ["fed-egress-ssrf-and-redirect-blocked", "fed-id-token-cryptographically-verified"] }
+stride.R = { threat = "an authorization response (code + state) from one federation attempt is replayed against a different, or the same, attempt -- the nonce binds a specific upstream round-trip to the attempt that started it.", controls = ["fed-nonce-matched-per-attempt"] }
+stride.I = { threat = "a federation error path becomes an oracle: whether a presented, unverified email collides with an existing local account, or an injected `fed_error` value, leaks through the login page to an unauthenticated caller.", controls = ["fed-error-paths-no-oracle-no-reflection"] }
+stride.D = { threat = "a hostile provider returns an oversized, deeply-nested, or key-flooded discovery/JWKS document to exhaust sui-id's parser or memory on every login attempt.", controls = ["fed-provider-response-bounded"] }
+stride.E = { threat = "the federation egress client is used to reach an internal-only service (cloud metadata endpoint, loopback, private range) that a public-internet-facing provider could not otherwise make sui-id contact.", controls = ["fed-egress-ssrf-and-redirect-blocked"] }
 
 [[boundary]]
 id = "ldap"
@@ -946,3 +957,89 @@ accepted_by = ""
 accepted_words = ""
 revisit_when = "a test exercises this via the real binary in a separate test crate (e.g. an e2e test using `std::process::Command::env`, which needs no unsafe), or an injectable seam is added and reviewed, or the owner accepts this residual"
 
+# ── controls (stage 2 part 2: `federation-upstream`) ─────────────────────
+
+[[control]]
+id = "fed-egress-ssrf-and-redirect-blocked"
+boundary = "federation-upstream"
+stride = ["T", "E"]
+claim = "RFC 134: the federation client is the only `reqwest::Client` on the federation path (G19, a structural scan), built with `redirect::Policy::none()` (no redirect is ever followed) and `.dns_resolver(ValidatingResolver)` (RFC 134 D2) -- every resolved address is checked against the vendored IANA special-purpose registry (loopback, link-local/cloud-metadata, private ranges, IPv4-mapped/compatible) and a mixed public/private answer is refused whole, not filtered."
+keys_on = ["the resolved IP address(es) for the provider's hostname"]
+evidence = [
+  "rfc:134",
+  "run:scripts/check-federation-egress.py",
+  "test:sui-id::resolver::tests::metadata_service_addresses_are_denied",
+  "test:sui-id::resolver::tests::googles_answer_shape_with_one_private_address_still_rejects_the_whole_answer",
+  "test:sui-id::resolver::tests::both_edges_of_every_vendored_prefix_are_denied",
+  "code:crates/sui-id/src/runtime/resolver.rs::validate_answer",
+  "code:crates/sui-id/src/runtime/egress.rs::federation_client_builder",
+]
+
+[[control]]
+id = "fed-id-token-cryptographically-verified"
+boundary = "federation-upstream"
+stride = ["S", "T"]
+claim = "`verify_id_token_against_jwks`: the token's signature is checked by `jsonwebtoken::decode` against a key selected from the provider's own JWKS by `kid`+`alg`, with the allowed-algorithm membership checked *before* key selection (a disallowed `alg` is refused even when a matching key exists); `exp`/`nbf` are enforced by the same library call, with `iat` and malformed-NumericDate shapes checked separately beforehand."
+keys_on = ["the token's signature, header alg/kid, and exp/nbf claims"]
+evidence = [
+  "rfc:096",
+  "test:sui-id::id_token::tests::a_signature_altered_by_one_byte_is_refused",
+  "test:sui-id::id_token::tests::a_disallowed_alg_is_refused_even_when_a_valid_matching_key_exists",
+  "test:sui-id::id_token::tests::an_expired_token_is_refused_as_expired_not_as_a_signature_failure",
+  "test:sui-id::id_token::tests::an_nbf_in_the_future_beyond_the_skew_is_refused_as_not_yet_valid_not_as_a_signature_failure",
+  "code:crates/sui-id/src/http/id_token.rs::verify_id_token_against_jwks",
+]
+
+[[control]]
+id = "fed-nonce-matched-per-attempt"
+boundary = "federation-upstream"
+stride = ["R"]
+claim = "`validate_nonce`: the ID token's `nonce` claim is SHA-256-hashed and compared, in constant time (`subtle::ConstantTimeEq`), against the digest this specific attempt row stored at `/start` time -- an ID token from a different attempt, or a replayed authorization response, carries a nonce whose digest will not match."
+keys_on = ["the attempt row's stored nonce_sha256", "the ID token's own nonce claim"]
+evidence = [
+  "rfc:096",
+  "test:sui-id::nonce_claim::tests::a_mismatched_nonce_digest_is_refused",
+  "test:sui-id::nonce_claim::tests::a_matching_nonce_digest_is_accepted",
+  "code:crates/sui-id/src/http/nonce_claim.rs::validate_nonce",
+]
+
+[[control]]
+id = "fed-provider-response-bounded"
+boundary = "federation-upstream"
+stride = ["D"]
+claim = "Both the discovery document and the JWKS set are refused past fixed bounds before any further parsing: `MAX_RESPONSE_BYTES` on the raw body, `DISCOVERY_MAX_DEPTH`/`MAX_JWKS_DEPTH` (16) on nesting, and `MAX_JWKS_KEYS` (32) on the key array -- a hostile provider cannot grow any of these past a fixed cost regardless of what it returns."
+keys_on = ["the response body's byte length, JSON nesting depth, and (for JWKS) key-array length"]
+evidence = [
+  "rfc:096",
+  "test:sui-id::jwks::tests::thirty_three_keys_are_refused",
+  "test:sui-id::jwks::tests::thirty_two_keys_are_accepted",
+  "code:crates/sui-id/src/http/jwks.rs::parse_jwks",
+  "code:crates/sui-id/src/http/discovery.rs::validate_discovery_bytes",
+]
+
+[[control]]
+id = "fed-discovery-issuer-and-origin-pinned"
+boundary = "federation-upstream"
+stride = ["S"]
+claim = "`ValidatedDiscovery::validate`: the document's own `issuer` field must equal the configured issuer exactly, and every endpoint it names (`authorization_endpoint`, `token_endpoint`, `userinfo_endpoint`, `jwks_uri`) must resolve to an origin in the allowed set (the issuer's own origin, by default) -- a provider cannot point sui-id at endpoints outside its configured identity."
+keys_on = ["the configured issuer and allowed_origins", "the discovery document's issuer and endpoint fields"]
+evidence = [
+  "rfc:096",
+  "test:sui-id::discovery::tests::an_issuer_that_does_not_match_is_rejected",
+  "test:sui-id::discovery::tests::a_jwks_uri_outside_the_allowed_origins_is_rejected",
+  "test:sui-id::discovery::tests::token_endpoint_outside_the_set_is_rejected_independently",
+  "code:crates/sui-id/src/http/discovery.rs::validate",
+]
+
+[[control]]
+id = "fed-error-paths-no-oracle-no-reflection"
+boundary = "federation-upstream"
+stride = ["I"]
+claim = "`provision_on_first_login` renders the same `fed_error=unverified_email` whether or not a presented, unverified email collides with an existing local account (no account-existence oracle); the login page never reflects an attacker-controlled `fed_error` value into its own markup, in any form, including attribute-breakout payloads."
+keys_on = ["whether the presented email collides with an existing account", "the raw fed_error query value"]
+evidence = [
+  "rfc:096",
+  "test:sui-id::e2e::r096_b1_stage6e::unverified_email_renders_the_same_fed_error_whether_or_not_it_collides",
+  "test:sui-id::e2e::r096_b1_stage6e::the_fed_error_value_is_never_reflected_into_the_page",
+  "code:crates/sui-id/src/http/handlers/federation.rs::complete_federated_signin",
+]
