@@ -542,8 +542,9 @@ async fn revoke_by_another_client_leaves_the_access_token_valid() {
     let (_client_a, _secret_a, client_b, secret_b, access, _refresh) =
         obtain_tokens_with_another_client(&state).await;
 
-    let body =
-        format!("token={access}&token_type_hint=access_token&client_id={client_b}&client_secret={secret_b}");
+    let body = format!(
+        "token={access}&token_type_hint=access_token&client_id={client_b}&client_secret={secret_b}"
+    );
     let router = build_router(state.clone());
     let req = Request::builder()
         .method(Method::POST)
