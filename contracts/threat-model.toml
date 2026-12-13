@@ -405,7 +405,7 @@ stride.T = { threat = "a signed-in username is used, unescaped, to build the LDA
 stride.R = { not_applicable = "A successful directory sign-in commits through the same RFC 094 Class-A transaction (L03/L08) as a local sign-in, with its own audit event -- already covered by that control's own boundary, not a property specific to the directory round-trip itself. A cascade source's transport error is logged at WARN but deliberately generates no audit row (P4, see `ldap-cascade-fails-soft-on-outage`'s claim): it is not an action by an identified actor." }
 stride.I = { threat = "the directory's response to a search miss vs. a wrong-password bind is exposed to the caller, letting a caller distinguish an unknown username from a known one with the wrong password; or the directory password itself is persisted somewhere sui-id controls, widening what a database compromise would expose.", controls = ["ldap-search-miss-and-wrong-password-same-shape", "ldap-no-password-stored"], residuals = ["ldap-bind-rc-timing-not-measured"] }
 stride.D = { threat = "an unreachable or slow directory blocks every sign-in attempt, including ones a different, working user-source could have answered, or ties up the request indefinitely.", controls = ["ldap-cascade-fails-soft-on-outage", "ldap-bind-and-search-bounded-by-timeout"] }
-stride.E = { threat = "a directory (or a compromised/misbehaving one among several configured) returns a different person's identity for the stable id sui-id already has on file for a returning user, letting that response sign in as the wrong local account; or the configured service account has broader privilege than search requires, widening what a compromised or careless bind credential could do.", controls = ["ldap-shadow-identity-fail-closed"], residuals = ["ldap-service-account-least-privilege-undocumented"] }
+stride.E = { threat = "a directory (or a compromised/misbehaving one among several configured) returns a different person's identity for the stable id sui-id already has on file for a returning user, letting that response sign in as the wrong local account; or the configured service account has broader privilege than search requires, widening what a compromised or careless bind credential could do.", controls = ["ldap-shadow-identity-fail-closed"], residuals = ["ldap-service-account-acl-unverifiable"] }
 
 [[boundary]]
 id = "smtp"
@@ -1301,15 +1301,15 @@ accepted_words = ""
 revisit_when = "a real-directory or stand-in timing measurement is added, or the owner accepts this residual"
 
 [[residual]]
-id = "ldap-service-account-least-privilege-undocumented"
+id = "ldap-service-account-acl-unverifiable"
 boundary = "ldap"
-risk = "P6 requires documentation that the `bind_dn` service account has read-only access to the user-search subtree and nothing more. `docs/src/reference/configuration.md`'s own `bind_dn` row says only \"DN of the service account used to search\" -- no least-privilege guidance is given. sui-id itself never writes through this account (`LdapUserSource` has no write path at all, confirmed by reading `ldap_source.rs` in full); the gap named here is in what operators are told to provision, not in what the code does."
+risk = "P6 (least-privilege service account) is documented: the operators guide states it outright (`docs/src/guides/operators.md:1970`, \"Service account must be read-only (search + bind). Write-back is not supported.\"). What remains open is narrower than \"undocumented\": `docs/src/reference/configuration.md`'s own `bind_dn` row does not restate the requirement (a documentation-completeness gap, not a security one on its own); and sui-id itself has no way to check that a configured directory's real ACLs actually grant only what the operators guide asks for -- `LdapUserSource` has no write path at all (confirmed by reading `ldap_source.rs` in full), so the code cannot misuse excess privilege even if the directory grants it, but nothing here can detect a misconfigured, over-privileged bind account either."
 likelihood = "low"
 impact = "low"
 rating = "low"
 accepted_by = ""
 accepted_words = ""
-revisit_when = "docs/src/reference/configuration.md's bind_dn row states the least-privilege requirement, or the owner accepts this residual"
+revisit_when = "docs/src/reference/configuration.md's bind_dn row also states the requirement, or the owner accepts that a directory's own ACL enforcement is permanently outside what sui-id can check"
 
 # ── controls (stage 2 part 3: `dynamic-registration`) ────────────────────
 
