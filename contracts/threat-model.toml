@@ -400,12 +400,12 @@ status = "analysed"
 entry_points = []
 outbound = ["ldaps bind"]
 stores = []
-stride.S = { threat = "sui-id's own service bind authenticates to the directory with no credential (anonymous bind), or over a connection an on-path attacker could also complete.", controls = ["ldap-tls-and-bind-dn-required"] }
+stride.S = { threat = "sui-id's own service bind authenticates to the directory with no credential (anonymous bind), or over a connection an on-path attacker could also complete; or a user signs in with an empty password, which many directories (a default Active Directory among them) answer as a successful *unauthenticated* bind (RFC 4513 §5.1.2) without checking anything.", controls = ["ldap-tls-and-bind-dn-required", "ldap-empty-password-refused"] }
 stride.T = { threat = "a signed-in username is used, unescaped, to build the LDAP search filter, letting a crafted username widen or redirect the search (classic LDAP injection); or the bind connection itself is unencrypted, letting an on-path attacker rewrite directory traffic.", controls = ["ldap-filter-injection-escaped", "ldap-tls-and-bind-dn-required"] }
 stride.R = { not_applicable = "A successful directory sign-in commits through the same RFC 094 Class-A transaction (L03/L08) as a local sign-in, with its own audit event -- already covered by that control's own boundary, not a property specific to the directory round-trip itself. A cascade source's transport error is logged at WARN but deliberately generates no audit row (P4, see `ldap-cascade-fails-soft-on-outage`'s claim): it is not an action by an identified actor." }
-stride.I = { threat = "the directory's response to a search miss vs. a wrong-password bind is exposed to the caller, letting a caller distinguish an unknown username from a known one with the wrong password.", residuals = ["ldap-bind-rc-handling-untested"] }
-stride.D = { threat = "an unreachable or slow directory blocks every sign-in attempt, including ones a different, working user-source could have answered, or ties up the request indefinitely.", controls = ["ldap-cascade-fails-soft-on-outage"] }
-stride.E = { threat = "a directory (or a compromised/misbehaving one among several configured) returns a different person's identity for the stable id sui-id already has on file for a returning user, letting that response sign in as the wrong local account.", controls = ["ldap-shadow-identity-fail-closed"] }
+stride.I = { threat = "the directory's response to a search miss vs. a wrong-password bind is exposed to the caller, letting a caller distinguish an unknown username from a known one with the wrong password; or the directory password itself is persisted somewhere sui-id controls, widening what a database compromise would expose.", controls = ["ldap-search-miss-and-wrong-password-same-shape", "ldap-no-password-stored"], residuals = ["ldap-bind-rc-timing-not-measured"] }
+stride.D = { threat = "an unreachable or slow directory blocks every sign-in attempt, including ones a different, working user-source could have answered, or ties up the request indefinitely.", controls = ["ldap-cascade-fails-soft-on-outage", "ldap-bind-and-search-bounded-by-timeout"] }
+stride.E = { threat = "a directory (or a compromised/misbehaving one among several configured) returns a different person's identity for the stable id sui-id already has on file for a returning user, letting that response sign in as the wrong local account; or the configured service account has broader privilege than search requires, widening what a compromised or careless bind credential could do.", controls = ["ldap-shadow-identity-fail-closed"], residuals = ["ldap-service-account-least-privilege-undocumented"] }
 
 [[boundary]]
 id = "smtp"
@@ -1189,7 +1189,7 @@ evidence = [
 id = "ldap-tls-and-bind-dn-required"
 boundary = "ldap"
 stride = ["S", "T"]
-claim = "`UserSourceConfig::validate_and_resolve_password`, checked before any environment lookup: a `url` not starting `ldaps://` is refused (P2, TLS required), and an empty `bind_dn` is refused (no anonymous service bind) -- both fail before `LdapUserSource::connect` or `service_bind` ever runs; `require_ldaps` repeats the TLS refusal as defence in depth inside the live bind path itself."
+claim = "`UserSourceConfig::validate_and_resolve_password`, checked before any environment lookup: a `url` not starting `ldaps://` is refused, and an empty `bind_dn` is refused (no anonymous service bind) -- both fail before `LdapUserSource::connect` or `service_bind` ever runs; `require_ldaps` repeats the TLS refusal as defence in depth inside the live bind path itself. RFC 005's P2 itself says `ldaps://` *or* `ldap://` + STARTTLS is accepted; the code accepts only the former -- stricter than P2 states, not laxer, but the two do not match. The difference belongs to RFC 005 to resolve (accept STARTTLS, or narrow P2's own wording); neither was changed here."
 keys_on = ["user_sources[].url", "user_sources[].bind_dn"]
 evidence = [
   "rfc:005",
@@ -1197,6 +1197,24 @@ evidence = [
   "test:sui-id::config::tests::an_empty_bind_dn_is_refused_before_touching_the_environment",
   "code:crates/sui-id/src/runtime/config.rs::validate_and_resolve_password",
   "code:crates/sui-id-store/src/ldap_source.rs::require_ldaps",
+]
+
+[[control]]
+id = "ldap-empty-password-refused"
+boundary = "ldap"
+stride = ["S"]
+claim = "An empty password is refused before any source is asked, in both sign-in paths: `try_login_with_cascade`'s own `password.is_empty()` on a first sign-in (no local row exists yet, so nothing to count a failure against), and `directory_sign_in`'s own `password.is_empty()` for a returning directory user, counted exactly as a wrong password is (U22). `LdapUserSource::user_bind` independently refuses to send one at all (`is_unauthenticated_bind`, RFC 4513 §5.1.2) -- a third, source-side layer that does not depend on either handler running."
+keys_on = ["the presented password"]
+evidence = [
+  "rfc:005",
+  "test:sui-id::e2e::ldap_returning_signin::ldap_first_sign_in_with_an_empty_password_is_refused",
+  "test:sui-id::e2e::ldap_returning_signin::ldap_returning_sign_in_with_an_empty_password_is_refused_and_counted",
+  "test:sui-id-store::ldap_source::tests::an_empty_password_is_an_unauthenticated_bind",
+  "test:sui-id-store::ldap_source::tests::directory_stand_in::an_empty_password_sends_no_decoy_bind",
+  "test:sui-id-store::ldap_source::tests::directory_stand_in::a_stable_id_empty_password_sends_no_decoy_bind",
+  "code:crates/sui-id/src/http/handlers/admin/auth.rs::try_login_with_cascade",
+  "code:crates/sui-id/src/http/handlers/admin/auth.rs::directory_sign_in",
+  "code:crates/sui-id-store/src/ldap_source.rs::is_unauthenticated_bind",
 ]
 
 [[control]]
@@ -1210,6 +1228,50 @@ evidence = [
   "test:sui-id-store::user_source::tests::cascade_continues_past_transport_error",
   "test:sui-id::e2e::ldap_returning_signin::ldap_unreachable_directory_refuses_without_counting",
   "code:crates/sui-id-store/src/user_source.rs::cascade_sources",
+]
+
+[[control]]
+id = "ldap-bind-and-search-bounded-by-timeout"
+boundary = "ldap"
+stride = ["D"]
+claim = "Every bind (`with_search_timeout`: a bind has exactly one reply, so a per-reply timeout already bounds it) and the whole of a search (`first_entry`'s own `tokio::time::timeout`, since `ldap3`'s per-reply timeout only bounds the gap between replies and never trips on a directory that keeps sending entries) are each bounded by `search_timeout_secs`; `connect`'s own `set_conn_timeout` bounds the TCP/STARTTLS handshake by `connect_timeout_secs`. Neither timeout can be configured away to 0 (unbounded): `validate_timeouts` refuses both at config load if either is 0."
+keys_on = ["user_sources[].connect_timeout_secs", "user_sources[].search_timeout_secs"]
+evidence = [
+  "rfc:005",
+  "test:sui-id-store::ldap_source::tests::directory_stand_in::a_silent_directory_is_refused_within_the_timeout",
+  "test:sui-id-store::ldap_source::tests::directory_stand_in::a_directory_that_never_stops_sending_entries_is_also_refused_within_the_timeout",
+  "test:sui-id-store::ldap_source::tests::directory_stand_in::a_user_bind_that_never_answers_is_also_refused_within_the_timeout",
+  "test:sui-id::config::tests::a_connect_timeout_of_zero_is_refused",
+  "test:sui-id::config::tests::a_search_timeout_of_zero_is_refused",
+  "code:crates/sui-id-store/src/ldap_source.rs::first_entry",
+  "code:crates/sui-id/src/runtime/config.rs::validate_timeouts",
+]
+
+[[control]]
+id = "ldap-search-miss-and-wrong-password-same-shape"
+boundary = "ldap"
+stride = ["I"]
+claim = "P3: a search miss and a wrong-password bind run the same sequence of operations and both return `Ok(None)` -- `authenticate_on`/`authenticate_stable_id_on` always proceed to a bind (a decoy dn on a miss, the found entry's own dn otherwise) regardless of which branch is taken, and `user_bind` collapses every non-zero result code, including 49 (invalidCredentials) on a real entry, to the same `false`. This is a claim about which operations run and what they return, not about wall-clock time; see `ldap-bind-rc-timing-not-measured` for that."
+keys_on = ["whether the search found an entry", "the bind's own result code"]
+evidence = [
+  "rfc:005",
+  "test:sui-id-store::ldap_source::tests::directory_stand_in::a_miss_sends_a_service_bind_a_search_and_a_decoy_bind",
+  "test:sui-id-store::ldap_source::tests::directory_stand_in::a_stable_id_miss_sends_a_service_bind_a_search_and_a_decoy_bind",
+  "test:sui-id-store::ldap_source::tests::directory_stand_in::a_found_entrys_wrong_password_bind_reads_the_same_as_a_miss",
+  "code:crates/sui-id-store/src/ldap_source.rs::authenticate_on",
+  "code:crates/sui-id-store/src/ldap_source.rs::user_bind",
+]
+
+[[control]]
+id = "ldap-no-password-stored"
+boundary = "ldap"
+stride = ["I"]
+claim = "P5: a `source='ldap'` user never gets a `credentials` row. `upsert_shadow`'s create path inserts only into `users`; its own doc comment states the caller must never call `credentials::create` for this user. sui-id sees the directory password only transiently, inside the bind call, and never persists it in any form, hashed or otherwise."
+keys_on = ["whether a credentials row exists for this user's id"]
+evidence = [
+  "rfc:005",
+  "test:sui-id::e2e::ldap_returning_signin::ldap_user_never_gets_a_credentials_row",
+  "code:crates/sui-id-store/src/repos/users.rs::upsert_shadow",
 ]
 
 [[control]]
@@ -1228,15 +1290,26 @@ evidence = [
 # ── residuals (stage 2 part 3: `ldap`) ───────────────────────────────────
 
 [[residual]]
-id = "ldap-bind-rc-handling-untested"
+id = "ldap-bind-rc-timing-not-measured"
 boundary = "ldap"
-risk = "`LdapUserSource::user_bind` treats any non-zero LDAP result code as a failed bind (P3: a search miss and a wrong-password bind are both `Ok(None)`, never distinguished to the caller). This is correct by code read, but no test exercises it: `ldap_source.rs`'s own live-connection tests are limited to `ldap_smoke.rs`'s rustls crypto-provider precondition, not a real bind's rc handling, and `ldap_returning_signin.rs`'s tests all use an in-memory `UserSource` stub that bypasses `user_bind` entirely."
+risk = "P3 says a search miss and a wrong-password bind take *roughly equal time*. `ldap-search-miss-and-wrong-password-same-shape` shows the same operations run on both branches, not the same wall-clock time -- a real directory's own processing cost for a non-existent vs. an existing dn, or ordinary network variance, could still differ in ways no test here measures."
 likelihood = "low"
 impact = "low"
 rating = "low"
 accepted_by = ""
 accepted_words = ""
-revisit_when = "a test LDAP fixture (e.g. a local slapd or an embedded test server, under --features ldap) exercises a wrong-password bind's real rc, or the owner accepts this residual"
+revisit_when = "a real-directory or stand-in timing measurement is added, or the owner accepts this residual"
+
+[[residual]]
+id = "ldap-service-account-least-privilege-undocumented"
+boundary = "ldap"
+risk = "P6 requires documentation that the `bind_dn` service account has read-only access to the user-search subtree and nothing more. `docs/src/reference/configuration.md`'s own `bind_dn` row says only \"DN of the service account used to search\" -- no least-privilege guidance is given. sui-id itself never writes through this account (`LdapUserSource` has no write path at all, confirmed by reading `ldap_source.rs` in full); the gap named here is in what operators are told to provision, not in what the code does."
+likelihood = "low"
+impact = "low"
+rating = "low"
+accepted_by = ""
+accepted_words = ""
+revisit_when = "docs/src/reference/configuration.md's bind_dn row states the least-privilege requirement, or the owner accepts this residual"
 
 # ── controls (stage 2 part 3: `dynamic-registration`) ────────────────────
 
