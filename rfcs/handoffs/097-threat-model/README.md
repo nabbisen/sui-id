@@ -14,12 +14,16 @@ inventory) is **dispatched 2026-11-25** as `0.94.0` P6:
 `contracts/threat-model.toml` (12 boundaries, one `analysed`); the gate is **G24**
 (`scripts/check-threat-model.py`).
 
-**Whose turn it is:** the architect's, on stage 3's dispatch (shared controls). The implementation role has nothing
-waiting from this package until it.
+**Whose turn it is:** the implementation role's, on part 4 (`smtp` and `hibp`), dispatched 2026-12-14:
+[`0.100.0-m5-stage-2-part-4-smtp-and-hibp-2026-12-14.md`](0.100.0-m5-stage-2-part-4-smtp-and-hibp-2026-12-14.md). They
+can start now. The architect's: RFC 155.
 
-**Stage 2 is complete** (2026-12-13): all seven of its boundaries are `analysed`. Part 3 (`ldap`, `dynamic-registration`)
-landed at `0a39df9c` after one fix round ([review](0.100.0-m5-stage-2-part-3-fix-round-review-2026-12-13.md)). That review
-also lists RFC 095's rules 7 to 12, which stay open until `browser-application`'s worksheet takes them.
+**Stage 2's first seven boundaries are `analysed`** (2026-12-13). Part 3 (`ldap`, `dynamic-registration`) landed at
+`0a39df9c` after one fix round ([review](0.100.0-m5-stage-2-part-3-fix-round-review-2026-12-13.md)). That review also
+lists RFC 095's rules 7 to 12, which stay open until `browser-application`'s worksheet takes them. *Corrected
+2026-12-14: this said stage 2 was complete and stage 3 was next. Five boundaries remain: `smtp` and `hibp` (part 4),
+and `browser-application`, `database-writer` and `operator-cli`, which wait for RFC 155. Every composition stage 3
+covers touches one of those three, so stage 3 follows them.*
 
 **Part 2 landed 2026-12-13** (`4134f398`, by a rebase onto `main`), after two fix rounds
 ([review](0.99.0-m5-stage-2-part-2-fix-round-2-review-2026-12-13.md)). `master-key`, `oauth-token-endpoint`,
@@ -71,6 +75,7 @@ delivered it.
 | [`method-2026-11-23.md`](./method-2026-11-23.md) | **The method, drafted for acceptance (2026-11-23)**: the entry gate measured, the inventory contract and its gate, evidence-link syntax, the STRIDE worksheet, the 3 × 3 rubric, diagrams, and the five stages |
 | [`0.94.0-p6-the-inventory-and-its-gate-2026-11-25.md`](./0.94.0-p6-the-inventory-and-its-gate-2026-11-25.md) | **Stage 1's dispatch**: the inventory contract, and G24, which keeps it complete against the routes, tables and CLI commands |
 | [`0.99.0-m5-stage-2-seven-worksheets-2026-12-11.md`](./0.99.0-m5-stage-2-seven-worksheets-2026-12-11.md) | **Stage 2's dispatch**: G24 made to check a worksheet's claims, and the STRIDE worksheets for seven boundaries |
+| [`0.100.0-m5-stage-2-part-4-smtp-and-hibp-2026-12-14.md`](./0.100.0-m5-stage-2-part-4-smtp-and-hibp-2026-12-14.md) | **Stage 2 part 4's dispatch**: the `smtp` and `hibp` worksheets |
 
 ## Known boundaries the current model omits
 
