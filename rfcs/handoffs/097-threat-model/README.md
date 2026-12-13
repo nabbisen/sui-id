@@ -14,9 +14,8 @@ inventory) is **dispatched 2026-11-25** as `0.94.0` P6:
 `contracts/threat-model.toml` (12 boundaries, one `analysed`); the gate is **G24**
 (`scripts/check-threat-model.py`).
 
-**Whose turn it is:** the implementation role's, on stage 2's part 3 (`ldap` and `dynamic-registration`, redone
-against `0.99.0`'s code), for `0.100.0`. They can start now:
-[`0.100.0-m5-stage-2-part-3-ldap-and-dynamic-registration-2026-12-13.md`](0.100.0-m5-stage-2-part-3-ldap-and-dynamic-registration-2026-12-13.md).
+**Whose turn it is:** the implementation role's, on part 3's fix round (`ldap` and `dynamic-registration`), for
+`0.100.0`. They can start now: the [review](0.100.0-m5-stage-2-part-3-review-2026-12-13.md) is the dispatch.
 
 **Part 2 landed 2026-12-13** (`4134f398`, by a rebase onto `main`), after two fix rounds
 ([review](0.99.0-m5-stage-2-part-2-fix-round-2-review-2026-12-13.md)). `master-key`, `oauth-token-endpoint`,
