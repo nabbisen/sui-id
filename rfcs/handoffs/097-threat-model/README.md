@@ -14,8 +14,12 @@ inventory) is **dispatched 2026-11-25** as `0.94.0` P6:
 `contracts/threat-model.toml` (12 boundaries, one `analysed`); the gate is **G24**
 (`scripts/check-threat-model.py`).
 
-**Whose turn it is:** the implementation role's, on part 3's fix round (`ldap` and `dynamic-registration`), for
-`0.100.0`. They can start now: the [review](0.100.0-m5-stage-2-part-3-review-2026-12-13.md) is the dispatch.
+**Whose turn it is:** the architect's, on stage 3's dispatch (shared controls). The implementation role has nothing
+waiting from this package until it.
+
+**Stage 2 is complete** (2026-12-13): all seven of its boundaries are `analysed`. Part 3 (`ldap`, `dynamic-registration`)
+landed at `0a39df9c` after one fix round ([review](0.100.0-m5-stage-2-part-3-fix-round-review-2026-12-13.md)). That review
+also lists RFC 095's rules 7 to 12, which stay open until `browser-application`'s worksheet takes them.
 
 **Part 2 landed 2026-12-13** (`4134f398`, by a rebase onto `main`), after two fix rounds
 ([review](0.99.0-m5-stage-2-part-2-fix-round-2-review-2026-12-13.md)). `master-key`, `oauth-token-endpoint`,

@@ -1216,6 +1216,7 @@ evidence = [
   "code:crates/sui-id/src/http/handlers/admin/auth.rs::try_login_with_cascade",
   "code:crates/sui-id/src/http/handlers/admin/auth.rs::directory_sign_in",
   "code:crates/sui-id-store/src/ldap_source.rs::is_unauthenticated_bind",
+  "record:rfcs/handoffs/097-threat-model/0.99.0-directory-and-registration-fix-round-2-review-2026-12-12.md",
 ]
 
 [[control]]
@@ -1246,6 +1247,7 @@ evidence = [
   "test:sui-id::config::tests::a_search_timeout_of_zero_is_refused",
   "code:crates/sui-id-store/src/ldap_source.rs::first_entry",
   "code:crates/sui-id/src/runtime/config.rs::validate_timeouts",
+  "record:rfcs/handoffs/097-threat-model/0.99.0-directory-and-registration-fix-round-2-review-2026-12-12.md",
 ]
 
 [[control]]
@@ -1261,6 +1263,7 @@ evidence = [
   "test:sui-id-store::ldap_source::tests::directory_stand_in::a_found_entrys_wrong_password_bind_reads_the_same_as_a_miss",
   "code:crates/sui-id-store/src/ldap_source.rs::authenticate_on",
   "code:crates/sui-id-store/src/ldap_source.rs::user_bind",
+  "record:rfcs/handoffs/097-threat-model/0.99.0-directory-and-registration-fix-round-2-review-2026-12-12.md",
 ]
 
 [[control]]
