@@ -14,9 +14,10 @@ inventory) is **dispatched 2026-11-25** as `0.94.0` P6:
 `contracts/threat-model.toml` (12 boundaries, one `analysed`); the gate is **G24**
 (`scripts/check-threat-model.py`).
 
-**Whose turn it is:** the implementation role's, on the fix round of stage 2's part 2, for `0.100.0`. They can start now:
-the [review](0.99.0-m5-stage-2-part-2-review-2026-12-12.md) is the dispatch. `ldap` and `dynamic-registration` follow in a
-later package.
+**Whose turn it is:** the implementation role's, on a second fix round of stage 2's part 2, for `0.100.0`, in the
+contract's text only. They can start now: the [fix-round review](0.99.0-m5-stage-2-part-2-fix-round-review-2026-12-13.md)
+(2026-12-13) is the dispatch. The first fix round's split, tests, citations and mutations are accepted. `ldap` and
+`dynamic-registration` follow in a later package.
 
 **`0.99.0`, released 2026-12-13**, carries fixes for five defects that the stage 2 reviews found in shipped code: an empty
 password at directory sign-in, the directory search timeout, a username timing difference, client registration's
