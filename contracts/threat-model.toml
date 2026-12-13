@@ -420,10 +420,21 @@ stores = ["smtp_config", "email_outbox"]
 id = "hibp"
 name = "Have I Been Pwned Pwned Passwords query"
 owner = "RFC 003"
-status = "inventoried"
+status = "analysed"
+# No HTTP entry point of its own: every call into this boundary is made
+# from inside a password-set command's own code (self-service change,
+# forgot-password completion, setup-wizard completion), never reachable
+# directly. `hibp_mode` is a `server_settings` field (S02), not a store
+# of its own.
 entry_points = []
 outbound = ["k-anonymity range query"]
 stores = []
+stride.S = { not_applicable = "This boundary authenticates no caller and has no entry point of its own; the only identity at stake is the upstream service's, established by TLS certificate validation against the default root store before any response is trusted -- the same validation every `reqwest` client in this tree relies on, not a property specific to this boundary." }
+stride.T = { threat = "the server-wide `hibp_mode` setting is weakened (`Block` to `Warn`/`Off`) without the fresh step-up RFC 156 requires for a security-weakening change; or a hostile/compromised upstream redirects the range query elsewhere; or a non-success response (429, 503) carrying a body is misread as a clean, successful check rather than as the check having failed.", controls = ["hibp-mode-change-requires-step-up-to-weaken"], residuals = ["hibp-no-redirect-guard-on-fixed-host", "hibp-non-success-status-not-distinguished"] }
+stride.R = { not_applicable = "The act this boundary could affect is the password-set command's own write (U09/U10/S10), which already commits through its own RFC 094 Class-A transaction with its own audit event -- that event's existence is covered by the writing boundary, not this one. change_hibp_mode (S02) is itself always audited when it makes a real change (hibp-mode-change-requires-step-up-to-weaken's own evidence)." }
+stride.I = { threat = "the candidate password, or its derivable SHA-1, leaves this host or outlives the request in memory; or an HIBP-warned outcome, when one reaches an audit row at all, carries more than RFC 003's own bound (never the password, never the prefix).", controls = ["hibp-only-prefix-leaves-the-host", "hibp-hash-zeroized-on-every-return"], residuals = ["hibp-warned-attribute-missing-from-self-service-change"] }
+stride.D = { threat = "an HIBP peer that never answers, or answers slowly, stalls the password-set request indefinitely; conversely (RFC 003 requirement 4), any failure of the HIBP service itself must never be allowed to refuse a legitimate password operation.", controls = ["hibp-request-bounded-by-timeout", "hibp-fails-open-on-any-unavailability"] }
+stride.E = { threat = "the fixed `https://api.pwnedpasswords.com` host is reached by a client carrying `reqwest`'s own default redirect policy (follow up to 10 redirects, any scheme) rather than `egress.rs`'s own refusal of every redirect for the identical threat shape -- a redirect response can send the request to an internal-only address this boundary's fixed endpoint was never meant to reach.", residuals = ["hibp-no-redirect-guard-on-fixed-host"] }
 
 [[boundary]]
 id = "metrics"
@@ -1439,4 +1450,102 @@ evidence = [
   "test:sui-id-store::commands::tests::runner::dynamic_registration::c15_audit_note_carries_only_the_declared_attribute",
   "code:crates/sui-id-store/src/commands.rs::register_client_dynamically",
 ]
+
+# ── controls (stage 2 part 4: `hibp`) ────────────────────────────────────
+
+[[control]]
+id = "hibp-only-prefix-leaves-the-host"
+boundary = "hibp"
+stride = ["I"]
+claim = "`HttpHibpClient::check` SHA-1s the candidate, sends only the first 5 hex characters as the request path (`{endpoint}/{prefix}`), and never the password or the full 40-char hash. Driven through the real HTTP path (no stand-in called `with_endpoint`/`with_timeout` before this round), capturing the literal request line a TCP stand-in receives."
+keys_on = ["the candidate password"]
+evidence = [
+  "rfc:003",
+  "test:sui-id-core::hibp::tests::http_stand_in::only_the_five_character_prefix_is_sent",
+  "code:crates/sui-id-core/src/authn/hibp.rs::check",
+]
+
+[[control]]
+id = "hibp-hash-zeroized-on-every-return"
+boundary = "hibp"
+stride = ["I"]
+claim = "The stack-local SHA-1 hex string is zeroized on each of its three exits from `check` (the request-send error, the body-read error, and the success/parse path) -- the early return before `hex` exists (no usable `reqwest::Client`) correctly zeroizes nothing, since nothing was hashed. Whether a value was actually zeroed before drop leaves no trace a safe-Rust runtime test can observe (the same shape RFC 134's own Tier-2 toggles hit, `r134_step1_egress_client.rs`'s own doc comment); the source is the only place this is checkable, so the evidence is a source-text test, not a behavioural one."
+keys_on = ["the SHA-1 hex string"]
+evidence = [
+  "test:sui-id-core::hibp::tests::hex_is_zeroized_on_every_path_that_creates_it",
+  "code:crates/sui-id-core/src/authn/hibp.rs::check",
+]
+
+[[control]]
+id = "hibp-request-bounded-by-timeout"
+boundary = "hibp"
+stride = ["D"]
+claim = "`HttpHibpClient`'s `reqwest::Client` is built with `.timeout(5s)` (a whole-request bound covering connect through the full response body, not merely connect), rebuilt identically by `with_timeout`. Tested against both kinds of peer the part 3 rule requires: one that accepts and never answers, and one that keeps sending (never a complete response) -- both are caught by the same whole-request bound, not merely a per-read one."
+keys_on = ["the configured timeout", "the peer's own behaviour"]
+evidence = [
+  "test:sui-id-core::hibp::tests::http_stand_in::a_silent_peer_is_bound_by_the_timeout",
+  "test:sui-id-core::hibp::tests::http_stand_in::a_dripping_peer_is_bound_by_the_timeout",
+  "code:crates/sui-id-core/src/authn/hibp.rs::with_timeout",
+]
+
+[[control]]
+id = "hibp-fails-open-on-any-unavailability"
+boundary = "hibp"
+stride = ["D"]
+claim = "`enforce_hibp` maps `HibpCheckOutcome::Unavailable` to `HibpEnforcement::Allowed` in every mode, including `Block` -- a flaky or hostile HIBP service never refuses a legitimate password operation (RFC 003 requirement 4). A host with no usable TLS client (no CA certificates) answers `Unavailable` directly rather than attempting a request with no client."
+keys_on = ["the configured hibp_mode", "whether the client call succeeded"]
+evidence = [
+  "rfc:003",
+  "test:sui-id-core::hibp::tests::enforce_warn_fail_open_when_unavailable",
+  "test:sui-id-core::hibp::tests::enforce_block_fail_open_when_unavailable",
+  "test:sui-id-core::hibp::tests::check_with_no_client_is_unavailable_not_a_panic",
+]
+
+[[control]]
+id = "hibp-mode-change-requires-step-up-to-weaken"
+boundary = "hibp"
+stride = ["T"]
+claim = "`change_hibp_mode` (S02) decides and re-checks its authority inside the same transaction as the write, never against a value read earlier: `StrengthenOnly` refuses any weakening (`classify_hibp_mode_change` returning `Weakened`) with `Conflict` and writes nothing; `Confirmed` re-checks the session's step-up freshness inside the transaction and refuses a lapsed one, also writing nothing; `FirstRun` is re-checked against the live `first_run_session_id` window. Every real change is audited (`settings.hibp_mode.changed`), with `step_up` recording which authority actually permitted it."
+keys_on = ["the stored hibp_mode", "the proposed mode", "the authorizing session's step-up state"]
+evidence = [
+  "rfc:156",
+  "test:sui-id-store::commands::tests::runner::server_settings::s02_strengthen_only_refuses_a_weakening_of_the_stored_mode",
+  "test:sui-id-store::commands::tests::runner::server_settings::s02_confirmed_refuses_a_stale_session_and_makes_no_change",
+  "test:sui-id-store::commands::tests::runner::server_settings::s02_change_hibp_mode_appends_exactly_one_audit_row",
+]
+
+# ── residuals (stage 2 part 4: `hibp`) ───────────────────────────────────
+
+[[residual]]
+id = "hibp-no-redirect-guard-on-fixed-host"
+boundary = "hibp"
+risk = "`HttpHibpClient` sets no `.redirect()` policy, so `reqwest`'s default (`Policy::limited(10)`, confirmed in the vendored source, reqwest 0.13.5's `redirect.rs:160-164`) applies, including a scheme downgrade (https to http), since `https_only` defaults to `false` (`redirect.rs:279`). Demonstrated, not inferred: `a_redirect_is_followed_not_refused` proves a 302 response's `Location` is actually requested a second time. The federation egress client (`egress.rs`) refuses every redirect for the identical threat shape (a hostile or compromised peer redirecting outbound traffic) via `.redirect(Policy::none())`; this client does not. Impact is narrow: no secret or session leaves with the request (no cookie jar, no `Authorization` header -- only `User-Agent` and `Add-Padding`), and reaching an internal address this way requires the real `api.pwnedpasswords.com` itself to be compromised or on-path, since the endpoint is fixed, not operator- or caller-influenced."
+likelihood = "low"
+impact = "low"
+rating = "low"
+accepted_by = ""
+accepted_words = ""
+revisit_when = "HttpHibpClient gains its own .redirect(Policy::none()), matching egress.rs's own precedent for the identical threat shape"
+
+[[residual]]
+id = "hibp-non-success-status-not-distinguished"
+boundary = "hibp"
+risk = "`check` never reads `resp.status()` before handing the body to `parse_response`. Demonstrated: `a_503_with_a_body_yields_not_breached_not_unavailable` shows a 503 with a body matching no suffix line yields `NotBreached`, not `Unavailable`. RFC 003 requirement 4 (fail-open) is unaffected either way -- the end-user outcome (password allowed) is identical whether the outcome is classified `Unavailable` or `NotBreached`. What changes is operator visibility: nothing distinguishes \"HIBP confirmed this password clean\" from \"HIBP was degraded and this password was never actually checked\", understating how often the check is not really running."
+likelihood = "medium"
+impact = "low"
+rating = "low"
+accepted_by = ""
+accepted_words = ""
+revisit_when = "check reads resp.status() before parsing and returns Unavailable for any non-2xx, regardless of body content"
+
+[[residual]]
+id = "hibp-warned-attribute-missing-from-self-service-change"
+boundary = "hibp"
+risk = "RFC 115 D9 records a `hibp: \"warned\"` attribute when a breached password is let through in warn mode -- but only on U10 (`auth.password.reset_completed`, forgot-password completion). U09 (`auth.password.changed_self`, self-service change) computes the identical `hibp_warned` flag in `account::me_security::change_password_self` (core) and returns it in `PasswordChangeReport`, but never passes it to `sui_id_store::commands::change_password_self`, whose `U09Event::Changed` carries no hibp field at all (confirmed: `U09_CHANGED_SELF`'s own `AttributeSpec` list and the `Changed` variant's fields have no such entry). S10 (setup-wizard completion) has no hibp field either, by its own explicit design (no actor or audit-chain genesis row exists yet at that point). A warned self-service password change is therefore silent in the audit log, unlike the identical case reached through forgot-password."
+likelihood = "medium"
+impact = "low"
+rating = "low"
+accepted_by = ""
+accepted_words = ""
+revisit_when = "U09Event::Changed gains the same hibp_warned recording U10 already has, so the two password-set paths that can reach the same state record it the same way"
 
