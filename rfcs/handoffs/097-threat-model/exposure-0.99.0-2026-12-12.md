@@ -10,6 +10,9 @@
 - `0.99.0`'s CHANGELOG *Security* entries and the fix commits (`1f2b21b5`, `92b4e541`, `bc8a8b56`) described the
   mechanism only.
 - Published here after `0.99.0`, with the [findings](finding-directory-and-registration-2026-12-12.md) ([`/metrics`](finding-metrics-listen-addr-2026-12-12.md)), the dispatches and the reviews.
+- H1 has a GitHub security advisory, [`GHSA-mhvf-wg38-xfhx`](https://github.com/nabbisen/sui-id/security/advisories/GHSA-mhvf-wg38-xfhx),
+  published 2026-12-14 (High, CVSS 3.1 7.4, CWE-287). It covers `sui-id` `>= 0.76.9, < 0.99.0` and `sui-id-store`
+  `>= 0.76.1, < 0.99.0`. No CVE was requested: the owner judged the advisory enough.
 
 ## Found
 
