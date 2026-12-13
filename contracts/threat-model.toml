@@ -381,8 +381,8 @@ stores = [
   "federation_webauthn_ceremony",
 ]
 stride.S = { threat = "a hostile or on-path party impersonates the configured provider: a discovery document claims an issuer sui-id did not configure, an ID token is accepted without its signature being checked against that provider's own keys, a token the provider issued to a different client is accepted here, or a different browser claims someone else's pending federation attempt.", controls = ["fed-discovery-issuer-and-origin-pinned", "fed-id-token-cryptographically-verified", "fed-identity-claims-bound-to-client", "fed-attempt-claimed-once-and-browser-bound"] }
-stride.T = { threat = "a hostile or compromised provider redirects the egress client somewhere else, an ID token's claims (signature, exp, nbf) are tampered with in transit or forged, or a federation attempt's callback is claimed a second time.", controls = ["fed-egress-ssrf-and-redirect-blocked", "fed-id-token-cryptographically-verified", "fed-attempt-claimed-once-and-browser-bound"] }
-stride.R = { threat = "an authorization response (code + state) from one federation attempt is replayed against a different attempt -- the nonce binds a specific upstream round-trip to the attempt that started it.", controls = ["fed-nonce-matched-per-attempt"] }
+stride.T = { threat = "a hostile or compromised provider redirects the egress client somewhere else, an ID token's claims (signature, exp, nbf) are tampered with in transit or forged, a federation attempt's callback is claimed a second time, or an authorization response (code + state) from one attempt is replayed against a different attempt.", controls = ["fed-egress-ssrf-and-redirect-blocked", "fed-id-token-cryptographically-verified", "fed-attempt-claimed-once-and-browser-bound", "fed-nonce-matched-per-attempt"] }
+stride.R = { not_applicable = "A completed federation sign-in commits through the same RFC 094 Class-A transaction (L04, `auth.federation.signin.success`; F04, `auth.federation.provisioned`) as a local sign-in, with its own audit event -- already covered by that control's own boundary, not a property specific to the upstream round-trip itself." }
 stride.I = { threat = "a federation error path becomes an oracle: whether a presented, unverified email collides with an existing local account, or an injected `fed_error` value, leaks through the login page to an unauthenticated caller.", controls = ["fed-error-paths-no-oracle-no-reflection"] }
 stride.D = { threat = "a hostile provider returns an oversized, deeply-nested, or key-flooded discovery/JWKS document to exhaust sui-id's parser or memory on every login attempt.", controls = ["fed-provider-response-bounded"] }
 stride.E = { threat = "the federation egress client is used to reach an internal-only service (cloud metadata endpoint, loopback, private range) that a public-internet-facing provider could not otherwise make sui-id contact.", controls = ["fed-egress-ssrf-and-redirect-blocked"] }
@@ -1101,7 +1101,7 @@ evidence = [
 [[control]]
 id = "fed-nonce-matched-per-attempt"
 boundary = "federation-upstream"
-stride = ["R"]
+stride = ["T"]
 claim = "`validate_nonce`: the ID token's `nonce` claim is SHA-256-hashed and compared, in constant time (`subtle::ConstantTimeEq`), against the digest this specific attempt row stored at `/start` time -- an ID token from a different attempt, or a replayed authorization response, carries a nonce whose digest will not match."
 keys_on = ["the attempt row's stored nonce_sha256", "the ID token's own nonce claim"]
 evidence = [
