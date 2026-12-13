@@ -359,7 +359,7 @@ stride.T = { threat = "the registration envelope or a redirect_uri is crafted to
 stride.R = { threat = "the registration audit event (C15, `client.dynamic_register`) is made to carry the bearer token, its digest, the generated client secret, or a full metadata URI, rather than only what an operator needs to find the row.", controls = ["dynreg-audit-no-sensitive-data"] }
 stride.I = { threat = "the registration response, or an error path, leaks the bearer token or another caller's data through caching or a URL.", controls = ["dynreg-response-no-store-no-url-leak"] }
 stride.D = { threat = "an unauthenticated caller drives unlimited registration attempts against one IP, or a request this deployment can never accept still costs a full parse, Argon2 hash, or database round-trip before it is refused.", controls = ["dynreg-endpoint-rate-limited-and-cheap-pre-check", "dynreg-envelope-bounded"] }
-stride.E = { threat = "a malformed request, which could never have produced a client, still consumes the one-time token, letting a caller exhaust another legitimate holder's registration budget for free.", controls = ["dynreg-malformed-body-does-not-burn-the-token"] }
+stride.E = { threat = "a malformed request, which could never have produced a client, still consumes the one-time token, letting a caller exhaust another legitimate holder's registration budget for free, or a self-registered client gains the privileges of an administrator-reviewed one before any administrator looks at it.", controls = ["dynreg-malformed-body-does-not-burn-the-token", "dynreg-client-starts-disabled"] }
 
 [[boundary]]
 id = "federation-upstream"
@@ -1380,6 +1380,18 @@ keys_on = ["the response's Cache-Control header and body shape"]
 evidence = [
   "rfc:122",
   "test:sui-id::e2e::r122::dynamic_registration_response_is_no_store_and_never_a_url",
+  "code:crates/sui-id/src/http/handlers/dynamic_register.rs::dynamic_register",
+]
+
+[[control]]
+id = "dynreg-client-starts-disabled"
+boundary = "dynamic-registration"
+stride = ["E"]
+claim = "`dynamic_register`'s handler constructs its `ClientRow` with `is_disabled: true` -- a self-registered client can never obtain a token until an administrator explicitly enables it, the same gate a first-party client never needs."
+keys_on = ["whether the client was registered through this endpoint"]
+evidence = [
+  "rfc:095#security-invariants",
+  "test:sui-id::e2e::r094_m2a_c15_dynamic_register::a_c15_dynamic_register",
   "code:crates/sui-id/src/http/handlers/dynamic_register.rs::dynamic_register",
 ]
 

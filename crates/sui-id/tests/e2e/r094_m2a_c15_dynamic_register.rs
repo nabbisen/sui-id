@@ -99,6 +99,10 @@ async fn a_c15_dynamic_register() {
         sui_id_store::models::RegistrationSource::Dynamic,
         "registered_via is stamped, not left at the clients table's default"
     );
+    assert!(
+        row.is_disabled,
+        "a dynamically registered client starts disabled -- an administrator must enable it"
+    );
 
     let last = sui_id_store::repos::audit::recent(&state.db, 1)
         .await
