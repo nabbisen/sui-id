@@ -356,8 +356,8 @@ outbound = []
 stores = ["client_registration_token"]
 stride.S = { threat = "a caller presents an unapproved `software_statement` to have sui-id trust metadata it did not itself validate, or registers a confidential client under the native-app loopback redirect profile meant only for public clients.", controls = ["dynreg-software-statement-and-profile-rejected"] }
 stride.T = { threat = "the registration envelope or a redirect_uri is crafted to smuggle a second value past the closed-profile validation (a duplicate member, a mixed https/loopback profile, a non-numeric \"localhost\"), or two concurrent requests both consume the same one-time registration token and both create a client, or a spent/expired/revoked token is accepted a second time.", controls = ["dynreg-metadata-closed-profile-validated", "dynreg-token-single-use-atomic"] }
-stride.R = { threat = "the registration audit event (C15, `client.dynamic_register`) is made to carry the bearer token, its digest, the generated client secret, or a full metadata URI, rather than only what an operator needs to find the row.", controls = ["dynreg-audit-no-sensitive-data"] }
-stride.I = { threat = "the registration response, or an error path, leaks the bearer token or another caller's data through caching or a URL.", controls = ["dynreg-response-no-store-no-url-leak"] }
+stride.R = { not_applicable = "Each committed registration (one transaction, RFC 094 C15) writes exactly one audit event, and a rollback writes none -- the same atomicity `dynreg-token-single-use-atomic` already covers (its own evidence now includes `c15_registers_consumes_the_token_once_and_stamps_registered_via`, the exactly-one-event assertion, and the two zero-event-on-rollback tests). Not a second, independent property of this boundary." }
+stride.I = { threat = "the registration response, or an error path, leaks the bearer token or another caller's data through caching or a URL; or the registration audit event (C15, `client.dynamic_register`) is made to carry the bearer token, its digest, the generated client secret, or a full metadata URI, rather than only what an operator needs to find the row.", controls = ["dynreg-response-no-store-no-url-leak", "dynreg-audit-no-sensitive-data"] }
 stride.D = { threat = "an unauthenticated caller drives unlimited registration attempts against one IP, or a request this deployment can never accept still costs a full parse, Argon2 hash, or database round-trip before it is refused.", controls = ["dynreg-endpoint-rate-limited-and-cheap-pre-check", "dynreg-envelope-bounded"] }
 stride.E = { threat = "a malformed request, which could never have produced a client, still consumes the one-time token, letting a caller exhaust another legitimate holder's registration budget for free, or a self-registered client gains the privileges of an administrator-reviewed one before any administrator looks at it.", controls = ["dynreg-malformed-body-does-not-burn-the-token", "dynreg-client-starts-disabled"] }
 
@@ -1327,6 +1327,7 @@ evidence = [
   "test:sui-id-store::repos::client_registration_token::tests::revoke_blocks_consume",
   "test:sui-id-store::commands::tests::runner::dynamic_registration::c15_an_invalid_token_rolls_back_and_writes_nothing",
   "test:sui-id-store::commands::tests::runner::dynamic_registration::c15_injected_append_failure_leaves_the_token_unspent_and_no_client_row",
+  "test:sui-id-store::commands::tests::runner::dynamic_registration::c15_registers_consumes_the_token_once_and_stamps_registered_via",
   "test:sui-id::e2e::r094_m2a_c15_dynamic_register::an_exhausted_token_is_refused",
   "code:crates/sui-id-store/src/repos/client_registration_token.rs::consume_within_tx",
 ]
@@ -1427,7 +1428,7 @@ evidence = [
 [[control]]
 id = "dynreg-audit-no-sensitive-data"
 boundary = "dynamic-registration"
-stride = ["R"]
+stride = ["I"]
 claim = "C15's own event (`client.dynamic_register`) carries exactly one attribute, `client_name` (`C15_DYNAMIC_REGISTER`'s own `attributes` list) -- the enum variant that builds it, `C15Event::Registered { client_id, client_name }`, structurally has no field to leak the bearer token, its digest, the generated secret, or a redirect_uri through, since it never receives them. RFC 095's own invariant (\"Audit data never contains registration bearer/digest, generated secret/hash, or full metadata URIs\") is checked here against the real row's note, not just read from the descriptor."
 keys_on = ["the Registered event's own fields"]
 evidence = [
