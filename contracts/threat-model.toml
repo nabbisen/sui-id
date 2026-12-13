@@ -1317,7 +1317,7 @@ revisit_when = "docs/src/reference/configuration.md's bind_dn row states the lea
 id = "dynreg-token-single-use-atomic"
 boundary = "dynamic-registration"
 stride = ["T"]
-claim = "`register_client_dynamically` (RFC 094 C15): `consume_within_tx` and `clients::create_within_tx` run inside the same Class-A transaction. `consume_within_tx` refuses (returns `false`, mapped to `StoreError::NotFound`) a token that is unknown, revoked, expired, or already at `max_uses` -- no client row is created on any of those branches, and the whole transaction's own isolation (not a second guard) is what two concurrent requests against the same token serialize against."
+claim = "`register_client_dynamically` (RFC 094 C15): `consume_within_tx` and `clients::create_within_tx` run inside the same Class-A transaction. `consume_within_tx` refuses (returns `false`, mapped to `StoreError::NotFound`) a token that is unknown, revoked, expired, or already at `max_uses` -- no client row is created on any of those branches, and the whole transaction's own isolation (not a second guard) is what two concurrent requests against the same token serialize against. A failure after the token is consumed but before commit (an injected audit-append failure) rolls back all three durable resources together -- the token is left unspent, not spent-with-no-client."
 keys_on = ["the token row's revoked_at, expires_at, max_uses and used_count"]
 evidence = [
   "rfc:095",
@@ -1325,6 +1325,7 @@ evidence = [
   "test:sui-id-store::repos::client_registration_token::tests::consume_exhausted_token_returns_false",
   "test:sui-id-store::repos::client_registration_token::tests::revoke_blocks_consume",
   "test:sui-id-store::commands::tests::runner::dynamic_registration::c15_an_invalid_token_rolls_back_and_writes_nothing",
+  "test:sui-id-store::commands::tests::runner::dynamic_registration::c15_injected_append_failure_leaves_the_token_unspent_and_no_client_row",
   "test:sui-id::e2e::r094_m2a_c15_dynamic_register::an_exhausted_token_is_refused",
   "code:crates/sui-id-store/src/repos/client_registration_token.rs::consume_within_tx",
 ]
