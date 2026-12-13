@@ -355,10 +355,10 @@ entry_points = ["POST /oauth2/register"]
 outbound = []
 stores = ["client_registration_token"]
 stride.S = { threat = "a caller presents an unapproved `software_statement` to have sui-id trust metadata it did not itself validate, or registers a confidential client under the native-app loopback redirect profile meant only for public clients.", controls = ["dynreg-software-statement-and-profile-rejected"] }
-stride.T = { threat = "the registration envelope or a redirect_uri is crafted to smuggle a second value past the closed-profile validation (a duplicate member, a mixed https/loopback profile, a non-numeric \"localhost\").", controls = ["dynreg-metadata-closed-profile-validated"] }
-stride.R = { threat = "two concurrent requests both consume the same one-time registration token and both create a client, or a spent/expired/revoked token is accepted a second time.", controls = ["dynreg-token-single-use-atomic"] }
+stride.T = { threat = "the registration envelope or a redirect_uri is crafted to smuggle a second value past the closed-profile validation (a duplicate member, a mixed https/loopback profile, a non-numeric \"localhost\"), or two concurrent requests both consume the same one-time registration token and both create a client, or a spent/expired/revoked token is accepted a second time.", controls = ["dynreg-metadata-closed-profile-validated", "dynreg-token-single-use-atomic"] }
+stride.R = { threat = "the registration audit event (C15, `client.dynamic_register`) is made to carry the bearer token, its digest, the generated client secret, or a full metadata URI, rather than only what an operator needs to find the row.", controls = ["dynreg-audit-no-sensitive-data"] }
 stride.I = { threat = "the registration response, or an error path, leaks the bearer token or another caller's data through caching or a URL.", controls = ["dynreg-response-no-store-no-url-leak"] }
-stride.D = { not_applicable = "A rejected or malformed request costs one bounded-size parse and validation pass, already covered by the same request-body bounds every other JSON-accepting endpoint has (RFC 096's `response_bounds`-style caps); this boundary names no cost property of its own beyond that." }
+stride.D = { threat = "an unauthenticated caller drives unlimited registration attempts against one IP, or a request this deployment can never accept still costs a full parse, Argon2 hash, or database round-trip before it is refused.", controls = ["dynreg-endpoint-rate-limited-and-cheap-pre-check", "dynreg-envelope-bounded"] }
 stride.E = { threat = "a malformed request, which could never have produced a client, still consumes the one-time token, letting a caller exhaust another legitimate holder's registration budget for free.", controls = ["dynreg-malformed-body-does-not-burn-the-token"] }
 
 [[boundary]]
@@ -1316,7 +1316,7 @@ revisit_when = "docs/src/reference/configuration.md's bind_dn row states the lea
 [[control]]
 id = "dynreg-token-single-use-atomic"
 boundary = "dynamic-registration"
-stride = ["R"]
+stride = ["T"]
 claim = "`register_client_dynamically` (RFC 094 C15): `consume_within_tx` and `clients::create_within_tx` run inside the same Class-A transaction. `consume_within_tx` refuses (returns `false`, mapped to `StoreError::NotFound`) a token that is unknown, revoked, expired, or already at `max_uses` -- no client row is created on any of those branches, and the whole transaction's own isolation (not a second guard) is what two concurrent requests against the same token serialize against."
 keys_on = ["the token row's revoked_at, expires_at, max_uses and used_count"]
 evidence = [
@@ -1381,5 +1381,44 @@ evidence = [
   "rfc:122",
   "test:sui-id::e2e::r122::dynamic_registration_response_is_no_store_and_never_a_url",
   "code:crates/sui-id/src/http/handlers/dynamic_register.rs::dynamic_register",
+]
+
+[[control]]
+id = "dynreg-endpoint-rate-limited-and-cheap-pre-check"
+boundary = "dynamic-registration"
+stride = ["D"]
+claim = "`dynamic_register`'s handler calls `enforce_rate_limit(..., RateLimitKey::DynamicRegister, ip, ...)` as its first statement, after the `Bytes` extractor has already decoded the body (itself bounded by axum's own default body limit, 2 MiB, applied automatically since this deployment adds no `DefaultBodyLimit` layer of its own -- `axum-core` 0.5.6's `DEFAULT_LIMIT`, `ext_traits/request.rs:319`). The registration token is then checked read-only (`client_registration_token::looks_valid`), costing a small fraction of one Argon2 hash, before the envelope is parsed or any client secret is hashed -- an unknown or exhausted token is refused cheaply, before the more expensive checks below ever run."
+keys_on = ["the caller's IP", "the registration token's own validity"]
+evidence = [
+  "rfc:095",
+  "test:sui-id::e2e::r095_m3_stage3_response::too_many_registration_attempts_from_one_ip_get_429",
+  "test:sui-id::e2e::r095_m3_stage3_response::an_unknown_token_costs_a_small_fraction_of_one_hash",
+  "code:crates/sui-id/src/http/handlers/dynamic_register.rs::dynamic_register",
+]
+
+[[control]]
+id = "dynreg-envelope-bounded"
+boundary = "dynamic-registration"
+stride = ["D"]
+claim = "`parse_envelope` refuses a body over `MAX_ENVELOPE_BYTES` (64 KiB), nesting deeper than `MAX_ENVELOPE_DEPTH` (16), or more than `MAX_ENVELOPE_MEMBERS` (128) top-level members, before any typed deserialization. These run after the rate limit and the read-only token check, not before: the handler's own comment calls the token check \"ahead of the body\", but the `Bytes` extractor has already read the whole body (up to axum's 2 MiB default) before the handler's first statement runs -- what the token check is actually ahead of is parsing the body, not reading it. The comment is imprecise; this claim states what the code does, not what the comment says, and the comment was not changed."
+keys_on = ["the request body's byte length, JSON nesting depth, and top-level member count"]
+evidence = [
+  "rfc:095",
+  "test:sui-id::dynamic_registration_validation::tests::too_large_a_body_is_rejected",
+  "test:sui-id::dynamic_registration_validation::tests::too_many_top_level_members_is_rejected",
+  "test:sui-id::dynamic_registration_validation::tests::too_deep_a_body_is_rejected",
+  "code:crates/sui-id/src/http/dynamic_registration_validation.rs::parse_envelope",
+]
+
+[[control]]
+id = "dynreg-audit-no-sensitive-data"
+boundary = "dynamic-registration"
+stride = ["R"]
+claim = "C15's own event (`client.dynamic_register`) carries exactly one attribute, `client_name` (`C15_DYNAMIC_REGISTER`'s own `attributes` list) -- the enum variant that builds it, `C15Event::Registered { client_id, client_name }`, structurally has no field to leak the bearer token, its digest, the generated secret, or a redirect_uri through, since it never receives them. RFC 095's own invariant (\"Audit data never contains registration bearer/digest, generated secret/hash, or full metadata URIs\") is checked here against the real row's note, not just read from the descriptor."
+keys_on = ["the Registered event's own fields"]
+evidence = [
+  "rfc:095#security-invariants",
+  "test:sui-id-store::commands::tests::runner::dynamic_registration::c15_audit_note_carries_only_the_declared_attribute",
+  "code:crates/sui-id-store/src/commands.rs::register_client_dynamically",
 ]
 
