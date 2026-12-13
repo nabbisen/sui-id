@@ -24,10 +24,11 @@
 //!
 //! - **No background queue of its own** — the persistent outbox
 //!   (`outbox` submodule, RFC 001) is that queue for one call site.
-//!   Most sends are inline: the caller awaits the result (the SMTP
-//!   timeout is short — a few seconds — and on failure we record an
-//!   audit event and let the user-facing response continue; see the
-//!   v0.22.0 CHANGELOG entry). **`/forgot-password`'s send is not one
+//!   Most sends are inline: the caller awaits the result (the whole
+//!   SMTP session is bounded to [`SMTP_SESSION_TIMEOUT`] — and on
+//!   failure we record an audit event and let the user-facing response
+//!   continue; see the v0.22.0 CHANGELOG entry). **`/forgot-password`'s
+//!   send is not one
 //!   of them**: RFC 124 D1 moved that whole call, lookup and all, to
 //!   a task the handler does not await, specifically so a caller
 //!   cannot measure it. Do not assume every `MailSender::send` call
@@ -48,11 +49,39 @@ mod tests;
 use crate::errors::{CoreError, CoreResult};
 use crate::time::SharedClock;
 use mail_builder::MessageBuilder;
+use std::time::Duration;
 use sui_id_store::Database;
 use sui_id_store::repos::smtp_config;
 use tokio::sync::Mutex;
 use wasm_smtp::SmtpClient;
 use wasm_smtp_tokio::{TokioPlainTransport, TokioTlsTransport};
+
+/// The whole SMTP session -- connect through `QUIT` -- is bounded to this,
+/// not merely one read of it. Neither `wasm-smtp` nor `wasm-smtp-tokio` add
+/// a timeout of their own (confirmed: no `timeout`, deadline, or `Duration`
+/// in either crate's source, apart from an `is_timeout` error classifier);
+/// a peer that accepts the connection and never answers, or answers one
+/// byte at a time forever, previously hung `run_smtp_session` with no
+/// bound at all. No operator setting: a stuck session already fails the
+/// outbox's existing retry/backoff the same as any other send failure, so
+/// there is nothing for an operator to tune.
+const SMTP_SESSION_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Runs `run_smtp_session` under a whole-session [`tokio::time::timeout`],
+/// not a per-read one: a peer that keeps sending (a byte, a continuation
+/// line) passes any per-read bound and would still hang forever without
+/// this. On timeout, the error reads like every other SMTP failure this
+/// module returns, so callers (and their `{e}` formatting) need no special
+/// case for it.
+async fn bounded_session(
+    timeout: Duration,
+    session: impl std::future::Future<Output = Result<(), Box<dyn std::error::Error + Send + Sync>>>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    match tokio::time::timeout(timeout, session).await {
+        Ok(result) => result,
+        Err(_) => Err(format!("SMTP session timed out after {}s", timeout.as_secs()).into()),
+    }
+}
 
 /// One outgoing email. `text_body` is required (a plain-text
 /// fallback is always present); `html_body` is optional. When both
@@ -90,7 +119,7 @@ pub struct MailSendOutcome {
 /// `Arc<dyn MailSender>` from `AppState`.
 pub trait MailSender: Send + Sync {
     /// Send one email. Implementations must not block longer than
-    /// their internal timeout. Most callers await this with an HTTP
+    /// [`SMTP_SESSION_TIMEOUT`]. Most callers await this with an HTTP
     /// response on the other side; `/forgot-password`'s does not
     /// (RFC 124 D1) — check the call site before assuming which.
     fn send<'a>(
@@ -120,6 +149,11 @@ pub struct SmtpMailSender {
     /// EHLO name (some relays inspect it for SPF) can configure
     /// it here.
     ehlo_hostname: String,
+    /// [`SMTP_SESSION_TIMEOUT`] by default; overridable only through
+    /// [`Self::with_session_timeout`], the same test-only seam
+    /// `HttpHibpClient::with_timeout` uses, so tests can use a short
+    /// bound instead of waiting out the real one.
+    session_timeout: Duration,
 }
 
 impl SmtpMailSender {
@@ -127,7 +161,13 @@ impl SmtpMailSender {
         Self {
             db,
             ehlo_hostname: ehlo_hostname.into(),
+            session_timeout: SMTP_SESSION_TIMEOUT,
         }
+    }
+
+    pub fn with_session_timeout(mut self, timeout: Duration) -> Self {
+        self.session_timeout = timeout;
+        self
     }
 
     /// One-shot connectivity check used by the `/admin/settings/email`
@@ -146,9 +186,12 @@ impl SmtpMailSender {
             .await?
             .ok_or_else(|| CoreError::BadRequest("SMTP is not configured".into()))?;
         let password = smtp_config::decrypt_password(&cfg, self.db.key()).await?;
-        run_smtp_session(&cfg, password.as_deref(), &self.ehlo_hostname, None)
-            .await
-            .map_err(|e| CoreError::BadRequest(format!("SMTP test failed: {e}")))?;
+        bounded_session(
+            self.session_timeout,
+            run_smtp_session(&cfg, password.as_deref(), &self.ehlo_hostname, None),
+        )
+        .await
+        .map_err(|e| CoreError::BadRequest(format!("SMTP test failed: {e}")))?;
         Ok(())
     }
 }
@@ -170,12 +213,15 @@ impl MailSender for SmtpMailSender {
             let from = cfg.from_address.clone();
             let subject = mail.subject.clone();
             let to_addr = mail.to.clone();
-            run_smtp_session(&cfg, password.as_deref(), &self.ehlo_hostname, Some(&mail))
-                .await
-                .map_err(|e| {
-                    tracing::warn!(error = %e, "SMTP send failed");
-                    CoreError::BadRequest(format!("SMTP send failed: {e}"))
-                })?;
+            bounded_session(
+                self.session_timeout,
+                run_smtp_session(&cfg, password.as_deref(), &self.ehlo_hostname, Some(&mail)),
+            )
+            .await
+            .map_err(|e| {
+                tracing::warn!(error = %e, "SMTP send failed");
+                CoreError::BadRequest(format!("SMTP send failed: {e}"))
+            })?;
             Ok(MailSendOutcome {
                 from,
                 to: to_addr,
