@@ -68,6 +68,10 @@ mod directory_stand_in {
         /// answered; every bind after that -- the decoy or user bind that
         /// follows the search -- gets no answer.
         MissWithSilentUserBind,
+        /// The search finds one entry (unlike `Miss`), and the second bind
+        /// -- the user bind against that entry's own dn, not a decoy's --
+        /// is answered `invalidCredentials` (rc 49), not success.
+        HitThenWrongPassword,
     }
 
     fn cfg() -> LdapUserSourceConfig {
@@ -91,11 +95,24 @@ mod directory_stand_in {
     const BIND_REQUEST: u8 = 0x60;
     const SEARCH_REQUEST: u8 = 0x63;
 
-    fn bind_response(message_id: u8) -> Vec<u8> {
-        // LDAPMessage { messageID, BindResponse { resultCode: success,
+    fn bind_response(message_id: u8, result_code: u8) -> Vec<u8> {
+        // LDAPMessage { messageID, BindResponse { resultCode,
         // matchedDN: "", diagnosticMessage: "" } }
         vec![
-            0x30, 0x0c, 2, 1, message_id, 0x61, 7, 0x0a, 1, 0, 4, 0, 4, 0,
+            0x30,
+            0x0c,
+            2,
+            1,
+            message_id,
+            0x61,
+            7,
+            0x0a,
+            1,
+            result_code,
+            4,
+            0,
+            4,
+            0,
         ]
     }
 
@@ -150,7 +167,17 @@ mod directory_stand_in {
                         if matches!(reply, Reply::MissWithSilentUserBind) && binds_seen > 1 {
                             continue;
                         }
-                        if socket.write_all(&bind_response(message_id)).await.is_err() {
+                        let rc = if matches!(reply, Reply::HitThenWrongPassword) && binds_seen == 2
+                        {
+                            49 // invalidCredentials: the user bind against the found entry.
+                        } else {
+                            0
+                        };
+                        if socket
+                            .write_all(&bind_response(message_id, rc))
+                            .await
+                            .is_err()
+                        {
                             return;
                         }
                     }
@@ -164,6 +191,22 @@ mod directory_stand_in {
                         }
                         tokio::time::sleep(Duration::from_millis(300)).await;
                     },
+                    SEARCH_REQUEST if matches!(reply, Reply::HitThenWrongPassword) => {
+                        if socket
+                            .write_all(&search_result_entry(message_id))
+                            .await
+                            .is_err()
+                        {
+                            return;
+                        }
+                        if socket
+                            .write_all(&search_result_done(message_id))
+                            .await
+                            .is_err()
+                        {
+                            return;
+                        }
+                    }
                     SEARCH_REQUEST
                         if socket
                             .write_all(&search_result_done(message_id))
@@ -313,6 +356,21 @@ mod directory_stand_in {
             *seen.lock().expect("lock"),
             vec![BIND_REQUEST, SEARCH_REQUEST],
             "user_bind must refuse the empty password before sending anything"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_found_entrys_wrong_password_bind_reads_the_same_as_a_miss() {
+        let (ldap, seen) = start(Reply::HitThenWrongPassword).await;
+        let src = LdapUserSource::new(cfg());
+        let result = src.authenticate_on(ldap, "bob", "wrong").await;
+        assert!(matches!(result, Ok(None)), "{result:?}");
+        assert_eq!(
+            *seen.lock().expect("lock"),
+            vec![BIND_REQUEST, SEARCH_REQUEST, BIND_REQUEST],
+            "service bind, search (a hit this time), and the user bind against \
+             the found entry's own dn -- answered rc 49 (invalidCredentials), \
+             read by user_bind as `false` the same as any other non-zero rc"
         );
     }
 }
