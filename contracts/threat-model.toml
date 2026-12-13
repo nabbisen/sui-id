@@ -344,7 +344,7 @@ stride.T = { threat = "An authorization code is redeemed by a client other than 
 stride.R = { threat = "A revocation or a refresh-token rotation happens with no durable record, or the audit trail cannot distinguish a normal rotation from a detected reuse.", controls = ["token-refresh-rotation-exactly-one-winner", "token-revoke-audited"], residuals = ["token-revoke-audit-row-not-guaranteed"] }
 stride.I = { threat = "Client-authentication timing or response shape distinguishes an unknown/disabled client from a wrong secret (RFC 123 D1-D4); or introspection or revocation reveals or acts on one client's token state for a different, unrelated client.", controls = ["token-client-auth-timing-uniform", "token-introspect-cross-client-opaque", "token-revoke-cross-client-inert"], residuals = ["token-client-auth-distinguishing-rejections-untested"] }
 stride.D = { threat = "An unauthenticated or low-cost caller drives unlimited Argon2 verifications against /oauth2/introspect, /oauth2/revoke, or /oauth2/token.", controls = ["token-rate-limit-buckets", "token-endpoint-rate-limited"] }
-stride.E = { threat = "A stolen, already-rotated refresh token is replayed to keep obtaining access after the legitimate client rotated past it; or a refresh exchange returns scope broader than the client's current policy.", controls = ["token-refresh-rotation-exactly-one-winner", "token-refresh-scope-recheck"] }
+stride.E = { threat = "A stolen, already-rotated refresh token is replayed to keep obtaining access after the legitimate client rotated past it; or a refresh exchange returns scope broader than the client's current policy, or succeeds for a grant type the client's current registration no longer lists (answers RFC 095's rule 6, \"runtime grant/auth/redirect behavior cannot exceed the metadata returned at registration\", for its own grant/scope half -- `dynamic-registration`'s own boundary names this control).", controls = ["token-refresh-rotation-exactly-one-winner", "token-refresh-grant-and-scope-recheck"] }
 
 [[boundary]]
 id = "dynamic-registration"
@@ -964,13 +964,14 @@ evidence = [
 ]
 
 [[control]]
-id = "token-refresh-scope-recheck"
+id = "token-refresh-grant-and-scope-recheck"
 boundary = "oauth-token-endpoint"
 stride = ["E"]
-claim = "`exchange_refresh` calls `enforce_scope_policy(&client.allowed_scopes, &preliminary.scope, &client.name)` against the client's *current* allowed_scopes, not the scope stamped on the refresh-token row at issuance -- narrowing a client's policy after tokens were issued takes effect on their next refresh."
-keys_on = ["client.allowed_scopes", "the refresh token row's stamped scope"]
+claim = "RFC 095's rule \"runtime grant/auth/redirect behavior cannot exceed the metadata returned at registration\" (dynamic-registration's own invariant, enforced here): `exchange_refresh` re-checks two independent things against the client's *current* row, not what was true at issuance -- `refresh_token` must be among the client's stored `grant_types` (never checked before RFC 095 M3 stage 4b; a client that never registered for refresh could previously always exchange one anyway), and `enforce_scope_policy(&client.allowed_scopes, &preliminary.scope, &client.name)` runs against the client's *current* allowed_scopes, not the scope stamped on the refresh-token row at issuance -- narrowing either takes effect on the client's next refresh."
+keys_on = ["client.grant_types", "client.allowed_scopes", "the refresh token row's stamped scope"]
 evidence = [
   "rfc:095",
+  "test:sui-id::e2e::r095_m3_stage4b_enforce_matrix::refresh_is_refused_when_the_clients_grant_types_omit_refresh_token",
   "test:sui-id::e2e::r095_m3_stage4b_enforce_matrix::refresh_is_refused_after_the_clients_scope_policy_is_narrowed",
   "code:crates/sui-id-core/src/oidc/authorize.rs::exchange_refresh",
 ]
