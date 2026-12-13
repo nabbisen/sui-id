@@ -339,9 +339,9 @@ entry_points = [
 ]
 outbound = []
 stores = ["auth_codes", "refresh_tokens", "signing_keys", "revoked_access_tokens", "scope_definition"]
-stride.S = { threat = "A caller claims to be a confidential client it is not, by guessing or brute-forcing its client_secret; or a public client presents a client_secret anyway.", controls = ["token-client-auth-secret-match"], residuals = ["token-public-client-no-secret-untested", "token-confidential-secret-absent-untested"] }
+stride.S = { threat = "A caller claims to be a confidential client it is not, by guessing or brute-forcing its client_secret; or a public client presents a client_secret anyway.", controls = ["token-client-auth-secret-match", "token-public-client-secret-rejected"], residuals = ["token-confidential-secret-absent-untested"] }
 stride.T = { threat = "An authorization code is redeemed by a client other than the one it was issued to, with a code_verifier that does not match its PKCE challenge, or a second time.", controls = ["token-code-binding", "token-pkce-verify", "token-code-single-use"] }
-stride.R = { threat = "A revocation or a refresh-token rotation happens with no durable record, or the audit trail cannot distinguish a normal rotation from a detected reuse.", controls = ["token-refresh-rotation-exactly-one-winner", "token-revoke-audited"] }
+stride.R = { threat = "A revocation or a refresh-token rotation happens with no durable record, or the audit trail cannot distinguish a normal rotation from a detected reuse.", controls = ["token-refresh-rotation-exactly-one-winner", "token-revoke-audited"], residuals = ["token-revoke-audit-row-not-guaranteed"] }
 stride.I = { threat = "Client-authentication timing or response shape distinguishes an unknown/disabled client from a wrong secret (RFC 123 D1-D4); or introspection or revocation reveals or acts on one client's token state for a different, unrelated client.", controls = ["token-client-auth-timing-uniform", "token-introspect-cross-client-opaque", "token-revoke-cross-client-inert"], residuals = ["token-client-auth-distinguishing-rejections-untested"] }
 stride.D = { threat = "An unauthenticated or low-cost caller drives unlimited Argon2 verifications against /oauth2/introspect, /oauth2/revoke, or /oauth2/token.", controls = ["token-rate-limit-buckets", "token-endpoint-rate-limited"] }
 stride.E = { threat = "A stolen, already-rotated refresh token is replayed to keep obtaining access after the legitimate client rotated past it; or a refresh exchange returns scope broader than the client's current policy.", controls = ["token-refresh-rotation-exactly-one-winner", "token-refresh-scope-recheck"] }
@@ -374,9 +374,9 @@ stores = [
   "federation_mfa_pending",
   "federation_webauthn_ceremony",
 ]
-stride.S = { threat = "a hostile or on-path party impersonates the configured provider: a discovery document claims an issuer sui-id did not configure, an ID token is accepted without its signature being checked against that provider's own keys, or a token the provider issued to a different client is accepted here.", controls = ["fed-discovery-issuer-and-origin-pinned", "fed-id-token-cryptographically-verified", "fed-identity-claims-bound-to-client"] }
-stride.T = { threat = "a hostile or compromised provider redirects the egress client somewhere else, or an ID token's claims (signature, exp, nbf) are tampered with in transit or forged.", controls = ["fed-egress-ssrf-and-redirect-blocked", "fed-id-token-cryptographically-verified"] }
-stride.R = { threat = "an authorization response (code + state) from one federation attempt is replayed against a different, or the same, attempt, or claimed twice -- the nonce binds a specific upstream round-trip to the attempt that started it, and the claim is bound to the browser that started it too.", controls = ["fed-nonce-matched-per-attempt", "fed-attempt-claimed-once-and-browser-bound"] }
+stride.S = { threat = "a hostile or on-path party impersonates the configured provider: a discovery document claims an issuer sui-id did not configure, an ID token is accepted without its signature being checked against that provider's own keys, a token the provider issued to a different client is accepted here, or a different browser claims someone else's pending federation attempt.", controls = ["fed-discovery-issuer-and-origin-pinned", "fed-id-token-cryptographically-verified", "fed-identity-claims-bound-to-client", "fed-attempt-claimed-once-and-browser-bound"] }
+stride.T = { threat = "a hostile or compromised provider redirects the egress client somewhere else, an ID token's claims (signature, exp, nbf) are tampered with in transit or forged, or a federation attempt's callback is claimed a second time.", controls = ["fed-egress-ssrf-and-redirect-blocked", "fed-id-token-cryptographically-verified", "fed-attempt-claimed-once-and-browser-bound"] }
+stride.R = { threat = "an authorization response (code + state) from one federation attempt is replayed against a different attempt -- the nonce binds a specific upstream round-trip to the attempt that started it.", controls = ["fed-nonce-matched-per-attempt"] }
 stride.I = { threat = "a federation error path becomes an oracle: whether a presented, unverified email collides with an existing local account, or an injected `fed_error` value, leaks through the login page to an unauthenticated caller.", controls = ["fed-error-paths-no-oracle-no-reflection"] }
 stride.D = { threat = "a hostile provider returns an oversized, deeply-nested, or key-flooded discovery/JWKS document to exhaust sui-id's parser or memory on every login attempt.", controls = ["fed-provider-response-bounded"] }
 stride.E = { threat = "the federation egress client is used to reach an internal-only service (cloud metadata endpoint, loopback, private range) that a public-internet-facing provider could not otherwise make sui-id contact.", controls = ["fed-egress-ssrf-and-redirect-blocked"] }
@@ -792,11 +792,26 @@ evidence = [
 id = "token-client-auth-secret-match"
 boundary = "oauth-token-endpoint"
 stride = ["S"]
-claim = "`authenticate_client`'s confidential-client path returns an error from exactly three places: no stored secret (`client.secret_hash` is `None`), no secret presented (`secret` is `None`), and a wrong one (`crate::password::verify_password(provided, stored).await.map_err(|_| ...invalid_client(\"client authentication failed\"))`) -- `Ok(())` is returned only when a presented secret verifies against the stored hash. This control's own test exercises the third; see `token-confidential-secret-absent-untested` for the first two."
-keys_on = ["the provided client_secret", "client.secret_hash"]
+claim = "`authenticate_client`'s confidential-client path returns an error from seven places: no stored secret (`client.secret_hash` is `None`); no secret presented (`secret` is `None`); a stored `token_endpoint_auth_method` this build does not recognise; `none` recorded on a confidential row (an inconsistent combination no write path produces); `client_secret_basic` presented in the body instead of via Basic; `client_secret_post` presented via Basic instead of in the body; and a wrong secret (`crate::password::verify_password(provided, stored).await.map_err(|_| ...invalid_client(\"client authentication failed\"))`) -- `Ok(())` is returned only when none of the above holds and a presented secret verifies against the stored hash. This control's own tests exercise the last of the seven and three of the method-mismatch branches; see `token-confidential-secret-absent-untested` for the first two, and `token-client-auth-distinguishing-rejections-untested` for the `none`-on-confidential branch."
+keys_on = ["the provided client_secret", "client.secret_hash", "client.token_endpoint_auth_method"]
 evidence = [
   "rfc:123",
   "test:sui-id::e2e::rfc6749_error_format::token_wrong_client_secret_returns_invalid_client_401",
+  "test:sui-id::e2e::r095_m3_stage4b_enforce_matrix::row4_basic_method_with_secret_in_body_rejects",
+  "test:sui-id::e2e::r095_m3_stage4b_enforce_matrix::row6_post_method_with_basic_header_rejects",
+  "test:sui-id::e2e::r095_m3_stage4b_enforce_matrix::an_unparseable_stored_auth_method_refuses_rather_than_exempts",
+  "code:crates/sui-id-core/src/oidc/authorize.rs::authenticate_client",
+]
+
+[[control]]
+id = "token-public-client-secret-rejected"
+boundary = "oauth-token-endpoint"
+stride = ["S"]
+claim = "`authenticate_client`'s row 1 (RFC 095 M3 stage 4b §3): a public client (`!client.confidential`) presenting a client_secret anyway is refused via `dummy_reject`, not silently accepted -- a public client has no secret to check against, so a presented one authenticates nobody who could not already authenticate without it (the RFC's own design note: \"low severity, a conformance gap and not a bypass\"), but it must be refused, not silently ignored, and is."
+keys_on = ["client.confidential", "the provided client_secret"]
+evidence = [
+  "rfc:095",
+  "test:sui-id::e2e::r095_m3_stage4b_enforce_matrix::row1_none_method_rejects_any_presented_secret",
   "code:crates/sui-id-core/src/oidc/authorize.rs::authenticate_client",
 ]
 
@@ -899,7 +914,7 @@ evidence = [
 id = "token-endpoint-rate-limited"
 boundary = "oauth-token-endpoint"
 stride = ["D"]
-claim = "`token`'s handler calls `enforce_rate_limit(..., RateLimitKey::Token, ip, ...)` first, before the form body is parsed into a grant -- a per-IP bucket (`Limiter::new(60, 60)`, `ratelimit.rs`) bounds `/oauth2/token` the same way `enforce_client_endpoint_rate_limits` bounds `/oauth2/introspect` and `/oauth2/revoke`, so a caller cannot drive unlimited Argon2 verifications there either."
+claim = "`token`'s handler calls `enforce_rate_limit(..., RateLimitKey::Token, ip, ...)` as its first statement, after the `Form` extractor has already decoded the body, and before any client lookup or Argon2 verification -- the limiter is keyed on the caller's IP (`limiter.check(key.as_str(), ip, ...)`, established by code read: the cited test sends every request from one address, showing the bucket fires, not that it is keyed by address rather than a constant), bounding `/oauth2/token` the same way `enforce_client_endpoint_rate_limits` bounds `/oauth2/introspect` and `/oauth2/revoke`, so a caller cannot drive unlimited Argon2 verifications there either."
 keys_on = ["the caller's IP"]
 evidence = [
   "rfc:123",
@@ -951,20 +966,9 @@ evidence = [
 # ── residuals (stage 2 part 2: `oauth-token-endpoint`) ───────────────────
 
 [[residual]]
-id = "token-public-client-no-secret-untested"
-boundary = "oauth-token-endpoint"
-risk = "`authenticate_client`'s row 1 (RFC 095 M3 stage 4b §3): a public client presenting a client_secret anyway is refused via `dummy_reject`, not silently accepted -- correct by code read, but no test exercises this specific branch (confirmed: no test anywhere asserts a public client's own presented secret is refused rather than ignored). The RFC's own design note calls the underlying gap, if it ever regressed, \"low severity, a conformance gap and not a bypass\": a public client has no secret to check against, so a presented one authenticates nobody who could not already authenticate without it."
-likelihood = "low"
-impact = "low"
-rating = "low"
-accepted_by = ""
-accepted_words = ""
-revisit_when = "a test is added for this branch, or the owner accepts this residual"
-
-[[residual]]
 id = "token-confidential-secret-absent-untested"
 boundary = "oauth-token-endpoint"
-risk = "`authenticate_client`'s other two confidential-path error exits -- a confidential client with no stored secret (`client.secret_hash` is `None`), and no secret presented at all (`secret` is `None`) -- are each refused via `dummy_reject`, not treated as a match or silently skipped, correct by code read. No test exercises either branch specifically: `token_wrong_client_secret_returns_invalid_client_401` (`token-client-auth-secret-match`'s own evidence) presents a real, wrong secret, exercising only the third exit."
+risk = "`authenticate_client`'s other two confidential-path error exits -- a confidential client with no stored secret (`client.secret_hash` is `None`), and no secret presented at all (`secret` is `None`) -- are each refused via `dummy_reject`, not treated as a match or silently skipped, correct by code read. No test exercises either branch specifically: `token_wrong_client_secret_returns_invalid_client_401` (`token-client-auth-secret-match`'s own evidence) presents a real, wrong secret, exercising only the seventh of the seven exits that control now names."
 likelihood = "low"
 impact = "low"
 rating = "low"
@@ -975,13 +979,24 @@ revisit_when = "a test is added for either branch, or the owner accepts this res
 [[residual]]
 id = "token-client-auth-distinguishing-rejections-untested"
 boundary = "oauth-token-endpoint"
-risk = "`authenticate_client`'s branches below the four `token-client-auth-timing-uniform` covers each return `dummy_reject` with their own description, naming the specific problem (a public client's presented secret, a missing or channel-mismatched `token_endpoint_auth_method`, an unrecognised one) -- these cost the same ~34ms as the uniform four but are distinguishable by response body, not response shape alone. Separately, and cheaper still: the HTTP handler's own `ClientId::from_str(&client_id_raw)` parse failure (`oidc.rs:817`) returns \"client_id is not a valid identifier\" before `authenticate_client` is ever called, with no `verify_password` call at all -- the one branch in this whole path that is not only distinguishable but measurably faster. No test asserts either property; both are correct by code read."
+risk = "`authenticate_client`'s branches below the four `token-client-auth-timing-uniform` covers each return `dummy_reject` with a description naming the specific problem, distinguishable from the shared body and from each other: a confidential client with no stored secret; one with no secret presented; a stored `token_endpoint_auth_method` this build does not recognise (tested: `an_unparseable_stored_auth_method_refuses_rather_than_exempts`); `none` recorded on a confidential row; `client_secret_basic` presented via the body instead of Basic (tested: `row4_basic_method_with_secret_in_body_rejects`); `client_secret_post` presented via Basic instead of the body (tested: `row6_post_method_with_basic_header_rejects`); and, on the public-client side, a public client presenting a secret at all (tested: `row1_none_method_rejects_any_presented_secret`, control `token-public-client-secret-rejected`). Each of these seven runs one dummy verification, the same cost as the uniform four. Separately, and cheaper still: the HTTP handler's own `ClientId::from_str(&client_id_raw)` parse failure (`oidc.rs:817`) returns \"client_id is not a valid identifier\" before `authenticate_client` is ever called, with no `verify_password` call at all -- the one branch in this whole path that is not only distinguishable but measurably faster. No test asserts the distinguishing description for the no-stored-secret, no-secret-presented, or none-on-confidential branches, or the unparseable-client_id branch's lower cost; the other four are correct by code read and now also by test."
 likelihood = "low"
 impact = "low"
 rating = "low"
 accepted_by = ""
 accepted_words = ""
-revisit_when = "a test pins the distinguishing descriptions, or measures the unparseable-client_id branch's cost against the uniform four, or the owner accepts this residual"
+revisit_when = "a test pins the no-stored-secret, no-secret-presented, or none-on-confidential descriptions, or measures the unparseable-client_id branch's cost against the uniform four, or the owner accepts this residual"
+
+[[residual]]
+id = "token-revoke-audit-row-not-guaranteed"
+boundary = "oauth-token-endpoint"
+risk = "`/oauth2/revoke`'s audit append is Class B, best-effort/must-attempt (`docs/src/reference/audit-events.md:220-258`, which names `token.revoke` itself as an example: \"a denial, a detection, or a revocation must never wait on its own audit write succeeding\") -- a revocation whose append fails is left with no row by that design, not by a gap in it: the revocation itself is unaffected, and the failure is logged at `ERROR` naming the event (`revoke_still_revokes_and_logs_when_the_audit_append_fails`). The second gap is not design-sanctioned the same way: RFC 7009 §2.2's idempotence means a revoke that changes nothing -- an unknown token, or one the authenticating client does not own -- still appends a row saying `ok`, the same shape as a real revocation, so the audit log alone cannot tell the two apart."
+likelihood = "low"
+impact = "low"
+rating = "low"
+accepted_by = ""
+accepted_words = ""
+revisit_when = "the no-op/real distinction is recorded in the row itself, or the owner accepts this residual"
 
 # ── controls (stage 2 part 2: `filesystem-environment`) ─────────────────
 
@@ -1087,7 +1102,7 @@ evidence = [
 [[control]]
 id = "fed-attempt-claimed-once-and-browser-bound"
 boundary = "federation-upstream"
-stride = ["R"]
+stride = ["S", "T"]
 claim = "`federation_login_attempt::claim`: `presented_browser_binding_sha256` is compared to the row's own `browser_binding_sha256` in constant time (`subtle::ConstantTimeEq`) before anything is written, refusing a claim presented by a different browser than the one that started the attempt; the claim itself is an atomic `UPDATE federation_login_attempt SET status = 'exchanging', claimed_at = ?1 WHERE id = ?2 AND status = 'pending'`, with `affected == 0` refused as `Conflict` -- of two concurrent claims for the same attempt, exactly one wins."
 keys_on = ["the attempt row's own browser_binding_sha256 and status", "the presented browser-binding digest"]
 evidence = [
