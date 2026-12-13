@@ -54,7 +54,9 @@ in part 2's `ldap` and `dynamic-registration` worksheets.
 
 - **H1.** Two independent refusals: the sign-in path refuses an empty password before it asks any source, counted as a
   wrong password for a returning user; and the LDAP source's `user_bind` never sends a bind with an empty password.
-- **H2.** The token is looked up, read-only, before the body is read or a secret hashed. The transaction still makes
+- **H2.** The token is looked up, read-only, before the body is parsed or a secret hashed. (Corrected 2026-12-13: this
+  said *"before the body is read"*. The handler's `Bytes` extractor has already read the body by then, up to axum's
+  default limit.) The transaction still makes
   the authoritative check. The route is limited to 10 requests a minute per client address.
 - **H3.** `search_timeout_secs` bounds each bind and each whole search. A value of `0`, for it or for
   `connect_timeout_secs`, stops startup.

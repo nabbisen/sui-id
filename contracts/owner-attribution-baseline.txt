@@ -74,7 +74,6 @@ ROADMAP.md	92e87f0d49a150a6963709d59e47d782889e1336a93d3eedfb51fcdb52347651	1	Th
 ROADMAP.md	98ceb61a86f24277ce9291924a6e17133bb443462bede8d98ec302a9c90aff71	1	Lane B is authorized to run concurrently with Lane A once the overlap rule's conditions are met: all designs are Accepted or in re-review af
 ROADMAP.md	9f4ded37a02e6e5b2d48477c645b6c451d07b109cc7c472f6c1010522d6c35e3	1	Authorized 2026-11-15 ( @nabbisen : "Authorized." ); re-scoped 2026-11-16 ( @nabbisen : "Yes to all." , on [ cycle-n-and-0.92.0-2026-11-15.m
 ROADMAP.md	a9bbc3d5025b4c0528bdbca925b2a6d6b32f670b9b1391a0c5e6ca7c07a456e4	1	RFC 115's three open questions stay open: they are design forks for @nabbisen , and the design review is asked for its view on each as an in
-ROADMAP.md	b24859f21890a9251d736d96f9d48b6f70ad2fc750139846e2fddf5d9ee424fa	1	097 accepted 2026-11-23 ( @nabbisen : "Your recommendation is accepted." ), with its [method](rfcs/handoffs/097-threat-model/method-2026-11-
 ROADMAP.md	b47cd980c89ef41abd8de0e517a02478a2c05f57670c73373d4075e5a12650b1	1	This schedule is the architect's proposal. It is recorded here so it can be argued with; it becomes a plan when @nabbisen authorizes it.
 ROADMAP.md	b896eddb59d1bc16048f69a92af1c552c0e99023d5a710c6021e4b4c4096611c	1	Correction, 2026-08-26 — this entry was previously wrong about its own provenance. The version written on 2026-07-30 in 1e59e3d recorded a t
 ROADMAP.md	ba516c67d0d3dd1fdb14f601de2a4b446ec1230d87e5baf7c7738d4e0d691338	1	117 2026-09-24 [ rfcs/handoffs/117-verifiable-owner-decisions/design-review-request.md ](rfcs/handoffs/117-verifiable-owner-decisions/design
@@ -95,6 +94,7 @@ ROADMAP.md	df89342f77ca813bcc37e73422405091f44a03ced3c776ead5b49ad4028f24fa	1	St
 ROADMAP.md	e48726a2966498de86bf8216ccf3cd161bf3681500bce35a105c0dfc6ac665e0	1	119 accepted by @nabbisen 2026-09-26; status held — G11 refuses an Accepted RFC whose security review is Required and which cites no review 
 ROADMAP.md	e722d6a8d555e7825cc2d5cc3977168935095c642fb98fdc51f1e1cf0002d0ed	1	Relabelled K, L and M on 2026-11-08 ( @nabbisen : "Approved." ), contents unchanged, so each letter means one cycle
 ROADMAP.md	e9737d1af1f669b485feae267835ed2ec52694223d752950c5334fefc131d5c1	1	Closed 2026-11-23 on @nabbisen 's "Accept 096-B1 (Recommended)" , on the architect's [096-B1 completion assessment](rfcs/handoffs/096-upstre
+ROADMAP.md	ebf54209515684f97aa4819f17663c9beb6db549326afa0d0a57a55b49609042	1	097 accepted 2026-11-23 ( @nabbisen : "Your recommendation is accepted." ), with its [method](rfcs/handoffs/097-threat-model/method-2026-11-
 ROADMAP.md	ef658746902d7c4f4907f832379c8b77083fc5b0f850c4b8e4154c71eafbf984	1	Closed 2026-10-17 on @nabbisen 's "096-A is accepted." , on the architect's [completion assessment](rfcs/handoffs/096-upstream-oidc-federati
 ROADMAP.md	efeb5855201b2ff40f99a67a58db1434821157a19f504fba5ff2241e7b4ce710	1	Closed 2026-11-25 on @nabbisen : "Accepted.
 ROADMAP.md	f065af1f53ccc57882ec4177dfe0a2f6dd81c033ce8dcbad4d5a59a036cd6210	1	[117](rfcs/archive/117-verifiable-owner-decisions.md) Owner decisions must be verifiable
