@@ -80,6 +80,40 @@ async fn c15_registers_consumes_the_token_once_and_stamps_registered_via() {
 }
 
 #[tokio::test]
+async fn c15_audit_note_carries_only_the_declared_attribute() {
+    // RFC 095's own rule: audit data must never contain the bearer token,
+    // its digest, the generated secret, or full metadata URIs.
+    // `C15_DYNAMIC_REGISTER`'s own `attributes` list declares only
+    // `client_name` -- this checks nothing else reaches the row's note.
+    let db = fresh_db();
+    let (_token_id, plaintext) = seed_token(&db, 1).await;
+    let mut row = a_client();
+    row.name = "distinctive-client-name".into();
+    row.confidential = true;
+    row.secret_hash = Some("distinctive-secret-hash-marker".into());
+    row.redirect_uris = vec!["https://distinctive-metadata-uri.example/cb".into()];
+
+    let hash = sha256_hex(&plaintext);
+    crate::commands::register_client_dynamically(&db, hash.clone(), row, Utc::now())
+        .await
+        .expect("registration succeeds");
+
+    let note = repos::audit::recent(&db, 1)
+        .await
+        .expect("audit tail")
+        .into_iter()
+        .next()
+        .expect("one row")
+        .note
+        .unwrap_or_default();
+    assert!(note.contains("distinctive-client-name"), "{note}");
+    assert!(!note.contains(&plaintext), "{note}");
+    assert!(!note.contains(&hash), "{note}");
+    assert!(!note.contains("distinctive-secret-hash-marker"), "{note}");
+    assert!(!note.contains("distinctive-metadata-uri"), "{note}");
+}
+
+#[tokio::test]
 async fn c15_an_invalid_token_rolls_back_and_writes_nothing() {
     let db = fresh_db();
     let row = a_client();
