@@ -229,6 +229,15 @@ async fn sessions_of(state: &AppState, user: UserId) -> i64 {
         .expect("count")
 }
 
+async fn credentials_count_of(state: &AppState, user: UserId) -> i64 {
+    let sql = format!("SELECT COUNT(*) FROM credentials WHERE user_id = '{user}'");
+    state
+        .db
+        .with_conn(move |c| Ok(c.query_row(&sql, [], |r| r.get(0))?))
+        .await
+        .expect("count")
+}
+
 #[tokio::test]
 async fn ldap_first_and_second_sign_in_both_succeed() {
     let (state, calls) = app_with(&[("bob", BOB_ID)]).await;
@@ -249,6 +258,23 @@ async fn ldap_first_and_second_sign_in_both_succeed() {
         2,
         "the directory was asked each time"
     );
+}
+
+#[tokio::test]
+async fn ldap_user_never_gets_a_credentials_row() {
+    // P5: a source='ldap' user has no local password. Two sign-ins --
+    // first-creates and then returning -- both must leave `credentials`
+    // untouched for this user.
+    let (state, _calls) = app_with(&[("bob", BOB_ID)]).await;
+
+    let first = login(&state, "bob", BOB_PW).await;
+    assert!(first.session.is_some(), "first sign-in");
+    let bob = user(&state, "bob").await;
+    assert_eq!(credentials_count_of(&state, bob.id).await, 0);
+
+    let second = login(&state, "bob", BOB_PW).await;
+    assert!(second.session.is_some(), "second sign-in");
+    assert_eq!(credentials_count_of(&state, bob.id).await, 0);
 }
 
 #[tokio::test]
