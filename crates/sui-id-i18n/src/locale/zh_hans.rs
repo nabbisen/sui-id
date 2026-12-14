@@ -223,7 +223,7 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     setup_password_mismatch: "密码与确认密码不一致。",
     setup_already_initialized: "服务器已经初始化。",
     setup_invalid_token: "初始令牌不正确。",
-    setup_hibp_blocked: "此密码出现在已知数据泄露中，请选择其他密码。",
+    password_breach_blocked: "此密码出现在已知数据泄露中，请选择其他密码。",
     setup_generic_failure: "设置失败，请检查表单并重试。",
 
     // RFC 012: Setup wizard — Language step
@@ -396,6 +396,7 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     reset_password_failed_flash: "密码重置失败，请重试。",
     password_too_short_flash: |n| format!("密码必须至少为 {n} 个字符。"),
     password_too_long_flash: |n| format!("密码过长（最多 {n} 个字符）。"),
+    invalid_email_address_flash: "邮箱地址格式不正确。",
     back_to_login: "返回登录",
 
     verify_email_signed_in_title: "确认邮箱地址",
@@ -424,6 +425,7 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     me_email_change_refused_invalid_address: "这看起来不是一个邮箱地址。",
     me_email_change_refused_same_address: "这已经是您当前的地址。",
     me_email_change_refused_too_many: "过去24小时内请求过多，请稍后再试。",
+    me_email_change_refused_smtp_off: "更改邮箱需要发送确认邮件，但此服务器未配置邮件发送。请联系管理员。",
     me_email_change_confirm_title: "确认此更改",
     me_email_change_confirm_lede: |new_address| format!("确认链接将发送到 {new_address}。"),
     me_email_change_confirm_current_stays: |current| {

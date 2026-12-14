@@ -43,8 +43,16 @@ async fn setup_wizard_accepts_breached_password_in_warn_mode() {
 /// In `Block` mode, a breached password is refused with a 400.
 /// The form re-renders with a flash message. The setup wizard
 /// can be retried with a different (un-breached) password.
-#[tokio::test]
-async fn setup_wizard_rejects_breached_password_in_block_mode() {
+///
+/// RFC 003 requirement 3 (0.100.0 fix round): the flash is the same
+/// one catalog `password_breach_blocked` string the self-service
+/// change and forgot-password/admin-link completion pages render,
+/// in the requester's own language, picked via the ordinary
+/// `sui_id_lang` cookie tier `RequestLocale` resolves through.
+async fn setup_wizard_rejects_breached_password_in_block_mode_as(
+    lang: sui_id_i18n::Locale,
+    lang_cookie: &str,
+) {
     let (state, _mailer, hibp) = test_app_with_hibp();
     set_hibp_mode(&state, sui_id_store::models::HibpMode::Block).await;
     // Pre-program: the test password is breached.
@@ -56,6 +64,7 @@ async fn setup_wizard_rejects_breached_password_in_block_mode() {
                 .method(Method::POST)
                 .uri("/setup/admin")
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header(header::COOKIE, format!("sui_id_lang={lang_cookie}"))
                 .body(Body::from(format!(
                     "setup_token={SETUP_TOKEN}&username={USERNAME}&password={pw}\
                      &confirm_password={pw}&display_name=&email=",
@@ -69,8 +78,8 @@ async fn setup_wizard_rejects_breached_password_in_block_mode() {
     let bytes = read_body(resp.into_body()).await;
     let body = std::str::from_utf8(&bytes).expect("utf8");
     assert!(
-        body.contains("過去のデータ漏洩"),
-        "expected breach flash message, got: {}",
+        body.contains(lang.strings().password_breach_blocked),
+        "expected the localized breach flash message, got: {}",
         &body[..body.len().min(500)]
     );
     // No admin row should have been created.
@@ -83,6 +92,16 @@ async fn setup_wizard_rejects_breached_password_in_block_mode() {
         .await
         .expect("count");
     assert_eq!(users_count, 0);
+}
+
+#[tokio::test]
+async fn setup_wizard_rejects_breached_password_in_block_mode_ja() {
+    setup_wizard_rejects_breached_password_in_block_mode_as(sui_id_i18n::Locale::Ja, "ja").await;
+}
+
+#[tokio::test]
+async fn setup_wizard_rejects_breached_password_in_block_mode_en() {
+    setup_wizard_rejects_breached_password_in_block_mode_as(sui_id_i18n::Locale::En, "en").await;
 }
 
 /// `Block` mode with an unbreached password proceeds normally.

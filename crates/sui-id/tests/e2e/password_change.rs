@@ -117,9 +117,14 @@ async fn me_password_change_happy_path_replaces_password() {
 /// RFC 003 requirement 1: self-service password change is one of the four
 /// named entry points `enforce_hibp` must run at (`me_security.rs:108`).
 /// With `hibp_mode = Block` and the new password seeded as breached, the
-/// change is refused and the old password keeps working.
-#[tokio::test]
-async fn me_password_change_refuses_a_breached_password_in_block_mode() {
+/// change is refused and the old password keeps working. RFC 003
+/// requirement 3 (0.100.0 fix round): the page shows the one catalog
+/// `password_breach_blocked` string, in the requester's own language,
+/// not an English literal built by the core.
+async fn me_password_change_refuses_a_breached_password_in_block_mode_as(
+    lang: sui_id_i18n::Locale,
+    lang_cookie: &str,
+) {
     let (state, _mailer, hibp) = test_app_with_hibp();
     let s1 = complete_setup_and_login(&state).await;
     set_hibp_mode(&state, sui_id_store::models::HibpMode::Block).await;
@@ -131,7 +136,10 @@ async fn me_password_change_refuses_a_breached_password_in_block_mode() {
             Request::builder()
                 .method(Method::GET)
                 .uri("/me/security/password")
-                .header(header::COOKIE, format!("sui_id_session={s1}"))
+                .header(
+                    header::COOKIE,
+                    format!("sui_id_session={s1}; sui_id_lang={lang_cookie}"),
+                )
                 .body(Body::empty())
                 .expect("req"),
         )
@@ -153,7 +161,7 @@ async fn me_password_change_refuses_a_breached_password_in_block_mode() {
                 .uri("/me/security/password")
                 .header(
                     header::COOKIE,
-                    format!("sui_id_session={s1}; sui_id_csrf={csrf}"),
+                    format!("sui_id_session={s1}; sui_id_csrf={csrf}; sui_id_lang={lang_cookie}"),
                 )
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
                 .body(Body::from(body))
@@ -162,10 +170,27 @@ async fn me_password_change_refuses_a_breached_password_in_block_mode() {
         .await
         .expect("change");
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let body_text = String::from_utf8(read_body(resp.into_body()).await).expect("utf8 body");
+    assert!(
+        body_text.contains(lang.strings().password_breach_blocked),
+        "expected the localized breach-refusal flash text in the page: {body_text}"
+    );
 
     // The old password still authenticates: the refused change made no write.
     let new_cookie = login_again_for_admin(&state, USERNAME, PASSWORD).await;
     assert!(!new_cookie.is_empty());
+}
+
+#[tokio::test]
+async fn me_password_change_refuses_a_breached_password_in_block_mode_en() {
+    me_password_change_refuses_a_breached_password_in_block_mode_as(sui_id_i18n::Locale::En, "en")
+        .await;
+}
+
+#[tokio::test]
+async fn me_password_change_refuses_a_breached_password_in_block_mode_ja() {
+    me_password_change_refuses_a_breached_password_in_block_mode_as(sui_id_i18n::Locale::Ja, "ja")
+        .await;
 }
 
 #[tokio::test]

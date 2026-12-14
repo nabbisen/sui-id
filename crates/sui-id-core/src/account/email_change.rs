@@ -83,6 +83,10 @@ pub enum RequestChangeOutcome {
     RefusedSameAddress,
     /// Three requests already started in the last 24 hours.
     RefusedTooManyRequests,
+    /// SMTP is unconfigured or disabled (RFC 001 requirement 6,
+    /// 0.100.0 fix round) -- checked before the new address is looked
+    /// at, so it cannot be used to learn anything about that address.
+    RefusedSmtpOff,
 }
 
 /// Ask for an email change. `admin_id` is `None` for the person's own
@@ -125,6 +129,13 @@ pub async fn request_change(
 
     if user_row.source == UserSource::Ldap {
         return Ok(RequestChangeOutcome::RefusedDirectory);
+    }
+    // RFC 001 requirement 6 (0.100.0 fix round): refused before any
+    // row is written, and before the new address is looked at at all,
+    // so it cannot become an oracle for whether that address is in use.
+    match sui_id_store::repos::smtp_config::get(db).await? {
+        Some(c) if c.enabled => {}
+        _ => return Ok(RequestChangeOutcome::RefusedSmtpOff),
     }
     let new_address_trimmed = new_address_input.trim();
     if sui_id_shared::check_address(new_address_trimmed).is_err() {

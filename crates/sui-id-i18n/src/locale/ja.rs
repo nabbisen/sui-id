@@ -220,7 +220,7 @@ pub static STRINGS_JA: Strings = Strings {
     setup_password_mismatch: "パスワードと確認用パスワードが一致しません。",
     setup_already_initialized: "サーバーは既に初期化されています。",
     setup_invalid_token: "セットアップトークンが正しくありません。",
-    setup_hibp_blocked: "このパスワードは過去のデータ漏洩で確認されています。別のものを選んでください。",
+    password_breach_blocked: "このパスワードは過去のデータ漏洩で確認されています。別のものを選んでください。",
     setup_generic_failure: "セットアップに失敗しました。フォームを確認して再度お試しください。",
 
     // RFC 012: Setup wizard — Language step
@@ -399,6 +399,7 @@ pub static STRINGS_JA: Strings = Strings {
     reset_password_failed_flash: "パスワードの再設定に失敗しました。もう一度お試しください。",
     password_too_short_flash: |n| format!("パスワードは {n} 文字以上にしてください。"),
     password_too_long_flash: |n| format!("パスワードが長すぎます（最大 {n} 文字）。"),
+    invalid_email_address_flash: "メールアドレスの形式が正しくありません。",
     back_to_login: "ログインに戻る",
 
     verify_email_signed_in_title: "メールアドレスの確認",
@@ -429,6 +430,7 @@ pub static STRINGS_JA: Strings = Strings {
     me_email_change_refused_invalid_address: "メールアドレスの形式ではありません。",
     me_email_change_refused_same_address: "それは現在のアドレスと同じです。",
     me_email_change_refused_too_many: "過去24時間のリクエストが多すぎます。しばらくしてから再度お試しください。",
+    me_email_change_refused_smtp_off: "メールアドレスの変更には確認メールの送信が必要ですが、このサーバーはメールを送信するよう設定されていません。管理者に連絡してください。",
     me_email_change_confirm_title: "この変更を確認",
     me_email_change_confirm_lede: |new_address| {
         format!("確認用のリンクを {new_address} に送信します。")

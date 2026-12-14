@@ -31,6 +31,15 @@ pub async fn create_user(
     if spec.username.trim().is_empty() {
         return Err(CoreError::BadRequest("username must not be empty".into()));
     }
+    // RFC 097 M5 stage 2 part 4 fix dispatch item 1: the email field is
+    // optional here (the admin form treats it as optional), but when
+    // present it must be shaped like one, same as `email_change.rs`
+    // and `optional_claims.rs` already require.
+    if let Some(addr) = spec.email.map(str::trim).filter(|s| !s.is_empty())
+        && sui_id_shared::check_address(addr).is_err()
+    {
+        return Err(CoreError::InvalidEmailAddress);
+    }
     let now = clock.now();
     let row = UserRow {
         email_verified_address: None,

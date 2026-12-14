@@ -154,6 +154,15 @@ async fn create_initial_admin_inner(
     if username.trim().is_empty() {
         return Err(CoreError::BadRequest("username must not be empty".into()));
     }
+    // RFC 097 M5 stage 2 part 4 fix dispatch item 1: the email field is
+    // optional here (the wizard recommends but does not enforce it),
+    // but when present it must be shaped like one, same as
+    // `email_change.rs` and `optional_claims.rs` already require.
+    if let Some(addr) = email.map(str::trim).filter(|s| !s.is_empty())
+        && sui_id_shared::check_address(addr).is_err()
+    {
+        return Err(CoreError::InvalidEmailAddress);
+    }
     // Setup always runs at Standard level — dev mode seeds the DB directly
     // via dev_mode.rs and never goes through the setup wizard.
     check_password_policy(password, SecurityLevel::Standard.password_min_len())?;

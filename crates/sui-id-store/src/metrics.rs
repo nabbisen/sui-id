@@ -80,9 +80,11 @@ pub mod mfa_kind {
 }
 
 /// Label values for `sui_id_email_outbox_failed_total{reason=…}`.
+///
+/// RFC 097 fix dispatch item 4: `TEMPLATE` had no caller -- removed
+/// rather than kept unreachable.
 pub mod outbox_fail_reason {
     pub const TRANSPORT: &str = "transport";
-    pub const TEMPLATE: &str = "template";
     pub const PERMANENT: &str = "permanent";
 }
 

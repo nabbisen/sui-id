@@ -85,7 +85,6 @@ fn published_catalog_label_set_is_bounded() {
     m.audit_appended();
     m.email_outbox_enqueued();
     m.email_outbox_failed(outbox_fail_reason::TRANSPORT);
-    m.email_outbox_failed(outbox_fail_reason::TEMPLATE);
     m.email_outbox_failed(outbox_fail_reason::PERMANENT);
     m.set_active_sessions(1);
     m.set_signing_keys(1, 0);

@@ -12,6 +12,32 @@ fn fresh_db() -> Database {
     Database::open_in_memory(MasterKey::generate()).expect("db")
 }
 
+/// RFC 001 requirement 6 (0.100.0 fix round): `request_change` now
+/// refuses with no enabled SMTP config, so every test below that
+/// reaches that far needs one -- see `request_change_refuses_with_
+/// smtp_off` for the refusal itself.
+async fn enable_smtp(db: &Database) {
+    let now = Utc::now();
+    sui_id_store::repos::smtp_config::upsert(
+        db,
+        &sui_id_store::models::SmtpConfigRow {
+            enabled: true,
+            host: "smtp.test.invalid".into(),
+            port: 587,
+            tls_mode: sui_id_store::models::SmtpTlsMode::StartTls,
+            username: None,
+            password_enc: None,
+            from_address: "noreply@test.invalid".into(),
+            from_name: None,
+            base_url: "https://idp.test.invalid".into(),
+            created_at: now,
+            updated_at: now,
+        },
+    )
+    .await
+    .expect("upsert smtp");
+}
+
 async fn seed_local_user(db: &Database, username: &str, email: Option<&str>) -> UserId {
     let id = UserId::new();
     let now = Utc::now();
@@ -89,6 +115,7 @@ async fn seed_stepped_up_session(db: &Database, user_id: UserId) -> sui_id_share
 #[tokio::test]
 async fn request_change_sends_confirmation_and_notice() {
     let db = fresh_db();
+    enable_smtp(&db).await;
     let user_id = seed_local_user(&db, "alice", Some("alice@test.invalid")).await;
     let clock = system_clock();
     let mailer = InMemoryMailSender::new();
@@ -225,6 +252,7 @@ async fn request_change_refuses_an_administrator_naming_their_own_account() {
 #[tokio::test]
 async fn request_change_refuses_the_accounts_own_current_address() {
     let db = fresh_db();
+    enable_smtp(&db).await;
     let user_id = seed_local_user(&db, "alice", Some("alice@test.invalid")).await;
     let clock = system_clock();
     let mailer = InMemoryMailSender::new();
@@ -252,6 +280,7 @@ async fn request_change_refuses_the_accounts_own_current_address() {
 #[tokio::test]
 async fn request_change_refuses_an_address_that_fails_the_shape_check() {
     let db = fresh_db();
+    enable_smtp(&db).await;
     let user_id = seed_local_user(&db, "alice", Some("alice@test.invalid")).await;
     let clock = system_clock();
     let mailer = InMemoryMailSender::new();
@@ -284,6 +313,7 @@ async fn request_change_refuses_an_address_that_fails_the_shape_check() {
 #[tokio::test]
 async fn request_change_refuses_an_address_over_254_bytes() {
     let db = fresh_db();
+    enable_smtp(&db).await;
     let user_id = seed_local_user(&db, "alice", Some("alice@test.invalid")).await;
     let clock = system_clock();
     let mailer = InMemoryMailSender::new();
@@ -314,6 +344,7 @@ async fn request_change_refuses_an_address_over_254_bytes() {
 #[tokio::test]
 async fn request_change_refuses_a_fourth_request_in_24_hours() {
     let db = fresh_db();
+    enable_smtp(&db).await;
     let user_id = seed_local_user(&db, "alice", Some("alice@test.invalid")).await;
     let clock = system_clock();
     let mailer = InMemoryMailSender::new();
@@ -362,6 +393,7 @@ async fn request_change_refuses_a_fourth_request_in_24_hours() {
 #[tokio::test]
 async fn request_change_an_address_already_in_use_is_enumeration_safe() {
     let db = fresh_db();
+    enable_smtp(&db).await;
     let user_id = seed_local_user(&db, "alice", Some("alice@test.invalid")).await;
     let _taken_by = seed_local_user(&db, "bob", Some("taken@test.invalid")).await;
     let clock = system_clock();
@@ -427,6 +459,7 @@ async fn request_change_an_address_already_in_use_is_enumeration_safe() {
 #[tokio::test]
 async fn request_change_an_in_use_address_reports_mail_failed_on_a_real_failure() {
     let db = fresh_db();
+    enable_smtp(&db).await;
     let user_id = seed_local_user(&db, "alice", Some("alice@test.invalid")).await;
     let _taken_by = seed_local_user(&db, "bob", Some("taken@test.invalid")).await;
     let clock = system_clock();
@@ -455,6 +488,7 @@ async fn request_change_an_in_use_address_reports_mail_failed_on_a_real_failure(
 #[tokio::test]
 async fn request_change_by_an_admin_sends_the_admin_worded_notice() {
     let db = fresh_db();
+    enable_smtp(&db).await;
     let admin_id = seed_local_user(&db, "admin", Some("admin@test.invalid")).await;
     let user_id = seed_local_user(&db, "alice", Some("alice@test.invalid")).await;
     let clock = system_clock();
@@ -513,6 +547,7 @@ impl MailSender for FailingMailSender {
 #[tokio::test]
 async fn request_change_cancels_the_row_on_a_failed_confirmation_send() {
     let db = fresh_db();
+    enable_smtp(&db).await;
     let user_id = seed_local_user(&db, "alice", Some("alice@test.invalid")).await;
     let clock = system_clock();
     let failing = FailingMailSender;
@@ -552,6 +587,7 @@ async fn request_change_cancels_the_row_on_a_failed_confirmation_send() {
 #[tokio::test]
 async fn request_change_escapes_the_username_in_every_html_body() {
     let db = fresh_db();
+    enable_smtp(&db).await;
     let evil = "<b>\"x\"</b>";
     let user_id = seed_local_user(&db, evil, Some("alice@test.invalid")).await;
     let _taken_by = seed_local_user(&db, "bob", Some("taken@test.invalid")).await;
@@ -618,6 +654,7 @@ async fn request_change_escapes_the_username_in_every_html_body() {
 #[tokio::test]
 async fn request_change_normalizes_the_new_address_with_normalize_email() {
     let db = fresh_db();
+    enable_smtp(&db).await;
     let user_id = seed_local_user(&db, "alice", Some("alice@test.invalid")).await;
     let clock = system_clock();
     let mailer = InMemoryMailSender::new();
@@ -662,6 +699,7 @@ async fn request_change_normalizes_the_new_address_with_normalize_email() {
 #[tokio::test]
 async fn request_change_failed_send_events_match_between_free_and_in_use() {
     let db = fresh_db();
+    enable_smtp(&db).await;
     let free_user = seed_local_user(&db, "alice", Some("alice-old@test.invalid")).await;
     let in_use_user = seed_local_user(&db, "bob", Some("bob-old@test.invalid")).await;
     let _holder = seed_local_user(&db, "carol", Some("shared@test.invalid")).await;
@@ -725,6 +763,165 @@ async fn request_change_failed_send_events_match_between_free_and_in_use() {
         free_events, in_use_events,
         "a failed send's event rows must have the same shape either way"
     );
+}
+
+async fn outbox_row_count(db: &Database) -> i64 {
+    db.with_conn(|c| {
+        c.query_row("SELECT COUNT(*) FROM email_outbox", [], |r| r.get(0))
+            .map_err(Into::into)
+    })
+    .await
+    .expect("count")
+}
+
+async fn email_change_requests_row_count(db: &Database) -> i64 {
+    db.with_conn(|c| {
+        c.query_row("SELECT COUNT(*) FROM email_change_requests", [], |r| {
+            r.get(0)
+        })
+        .map_err(Into::into)
+    })
+    .await
+    .expect("count")
+}
+
+/// RFC 001 requirement 6 (0.100.0 fix round): `request_change`'s own
+/// refusal, before any row is written, reached by the self-service
+/// caller (`admin_id: None`).
+#[tokio::test]
+async fn request_change_self_service_refuses_with_smtp_off_and_writes_no_row() {
+    let db = fresh_db();
+    // Deliberately not calling `enable_smtp`.
+    let user_id = seed_local_user(&db, "alice", Some("alice@test.invalid")).await;
+    let clock = system_clock();
+    let mailer = crate::mail::outbox::OutboxMailSender::new(db.clone(), clock.clone());
+    let session = seed_stepped_up_session(&db, user_id).await;
+
+    let outcome = request_change(
+        &db,
+        &clock,
+        &mailer,
+        "https://idp.test.invalid",
+        user_id,
+        user_id,
+        None,
+        "new@test.invalid",
+        None,
+        session,
+    )
+    .await
+    .expect("request");
+    assert_eq!(outcome, RequestChangeOutcome::RefusedSmtpOff);
+    assert_eq!(email_change_requests_row_count(&db).await, 0);
+    assert_eq!(outbox_row_count(&db).await, 0);
+}
+
+/// Same refusal reached by the administrator-driven caller
+/// (`admin_id: Some`) -- the dispatch's second named call site,
+/// sharing this function's one check.
+#[tokio::test]
+async fn request_change_admin_driven_refuses_with_smtp_off_and_writes_no_row() {
+    let db = fresh_db();
+    // Deliberately not calling `enable_smtp`.
+    let admin_id = seed_local_user(&db, "root", Some("root@test.invalid")).await;
+    let target_id = seed_local_user(&db, "alice", Some("alice@test.invalid")).await;
+    let clock = system_clock();
+    let mailer = crate::mail::outbox::OutboxMailSender::new(db.clone(), clock.clone());
+    let session = seed_stepped_up_session(&db, admin_id).await;
+
+    let outcome = request_change(
+        &db,
+        &clock,
+        &mailer,
+        "https://idp.test.invalid",
+        admin_id,
+        target_id,
+        Some(admin_id),
+        "new@test.invalid",
+        None,
+        session,
+    )
+    .await
+    .expect("request");
+    assert_eq!(outcome, RequestChangeOutcome::RefusedSmtpOff);
+    assert_eq!(email_change_requests_row_count(&db).await, 0);
+    assert_eq!(outbox_row_count(&db).await, 0);
+}
+
+/// Positive control for both tests above: with SMTP on, the same
+/// self-service call queues the confirmation and notice mails (two
+/// `email_outbox` rows) and writes the request row.
+#[tokio::test]
+async fn request_change_self_service_queues_with_smtp_on() {
+    let db = fresh_db();
+    enable_smtp(&db).await;
+    let user_id = seed_local_user(&db, "alice", Some("alice@test.invalid")).await;
+    let clock = system_clock();
+    let mailer = crate::mail::outbox::OutboxMailSender::new(db.clone(), clock.clone());
+    let session = seed_stepped_up_session(&db, user_id).await;
+
+    let outcome = request_change(
+        &db,
+        &clock,
+        &mailer,
+        "https://idp.test.invalid",
+        user_id,
+        user_id,
+        None,
+        "new@test.invalid",
+        None,
+        session,
+    )
+    .await
+    .expect("request");
+    assert_eq!(outcome, RequestChangeOutcome::Sent);
+    assert_eq!(email_change_requests_row_count(&db).await, 1);
+    assert_eq!(outbox_row_count(&db).await, 2);
+}
+
+/// RFC 001 requirement 6 (0.100.0 fix round): `send_changed_notice`
+/// has no check of its own -- it relies on `OutboxMailSender::send`'s
+/// own refusal, through the ordinary `mailer.send` failure path that
+/// already emits `EmailChangeNoticeFailed` for any send failure.
+#[tokio::test]
+async fn send_changed_notice_queues_with_smtp_on_and_refuses_with_it_off() {
+    let db = fresh_db();
+    let user_id = seed_local_user(&db, "alice", Some("alice@test.invalid")).await;
+    let clock = system_clock();
+    let mailer = crate::mail::outbox::OutboxMailSender::new(db.clone(), clock.clone());
+    let request_id = sui_id_shared::ids::EmailChangeRequestId::new();
+
+    // Deliberately not calling `enable_smtp`: no row is queued.
+    send_changed_notice(
+        &db,
+        &clock,
+        &mailer,
+        user_id,
+        "old@test.invalid".to_string(),
+        user_id,
+        request_id,
+        "alice",
+        None,
+    )
+    .await
+    .expect("send_changed_notice never returns Err");
+    assert_eq!(outbox_row_count(&db).await, 0);
+
+    enable_smtp(&db).await;
+    send_changed_notice(
+        &db,
+        &clock,
+        &mailer,
+        user_id,
+        "old@test.invalid".to_string(),
+        user_id,
+        request_id,
+        "alice",
+        None,
+    )
+    .await
+    .expect("send_changed_notice never returns Err");
+    assert_eq!(outbox_row_count(&db).await, 1);
 }
 
 fn assert_html_escapes_username(mail: &OutgoingMail, username: &str) {

@@ -163,6 +163,48 @@ async fn setup_admin_post_rejects_mismatched_confirm() {
     assert!(matches!(result, Err(sui_id_store::StoreError::NotFound)));
 }
 
+/// RFC 097 M5 stage 2 part 4 fix dispatch item 1: a non-mailbox-shaped
+/// email refuses the form, re-shown with the localized reason, and
+/// writes no user row -- the setup wizard's own site, beside
+/// `admin_users_create_form_accepts_email`'s positive control.
+#[tokio::test]
+async fn setup_admin_post_rejects_a_non_mailbox_shaped_email() {
+    let state = test_app();
+    let body = format!(
+        "setup_token={SETUP_TOKEN}\
+         &username={USERNAME}\
+         &email=not-an-email-address\
+         &password={PASSWORD}\
+         &confirm_password={PASSWORD}"
+    );
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/setup/admin")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(body))
+                .expect("req"),
+        )
+        .await
+        .expect("admin POST");
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let bytes = read_body(resp.into_body()).await;
+    let body = String::from_utf8_lossy(&bytes);
+    assert!(
+        body.contains(
+            sui_id_i18n::Locale::Ja
+                .strings()
+                .invalid_email_address_flash
+        ),
+        "expected the invalid-email flash text, got: {}",
+        &body[..body.len().min(500)]
+    );
+    // No user was created.
+    let result = sui_id_store::repos::users::find_by_username(&state.db, USERNAME).await;
+    assert!(matches!(result, Err(sui_id_store::StoreError::NotFound)));
+}
+
 #[tokio::test]
 async fn setup_done_renders_after_initialization() {
     let state = test_app();

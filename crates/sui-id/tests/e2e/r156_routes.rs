@@ -1161,6 +1161,7 @@ async fn door_users_rename() {
 #[tokio::test]
 async fn door_users_email_change() {
     let state = test_app();
+    enable_smtp(&state).await;
     let session = complete_setup_and_login(&state).await;
     let target = seed_target_user(&state, "door-email-change-target").await;
     drive_door_route(
@@ -1636,6 +1637,7 @@ async fn door_settings_email_confirm() {
 #[tokio::test]
 async fn door_me_security_email_change() {
     let state = test_app();
+    enable_smtp(&state).await;
     let session = complete_setup_and_login(&state).await;
     drive_door_route(
         &state,

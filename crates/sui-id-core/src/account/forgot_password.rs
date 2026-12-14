@@ -386,10 +386,7 @@ pub async fn consume_and_reset_password(
     // to be discarded here.
     let hibp_warned = match hibp::enforce_hibp(hibp_mode, hibp_client, new_password).await {
         HibpEnforcement::Blocked { .. } => {
-            return Err(CoreError::BadRequest(
-                "New password found in known data breaches. Please choose a different password."
-                    .into(),
-            ));
+            return Err(CoreError::PasswordBreached);
         }
         HibpEnforcement::AllowedWithWarning { .. } => true,
         HibpEnforcement::Allowed => false,
@@ -672,3 +669,7 @@ impl ForgotPasswordWorker {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "forgot_password/tests.rs"]
+mod tests;

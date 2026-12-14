@@ -347,10 +347,12 @@ pub struct Strings {
     pub setup_password_mismatch: &'static str,
     pub setup_already_initialized: &'static str,
     pub setup_invalid_token: &'static str,
-    /// Flash text shown by the setup wizard when HIBP is in
-    /// `Block` mode and the supplied password is found in the
-    /// breach corpus.
-    pub setup_hibp_blocked: &'static str,
+    /// Flash text shown at every entry point that refuses a new
+    /// password under HIBP `Block` mode (the setup wizard,
+    /// self-service change, and forgot-password/admin-link
+    /// completion) -- not merely the setup wizard, despite the
+    /// name this field had before the 0.100.0 fix round.
+    pub password_breach_blocked: &'static str,
     /// Generic fallback flash text for an otherwise-unmapped
     /// setup-wizard error (e.g. an internal storage failure).
     pub setup_generic_failure: &'static str,
@@ -600,6 +602,11 @@ pub struct Strings {
     /// (`CoreError::PasswordTooLong`) -- not a setting, so not
     /// parameterized; only localized.
     pub password_too_long_flash: fn(usize) -> String,
+    /// RFC 097 M5 stage 2 part 4 fix dispatch item 1: an optional
+    /// email field that does not look like an address
+    /// (`CoreError::InvalidEmailAddress`), shown by the admin
+    /// create-user form and the setup wizard.
+    pub invalid_email_address_flash: &'static str,
     /// Common navigational link from forgot-password / reset-password
     /// flows back to the login screen. Reused across multiple
     /// auth-flow views.
@@ -639,6 +646,10 @@ pub struct Strings {
     pub me_email_change_refused_invalid_address: &'static str,
     pub me_email_change_refused_same_address: &'static str,
     pub me_email_change_refused_too_many: &'static str,
+    /// RFC 001 requirement 6 (0.100.0 fix round): SMTP is unconfigured
+    /// or disabled, so the confirmation mail an email change depends
+    /// on cannot be sent.
+    pub me_email_change_refused_smtp_off: &'static str,
     pub me_email_change_confirm_title: &'static str,
     /// "A confirmation link will be sent to `<new>`." (dispatch §3.3).
     pub me_email_change_confirm_lede: fn(&str) -> String,

@@ -47,13 +47,14 @@ fn map(row: &rusqlite::Row<'_>) -> rusqlite::Result<EmailOutboxRow> {
 
 /// Persist a new outbox row in `queued` state. Returns the row's id.
 pub async fn enqueue(db: &Database, row: EmailOutboxRow) -> StoreResult<EmailOutboxId> {
-    // RFC 006: track outbox enqueue volume.
-    if let Some(m) = crate::global_metrics() {
-        m.email_outbox_enqueued();
-    }
     let id = row.id;
     db.with_conn(move |conn| enqueue_within_tx(conn, &row))
         .await?;
+    // RFC 006 / RFC 097 fix dispatch item 4: counted only after the
+    // write succeeds, so a failed write is not counted as enqueued.
+    if let Some(m) = crate::global_metrics() {
+        m.email_outbox_enqueued();
+    }
     Ok(id)
 }
 
@@ -153,7 +154,13 @@ pub async fn record_failure(
         )?;
         Ok(())
     })
-    .await
+    .await?;
+    // RFC 094 O02 / RFC 097 fix dispatch item 4: counted after the
+    // write succeeds, naming this as a retried (not permanent) failure.
+    if let Some(m) = crate::global_metrics() {
+        m.email_outbox_failed(crate::metrics::outbox_fail_reason::TRANSPORT);
+    }
+    Ok(())
 }
 
 /// Mark a row permanently failed after exhausting all retry attempts.
@@ -173,7 +180,13 @@ pub async fn mark_permanently_failed(
         )?;
         Ok(())
     })
-    .await
+    .await?;
+    // RFC 094 O02 / RFC 097 fix dispatch item 4: counted after the
+    // write succeeds, naming this as a permanent failure.
+    if let Some(m) = crate::global_metrics() {
+        m.email_outbox_failed(crate::metrics::outbox_fail_reason::PERMANENT);
+    }
+    Ok(())
 }
 
 /// Reset stuck `sending` rows to `queued` at startup or on a slow tick.
