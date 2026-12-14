@@ -1128,11 +1128,13 @@ async fn self_service_overview_offers_the_button_with_smtp_on_and_the_line_with_
         !body.contains(r#"href="/me/security/email/change""#),
         "no button with SMTP off: {body}"
     );
+    // G1's fix round: this viewer is the setup-created administrator,
+    // looking at their own account -- the one reader who can fix the
+    // setting, so they get the administrator line, not the
+    // account-holder "ask your administrator" (which would be asking
+    // themselves). The role split itself has its own tests, below.
     assert!(
-        body.contains(
-            "Changing your email needs to send a confirmation mail, which this server is not \
-             configured to send. Ask your administrator."
-        ),
+        body.contains("Set up outgoing mail under System \u{2192} Email first."),
         "{body}"
     );
 
@@ -1281,6 +1283,157 @@ async fn email_change_invalid_address_wording_is_identical_self_and_admin() {
         admin_body.contains("Enter an address like name@example.com."),
         "{admin_body}"
     );
+}
+
+/// Sets a user's `role` column directly (no HTTP path changes role
+/// except the admin console's own role-change flow, which is gated
+/// behind step-up and not what this test is exercising) -- same
+/// precedent as `r096_b2_stage5_admin_surface.rs`'s
+/// `demote_to_auditor`, generalized to any role.
+async fn set_role(state: &AppState, user_id: UserId, role: sui_id_store::models::Role) {
+    let role_str = match role {
+        sui_id_store::models::Role::Admin => "admin",
+        sui_id_store::models::Role::Auditor => "auditor",
+        sui_id_store::models::Role::User => "user",
+    }
+    .to_owned();
+    state
+        .db
+        .with_conn(move |c| {
+            Ok(c.execute(
+                "UPDATE users SET role = ?1 WHERE id = ?2",
+                [role_str, user_id.to_string()],
+            )?)
+        })
+        .await
+        .expect("set role");
+}
+
+/// `0.100.0` conformance follow-up, fix round (G1): an administrator
+/// looking at their own account is the one reader who can fix an
+/// SMTP-off refusal, so with SMTP off they read the setting's location
+/// -- not "ask your administrator", which would just be themselves --
+/// at all three sites the review named: the change-email line, the
+/// change refusal on `POST`, and the verification line. A user and an
+/// auditor keep the account-holder wording, unchanged by this fix
+/// round, since neither can fix the setting. One account, flipped
+/// through all three roles on its one real-login session (`role` is
+/// re-read from the database on every request, same precedent as
+/// `r096_b2_stage5_admin_surface.rs`'s `demote_to_auditor`), so the
+/// step-up evidence a real `/admin/login` grants is exercised for
+/// every role, not assumed to carry over from a raw session insert.
+#[tokio::test]
+async fn self_service_smtp_off_shows_the_role_correct_line() {
+    let state = test_app();
+    complete_setup_and_login(&state).await;
+    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin");
+    const G1_USERNAME: &str = "r101-series2-g1-viewer";
+    const G1_PASSWORD: &str = "r101-series2-g1-viewer-password";
+    let viewer = create_user_with_password(
+        &state.db,
+        &sui_id_core::time::system_clock(),
+        &admin_actor_for(admin.id),
+        sui_id_core::admin::CreateUserSpec {
+            username: G1_USERNAME,
+            display_name: None,
+            email: Some("g1-viewer@idp.test"),
+            is_admin: true,
+        },
+        G1_PASSWORD,
+    )
+    .await
+    .expect("create G1 viewer")
+    .id;
+    let session = login_again_for_admin(&state, G1_USERNAME, G1_PASSWORD).await;
+
+    for role in [
+        sui_id_store::models::Role::Admin,
+        sui_id_store::models::Role::User,
+        sui_id_store::models::Role::Auditor,
+    ] {
+        set_role(&state, viewer, role).await;
+        let is_admin_viewer = role == sui_id_store::models::Role::Admin;
+
+        let resp = get(&state, "/me/security/overview", Some(&session)).await;
+        assert_eq!(resp.status(), StatusCode::OK, "role {role:?}");
+        let body = body_text(resp).await;
+        if is_admin_viewer {
+            assert!(
+                body.contains("Set up outgoing mail under System \u{2192} Email first."),
+                "role {role:?}, change-email line: {body}"
+            );
+            assert!(
+                body.contains(
+                    "Verification needs email, which this server does not send. Set up \
+                     outgoing mail under System \u{2192} Email to enable it."
+                ),
+                "role {role:?}, verification line: {body}"
+            );
+            assert!(
+                !body.contains("Ask your administrator"),
+                "role {role:?} must not read the account-holder wording: {body}"
+            );
+        } else {
+            assert!(
+                body.contains(
+                    "Changing your email needs to send a confirmation mail, which this server \
+                     is not configured to send. Ask your administrator."
+                ),
+                "role {role:?}, change-email line: {body}"
+            );
+            assert!(
+                body.contains(
+                    "Verification needs email, which this server does not send. Ask your \
+                     administrator if you need to recover your account."
+                ),
+                "role {role:?}, verification line: {body}"
+            );
+            assert!(
+                !body.contains("System \u{2192} Email"),
+                "role {role:?} must not be told to configure the setting itself: {body}"
+            );
+        }
+
+        let csrf = csrf_via_overview(&state, &session).await;
+        let body_form = format!(
+            "_csrf={csrf}&new_address={}",
+            urlencode(&format!("new-g1-{role:?}@idp.test"))
+        );
+        let resp = post(
+            &state,
+            "/me/security/email/change",
+            Some(&session),
+            &csrf,
+            &body_form,
+        )
+        .await;
+        assert_eq!(
+            resp.status(),
+            StatusCode::OK,
+            "role {role:?}: re-renders the form"
+        );
+        let body = body_text(resp).await;
+        if is_admin_viewer {
+            assert!(
+                body.contains("Set up outgoing mail under System \u{2192} Email first."),
+                "role {role:?}, POST refusal: {body}"
+            );
+            assert!(
+                !body.contains("Ask your administrator"),
+                "role {role:?}, POST refusal must not read the account-holder wording: {body}"
+            );
+        } else {
+            assert!(
+                body.contains(
+                    "Changing your email needs to send a confirmation mail, which this server \
+                     is not configured to send. Ask your administrator."
+                ),
+                "role {role:?}, POST refusal: {body}"
+            );
+        }
+    }
 }
 
 /// Fix round F4: same gap, the cancel route's own redirect. Mutation:

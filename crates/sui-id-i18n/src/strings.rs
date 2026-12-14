@@ -653,6 +653,11 @@ pub struct Strings {
     /// or disabled, so the confirmation mail an email change depends
     /// on cannot be sent.
     pub me_email_change_refused_smtp_off: &'static str,
+    /// `0.100.0` conformance follow-up, fix round (G1): the same refusal
+    /// as `me_email_change_refused_smtp_off`, but for a viewer whose role
+    /// is administrator -- the one reader who can fix it, so it points
+    /// them at the setting instead of telling them to ask themselves.
+    pub me_email_change_refused_smtp_off_admin: &'static str,
     pub me_email_change_confirm_title: &'static str,
     /// "A confirmation link will be sent to `<new>`." (dispatch §3.3).
     pub me_email_change_confirm_lede: fn(&str) -> String,
@@ -1332,6 +1337,12 @@ pub struct Strings {
     /// Shown instead of the button, SMTP off: verification needs mail
     /// this server cannot send.
     pub me_overview_email_not_verified_smtp_off: &'static str,
+    /// `0.100.0` conformance follow-up, fix round (G1): the same notice
+    /// as `me_overview_email_not_verified_smtp_off`, but for a viewer
+    /// whose role is administrator -- the one reader who can fix it, so
+    /// it points them at the setting instead of telling them to ask
+    /// themselves.
+    pub me_overview_email_not_verified_smtp_off_admin: &'static str,
     /// `POST /me/security/email/verification` succeeded. The argument is
     /// the address the link was sent to.
     pub me_overview_email_sent_flash: fn(&str) -> String,

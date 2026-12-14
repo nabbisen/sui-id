@@ -430,6 +430,7 @@ pub static STRINGS_JA: Strings = Strings {
     me_email_change_refused_same_address: "それは現在のアドレスと同じです。",
     me_email_change_refused_too_many: "過去24時間のリクエストが多すぎます。しばらくしてから再度お試しください。",
     me_email_change_refused_smtp_off: "メールアドレスの変更には確認メールの送信が必要ですが、このサーバーはメールを送信するよう設定されていません。管理者に連絡してください。",
+    me_email_change_refused_smtp_off_admin: "メールアドレスの変更には確認メールの送信が必要ですが、このサーバーはメールを送信するよう設定されていません。先に システム → メール で送信メールを設定してください。",
     me_email_change_confirm_title: "この変更を確認",
     me_email_change_confirm_lede: |new_address| {
         format!("確認用のリンクを {new_address} に送信します。")
@@ -1231,6 +1232,7 @@ pub static STRINGS_JA: Strings = Strings {
     me_overview_email_send_link_button: "確認リンクを送信",
     me_overview_email_not_verified_smtp_on: "パスワードリセットのリンクは、確認済みのアドレスにのみ送信されます。",
     me_overview_email_not_verified_smtp_off: "確認にはメール送信が必要ですが、このサーバーはメールを送信しません。アカウントの復旧が必要な場合は管理者に連絡してください。",
+    me_overview_email_not_verified_smtp_off_admin: "確認にはメール送信が必要ですが、このサーバーはメールを送信しません。システム → メール で送信メールを設定してください。",
     me_overview_email_sent_flash: |address| {
         format!("{address} にリンクを送信しました。24 時間有効です。")
     },

@@ -425,6 +425,7 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     me_email_change_refused_same_address: "这已经是您当前的地址。",
     me_email_change_refused_too_many: "过去24小时内请求过多，请稍后再试。",
     me_email_change_refused_smtp_off: "更改邮箱需要发送确认邮件，但此服务器未配置邮件发送。请联系管理员。",
+    me_email_change_refused_smtp_off_admin: "更改邮箱需要发送确认邮件，但此服务器未配置邮件发送。请先在 系统 → 邮件 中配置。",
     me_email_change_confirm_title: "确认此更改",
     me_email_change_confirm_lede: |new_address| format!("确认链接将发送到 {new_address}。"),
     me_email_change_confirm_current_stays: |current| {
@@ -1205,6 +1206,7 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     me_overview_email_send_link_button: "发送验证链接",
     me_overview_email_not_verified_smtp_on: "密码重置链接只会发送到已验证的邮箱地址。",
     me_overview_email_not_verified_smtp_off: "验证需要发送邮件，但此服务器未配置邮件发送。如需恢复账户，请联系管理员。",
+    me_overview_email_not_verified_smtp_off_admin: "验证需要发送邮件，但此服务器未配置邮件发送。请在 系统 → 邮件 中配置。",
     me_overview_email_sent_flash: |address| format!("链接已发送至 {address}，24 小时内有效。"),
     me_overview_email_send_failed_flash: "链接发送失败，请稍后重试，或联系管理员。",
     me_overview_email_refused_outstanding_flash: |address| {
