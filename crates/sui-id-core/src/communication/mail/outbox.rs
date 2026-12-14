@@ -33,6 +33,7 @@ use sui_id_store::repos::email_outbox;
 use crate::errors::{CoreError, CoreResult};
 use crate::mail::{MailSendOutcome, MailSender, OutgoingMail, SmtpMailSender};
 use crate::time::SharedClock;
+use sui_id_store::repos::smtp_config;
 
 // ── Encryption helpers ────────────────────────────────────────────────────────
 
@@ -70,6 +71,17 @@ impl MailSender for OutboxMailSender {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = CoreResult<MailSendOutcome>> + Send + 'a>>
     {
         Box::pin(async move {
+            // RFC 001 requirement 6 (0.100.0 fix round): every production
+            // send passes through this one `MailSender`, so the refusal
+            // belongs here rather than at each of the four queuing call
+            // sites -- the same two errors `SmtpMailSender::send` returns
+            // when there is nothing to deliver through.
+            let cfg = smtp_config::get(&self.db)
+                .await?
+                .ok_or_else(|| CoreError::BadRequest("SMTP is not configured".into()))?;
+            if !cfg.enabled {
+                return Err(CoreError::BadRequest("SMTP is disabled".into()));
+            }
             let now = self.clock.now();
             let recipient_enc =
                 encrypt_field(&self.db, mail.to.as_bytes(), email_outbox::RECIPIENT_AAD)?;
@@ -246,8 +258,11 @@ impl OutboxWorker {
 
         // Attempt delivery.
         match self.smtp.send(mail).await {
-            Ok(outcome) => {
-                tracing::debug!(id = %row.id, to = %outcome.to, "outbox: mail sent");
+            Ok(_outcome) => {
+                // RFC 001 requirement 4 (0.100.0 fix round): the outbox
+                // seals the recipient at rest; a debug log that could
+                // be kept on disk must not undo that by naming it.
+                tracing::debug!(id = %row.id, "outbox: mail sent");
                 let _ = email_outbox::mark_sent(&self.db, row.id, now).await;
             }
             Err(e) => {

@@ -747,10 +747,38 @@ mod outbox_sealing {
     use super::super::*;
     use sui_id_store::Database;
     use sui_id_store::crypto::MasterKey;
+    use sui_id_store::models::{SmtpConfigRow, SmtpTlsMode};
     use sui_id_store::repos::email_outbox;
+    use sui_id_store::repos::smtp_config;
 
     fn test_db() -> Database {
         Database::open_in_memory(MasterKey::generate()).expect("in-memory db")
+    }
+
+    /// RFC 001 requirement 6 (0.100.0 fix round): `OutboxMailSender::
+    /// send` now refuses to queue at all with no enabled SMTP config,
+    /// so this module's tests -- about what gets sealed, not about
+    /// that refusal -- need one to reach the body under test.
+    async fn enable_smtp(db: &Database) {
+        let now = chrono::Utc::now();
+        smtp_config::upsert(
+            db,
+            &SmtpConfigRow {
+                enabled: true,
+                host: "smtp.test.invalid".into(),
+                port: 587,
+                tls_mode: SmtpTlsMode::StartTls,
+                username: None,
+                password_enc: None,
+                from_address: "noreply@test.invalid".into(),
+                from_name: None,
+                base_url: "https://idp.test.invalid".into(),
+                created_at: now,
+                updated_at: now,
+            },
+        )
+        .await
+        .expect("upsert smtp");
     }
 
     fn mail() -> OutgoingMail {
@@ -773,6 +801,7 @@ mod outbox_sealing {
     #[tokio::test]
     async fn the_stored_row_is_real_ciphertext_bound_to_its_own_column() {
         let db = test_db();
+        enable_smtp(&db).await;
         let sender =
             crate::mail::outbox::OutboxMailSender::new(db.clone(), crate::time::system_clock());
         sender.send(mail()).await.expect("enqueue");
@@ -811,6 +840,254 @@ mod outbox_sealing {
             .expect("payload_enc opens under its own AAD");
         sui_id_store::crypto::open(db.key(), &payload_enc, email_outbox::RECIPIENT_AAD)
             .expect_err("payload_enc must refuse the recipient column's AAD");
+    }
+}
+
+/// RFC 097 fix dispatch item 4: the outbox's two counters, read by
+/// delta rather than absolute value, since `sui_id_store`'s
+/// `GLOBAL_METRICS` is a process-wide `OnceLock` shared with every
+/// other test in this binary -- a `>=1` delta survives whatever else
+/// happens to be enqueueing or failing mail concurrently; an
+/// exact-equality assertion would not.
+mod outbox_metrics {
+    use super::super::*;
+    use sui_id_shared::ids::EmailOutboxId;
+    use sui_id_store::Database;
+    use sui_id_store::crypto::MasterKey;
+    use sui_id_store::metrics::{Metrics, outbox_fail_reason};
+    use sui_id_store::models::{EmailOutboxRow, EmailOutboxState, SmtpConfigRow, SmtpTlsMode};
+    use sui_id_store::repos::email_outbox;
+    use tokio::net::TcpListener;
+
+    fn test_db() -> Database {
+        Database::open_in_memory(MasterKey::generate()).expect("in-memory db")
+    }
+
+    /// Installs a real `Metrics` as the process global if none is
+    /// installed yet (another test may have won the race -- the
+    /// delta assertions below hold against whichever instance ends
+    /// up live, since every call in this process goes through the
+    /// same `global_metrics()` accessor).
+    fn ensure_global_metrics() {
+        if sui_id_store::global_metrics().is_none() {
+            let m = Metrics::new().expect("metrics");
+            sui_id_store::set_global_metrics(m);
+        }
+    }
+
+    fn enqueued_count() -> i64 {
+        sui_id_store::global_metrics()
+            .expect("installed by ensure_global_metrics")
+            .email_outbox_enqueued_total
+            .get() as i64
+    }
+
+    fn failed_count(reason: &str) -> i64 {
+        sui_id_store::global_metrics()
+            .expect("installed by ensure_global_metrics")
+            .email_outbox_failed_total
+            .with_label_values(&[reason])
+            .get() as i64
+    }
+
+    fn seed_row(db: &Database, id: EmailOutboxId, payload: &[u8]) -> EmailOutboxRow {
+        let now = chrono::Utc::now();
+        EmailOutboxRow {
+            id,
+            state: EmailOutboxState::Queued,
+            template: "direct".into(),
+            recipient_enc: sui_id_store::crypto::seal(
+                db.key(),
+                b"to@sui-id.test",
+                email_outbox::RECIPIENT_AAD,
+            )
+            .expect("seal recipient"),
+            payload_enc: sui_id_store::crypto::seal(db.key(), payload, email_outbox::PAYLOAD_AAD)
+                .expect("seal payload"),
+            attempt_count: 0,
+            next_attempt_at: now,
+            last_error: None,
+            locale: None,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    const VALID_PAYLOAD: &[u8] =
+        br#"{"to":"to@sui-id.test","subject":"s","text_body":"b","html_body":null}"#;
+
+    /// A successful enqueue -- counted only after the write succeeds
+    /// (moved there by this same fix round; see the mutation below).
+    #[tokio::test]
+    async fn a_successful_enqueue_counts_once() {
+        ensure_global_metrics();
+        let db = test_db();
+        let before = enqueued_count();
+        email_outbox::enqueue(&db, seed_row(&db, EmailOutboxId::new(), VALID_PAYLOAD))
+            .await
+            .expect("enqueue");
+        assert!(
+            enqueued_count() > before,
+            "enqueueing one row must count at least one enqueue"
+        );
+    }
+
+    /// A transient failure that is scheduled for a retry.
+    #[tokio::test]
+    async fn a_retried_failure_counts_as_transport() {
+        ensure_global_metrics();
+        let db = test_db();
+        let id = EmailOutboxId::new();
+        email_outbox::enqueue(&db, seed_row(&db, id, VALID_PAYLOAD))
+            .await
+            .expect("enqueue");
+        let before = failed_count(outbox_fail_reason::TRANSPORT);
+        let now = chrono::Utc::now();
+        email_outbox::record_failure(&db, id, "transient".into(), now, now)
+            .await
+            .expect("record_failure");
+        assert!(
+            failed_count(outbox_fail_reason::TRANSPORT) > before,
+            "a retried failure must count at least one transport failure"
+        );
+    }
+
+    /// A failure at `max_attempts`, driven through the real worker
+    /// against a peer that never answers -- `process_row` itself
+    /// chooses `mark_permanently_failed` once `attempt >= max_attempts`.
+    #[tokio::test]
+    async fn a_failure_at_max_attempts_counts_as_permanent() {
+        ensure_global_metrics();
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            let Ok((_socket, _)) = listener.accept().await else {
+                return;
+            };
+            // Accept, then never write a byte -- every attempt times out.
+            std::future::pending::<()>().await;
+        });
+
+        let db = test_db();
+        let now = chrono::Utc::now();
+        sui_id_store::repos::smtp_config::upsert(
+            &db,
+            &SmtpConfigRow {
+                enabled: true,
+                host: addr.ip().to_string(),
+                port: addr.port(),
+                tls_mode: SmtpTlsMode::StartTls,
+                username: None,
+                password_enc: None,
+                from_address: "sender@sui-id.test".into(),
+                from_name: None,
+                base_url: "https://sui-id.test".into(),
+                created_at: now,
+                updated_at: now,
+            },
+        )
+        .await
+        .expect("seed smtp_config");
+
+        let id = EmailOutboxId::new();
+        email_outbox::enqueue(&db, seed_row(&db, id, VALID_PAYLOAD))
+            .await
+            .expect("enqueue");
+
+        let before = failed_count(outbox_fail_reason::PERMANENT);
+        let sender = std::sync::Arc::new(
+            SmtpMailSender::new(db.clone(), "sui-id-test")
+                .with_session_timeout(std::time::Duration::from_millis(200)),
+        );
+        // max_attempts = 1: the first failure is already the last one.
+        let worker = crate::mail::outbox::OutboxWorker::new(
+            db.clone(),
+            sender,
+            crate::time::system_clock(),
+            3600,
+            1,
+        );
+        let handle = worker.spawn();
+
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let state: String = db
+                    .with_tx(move |tx| {
+                        tx.query_row(
+                            "SELECT state FROM email_outbox WHERE id = ?1",
+                            [id.to_string()],
+                            |r| r.get(0),
+                        )
+                        .map_err(Into::into)
+                    })
+                    .await
+                    .expect("read row");
+                if state == "failed" {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("row must reach failed within the outer bound");
+        handle.abort();
+
+        assert!(
+            failed_count(outbox_fail_reason::PERMANENT) > before,
+            "a failure at max_attempts must count at least one permanent failure"
+        );
+    }
+
+    /// An undecryptable payload -- `process_row` marks it permanently
+    /// failed before ever touching the network, so no SMTP config or
+    /// stand-in peer is needed here.
+    #[tokio::test]
+    async fn an_undecryptable_payload_counts_as_permanent() {
+        ensure_global_metrics();
+        let db = test_db();
+        let id = EmailOutboxId::new();
+        let mut row = seed_row(&db, id, VALID_PAYLOAD);
+        row.payload_enc = b"not a valid sealed payload".to_vec();
+        email_outbox::enqueue(&db, row).await.expect("enqueue");
+
+        let before = failed_count(outbox_fail_reason::PERMANENT);
+        let sender = std::sync::Arc::new(SmtpMailSender::new(db.clone(), "sui-id-test"));
+        let worker = crate::mail::outbox::OutboxWorker::new(
+            db.clone(),
+            sender,
+            crate::time::system_clock(),
+            3600,
+            5,
+        );
+        let handle = worker.spawn();
+
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let state: String = db
+                    .with_tx(move |tx| {
+                        tx.query_row(
+                            "SELECT state FROM email_outbox WHERE id = ?1",
+                            [id.to_string()],
+                            |r| r.get(0),
+                        )
+                        .map_err(Into::into)
+                    })
+                    .await
+                    .expect("read row");
+                if state == "failed" {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("row must reach failed within the outer bound");
+        handle.abort();
+
+        assert!(
+            failed_count(outbox_fail_reason::PERMANENT) > before,
+            "an undecryptable payload must count at least one permanent failure"
+        );
     }
 }
 

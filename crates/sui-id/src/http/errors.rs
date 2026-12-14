@@ -328,6 +328,13 @@ fn safe_user_message(err: &CoreError) -> String {
         CoreError::PasswordTooLong { max_len } => {
             format!("Password must be at most {max_len} characters.")
         }
+        // RFC 003 requirement 3: this generic, English-only path is a
+        // fallback for any caller that does not localize the error
+        // itself (the setup wizard, self-service change, and
+        // forgot-password/admin-link completion pages do, via
+        // `password_breach_refusal`).
+        CoreError::PasswordBreached => "This password appears in a known breach.".into(),
+        CoreError::InvalidEmailAddress => "The email address is not valid.".into(),
         CoreError::NotInitialized => "This server has not been initialized yet.".into(),
         CoreError::AlreadyInitialized => "This server is already initialized.".into(),
         CoreError::Protocol { description, .. } => description.clone(),

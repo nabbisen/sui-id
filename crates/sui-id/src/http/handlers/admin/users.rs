@@ -214,6 +214,31 @@ pub async fn users_create(
             )
                 .into_response())
         }
+        Err(e @ CoreError::InvalidEmailAddress) => {
+            // RFC 097 M5 stage 2 part 4 fix dispatch item 1: not shaped
+            // like an address -- re-render the create form with the
+            // translated reason, the same shape as a username conflict.
+            let text = crate::handlers::invalid_email_address_refusal(&e, lang)
+                .unwrap_or_else(|| lang.strings().invalid_email_address_flash.to_owned());
+            let token = crate::csrf::ensure_token(&jar);
+            let flash = Flash {
+                kind: FlashKind::Error,
+                text,
+            };
+            let resp = Html(render_users_new(
+                Some(flash),
+                token.clone(),
+                app.is_dev_mode,
+                lang,
+                username,
+            ))
+            .into_response();
+            Ok((
+                axum::http::StatusCode::BAD_REQUEST,
+                with_csrf_cookie(resp, &app, &token),
+            )
+                .into_response())
+        }
         Err(e) => Err(HttpError::html(e)),
     }
 }
@@ -1437,6 +1462,9 @@ pub async fn users_email_change(
         }
         sui_id_core::email_change::RequestChangeOutcome::RefusedOwnAccount => {
             Some(t.me_overview_email_refused_own_account_flash)
+        }
+        sui_id_core::email_change::RequestChangeOutcome::RefusedSmtpOff => {
+            Some(t.me_email_change_refused_smtp_off)
         }
         sui_id_core::email_change::RequestChangeOutcome::Sent
         | sui_id_core::email_change::RequestChangeOutcome::MailFailed => None,

@@ -53,6 +53,87 @@ async fn headless_setup_creates_admin_and_marks_initialized() {
     credentials::get(&db, created.user_id).await.expect("cred");
 }
 
+async fn user_count(db: &Database) -> i64 {
+    db.with_conn(|c| {
+        c.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))
+            .map_err(Into::into)
+    })
+    .await
+    .expect("count")
+}
+
+/// RFC 097 M5 stage 2 part 4 fix dispatch item 1: the initial admin's
+/// own optional email field must be shaped like one when present, same
+/// as `email_change.rs` and `optional_claims.rs` already require at
+/// their own write sites.
+#[tokio::test]
+async fn headless_setup_refuses_a_crlf_laden_email_and_writes_no_row() {
+    let db = fresh_db();
+    let clock = crate::time::system_clock();
+    let before = user_count(&db).await;
+
+    let result = create_initial_admin_headless(
+        &db,
+        &clock,
+        "first-admin",
+        "a-long-enough-password",
+        None,
+        Some("victim@sui-id.test\r\nBcc:attacker@evil.test"),
+    )
+    .await;
+    assert!(matches!(result, Err(CoreError::InvalidEmailAddress)));
+    assert_eq!(
+        user_count(&db).await,
+        before,
+        "no row must have been written"
+    );
+    assert!(!state::is_initialized(&db).expect("state read"));
+}
+
+#[tokio::test]
+async fn headless_setup_refuses_a_non_mailbox_shaped_email() {
+    let db = fresh_db();
+    let clock = crate::time::system_clock();
+    let before = user_count(&db).await;
+
+    let result = create_initial_admin_headless(
+        &db,
+        &clock,
+        "first-admin",
+        "a-long-enough-password",
+        None,
+        Some("not-an-email-address"),
+    )
+    .await;
+    assert!(matches!(result, Err(CoreError::InvalidEmailAddress)));
+    assert_eq!(
+        user_count(&db).await,
+        before,
+        "no row must have been written"
+    );
+}
+
+#[tokio::test]
+async fn headless_setup_accepts_a_clean_email() {
+    let db = fresh_db();
+    let clock = crate::time::system_clock();
+
+    let created = create_initial_admin_headless(
+        &db,
+        &clock,
+        "first-admin",
+        "a-long-enough-password",
+        None,
+        Some("real@sui-id.test"),
+    )
+    .await
+    .expect("a clean email must be accepted");
+    let row = sui_id_store::repos::users::get(&db, created.user_id)
+        .await
+        .expect("row");
+    assert_eq!(row.email.as_deref(), Some("real@sui-id.test"));
+}
+
 /// Cycle I stage 4, added in review. The six S10 tests all live in
 /// `sui-id-store`'s own command runner and call `complete_initial_setup`
 /// directly, so none of them can see *this* layer choosing to call it.

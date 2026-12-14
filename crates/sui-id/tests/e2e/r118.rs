@@ -449,6 +449,60 @@ async fn r118_a_breached_password_in_block_mode_is_refused_alike() {
     assert_eq!(shapes[0], shapes[1]);
 }
 
+/// RFC 003 requirement 3 (0.100.0 fix round): forgot-password/admin-link
+/// completion shows the same one catalog `password_breach_blocked`
+/// string the other two entry points do, in the requester's own
+/// language -- not the English literal this entry point used to echo
+/// verbatim regardless of locale.
+async fn r118_breach_refusal_is_localized_as(lang: sui_id_i18n::Locale, lang_cookie: &str) {
+    let (state, _mailer, hibp) = test_app_with_hibp();
+    complete_setup_and_login(&state).await;
+    set_hibp_mode(&state, sui_id_store::models::HibpMode::Block).await;
+    hibp.set_breached(NEW_PASSWORD, 4242);
+    let alice = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("alice")
+        .id;
+    mint_token(&state, alice, TOKEN).await;
+
+    let csrf = csrf_from(&state, "/reset-password").await;
+    let resp = send(
+        &state,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/reset-password")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(
+                header::COOKIE,
+                format!("sui_id_csrf={csrf}; sui_id_lang={lang_cookie}"),
+            )
+            .body(Body::from(format!(
+                "_csrf={csrf}&token={}&password={}&confirm_password={}",
+                urlencode(TOKEN),
+                urlencode(NEW_PASSWORD),
+                urlencode(NEW_PASSWORD)
+            )))
+            .expect("req"),
+    )
+    .await;
+    assert_eq!(resp.status, StatusCode::BAD_REQUEST);
+    assert!(
+        resp.body.contains(lang.strings().password_breach_blocked),
+        "expected the localized breach-refusal flash text in the page: {}",
+        resp.body
+    );
+}
+
+#[tokio::test]
+async fn r118_breach_refusal_is_localized_en() {
+    r118_breach_refusal_is_localized_as(sui_id_i18n::Locale::En, "en").await;
+}
+
+#[tokio::test]
+async fn r118_breach_refusal_is_localized_ja() {
+    r118_breach_refusal_is_localized_as(sui_id_i18n::Locale::Ja, "ja").await;
+}
+
 #[tokio::test]
 async fn r118_a_refused_completion_clears_nothing() {
     // The clear is inside the credential's transaction: a refusal that never

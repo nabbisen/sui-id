@@ -131,12 +131,14 @@ pub async fn password_change_post(
     .await;
     let report = match change_result {
         Ok(report) => report,
-        // RFC 151 §3: re-show the form naming the actual minimum,
-        // the same as the password-reset page does for the same
-        // refusal — not a generic error page, which told nothing
-        // about what to do differently.
+        // RFC 151 §3 / RFC 003 requirement 3: re-show the form naming
+        // the actual refusal, the same as the password-reset page does
+        // for the same two refusal shapes — not a generic error page,
+        // which told nothing about what to do differently.
         Err(e) => {
-            let Some(flash_text) = crate::handlers::password_length_refusal(&e, lang) else {
+            let flash_text = crate::handlers::password_length_refusal(&e, lang)
+                .or_else(|| crate::handlers::password_breach_refusal(&e, lang));
+            let Some(flash_text) = flash_text else {
                 return Err(HttpError::html(e));
             };
             let user = users::get(&app.db, user_id)

@@ -250,9 +250,14 @@ pub async fn admin_post(
                 // by the very admin we're about to create).
             }
             sui_id_core::hibp::HibpEnforcement::Blocked { count: _ } => {
+                // RFC 003 requirement 3: the same catalog string the
+                // self-service change and forgot-password completion
+                // pages render via `password_breach_refusal`, rather
+                // than this page's own, previously differently-worded
+                // reference to the field.
                 let flash = Flash {
                     kind: FlashKind::Warn,
-                    text: t.setup_hibp_blocked.into(),
+                    text: lang.strings().password_breach_blocked.to_string(),
                 };
                 return Ok((
                     axum::http::StatusCode::BAD_REQUEST,
@@ -562,6 +567,12 @@ fn friendly_error_text(e: &CoreError, lang: sui_id_i18n::Locale) -> String {
     // `setup_generic_failure`, and the first administrator was no longer
     // told why.
     if let Some(text) = crate::handlers::username_conflict_refusal(e, lang) {
+        return text;
+    }
+    // RFC 097 M5 stage 2 part 4 fix dispatch item 1: a malformed
+    // optional email is typed now too, the same helper the admin
+    // create-user form uses.
+    if let Some(text) = crate::handlers::invalid_email_address_refusal(e, lang) {
         return text;
     }
     let t = lang.strings();

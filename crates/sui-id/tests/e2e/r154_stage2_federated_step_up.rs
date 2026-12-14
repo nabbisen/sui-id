@@ -1272,6 +1272,7 @@ async fn an_ordinary_federated_sign_in_leaves_the_session_not_stepped_up() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn d5_after_the_walk_the_same_account_adds_totp_and_changes_its_address() {
     let (state, slot, _provider_id, user_id, session) = setup(AuthTime::Now).await;
+    enable_smtp(&state).await;
 
     // Both gated actions are challenged before any step-up.
     let r = post_me(&state, "/me/security/mfa/enroll/start", session, "").await;

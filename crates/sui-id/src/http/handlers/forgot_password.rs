@@ -251,7 +251,8 @@ pub async fn reset_password_post(
         Err(
             other @ (CoreError::BadRequest(_)
             | CoreError::PasswordTooShort { .. }
-            | CoreError::PasswordTooLong { .. }),
+            | CoreError::PasswordTooLong { .. }
+            | CoreError::PasswordBreached),
         ) => {
             let token = csrf::ensure_token(&jar);
             let flash = Flash {
@@ -300,9 +301,12 @@ pub async fn reset_password_post(
 
 fn friendly(e: &CoreError, lang: sui_id_i18n::Locale) -> String {
     // RFC 151 §3: localized, naming the bound that was checked against.
-    // (`BadRequest`'s echo below is still English, for the
-    // breach-password refusal; out of RFC 151's scope.)
     if let Some(text) = crate::handlers::password_length_refusal(e, lang) {
+        return text;
+    }
+    // RFC 003 requirement 3: the same localized breach-refusal text
+    // every other entry point renders, not an echoed English literal.
+    if let Some(text) = crate::handlers::password_breach_refusal(e, lang) {
         return text;
     }
     let t = lang.strings();

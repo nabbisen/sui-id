@@ -365,6 +365,9 @@ pub async fn email_change_post(
         sui_id_core::email_change::RequestChangeOutcome::RefusedTooManyRequests => {
             Some(t.me_email_change_refused_too_many)
         }
+        sui_id_core::email_change::RequestChangeOutcome::RefusedSmtpOff => {
+            Some(t.me_email_change_refused_smtp_off)
+        }
         sui_id_core::email_change::RequestChangeOutcome::Sent
         | sui_id_core::email_change::RequestChangeOutcome::MailFailed => None,
         sui_id_core::email_change::RequestChangeOutcome::RefusedOwnAccount => {

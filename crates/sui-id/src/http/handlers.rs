@@ -1248,6 +1248,41 @@ pub fn password_length_refusal(
     }
 }
 
+/// RFC 003 requirement 3 (0.100.0 fix round): the one breach-refusal
+/// flash text, in the page's language, or `None` if `e` is not one.
+/// The same `t.password_breach_blocked` string the setup wizard,
+/// self-service change, and forgot-password/admin-link completion
+/// all render now, rather than two of the three echoing an
+/// un-localized English literal and the third rendering a different
+/// sentence.
+pub fn password_breach_refusal(
+    e: &sui_id_core::errors::CoreError,
+    lang: sui_id_i18n::Locale,
+) -> Option<String> {
+    match e {
+        sui_id_core::errors::CoreError::PasswordBreached => {
+            Some(lang.strings().password_breach_blocked.to_owned())
+        }
+        _ => None,
+    }
+}
+
+/// RFC 097 M5 stage 2 part 4 fix dispatch item 1: the one invalid-email
+/// flash text, in the page's language, or `None` if `e` is not one.
+/// Used by the admin create-user form and the setup wizard, the two
+/// sites that write an email address with no earlier shape check.
+pub fn invalid_email_address_refusal(
+    e: &sui_id_core::errors::CoreError,
+    lang: sui_id_i18n::Locale,
+) -> Option<String> {
+    match e {
+        sui_id_core::errors::CoreError::InvalidEmailAddress => {
+            Some(lang.strings().invalid_email_address_flash.to_owned())
+        }
+        _ => None,
+    }
+}
+
 /// RFC 150 R2 review, D6: the one mapping from a chosen-username
 /// refusal to the page's own language, used by both the create-user
 /// page and the rename page, so the two reasons a name can be

@@ -39,3 +39,97 @@ async fn create_user_allocates_fresh_user_id_not_actor_id() {
         Err(sui_id_store::StoreError::NotFound)
     ));
 }
+
+async fn user_count(db: &Database) -> i64 {
+    db.with_conn(|c| {
+        c.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))
+            .map_err(Into::into)
+    })
+    .await
+    .expect("count")
+}
+
+/// RFC 097 M5 stage 2 part 4 fix dispatch item 1: `create_user`'s own
+/// optional email field must be shaped like one when present, same as
+/// `email_change.rs` and `optional_claims.rs` already require at their
+/// own write sites.
+#[tokio::test]
+async fn create_user_refuses_a_crlf_laden_email_and_writes_no_row() {
+    let db = Database::open_in_memory(MasterKey::generate()).expect("db");
+    let clock = system_clock();
+    let actor = admin_actor_for(UserId::new());
+    let before = user_count(&db).await;
+
+    let err = create_user(
+        &db,
+        &clock,
+        &actor,
+        CreateUserSpec {
+            username: "created",
+            display_name: None,
+            email: Some("victim@sui-id.test\r\nBcc:attacker@evil.test"),
+            is_admin: false,
+        },
+    )
+    .await
+    .expect_err("a CRLF-laden email must be refused");
+    assert!(matches!(err, CoreError::InvalidEmailAddress));
+    assert_eq!(
+        user_count(&db).await,
+        before,
+        "no row must have been written"
+    );
+}
+
+#[tokio::test]
+async fn create_user_refuses_a_non_mailbox_shaped_email() {
+    let db = Database::open_in_memory(MasterKey::generate()).expect("db");
+    let clock = system_clock();
+    let actor = admin_actor_for(UserId::new());
+    let before = user_count(&db).await;
+
+    let err = create_user(
+        &db,
+        &clock,
+        &actor,
+        CreateUserSpec {
+            username: "created",
+            display_name: None,
+            email: Some("not-an-email-address"),
+            is_admin: false,
+        },
+    )
+    .await
+    .expect_err("a non-mailbox-shaped email must be refused");
+    assert!(matches!(err, CoreError::InvalidEmailAddress));
+    assert_eq!(
+        user_count(&db).await,
+        before,
+        "no row must have been written"
+    );
+}
+
+#[tokio::test]
+async fn create_user_accepts_a_clean_email() {
+    let db = Database::open_in_memory(MasterKey::generate()).expect("db");
+    let clock = system_clock();
+    let actor = admin_actor_for(UserId::new());
+
+    let created = create_user(
+        &db,
+        &clock,
+        &actor,
+        CreateUserSpec {
+            username: "created",
+            display_name: None,
+            email: Some("real@sui-id.test"),
+            is_admin: false,
+        },
+    )
+    .await
+    .expect("a clean email must be accepted");
+    let row = sui_id_store::repos::users::get(&db, created.id)
+        .await
+        .expect("row");
+    assert_eq!(row.email.as_deref(), Some("real@sui-id.test"));
+}

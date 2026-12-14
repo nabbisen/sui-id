@@ -221,7 +221,7 @@ pub static STRINGS_EN: Strings = Strings {
     setup_password_mismatch: "The password and the confirmation do not match.",
     setup_already_initialized: "The server is already initialized.",
     setup_invalid_token: "The setup token is incorrect.",
-    setup_hibp_blocked: "This password appears in a known breach. Please choose a different one.",
+    password_breach_blocked: "This password appears in a known breach. Please choose a different one.",
     setup_generic_failure: "Setup failed. Please review the form and try again.",
 
     // RFC 012: Setup wizard — Language step
@@ -400,6 +400,7 @@ pub static STRINGS_EN: Strings = Strings {
     reset_password_failed_flash: "Password reset failed. Please try again.",
     password_too_short_flash: |n| format!("The password must be at least {n} characters."),
     password_too_long_flash: |n| format!("The password is too long: at most {n} characters."),
+    invalid_email_address_flash: "That does not look like a valid email address.",
     back_to_login: "Back to log in",
 
     verify_email_signed_in_title: "Confirm your email address",
@@ -428,6 +429,7 @@ pub static STRINGS_EN: Strings = Strings {
     me_email_change_refused_invalid_address: "That doesn't look like an email address.",
     me_email_change_refused_same_address: "That is already your address.",
     me_email_change_refused_too_many: "Too many requests in the last 24 hours. Try again later.",
+    me_email_change_refused_smtp_off: "Changing your email needs to send a confirmation mail, which this server is not configured to send. Ask your administrator.",
     me_email_change_confirm_title: "Confirm this change",
     me_email_change_confirm_lede: |new_address| {
         format!("A confirmation link will be sent to {new_address}.")

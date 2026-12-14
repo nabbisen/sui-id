@@ -554,6 +554,7 @@ async fn provision_federated_user(state: &AppState, admin_id: UserId, username: 
 #[tokio::test]
 async fn confirm_wrong_account_refused_then_owner_still_succeeds() {
     let (state, mailer) = test_app_with_mailer();
+    enable_smtp_row(&state).await;
     let admin_session = complete_setup_and_login(&state).await;
     let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await
@@ -678,6 +679,7 @@ async fn confirm_page_with_no_live_request_shows_no_form() {
 #[tokio::test]
 async fn in_use_address_is_indistinguishable_from_a_free_one() {
     let (state, mailer) = test_app_with_mailer();
+    enable_smtp_row(&state).await;
     let admin_session = complete_setup_and_login(&state).await;
     let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await
@@ -762,6 +764,7 @@ async fn in_use_address_is_indistinguishable_from_a_free_one() {
 #[tokio::test]
 async fn in_use_vs_free_full_comparison_with_a_previous_address() {
     let state = test_app();
+    enable_smtp_row(&state).await;
     let _admin_session = complete_setup_and_login(&state).await;
     let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await
@@ -897,6 +900,7 @@ async fn in_use_vs_free_full_comparison_with_a_previous_address() {
 #[tokio::test]
 async fn admin_email_change_sent_flash_shows_the_new_address() {
     let state = test_app();
+    enable_smtp_row(&state).await;
     let admin_session = complete_setup_and_login(&state).await;
     let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await
@@ -974,6 +978,7 @@ async fn admin_user_detail_page_ignores_a_crafted_address_parameter() {
 #[tokio::test]
 async fn admin_email_change_cancel_flash_shows_the_cancelled_notice() {
     let state = test_app();
+    enable_smtp_row(&state).await;
     let admin_session = complete_setup_and_login(&state).await;
     let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await
@@ -1019,6 +1024,7 @@ async fn admin_email_change_cancel_flash_shows_the_cancelled_notice() {
 #[tokio::test]
 async fn second_request_cancels_the_first_and_its_link_is_refused() {
     let (state, mailer) = test_app_with_mailer();
+    enable_smtp_row(&state).await;
     let session = complete_setup_and_login(&state).await;
     let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await
@@ -1064,6 +1070,7 @@ async fn second_request_cancels_the_first_and_its_link_is_refused() {
 #[tokio::test]
 async fn admin_initiated_request_confirms_as_the_account_holder() {
     let (state, mailer) = test_app_with_mailer();
+    enable_smtp_row(&state).await;
     let admin_session = complete_setup_and_login(&state).await;
     let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await
@@ -1391,6 +1398,7 @@ async fn r7_a_wrong_password_is_refused_and_records_nothing() {
 #[tokio::test]
 async fn r7_the_right_password_lets_the_request_through() {
     let (state, mailer) = test_app_with_mailer();
+    enable_smtp_row(&state).await;
     let session = complete_setup_and_login(&state).await;
     let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await

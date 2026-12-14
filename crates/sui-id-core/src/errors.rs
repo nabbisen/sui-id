@@ -51,6 +51,20 @@ pub enum CoreError {
     #[error("password is unreasonably long (max {max_len})")]
     PasswordTooLong { max_len: usize },
 
+    /// RFC 003 requirement 3 (fix round, 0.100.0): a new password was
+    /// found in a known data breach under `Block` mode. Typed so the
+    /// HTTP layer renders one localized catalog string at every entry
+    /// point, instead of each site building its own English literal.
+    #[error("password found in a known data breach")]
+    PasswordBreached,
+
+    /// RFC 097 M5 stage 2 part 4 fix dispatch item 1: an email-shaped
+    /// field failed `sui_id_shared::check_address` at a write site that
+    /// stores it (not merely one that sends to it, which `smtp`'s own
+    /// CR/LF refusal already covers independently).
+    #[error("invalid email address")]
+    InvalidEmailAddress,
+
     #[error("system not yet initialized")]
     NotInitialized,
 
@@ -149,9 +163,11 @@ impl CoreError {
             Self::Conflict(_) | Self::UsernameInUse | Self::UsernameReserved => {
                 ApiErrorCode::Conflict
             }
-            Self::BadRequest(_) | Self::PasswordTooShort { .. } | Self::PasswordTooLong { .. } => {
-                ApiErrorCode::BadRequest
-            }
+            Self::BadRequest(_)
+            | Self::PasswordTooShort { .. }
+            | Self::PasswordTooLong { .. }
+            | Self::PasswordBreached
+            | Self::InvalidEmailAddress => ApiErrorCode::BadRequest,
             Self::NotInitialized | Self::AlreadyInitialized => ApiErrorCode::InvalidState,
             Self::Protocol { .. } => ApiErrorCode::Protocol,
             Self::Store(sui_id_store::StoreError::NotFound) => ApiErrorCode::NotFound,
