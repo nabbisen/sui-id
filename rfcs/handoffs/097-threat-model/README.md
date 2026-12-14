@@ -14,7 +14,9 @@ inventory) is **dispatched 2026-11-25** as `0.94.0` P6:
 `contracts/threat-model.toml` (12 boundaries, one `analysed`); the gate is **G24**
 (`scripts/check-threat-model.py`).
 
-**Whose turn it is:** the architect's: RFC 155. The [mail and password conformance fixes](0.100.0-mail-and-password-conformance-2026-12-14.md) landed 2026-12-14
+**Whose turn it is:** the implementation role's, on the [conformance follow-up](0.100.0-mail-and-password-conformance-follow-up-2026-12-14.md) (F1 to F4), dispatched
+2026-12-14 after the owner asked for the fixes to be checked against both halves of the philosophy. They can start
+now. The architect's: RFC 155. The [mail and password conformance fixes](0.100.0-mail-and-password-conformance-2026-12-14.md) landed 2026-12-14
 (`d8eb0227`), after one fix round ([review](0.100.0-mail-and-password-conformance-fix-round-review-2026-12-14.md)).
 
 **Part 4 landed 2026-12-14** (`3f113f3f`, by a rebase onto `main`), after three fix rounds
@@ -86,6 +88,7 @@ delivered it.
 | [`0.100.0-mail-and-password-conformance-2026-12-14.md`](./0.100.0-mail-and-password-conformance-2026-12-14.md) | **Mail and password conformance fixes**: `check_address` at user creation, one breached-password refusal, nothing queued with SMTP off, the outbox failure counter |
 | [`0.100.0-mail-and-password-conformance-review-2026-12-14.md`](./0.100.0-mail-and-password-conformance-review-2026-12-14.md) | **The conformance fixes' review**: not accepted; one fix round, Q1 to Q3 |
 | [`0.100.0-mail-and-password-conformance-fix-round-review-2026-12-14.md`](./0.100.0-mail-and-password-conformance-fix-round-review-2026-12-14.md) | **The conformance fixes' fix-round review**: accepted; landed at `d8eb0227` |
+| [`0.100.0-mail-and-password-conformance-follow-up-2026-12-14.md`](./0.100.0-mail-and-password-conformance-follow-up-2026-12-14.md) | **The conformance follow-up**: what each reader sees (F1 to F4) |
 
 ## Known boundaries the current model omits
 
