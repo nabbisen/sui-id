@@ -22,17 +22,21 @@
 //!
 //! # What we do not do here
 //!
-//! - **No background queue of its own** — the persistent outbox
-//!   (`outbox` submodule, RFC 001) is that queue for one call site.
-//!   Most sends are inline: the caller awaits the result (the whole
-//!   SMTP session is bounded to [`SMTP_SESSION_TIMEOUT`] — and on
-//!   failure we record an audit event and let the user-facing response
-//!   continue; see the v0.22.0 CHANGELOG entry). **`/forgot-password`'s
-//!   send is not one
-//!   of them**: RFC 124 D1 moved that whole call, lookup and all, to
-//!   a task the handler does not await, specifically so a caller
-//!   cannot measure it. Do not assume every `MailSender::send` call
-//!   sits between a request and its response; check the call site.
+//! - **No inline sends in production.** `AppState::mailer` is wired
+//!   to [`outbox::OutboxMailSender`] (RFC 001), not directly to
+//!   [`SmtpMailSender`]: every account-flow send (forgot-password,
+//!   email-change, email-verification) enqueues a row in
+//!   `email_outbox` and returns, and `OutboxWorker`'s own background
+//!   loop is what later calls [`SmtpMailSender::send`] (bounded to
+//!   [`SMTP_SESSION_TIMEOUT`]) to actually dial out. A direct,
+//!   unqueued [`SmtpMailSender`] is used only outside that path — the
+//!   settings-page connection probe, and the dev/admin CLI. The
+//!   *enqueue* succeeding is what the account-flow's own
+//!   `*_email_sent` audit event records; delivery's own outcome lands
+//!   in `email_outbox.state`/`last_error`, not in an audit row (see
+//!   the `smtp` boundary's `stride.R` entry in `contracts/threat-model.toml`).
+//!   Do not assume every `MailSender::send` call sits between a
+//!   request and its response; check the call site.
 //! - **No templating engine.** The two messages we send are
 //!   built with `mail-builder` directly. Adding a templating layer
 //!   would buy nothing for two messages and would complicate the
@@ -59,12 +63,12 @@ use wasm_smtp_tokio::{TokioPlainTransport, TokioTlsTransport};
 /// The whole SMTP session -- connect through `QUIT` -- is bounded to this,
 /// not merely one read of it. Neither `wasm-smtp` nor `wasm-smtp-tokio` add
 /// a timeout of their own (confirmed: no `timeout`, deadline, or `Duration`
-/// in either crate's source, apart from an `is_timeout` error classifier);
-/// a peer that accepts the connection and never answers, or answers one
-/// byte at a time forever, previously hung `run_smtp_session` with no
-/// bound at all. No operator setting: a stuck session already fails the
-/// outbox's existing retry/backoff the same as any other send failure, so
-/// there is nothing for an operator to tune.
+/// in either crate's source, apart from an `is_timeout` error classifier),
+/// so a peer that accepts the connection and never answers, or answers one
+/// byte at a time forever, would otherwise tie it up for as long as the
+/// peer keeps the socket open. No operator setting: a stuck session already
+/// fails the outbox's existing retry/backoff the same as any other send
+/// failure, so there is nothing for an operator to tune.
 const SMTP_SESSION_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Runs `run_smtp_session` under a whole-session [`tokio::time::timeout`],
