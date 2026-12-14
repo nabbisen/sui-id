@@ -59,6 +59,11 @@ proptest                    = { workspace = true }
 tempfile                    = { workspace = true }
 tokio                       = { workspace = true, features = ["net"] }
 rustls                      = { workspace = true, features = ["aws_lc_rs"] }
+# RFC 097 stage 2 part 4 (`smtp`): a self-signed-cert TLS stand-in for
+# `smtp-implicit-tls-certificate-verified`, the same construction
+# `crates/sui-id/tests/e2e/tls_mock.rs` already uses for federation.
+rcgen                        = { workspace = true }
+tokio-rustls                 = { workspace = true }
 # RFC 094 M2b / cycle J stage 10: `test-support` exposes
 # `federation_provider::set_enabled` as `pub` for this crate's own
 # `authn::federated_mfa` tests, which flip a provider's `enabled` flag
