@@ -14,9 +14,8 @@ inventory) is **dispatched 2026-11-25** as `0.94.0` P6:
 `contracts/threat-model.toml` (12 boundaries, one `analysed`); the gate is **G24**
 (`scripts/check-threat-model.py`).
 
-**Whose turn it is:** the implementation role's, on the fix round of the [mail and password conformance fixes](0.100.0-mail-and-password-conformance-2026-12-14.md),
-dispatched 2026-12-14 and reviewed the same day: not accepted, Q1 to Q3 ([review](0.100.0-mail-and-password-conformance-review-2026-12-14.md)). They can start now. The four gaps part 4 measured, with one corrected: the worker's delivery outcomes stay
-operational (RFC 094 `O02`), and their failure counter gets wired. The architect's: RFC 155.
+**Whose turn it is:** the architect's: RFC 155. The [mail and password conformance fixes](0.100.0-mail-and-password-conformance-2026-12-14.md) landed 2026-12-14
+(`d8eb0227`), after one fix round ([review](0.100.0-mail-and-password-conformance-fix-round-review-2026-12-14.md)).
 
 **Part 4 landed 2026-12-14** (`3f113f3f`, by a rebase onto `main`), after three fix rounds
 ([review](0.100.0-m5-stage-2-part-4-fix-round-3-review-2026-12-14.md)). `smtp` and `hibp` are `analysed`, so nine
@@ -86,6 +85,7 @@ delivered it.
 | [`0.100.0-m5-stage-2-part-4-fix-round-3-review-2026-12-14.md`](./0.100.0-m5-stage-2-part-4-fix-round-3-review-2026-12-14.md) | **Part 4's fix-round 3 review**: accepted; landed at `3f113f3f`, and what part 4 leaves |
 | [`0.100.0-mail-and-password-conformance-2026-12-14.md`](./0.100.0-mail-and-password-conformance-2026-12-14.md) | **Mail and password conformance fixes**: `check_address` at user creation, one breached-password refusal, nothing queued with SMTP off, the outbox failure counter |
 | [`0.100.0-mail-and-password-conformance-review-2026-12-14.md`](./0.100.0-mail-and-password-conformance-review-2026-12-14.md) | **The conformance fixes' review**: not accepted; one fix round, Q1 to Q3 |
+| [`0.100.0-mail-and-password-conformance-fix-round-review-2026-12-14.md`](./0.100.0-mail-and-password-conformance-fix-round-review-2026-12-14.md) | **The conformance fixes' fix-round review**: accepted; landed at `d8eb0227` |
 
 ## Known boundaries the current model omits
 
