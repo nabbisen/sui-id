@@ -14,7 +14,7 @@ inventory) is **dispatched 2026-11-25** as `0.94.0` P6:
 `contracts/threat-model.toml` (12 boundaries, one `analysed`); the gate is **G24**
 (`scripts/check-threat-model.py`).
 
-**Whose turn it is:** the architect's: RFC 155. The [conformance follow-up](0.100.0-mail-and-password-conformance-follow-up-2026-12-14.md) landed 2026-12-15 (`140d5274`),
+**Whose turn it is:** the approver's: [RFC 155](../../proposed/155-every-console-account-holds-a-second-factor.md), Proposed 2026-12-15, awaits a decision on D1 to D9. The [conformance follow-up](0.100.0-mail-and-password-conformance-follow-up-2026-12-14.md) landed 2026-12-15 (`140d5274`),
 after one fix round ([review](0.100.0-conformance-follow-up-fix-round-review-2026-12-15.md)). The [mail and password conformance fixes](0.100.0-mail-and-password-conformance-2026-12-14.md) landed 2026-12-14
 (`d8eb0227`), after one fix round ([review](0.100.0-mail-and-password-conformance-fix-round-review-2026-12-14.md)).
 
