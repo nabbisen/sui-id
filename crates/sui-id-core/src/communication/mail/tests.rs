@@ -516,6 +516,7 @@ mod relay_authenticity {
     use sui_id_store::Database;
     use sui_id_store::crypto::MasterKey;
     use sui_id_store::models::{SmtpConfigRow, SmtpTlsMode};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
     fn cfg(host: String, port: u16) -> SmtpConfigRow {
@@ -625,6 +626,120 @@ mod relay_authenticity {
             !text.contains("timed out"),
             "this must be the handshake refusal, not the session timeout: {text}"
         );
+    }
+
+    /// Control: `smtp-relay-certificate-verified-against-default-roots`,
+    /// the `StartTls` arm (N2). `SmtpTlsMode::StartTls` calls
+    /// `TokioPlainTransport::connect(&cfg.host, cfg.port, &cfg.host)` --
+    /// sugar for `connect_with(..., ConnectOptions::new())`, so no
+    /// root-store override reaches this arm either. The certificate is
+    /// only checked once `SmtpClient::starttls` calls
+    /// `StartTlsCapable::upgrade_to_tls`, after a plaintext greeting, EHLO
+    /// and `STARTTLS` exchange; the stand-in speaks that much plaintext
+    /// SMTP by hand, then performs the same untrusted-self-signed-cert TLS
+    /// accept as the `Implicit` test above.
+    #[tokio::test]
+    async fn an_untrusted_self_signed_certificate_is_refused_on_starttls_too() {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+
+        let cert = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()])
+            .expect("generate self-signed cert");
+        let mut server_config = tokio_rustls::rustls::ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![cert.cert.der().clone()],
+                tokio_rustls::rustls::pki_types::PrivateKeyDer::from(
+                    tokio_rustls::rustls::pki_types::PrivatePkcs8KeyDer::from(
+                        cert.signing_key.serialize_der(),
+                    ),
+                ),
+            )
+            .expect("build rustls ServerConfig");
+        server_config.alpn_protocols = vec![b"smtp".to_vec()];
+        let acceptor = tokio_rustls::TlsAcceptor::from(std::sync::Arc::new(server_config));
+
+        let after_starttls_reply: std::sync::Arc<tokio::sync::Mutex<Vec<u8>>> = Default::default();
+        let captured = after_starttls_reply.clone();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            let _ = socket.write_all(b"220 stand-in.test ESMTP\r\n").await;
+            drain_one_line(&mut socket).await; // the client's EHLO
+            let _ = socket
+                .write_all(b"250-stand-in.test\r\n250 STARTTLS\r\n")
+                .await;
+            drain_one_line(&mut socket).await; // the client's STARTTLS
+            let _ = socket.write_all(b"220 Ready to start TLS\r\n").await;
+
+            // Whatever the client sends next is the TLS ClientHello, not
+            // a plaintext command -- captured only so the assertion below
+            // can show no `AUTH` literal ever arrived on this socket.
+            let mut peek = [0u8; 64];
+            if let Ok(n) = socket.peek(&mut peek).await {
+                captured.lock().await.extend_from_slice(&peek[..n]);
+            }
+
+            // The handshake is expected to fail on the client's side
+            // before completing; a server-side error here is the normal
+            // shape of that, not a bug in the stand-in.
+            let _ = acceptor.accept(socket).await;
+        });
+
+        let db = test_db();
+        sui_id_store::repos::smtp_config::upsert(
+            &db,
+            &SmtpConfigRow {
+                tls_mode: SmtpTlsMode::StartTls,
+                ..cfg(addr.ip().to_string(), addr.port())
+            },
+        )
+        .await
+        .expect("seed smtp_config");
+        let sender =
+            SmtpMailSender::new(db, "sui-id-test").with_session_timeout(Duration::from_secs(2));
+
+        let outcome = tokio::time::timeout(Duration::from_secs(3), sender.send(mail()))
+            .await
+            .expect("must not hang -- a rejected handshake fails promptly");
+        let err = outcome.expect_err(
+            "an untrusted self-signed certificate must refuse the connection on the StartTls \
+             arm too, proving verification against the default roots runs there as well",
+        );
+        let text = err.to_string();
+        assert!(
+            text.contains("TLS handshake failed"),
+            "expected the handshake itself to be refused, got: {text}"
+        );
+        assert!(
+            !text.contains("timed out"),
+            "this must be the handshake refusal, not the session timeout: {text}"
+        );
+        assert!(
+            !after_starttls_reply
+                .lock()
+                .await
+                .windows(4)
+                .any(|w| w == b"AUTH"),
+            "no AUTH command literal may ever reach the stand-in on this socket"
+        );
+    }
+
+    /// Reads and discards one line (up to and including the first `\n`)
+    /// from `socket` -- just enough to drain the client's command before
+    /// replying, without parsing it.
+    async fn drain_one_line(socket: &mut tokio::net::TcpStream) {
+        let mut buf = [0u8; 1];
+        loop {
+            match socket.read(&mut buf).await {
+                Ok(0) | Err(_) => return,
+                Ok(_) if buf[0] == b'\n' => return,
+                Ok(_) => continue,
+            }
+        }
     }
 }
 

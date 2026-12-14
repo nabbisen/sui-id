@@ -175,12 +175,10 @@ pub async fn password_change_post(
     // change back — the audit log records both the change and
     // the notification outcome separately.
     //
-    // Sent inline (await the result rather than tokio::spawn).
-    // Inline keeps the test path deterministic and also means a
-    // notification timeout is bounded by our SMTP timeout
-    // (single-digit seconds in production), which is
-    // operationally fine for a self-service action that already
-    // holds a database write.
+    // The call below enqueues through `app.mailer`
+    // (`AppState::mailer`, `OutboxMailSender` in production); it
+    // does not dial out itself. The actual send happens later,
+    // inside `OutboxWorker`'s own session-timeout bound, not here.
     if let Ok(Some(user_row)) = sui_id_store::repos::users::find_by_id_opt(&app.db, user_id).await
         && let Some(email) = user_row.email.as_deref()
     {
