@@ -61,8 +61,11 @@ pub enum CoreError {
     /// RFC 097 M5 stage 2 part 4 fix dispatch item 1: an email-shaped
     /// field failed `sui_id_shared::check_address` at a write site that
     /// stores it (not merely one that sends to it, which `smtp`'s own
-    /// CR/LF refusal already covers independently).
-    #[error("invalid email address")]
+    /// CR/LF refusal already covers independently). `0.100.0`
+    /// conformance follow-up (F3): the message says what is expected,
+    /// the same sense `invalid_email_address_flash` gives every HTML
+    /// reader.
+    #[error("invalid email address: enter one like name@example.com")]
     InvalidEmailAddress,
 
     #[error("system not yet initialized")]

@@ -400,7 +400,7 @@ pub static STRINGS_EN: Strings = Strings {
     reset_password_failed_flash: "Password reset failed. Please try again.",
     password_too_short_flash: |n| format!("The password must be at least {n} characters."),
     password_too_long_flash: |n| format!("The password is too long: at most {n} characters."),
-    invalid_email_address_flash: "That does not look like a valid email address.",
+    invalid_email_address_flash: "Enter an address like name@example.com.",
     back_to_login: "Back to log in",
 
     verify_email_signed_in_title: "Confirm your email address",
@@ -426,7 +426,6 @@ pub static STRINGS_EN: Strings = Strings {
     me_email_change_form_title: "Change your email address",
     me_email_change_form_label: "New email address",
     me_email_change_form_button: "Continue",
-    me_email_change_refused_invalid_address: "That doesn't look like an email address.",
     me_email_change_refused_same_address: "That is already your address.",
     me_email_change_refused_too_many: "Too many requests in the last 24 hours. Try again later.",
     me_email_change_refused_smtp_off: "Changing your email needs to send a confirmation mail, which this server is not configured to send. Ask your administrator.",
@@ -998,6 +997,7 @@ pub static STRINGS_EN: Strings = Strings {
 
     // Admin email change (RFC 101 series 2, R5; RFC 150 §3)
     user_detail_email_change_link: "Change email",
+    user_detail_email_change_unavailable_smtp_off: "Set up outgoing mail under System \u{2192} Email before changing this address.",
     user_detail_email_pending_change: |new_address, expires| {
         format!("Change to {new_address} waiting for confirmation, until {expires}")
     },
@@ -1022,6 +1022,18 @@ pub static STRINGS_EN: Strings = Strings {
     admin_email_change_confirm_cancel: "Cancel",
     admin_email_change_cannot_sign_in_notice: |username| {
         format!("If {username} cannot sign in, issue a recovery link first.")
+    },
+    admin_email_change_refused_directory: |username| {
+        format!("{username}'s address is managed by the directory, and is not verified here.")
+    },
+    admin_email_change_refused_same_address: |username| {
+        format!("That is already {username}'s address.")
+    },
+    admin_email_change_refused_smtp_off: |username| {
+        format!(
+            "Changing {username}'s email needs to send a confirmation mail, which this server \
+             is not configured to send. Set up outgoing mail under System \u{2192} Email first."
+        )
     },
     user_detail_email_change_recovery_link: "Issue recovery link",
     user_detail_email_change_sent_flash: "A confirmation link was sent. The change waits for the person to confirm it.",

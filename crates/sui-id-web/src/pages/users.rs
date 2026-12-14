@@ -233,6 +233,10 @@ pub struct UserDetailData {
     /// (the display-name change committed, the language change did
     /// not, or the reverse) — the GET handler always passes `None`.
     pub flash: Option<Flash>,
+    /// `0.100.0` conformance follow-up (F2): whether the server can send
+    /// mail at all. With this `false`, "Change email" is not offered --
+    /// `request_change` would refuse it immediately regardless.
+    pub smtp_enabled: bool,
 }
 
 pub struct UserDetailSession {
@@ -379,8 +383,21 @@ pub fn render_user_detail(
                             }
                         })}
                         // RFC 101 series 2 (R5, dispatch §3.6): not offered for a
-                        // directory user, and only to a writer.
-                        {(can_write && !matches!(data.email_verification, EmailVerificationDisplay::Directory)).then(|| {
+                        // directory user, and only to a writer. F2: not offered
+                        // with SMTP off either -- `request_change` would refuse
+                        // it immediately -- and the line names the fix.
+                        {(can_write
+                            && !matches!(data.email_verification, EmailVerificationDisplay::Directory)
+                            && !data.smtp_enabled)
+                            .then(|| view! {
+                                <div class="row mt-2">
+                                    <p class="muted text-caption">{t.user_detail_email_change_unavailable_smtp_off}</p>
+                                </div>
+                            })}
+                        {(can_write
+                            && !matches!(data.email_verification, EmailVerificationDisplay::Directory)
+                            && data.smtp_enabled)
+                            .then(|| {
                             let uid_for_change = uid.clone();
                             view! {
                                 <div class="row mt-2">

@@ -2,7 +2,7 @@
 
 use crate::{csrf, errors::HttpError};
 use axum::extract::State;
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum_extra::extract::cookie::CookieJar;
 use sui_id_core::errors::CoreError;
 use sui_id_store::repos::{audit, sessions, user_totp};
@@ -14,6 +14,20 @@ use sui_id_web::pages::{
     EmailVerificationDisplay, MeEmailChangeConfirmData, MeEmailChangeFormData, MeOverviewData,
     MeRecoveryEvent, MeShellData, MeTab, PendingEmailChangeDisplay,
 };
+
+/// `0.100.0` conformance follow-up (F2): whether the server can send
+/// mail at all, read once and shared by the self-service overview page
+/// and the administrator's user-detail page, so neither offers a
+/// "Change email" button that `request_change`'s own `RefusedSmtpOff`
+/// would immediately refuse.
+pub(crate) async fn smtp_enabled(db: &sui_id_store::Database) -> bool {
+    sui_id_store::repos::smtp_config::get(db)
+        .await
+        .ok()
+        .flatten()
+        .map(|c| c.enabled)
+        .unwrap_or(false)
+}
 
 /// RFC 101 R3 (F5): how the account's address and its verification state
 /// should be shown, from the user's row and whether the server can send
@@ -32,13 +46,9 @@ pub(crate) async fn email_verification_display(
     if user.email_is_verified() {
         return EmailVerificationDisplay::Verified;
     }
-    let smtp_enabled = sui_id_store::repos::smtp_config::get(db)
-        .await
-        .ok()
-        .flatten()
-        .map(|c| c.enabled)
-        .unwrap_or(false);
-    EmailVerificationDisplay::NotVerified { smtp_enabled }
+    EmailVerificationDisplay::NotVerified {
+        smtp_enabled: smtp_enabled(db).await,
+    }
 }
 
 /// RFC 101 series 2 (R4/R5): the account's pending email change, as the
@@ -221,6 +231,14 @@ pub async fn email_change_form_get(
     jar: CookieJar,
 ) -> Result<Response, HttpError> {
     let State(app) = state_ext;
+    // F2: checked before the step-up, not after -- a bookmarked or
+    // typed URL must not send the account holder through a step-up
+    // for a change `request_change` would refuse regardless. The
+    // overview page already carries the explanatory line in place of
+    // the button that would otherwise have led here.
+    if !smtp_enabled(&app.db).await {
+        return Ok(Redirect::to("/me/security/overview").into_response());
+    }
     if let Err(redirect) = crate::handlers::require_fresh_step_up(
         &app,
         &ctx,
@@ -357,7 +375,9 @@ pub async fn email_change_post(
             Some(t.me_overview_email_refused_directory_flash)
         }
         sui_id_core::email_change::RequestChangeOutcome::RefusedInvalidAddress => {
-            Some(t.me_email_change_refused_invalid_address)
+            // F3: one wording for this refusal everywhere, not a second
+            // English literal for the same `check_address` failure.
+            Some(t.invalid_email_address_flash)
         }
         sui_id_core::email_change::RequestChangeOutcome::RefusedSameAddress => {
             Some(t.me_email_change_refused_same_address)
@@ -455,6 +475,7 @@ async fn render_overview_with_flash(
         .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
     let email_verification = email_verification_display(&app.db, &user).await;
     let pending_email_change = pending_email_change_display(&app.db, user_id, app).await;
+    let smtp_is_enabled = smtp_enabled(&app.db).await;
     let shell = MeShellData {
         username: user.username.clone(),
         role: user.role,
@@ -526,6 +547,7 @@ async fn render_overview_with_flash(
             email_verification,
             pending_email_change,
             flash,
+            smtp_enabled: smtp_is_enabled,
         },
         app.is_dev_mode,
         lang,

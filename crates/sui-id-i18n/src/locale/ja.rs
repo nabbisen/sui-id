@@ -399,7 +399,7 @@ pub static STRINGS_JA: Strings = Strings {
     reset_password_failed_flash: "パスワードの再設定に失敗しました。もう一度お試しください。",
     password_too_short_flash: |n| format!("パスワードは {n} 文字以上にしてください。"),
     password_too_long_flash: |n| format!("パスワードが長すぎます（最大 {n} 文字）。"),
-    invalid_email_address_flash: "メールアドレスの形式が正しくありません。",
+    invalid_email_address_flash: "name@example.com のような形式で入力してください。",
     back_to_login: "ログインに戻る",
 
     verify_email_signed_in_title: "メールアドレスの確認",
@@ -427,7 +427,6 @@ pub static STRINGS_JA: Strings = Strings {
     me_email_change_form_title: "メールアドレスを変更",
     me_email_change_form_label: "新しいメールアドレス",
     me_email_change_form_button: "続ける",
-    me_email_change_refused_invalid_address: "メールアドレスの形式ではありません。",
     me_email_change_refused_same_address: "それは現在のアドレスと同じです。",
     me_email_change_refused_too_many: "過去24時間のリクエストが多すぎます。しばらくしてから再度お試しください。",
     me_email_change_refused_smtp_off: "メールアドレスの変更には確認メールの送信が必要ですが、このサーバーはメールを送信するよう設定されていません。管理者に連絡してください。",
@@ -981,6 +980,7 @@ pub static STRINGS_JA: Strings = Strings {
 
     // Admin email change (RFC 101 series 2, R5; RFC 150 §3)
     user_detail_email_change_link: "メールアドレスを変更",
+    user_detail_email_change_unavailable_smtp_off: "このアドレスを変更する前に、システム → メール で送信メールを設定してください。",
     user_detail_email_pending_change: |new_address, expires| {
         format!("{new_address} への変更が確認待ちです（期限: {expires}）")
     },
@@ -1003,6 +1003,19 @@ pub static STRINGS_JA: Strings = Strings {
     admin_email_change_confirm_cancel: "キャンセル",
     admin_email_change_cannot_sign_in_notice: |username| {
         format!("{username} がサインインできない場合は、先にリカバリーリンクを発行してください。")
+    },
+    admin_email_change_refused_directory: |username| {
+        format!(
+            "{username} のアドレスはディレクトリによって管理されており、ここでは確認できません。"
+        )
+    },
+    admin_email_change_refused_same_address: |username| {
+        format!("それは既に {username} のアドレスです。")
+    },
+    admin_email_change_refused_smtp_off: |username| {
+        format!(
+            "{username} のメールアドレスを変更するには確認メールの送信が必要ですが、このサーバーはメールを送信するよう設定されていません。先に システム → メール で送信メールを設定してください。"
+        )
     },
     user_detail_email_change_recovery_link: "リカバリーリンクを発行",
     user_detail_email_change_sent_flash: "確認リンクを送信しました。本人が確認するまで変更は保留されます。",

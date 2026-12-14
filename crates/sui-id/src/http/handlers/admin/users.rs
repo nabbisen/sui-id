@@ -513,6 +513,7 @@ async fn build_user_detail_data(
     let pending_email_change =
         crate::handlers::me_security::overview::pending_email_change_display(&app.db, target, app)
             .await;
+    let smtp_enabled = crate::handlers::me_security::overview::smtp_enabled(&app.db).await;
 
     Ok(UserDetailData {
         user_id: id.to_owned(),
@@ -547,6 +548,7 @@ async fn build_user_detail_data(
         csrf_token,
         admin_username,
         flash,
+        smtp_enabled,
     })
 }
 
@@ -1311,6 +1313,17 @@ pub async fn users_email_change_get(
     let State(app) = state_ext;
     let target = UserId::from_str(&id)
         .map_err(|_| HttpError::html(CoreError::BadRequest("invalid user id".into())))?;
+    if target == admin_id {
+        return Ok(Redirect::to("/me/security/email/change").into_response());
+    }
+    // F2: checked before the step-up, not after -- a bookmarked or
+    // typed URL must not send the administrator through a step-up for
+    // a change `request_change` would refuse regardless. The user's
+    // own page already carries the explanatory line in place of the
+    // link that would otherwise have led here.
+    if !crate::handlers::me_security::overview::smtp_enabled(&app.db).await {
+        return Ok(Redirect::to(&format!("/admin/users/{id}")).into_response());
+    }
     let step_up_target = crate::handlers::StepUpTarget::ChangeUserEmail(target);
     if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
     {
@@ -1323,9 +1336,6 @@ pub async fn users_email_change_get(
         return Err(HttpError::html(CoreError::BadRequest(
             lang.strings().user_detail_display_name_ldap_note.to_owned(),
         )));
-    }
-    if target == admin_id {
-        return Ok(Redirect::to("/me/security/email/change").into_response());
     }
     let token = crate::csrf::ensure_token(&jar);
     let data = AdminEmailChangeFormData {
@@ -1446,33 +1456,50 @@ pub async fn users_email_change(
         Err(e) => return crate::handlers::gated_command_error(e, &step_up_target),
     };
 
-    let t = lang.strings();
-    let refusal_text = match outcome {
-        sui_id_core::email_change::RequestChangeOutcome::RefusedDirectory => {
-            Some(t.me_overview_email_refused_directory_flash)
-        }
-        sui_id_core::email_change::RequestChangeOutcome::RefusedInvalidAddress => {
-            Some(t.me_email_change_refused_invalid_address)
-        }
-        sui_id_core::email_change::RequestChangeOutcome::RefusedSameAddress => {
-            Some(t.me_email_change_refused_same_address)
-        }
-        sui_id_core::email_change::RequestChangeOutcome::RefusedTooManyRequests => {
-            Some(t.me_email_change_refused_too_many)
-        }
-        sui_id_core::email_change::RequestChangeOutcome::RefusedOwnAccount => {
-            Some(t.me_overview_email_refused_own_account_flash)
-        }
-        sui_id_core::email_change::RequestChangeOutcome::RefusedSmtpOff => {
-            Some(t.me_email_change_refused_smtp_off)
-        }
+    if !matches!(
+        outcome,
         sui_id_core::email_change::RequestChangeOutcome::Sent
-        | sui_id_core::email_change::RequestChangeOutcome::MailFailed => None,
-    };
-    if let Some(text) = refusal_text {
+            | sui_id_core::email_change::RequestChangeOutcome::MailFailed
+    ) {
+        let t = lang.strings();
         let user = users::get(&app.db, target)
             .await
             .map_err(|e| HttpError::html(CoreError::from(e)))?;
+        // F1: every refusal shown on this administrator-facing form is
+        // administrator-addressed, naming the account being acted on --
+        // never the account holder's own "your address" wording.
+        let text = match outcome {
+            sui_id_core::email_change::RequestChangeOutcome::RefusedDirectory => {
+                (t.admin_email_change_refused_directory)(&user.username)
+            }
+            sui_id_core::email_change::RequestChangeOutcome::RefusedInvalidAddress => {
+                // F3: one wording for this refusal everywhere, not a
+                // second English literal for the same `check_address`
+                // failure. No pronoun, so it reads correctly here too.
+                t.invalid_email_address_flash.to_string()
+            }
+            sui_id_core::email_change::RequestChangeOutcome::RefusedSameAddress => {
+                (t.admin_email_change_refused_same_address)(&user.username)
+            }
+            sui_id_core::email_change::RequestChangeOutcome::RefusedTooManyRequests => {
+                // No pronoun, so it reads correctly on this page unchanged.
+                t.me_email_change_refused_too_many.to_string()
+            }
+            sui_id_core::email_change::RequestChangeOutcome::RefusedOwnAccount => {
+                // Already administrator-addressed ("You can't start an
+                // administrator-initiated change on your own account"):
+                // the reader here is the administrator attempting this
+                // on their own account, not the account holder.
+                t.me_overview_email_refused_own_account_flash.to_string()
+            }
+            sui_id_core::email_change::RequestChangeOutcome::RefusedSmtpOff => {
+                (t.admin_email_change_refused_smtp_off)(&user.username)
+            }
+            sui_id_core::email_change::RequestChangeOutcome::Sent
+            | sui_id_core::email_change::RequestChangeOutcome::MailFailed => {
+                unreachable!("excluded by the outer match above")
+            }
+        };
         let token = crate::csrf::ensure_token(&jar);
         let data = AdminEmailChangeFormData {
             user_id: id.clone(),
@@ -1481,7 +1508,7 @@ pub async fn users_email_change(
             admin_username,
             flash: Some(Flash {
                 kind: FlashKind::Warn,
-                text: text.to_string(),
+                text,
             }),
         };
         let resp =

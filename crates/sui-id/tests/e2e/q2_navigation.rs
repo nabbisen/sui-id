@@ -229,6 +229,11 @@ struct Seed {
 }
 
 async fn seed(state: &AppState) -> Seed {
+    // F2 (0.100.0 conformance follow-up): with SMTP off, the
+    // email-change GET routes now redirect rather than rendering the
+    // form -- enabled here so this navigation fixture still reaches
+    // every page it lists.
+    enable_smtp(state).await;
     let session = complete_setup_and_login(state).await;
     let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await

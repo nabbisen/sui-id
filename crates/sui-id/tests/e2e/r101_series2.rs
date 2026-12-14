@@ -468,6 +468,62 @@ async fn make_target(state: &AppState, admin_id: UserId, username: &str) -> User
     .id
 }
 
+/// `0.100.0` conformance follow-up (F1): a local user with a chosen
+/// address, for `RefusedSameAddress` -- `make_target` creates one
+/// with no address to collide with. No credential row; these tests
+/// never sign in as this user.
+async fn seed_user(state: &AppState, username: &str, email: Option<&str>) -> UserId {
+    let now = chrono::Utc::now();
+    let uid = UserId::new();
+    sui_id_store::repos::users::create(
+        &state.db,
+        &sui_id_store::models::UserRow {
+            id: uid,
+            username: username.into(),
+            display_name: None,
+            is_admin: false,
+            role: sui_id_store::models::Role::User,
+            last_login_at: None,
+            is_disabled: false,
+            is_deleted: false,
+            user_uuid: uuid::Uuid::new_v4(),
+            created_at: now,
+            updated_at: now,
+            failed_login_count: 0,
+            locked_until: None,
+            source: sui_id_store::models::UserSource::Local,
+            external_stable_id: None,
+            email: email.map(str::to_owned),
+            preferred_lang: None,
+            email_normalized: email.map(sui_id_shared::normalize_email),
+            email_verified_at: None,
+            email_verified_address: None,
+        },
+    )
+    .await
+    .expect("seed user");
+    uid
+}
+
+/// `0.100.0` conformance follow-up (F1): an LDAP-sourced shadow row,
+/// for `RefusedDirectory` -- `users::create` does not write `source`
+/// at all (it always persists as `local`); only the real LDAP
+/// create/update path, `upsert_ldap_shadow`, sets it.
+async fn seed_ldap_user(state: &AppState, username: &str, email: &str) -> UserId {
+    sui_id_store::repos::users::upsert_ldap_shadow(
+        &state.db,
+        sui_id_store::repos::users::LdapShadowData {
+            username: username.into(),
+            display_name: None,
+            email: Some(email.into()),
+            external_stable_id: format!("f1-dir-{username}"),
+        },
+        chrono::Utc::now(),
+    )
+    .await
+    .expect("seed ldap shadow")
+}
+
 async fn sign_in_as(state: &AppState, user_id: UserId) -> String {
     let id = sui_id_shared::ids::SessionId::new();
     let now = chrono::Utc::now();
@@ -972,6 +1028,261 @@ async fn admin_user_detail_page_ignores_a_crafted_address_parameter() {
     );
 }
 
+/// `0.100.0` conformance follow-up (F1): `RefusedSameAddress` on the
+/// administrator's own form names the account, never "your address"
+/// -- the administrator is acting on someone else's account.
+/// Mutation: map `RefusedSameAddress` back to
+/// `me_email_change_refused_same_address`.
+#[tokio::test]
+async fn admin_email_change_refused_same_address_is_administrator_addressed() {
+    let state = test_app();
+    enable_smtp_row(&state).await;
+    let admin_session = complete_setup_and_login(&state).await;
+    let dana = seed_user(
+        &state,
+        "r101-series2-dana-f1-same",
+        Some("dana-f1-same@idp.test"),
+    )
+    .await;
+
+    let csrf = fetch_csrf(&state, &admin_session).await;
+    let resp = request_admin(&state, &admin_session, &csrf, dana, "dana-f1-same@idp.test").await;
+    assert_eq!(resp.status(), StatusCode::OK, "re-renders the form");
+    let body = body_text(resp).await;
+    assert!(
+        body.contains("That is already r101-series2-dana-f1-same's address."),
+        "{body}"
+    );
+    assert!(
+        !body.contains("That is already your address."),
+        "must not show the self-service wording: {body}"
+    );
+}
+
+/// `0.100.0` conformance follow-up (F1): `RefusedDirectory`, same
+/// reason as same-address above. Mutation: map `RefusedDirectory`
+/// back to `me_overview_email_refused_directory_flash`.
+#[tokio::test]
+async fn admin_email_change_refused_directory_is_administrator_addressed() {
+    let state = test_app();
+    let admin_session = complete_setup_and_login(&state).await;
+    let dana = seed_ldap_user(&state, "r101-series2-dana-f1-dir", "dana-f1-dir@idp.test").await;
+
+    let csrf = fetch_csrf(&state, &admin_session).await;
+    let resp = request_admin(&state, &admin_session, &csrf, dana, "new-f1-dir@idp.test").await;
+    assert_eq!(resp.status(), StatusCode::OK, "re-renders the form");
+    let body = body_text(resp).await;
+    assert!(
+        body.contains(
+            "r101-series2-dana-f1-dir's address is managed by the directory, and is not verified here."
+        ),
+        "{body}"
+    );
+    assert!(
+        !body.contains("This address is managed by your directory, and is not verified here."),
+        "must not show the self-service wording: {body}"
+    );
+}
+
+/// `0.100.0` conformance follow-up (F1): `RefusedSmtpOff` -- names
+/// what the administrator can do, not "ask your administrator" (the
+/// reader already is one). Mutation: map `RefusedSmtpOff` back to
+/// `me_email_change_refused_smtp_off`.
+#[tokio::test]
+async fn admin_email_change_refused_smtp_off_is_administrator_addressed() {
+    let state = test_app();
+    let admin_session = complete_setup_and_login(&state).await;
+    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin");
+    let dana = make_target(&state, admin.id, "r101-series2-dana-f1-smtp").await;
+
+    let csrf = fetch_csrf(&state, &admin_session).await;
+    let resp = request_admin(&state, &admin_session, &csrf, dana, "new-f1-smtp@idp.test").await;
+    assert_eq!(resp.status(), StatusCode::OK, "re-renders the form");
+    let body = body_text(resp).await;
+    assert!(
+        body.contains("Set up outgoing mail under System \u{2192} Email first."),
+        "{body}"
+    );
+    assert!(
+        !body.contains("Ask your administrator."),
+        "must not show the self-service wording: {body}"
+    );
+}
+
+/// `0.100.0` conformance follow-up (F2): with SMTP off, the
+/// self-service overview page offers no "Change email" button --
+/// `request_change` would refuse it immediately -- and shows the
+/// explanatory line instead; with SMTP on, the button is back.
+/// Mutation: show the button regardless of `smtp_enabled`.
+#[tokio::test]
+async fn self_service_overview_offers_the_button_with_smtp_on_and_the_line_with_it_off() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+
+    let resp = get(&state, "/me/security/overview", Some(&session)).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_text(resp).await;
+    assert!(
+        !body.contains(r#"href="/me/security/email/change""#),
+        "no button with SMTP off: {body}"
+    );
+    assert!(
+        body.contains(
+            "Changing your email needs to send a confirmation mail, which this server is not \
+             configured to send. Ask your administrator."
+        ),
+        "{body}"
+    );
+
+    enable_smtp_row(&state).await;
+    let resp = get(&state, "/me/security/overview", Some(&session)).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_text(resp).await;
+    assert!(
+        body.contains(r#"href="/me/security/email/change""#),
+        "button restored with SMTP on: {body}"
+    );
+}
+
+/// `0.100.0` conformance follow-up (F2): same, for the administrator's
+/// own user-detail page and its "Change email" link. Mutation: show
+/// the link regardless of `smtp_enabled`.
+#[tokio::test]
+async fn admin_user_detail_offers_the_link_with_smtp_on_and_the_line_with_it_off() {
+    let state = test_app();
+    let admin_session = complete_setup_and_login(&state).await;
+    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin");
+    let dana = make_target(&state, admin.id, "r101-series2-dana-f2-link").await;
+
+    let resp = get(
+        &state,
+        &format!("/admin/users/{dana}"),
+        Some(&admin_session),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_text(resp).await;
+    assert!(
+        !body.contains(&format!(r#"href="/admin/users/{dana}/email-change""#)),
+        "no link with SMTP off: {body}"
+    );
+    assert!(
+        body.contains(
+            "Set up outgoing mail under System \u{2192} Email before changing this address."
+        ),
+        "{body}"
+    );
+
+    enable_smtp_row(&state).await;
+    let resp = get(
+        &state,
+        &format!("/admin/users/{dana}"),
+        Some(&admin_session),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_text(resp).await;
+    assert!(
+        body.contains(&format!(r#"href="/admin/users/{dana}/email-change""#)),
+        "link restored with SMTP on: {body}"
+    );
+}
+
+/// `0.100.0` conformance follow-up (F2): the self-service form's own
+/// `GET` checks SMTP before the step-up, so a bookmarked or typed URL
+/// does not send an account with no fresh factor through a step-up
+/// for a change that would be refused regardless. Mutation: move the
+/// SMTP check after `require_fresh_step_up`.
+#[tokio::test]
+async fn self_service_email_change_get_with_smtp_off_returns_to_overview_without_step_up() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin");
+    // Enrol MFA so the gate would actually fire were it reached (no
+    // MFA => step-up is a no-op, same precedent as the test above).
+    let secret = b"r101-series2-f2-step-up-secret\x00\x00";
+    sui_id_store::repos::user_totp::upsert_pending(&state.db, admin.id, secret)
+        .await
+        .expect("pending");
+    sui_id_store::repos::user_totp::confirm_with_recovery(&state.db, admin.id, b"[]")
+        .await
+        .expect("confirm");
+
+    let resp = get(&state, "/me/security/email/change", Some(&session)).await;
+    assert!(resp.status().is_redirection(), "{}", resp.status());
+    assert_eq!(location(&resp), "/me/security/overview");
+}
+
+/// `0.100.0` conformance follow-up (F2): same, for the administrator's
+/// own form GET. Mutation: move the SMTP check after
+/// `require_fresh_step_up`.
+#[tokio::test]
+async fn admin_email_change_get_with_smtp_off_returns_to_user_detail_without_step_up() {
+    let state = test_app();
+    let admin_session = complete_setup_and_login(&state).await;
+    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin");
+    let secret = b"r101-series2-f2-admin-step-up-s\x00\x00";
+    sui_id_store::repos::user_totp::upsert_pending(&state.db, admin.id, secret)
+        .await
+        .expect("pending");
+    sui_id_store::repos::user_totp::confirm_with_recovery(&state.db, admin.id, b"[]")
+        .await
+        .expect("confirm");
+    let dana = make_target(&state, admin.id, "r101-series2-dana-f2-getstepup").await;
+
+    let resp = get(
+        &state,
+        &format!("/admin/users/{dana}/email-change"),
+        Some(&admin_session),
+    )
+    .await;
+    assert!(resp.status().is_redirection(), "{}", resp.status());
+    assert_eq!(location(&resp), format!("/admin/users/{dana}"));
+}
+
+/// `0.100.0` conformance follow-up (F3): one wording for
+/// `RefusedInvalidAddress`, at both the self-service and the
+/// administrator's own email-change form -- not the second, separate
+/// English literal that used to live at the self-service/admin sites
+/// (`me_email_change_refused_invalid_address`, now removed). Mutation:
+/// restore that key and point either site back at it.
+#[tokio::test]
+async fn email_change_invalid_address_wording_is_identical_self_and_admin() {
+    let state = test_app();
+    enable_smtp_row(&state).await;
+    let session = complete_setup_and_login(&state).await;
+    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin");
+    let dana = make_target(&state, admin.id, "r101-series2-dana-f3").await;
+
+    let csrf = fetch_csrf(&state, &session).await;
+    let resp = request_self(&state, &session, &csrf, "not-an-email-address", PASSWORD).await;
+    assert_eq!(resp.status(), StatusCode::OK, "re-renders the form");
+    let self_body = body_text(resp).await;
+    assert!(
+        self_body.contains("Enter an address like name@example.com."),
+        "{self_body}"
+    );
+
+    let csrf = fetch_csrf(&state, &session).await;
+    let resp = request_admin(&state, &session, &csrf, dana, "not-an-email-address").await;
+    assert_eq!(resp.status(), StatusCode::OK, "re-renders the form");
+    let admin_body = body_text(resp).await;
+    assert!(
+        admin_body.contains("Enter an address like name@example.com."),
+        "{admin_body}"
+    );
+}
+
 /// Fix round F4: same gap, the cancel route's own redirect. Mutation:
 /// drop the `?flash=cancelled` query from the redirect when something
 /// was actually cancelled.
@@ -1434,6 +1745,7 @@ async fn r7_the_right_password_lets_the_request_through() {
 #[tokio::test]
 async fn r7_a_federated_account_with_no_second_factor_is_challenged_everywhere() {
     let state = test_app();
+    enable_smtp_row(&state).await;
     let _admin_session = complete_setup_and_login(&state).await;
     let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await
