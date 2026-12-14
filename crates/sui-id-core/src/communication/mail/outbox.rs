@@ -285,3 +285,7 @@ fn redact_smtp_error(s: &str) -> String {
         cleaned
     }
 }
+
+#[cfg(test)]
+#[path = "outbox/tests.rs"]
+mod tests;

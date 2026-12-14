@@ -227,3 +227,6 @@ pub fn first_for_key_check(
         .optional()?;
     Ok(row.flatten().map(|enc| (enc, SMTP_PASSWORD_AAD.to_vec())))
 }
+
+#[cfg(test)]
+mod tests;

@@ -411,10 +411,20 @@ stride.E = { threat = "a directory (or a compromised/misbehaving one among sever
 id = "smtp"
 name = "Outbound SMTP (password-reset and notification mail)"
 owner = "RFC 001"
-status = "inventoried"
+status = "analysed"
+# No HTTP entry point of its own: every send is triggered from inside
+# an account-flow command's own code (forgot-password, email-change,
+# email-verification) or, in production, drained later from the
+# persistent outbox by a background worker with no caller at all.
 entry_points = []
 outbound = ["submission"]
 stores = ["smtp_config", "email_outbox"]
+stride.S = { not_applicable = "This boundary authenticates no caller of its own -- it is sui-id's own outbound client to an operator-configured relay. The one identity check in play is the relay's, by TLS certificate validation against the default root store (confirmed reached through sui-id's own call, not assumed from the library: `an_untrusted_self_signed_certificate_is_refused`)." }
+stride.T = { threat = "a hostile or misconfigured relay injects a second SMTP command by exploiting a race between the STARTTLS reply and the TLS handshake (RFC 3207 §5 / CVE-2011-1575), or the client falls back to plaintext when STARTTLS is not advertised rather than refusing; or the relay settings themselves (host, port, tls_mode, credentials) are changed without the fresh step-up a security-weakening settings change requires.", controls = ["smtp-starttls-defenses-are-reached", "smtp-settings-write-requires-fresh-step-up"] }
+stride.R = { threat = "a feature's own `*_email_sent` audit event (`auth.password.reset_email_sent` and its siblings) fires on successful *enqueue*, not on successful SMTP delivery -- in production `OutboxMailSender::send` returns `Ok` as soon as the row is written, before the worker ever dials out -- so the record of a send's own outcome (delivered / retried / permanently failed after 5 attempts) that RFC 001 itself names (`mail.send.success`, `mail.send.failure`, `mail.outbox.permanent_failure`) does not exist as an audit_log row under any name; `email_outbox.state`/`last_error` hold it, unaudited.", residuals = ["smtp-outbox-delivery-outcome-not-audited"] }
+stride.I = { threat = "the relay's password is recovered from the database, or cross-read from a different sealed column under the wrong AAD; the recipient address or message body is recovered from `email_outbox` at rest; or a misbehaving/compromised relay echoes something secret-shaped in its own rejection text, which `redact_smtp_error` -- despite its own doc comment -- strips no credential-shaped pattern from before it reaches `last_error`'s plaintext column.", controls = ["smtp-relay-password-sealed-under-its-own-aad", "smtp-outbox-recipient-and-payload-sealed-under-distinct-aad"], residuals = ["smtp-relay-password-never-in-stored-error-text"] }
+stride.D = { threat = "a peer that never answers, or answers a byte at a time forever, ties up the one connection a session holds -- and, because `OutboxWorker` drains the queue with a single loop, a stuck first row stops every other queued mail behind it until a restart; separately, the request side that feeds the queue (forgot-password, email-verification request, email-change request) has no enforced upper bound on the queue itself.", controls = ["smtp-session-bounded-by-timeout"], residuals = ["smtp-outbox-queue-has-no-upper-bound", "smtp-rate-limit-wiring-unproven-for-three-mail-triggers", "smtp-outbox-max-attempts-stop-unproven-end-to-end"] }
+stride.E = { not_applicable = "There is no caller-held privilege level this boundary could let a lesser-privileged caller escalate past -- it is reached only from inside already-authorized account-flow code or the worker's own unconditional loop, never by a request carrying a privilege claim of its own." }
 
 [[boundary]]
 id = "hibp"
@@ -1548,4 +1558,129 @@ rating = "low"
 accepted_by = ""
 accepted_words = ""
 revisit_when = "U09Event::Changed gains the same hibp_warned recording U10 already has, so the two password-set paths that can reach the same state record it the same way"
+
+# ── controls (stage 2 part 4: `smtp`) ────────────────────────────────────
+
+[[control]]
+id = "smtp-session-bounded-by-timeout"
+boundary = "smtp"
+stride = ["D"]
+claim = "`SMTP_SESSION_TIMEOUT` (30s) wraps the whole `run_smtp_session` call -- connect through `QUIT` -- in both `send` and `test_connection`, via `bounded_session`; neither vendored transport (`wasm-smtp` nor `wasm-smtp-tokio`, both 0.15.2) adds a bound of its own. Tested against both a silent peer (accepts, answers nothing) and a dripping peer (answers a byte at a time forever), the part-3 rule for a timeout claim; a fourth test proves the worker's single-threaded drain loop reaches a second queued row after the first one times out, rather than stalling on it."
+keys_on = ["SMTP_SESSION_TIMEOUT", "the peer's own behaviour"]
+evidence = [
+  "rfc:001",
+  "test:sui-id-core::mail::tests::session_bound::a_silent_peer_is_bound_by_the_session_timeout",
+  "test:sui-id-core::mail::tests::session_bound::a_dripping_peer_is_bound_by_the_session_timeout",
+  "test:sui-id-core::mail::tests::session_bound::test_connection_is_bound_by_the_session_timeout",
+  "test:sui-id-core::mail::tests::session_bound::the_worker_claims_the_second_row_after_the_first_times_out",
+  "code:crates/sui-id-core/src/communication/mail.rs::bounded_session",
+]
+
+[[control]]
+id = "smtp-starttls-defenses-are-reached"
+boundary = "smtp"
+stride = ["T"]
+claim = "`wasm-smtp` 0.15.2's own `starttls()` refuses with `ProtocolError::ExtensionUnavailable` when the relay never advertises `STARTTLS` (no plaintext fallback), and with `ProtocolError::StartTlsBufferResidue` when any byte remains in the receive buffer immediately after the `220` reply (RFC 3207 §5 / CVE-2011-1575's own injection shape); separately, `TokioTlsTransport` verifies the certificate against the real default root store, with no override in sui-id's own code. None of this is sui-id's own logic to mutate -- per this stage's own rule, a library's behaviour is not evidence G24 can resolve on its own; what is checkable, and what these three tests prove, is that sui-id's own call surfaces each refusal as an ordinary error (not a panic, a hang, or a silent plaintext/unverified fallback), using byte-exact fixtures matching the library's own `client_tests.rs::starttls_pre_upgrade` sequence for the first two, and a real `rcgen`-issued self-signed certificate served over a real `tokio_rustls::TlsAcceptor` for the third."
+keys_on = ["the relay's own advertised capabilities", "the relay's own certificate"]
+evidence = [
+  "rfc:001",
+  "test:sui-id-core::mail::tests::starttls_library_behaviour::a_relay_that_never_advertises_starttls_is_refused",
+  "test:sui-id-core::mail::tests::starttls_library_behaviour::a_pipelined_command_after_the_starttls_220_is_refused",
+  "test:sui-id-core::mail::tests::starttls_library_behaviour::an_untrusted_self_signed_certificate_is_refused",
+  "code:crates/sui-id-core/src/communication/mail.rs::run_smtp_session",
+]
+
+[[control]]
+id = "smtp-relay-password-sealed-under-its-own-aad"
+boundary = "smtp"
+stride = ["I"]
+claim = "`smtp_config.password_enc` is sealed and opened under `SMTP_PASSWORD_AAD`, distinct from every other sealed column's AAD so a value sealed here cannot be cross-fed to a different column even if the master key were misused -- checked against a real neighbour (`email_outbox`'s own AAD), not an arbitrary byte string. Re-sealing at master-key rotation is `sealed_columns.rs`'s own exhaustive registry's property (one list generating both the rotation harness and the startup key check, per the memory note *a guard must generate the list it guards*), not repeated here; `smtp_config::reseal_all` is one of its ten registered entries."
+keys_on = ["SMTP_PASSWORD_AAD", "the master key"]
+evidence = [
+  "rfc:001",
+  "test:sui-id-store::repos::smtp_config::tests::seal_round_trips_and_refuses_a_foreign_column_aad",
+  "test:sui-id-store::sealed_columns::tests::every_crypto_seal_and_open_call_site_is_accounted_for",
+]
+
+[[control]]
+id = "smtp-outbox-recipient-and-payload-sealed-under-distinct-aad"
+boundary = "smtp"
+stride = ["I"]
+claim = "`email_outbox.recipient_enc` and `.payload_enc` are sealed under `RECIPIENT_AAD`/`PAYLOAD_AAD` respectively, neither opening under the other's AAD -- driven through `OutboxMailSender::send` for a real enqueue (not a repo-layer fixture row built from literal bytes, which is what every pre-existing `email_outbox` repo test used), confirming the stored ciphertext contains neither the plaintext recipient address nor the message body."
+keys_on = ["RECIPIENT_AAD", "PAYLOAD_AAD", "the master key"]
+evidence = [
+  "rfc:001",
+  "test:sui-id-core::mail::tests::outbox_sealing::the_stored_row_is_real_ciphertext_bound_to_its_own_column",
+  "code:crates/sui-id-core/src/communication/mail/outbox.rs::encrypt_field",
+]
+
+[[control]]
+id = "smtp-settings-write-requires-fresh-step-up"
+boundary = "smtp"
+stride = ["T"]
+claim = "S08 (`apply_pending_settings_change`) re-checks the acting session's step-up freshness inside the same transaction as the `smtp_config` write itself (`session_step_up_evidence_within_tx`), on top of the HTTP handler's own pre-check (`require_fresh_step_up`, RFC 090 P5) -- a session that goes stale between the two still gets refused, a peek-then-commit shape this stage's own rules call out by name. Mutated this round (not merely re-cited from part 0.99.0 stage 1's own test): `session_step_up_evidence_within_tx`'s result forced to a manufactured `Fresh` regardless of the real check, confirmed to make `s08_refuses_a_stale_session_and_makes_no_change` fail."
+keys_on = ["the acting session's step-up freshness"]
+evidence = [
+  "rfc:090",
+  "test:sui-id-store::commands::tests::runner::pending_settings::s08_refuses_a_stale_session_and_makes_no_change",
+  "test:sui-id-store::commands::tests::runner::pending_settings::s08_apply_writes_smtp_config_and_appends_exactly_one_audit_row",
+  "code:crates/sui-id-store/src/commands.rs::apply_pending_settings_change",
+]
+
+# ── residuals (stage 2 part 4: `smtp`) ───────────────────────────────────
+
+[[residual]]
+id = "smtp-outbox-delivery-outcome-not-audited"
+boundary = "smtp"
+risk = "A feature's own `*_email_sent`/`*_email_failed` audit event (`auth.password.reset_email_sent` and its siblings in `email_change.rs`/`email_verification.rs`) fires on `mailer.send(mail).await` returning `Ok` -- and in production `mailer` is `OutboxMailSender`, whose `send` returns `Ok` as soon as the row is enqueued, before the worker ever dials out. The record of what actually happened to that send -- delivered, retried, or permanently failed after 5 attempts -- lives only in `email_outbox.state`/`last_error`, with no `audit_log` row at all; `mark_sent`, `record_failure`, and `mark_permanently_failed` (`repos/email_outbox.rs`) write none. RFC 001's own \"Audit events\" intent (`mail.send.success`, `mail.send.failure`, `mail.outbox.enqueued`, `mail.outbox.permanent_failure`) does not exist under any of those names or an equivalent one; `sui_id_email_outbox_enqueued_total` is an aggregate Prometheus counter, not a per-row record."
+likelihood = "high"
+impact = "low"
+rating = "high"
+accepted_by = ""
+accepted_words = ""
+revisit_when = "OutboxWorker's own mark_sent/record_failure/mark_permanently_failed append an audit_log row recording the real delivery outcome, closing the gap between what the enqueueing feature's own event claims and what happened afterward"
+
+[[residual]]
+id = "smtp-relay-password-never-in-stored-error-text"
+boundary = "smtp"
+risk = "`redact_smtp_error`'s doc comment claims it \"strips anything that looks like a password or auth token\"; the implementation only folds `\\r\\n` and truncates to 200 characters -- no credential-shaped pattern is matched or removed (`it_strips_crlf_and_truncates_but_has_no_credential_pattern` demonstrates a literal `password 'hunter2'` string passes through verbatim, spacing aside). In the ordinary case this costs nothing: `wasm_smtp::error::AuthError::Rejected`'s own fields (`code`, `enhanced`, `message`) carry only the server's own reply text, never the client-submitted credential (confirmed from the vendored type definition, `error.rs:579-590`) -- a plain `535` rejection cannot leak the password this way. The residual is narrower: a malicious or compromised relay could still choose to echo something secret-shaped in its own reply text, and `last_error` (unlike `payload_enc`/`recipient_enc`) is a plaintext column; nothing downstream of `redact_smtp_error` would catch that."
+likelihood = "low"
+impact = "low"
+rating = "low"
+accepted_by = ""
+accepted_words = ""
+revisit_when = "redact_smtp_error gains an actual credential-shaped pattern match, or its doc comment is corrected to describe only what it does (CRLF folding and truncation)"
+
+[[residual]]
+id = "smtp-outbox-queue-has-no-upper-bound"
+boundary = "smtp"
+risk = "RFC 001's own Security considerations already accept this: \"A flood of forgot-password requests against a non-existent address could fill the outbox... Worker side: no upper bound on the queue is enforced here.\" Confirmed unchanged: `email_outbox::enqueue` takes no capacity check, and the request-side rate limiters (`RateLimitKey::ForgotPassword`/`EmailVerification`/`EmailChange`) bound the rate of new rows, not the table's total size."
+likelihood = "medium"
+impact = "low"
+rating = "low"
+accepted_by = ""
+accepted_words = ""
+revisit_when = "a LIMIT N cap is applied at enqueue time, as RFC 001's own text already proposes"
+
+[[residual]]
+id = "smtp-rate-limit-wiring-unproven-for-three-mail-triggers"
+boundary = "smtp"
+risk = "The `Limiter` mechanism itself is proven: `login_rate_limit_returns_429_with_retry_after` and `too_many_registration_attempts_from_one_ip_get_429` each show a real 429 + Retry-After once a budget is exhausted. No equivalent test exists for `RateLimitKey::ForgotPassword`, `::EmailVerification`, or `::EmailChange` -- a call-site bug (the wrong key, or a missing `enforce_rate_limit` call entirely) at any of these three would not be caught by anything in this tree. `email_verification_request_refused_*`'s own comment in `r101_r3.rs` names a 5-per-60s budget for `EmailVerification` but only as a reason e2e tests avoid tripping it by accident, not as something asserted."
+likelihood = "medium"
+impact = "low"
+rating = "low"
+accepted_by = ""
+accepted_words = ""
+revisit_when = "one 429-asserting test exists per RateLimitKey variant that feeds the mail queue, matching Login's and DynamicRegister's own precedent"
+
+[[residual]]
+id = "smtp-outbox-max-attempts-stop-unproven-end-to-end"
+boundary = "smtp"
+risk = "`BACKOFF_SECS`/`max_attempts` govern the retry schedule, and `record_failure`/`mark_permanently_failed` are each tested in isolation at the repo layer -- but no test drives `OutboxWorker`'s own loop through enough failed attempts to observe it actually stop retrying and land in `failed` rather than `queued` again. `max_attempts` itself is a literal `5` passed positionally at the one construction site (`crates/sui-id/src/cli/handlers.rs:1521`), not a named constant or config field -- `outbox.rs`'s own module doc comment names the wrong file for that site (`crates/sui-id/src/main.rs`, stale since a refactor moved CLI dispatch out of it)."
+likelihood = "low"
+impact = "low"
+rating = "low"
+accepted_by = ""
+accepted_words = ""
+revisit_when = "a worker-level test drives a row through max_attempts failures and asserts the row lands in failed, and outbox.rs's own doc comment is corrected to name cli/handlers.rs"
 
