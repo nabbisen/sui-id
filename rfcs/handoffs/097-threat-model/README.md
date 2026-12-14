@@ -14,11 +14,12 @@ inventory) is **dispatched 2026-11-25** as `0.94.0` P6:
 `contracts/threat-model.toml` (12 boundaries, one `analysed`); the gate is **G24**
 (`scripts/check-threat-model.py`).
 
-**Whose turn it is:** the implementation role's, on part 4's third fix round (P1 and P2). They can start now. Part 4
-(`smtp` and `hibp`, [dispatch](0.100.0-m5-stage-2-part-4-smtp-and-hibp-2026-12-14.md)) was reviewed 2026-12-14 and not
-accepted: [review](0.100.0-m5-stage-2-part-4-review-2026-12-14.md). Its first fix round was reviewed the same day and
-not accepted: [fix-round review](0.100.0-m5-stage-2-part-4-fix-round-review-2026-12-14.md). Its second was not accepted
-either: [fix-round 2 review](0.100.0-m5-stage-2-part-4-fix-round-2-review-2026-12-14.md). The architect's: RFC 155.
+**Whose turn it is:** the architect's: the fix dispatch for the four gaps part 4 measured
+([fix-round 3 review](0.100.0-m5-stage-2-part-4-fix-round-3-review-2026-12-14.md), *What part 4 leaves*), then RFC 155.
+
+**Part 4 landed 2026-12-14** (`3f113f3f`, by a rebase onto `main`), after three fix rounds
+([review](0.100.0-m5-stage-2-part-4-fix-round-3-review-2026-12-14.md)). `smtp` and `hibp` are `analysed`, so nine
+boundaries are: 68 controls and 19 pending residuals in all. The SMTP session bound landed with it.
 
 **Stage 2's first seven boundaries are `analysed`** (2026-12-13). Part 3 (`ldap`, `dynamic-registration`) landed at
 `0a39df9c` after one fix round ([review](0.100.0-m5-stage-2-part-3-fix-round-review-2026-12-13.md)). That review also
@@ -81,6 +82,7 @@ delivered it.
 | [`0.100.0-m5-stage-2-part-4-review-2026-12-14.md`](./0.100.0-m5-stage-2-part-4-review-2026-12-14.md) | **Part 4's review**: not accepted; one fix round, M1 to M9 |
 | [`0.100.0-m5-stage-2-part-4-fix-round-review-2026-12-14.md`](./0.100.0-m5-stage-2-part-4-fix-round-review-2026-12-14.md) | **Part 4's fix-round review**: not accepted; a second round, N1 to N7 |
 | [`0.100.0-m5-stage-2-part-4-fix-round-2-review-2026-12-14.md`](./0.100.0-m5-stage-2-part-4-fix-round-2-review-2026-12-14.md) | **Part 4's fix-round 2 review**: not accepted; a third round, P1 and P2 |
+| [`0.100.0-m5-stage-2-part-4-fix-round-3-review-2026-12-14.md`](./0.100.0-m5-stage-2-part-4-fix-round-3-review-2026-12-14.md) | **Part 4's fix-round 3 review**: accepted; landed at `3f113f3f`, and what part 4 leaves |
 
 ## Known boundaries the current model omits
 
