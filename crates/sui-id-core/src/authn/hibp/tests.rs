@@ -328,8 +328,10 @@ mod http_stand_in {
             .clone()
             .expect("a request must have been received");
         assert!(
-            line.contains("/21BD1"),
-            "the request line must carry the 5-char prefix: {line}"
+            line.contains("GET /21BD1 HTTP/1.1"),
+            "the request line must carry exactly the 5-char prefix, and nothing else in the \
+             path (a `/21BD1` substring would also match a longer prefix starting the same \
+             way): {line}"
         );
         assert!(
             !line.contains("P@ssw0rd"),
