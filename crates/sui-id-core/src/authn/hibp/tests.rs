@@ -155,8 +155,9 @@ mod http_stand_in {
     enum Reply {
         /// Accepts, reads the request, answers nothing, ever.
         Silent,
-        /// Accepts, reads the request, then writes one byte every 50ms,
-        /// forever -- never a complete response.
+        /// Accepts, reads the request, writes one valid status line and
+        /// headers (promising a 100,000-byte body), then writes one body
+        /// byte every 50ms, forever -- the response never completes.
         Drip,
         /// A 302 to the given absolute URL.
         RedirectTo(String),
@@ -192,12 +193,19 @@ mod http_stand_in {
                 Reply::Silent => loop {
                     tokio::time::sleep(Duration::from_secs(3600)).await;
                 },
-                Reply::Drip => loop {
-                    if socket.write_all(b"X").await.is_err() {
-                        break;
+                Reply::Drip => {
+                    let headers =
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\nConnection: close\r\n\r\n";
+                    if socket.write_all(headers).await.is_err() {
+                        return;
                     }
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                },
+                    loop {
+                        if socket.write_all(b"X").await.is_err() {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                }
                 Reply::RedirectTo(location) => {
                     let resp = format!(
                         "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"

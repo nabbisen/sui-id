@@ -172,8 +172,9 @@ pub async fn password_change_post(
     // sending a confirmation to their email is the standard
     // self-defence against an attacker who silently cycled
     // someone else's password. Failures here do not roll the
-    // change back — the audit log records both the change and
-    // the notification outcome separately.
+    // change back — the change itself is audited; a notice that
+    // fails to enqueue is only logged as a warning below, not
+    // audited.
     //
     // The call below enqueues through `app.mailer`
     // (`AppState::mailer`, `OutboxMailSender` in production); it
