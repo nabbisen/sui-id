@@ -166,9 +166,23 @@ pub async fn email_verification_request(
             }
         }
         sui_id_core::email_verification::VerificationRequestOutcome::RefusedSmtpOff => {
+            // G1: the same fault as the button-replacing line below --
+            // an administrator reading this is the one reader who can
+            // fix it, so they get the setting, not "ask an
+            // administrator". Reachable only by a crafted POST, since
+            // the button this form needs is itself not offered with
+            // SMTP off, but the same rule still applies to it.
+            let user = sui_id_store::repos::users::get(&app.db, user_id)
+                .await
+                .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+            let text = if user.role == sui_id_store::models::Role::Admin {
+                t.me_overview_email_not_verified_smtp_off_admin
+            } else {
+                t.me_overview_email_not_verified_smtp_off
+            };
             sui_id_web::Flash {
                 kind: sui_id_web::FlashKind::Warn,
-                text: t.me_overview_email_not_verified_smtp_off.to_string(),
+                text: text.to_string(),
             }
         }
         sui_id_core::email_verification::VerificationRequestOutcome::RefusedOutstanding => {
@@ -386,7 +400,17 @@ pub async fn email_change_post(
             Some(t.me_email_change_refused_too_many)
         }
         sui_id_core::email_change::RequestChangeOutcome::RefusedSmtpOff => {
-            Some(t.me_email_change_refused_smtp_off)
+            // G1: an administrator reading this on their own account is
+            // the one reader who can fix it -- point them at the
+            // setting rather than telling them to ask themselves.
+            let user = sui_id_store::repos::users::get(&app.db, ctx.user_id)
+                .await
+                .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+            Some(if user.role == sui_id_store::models::Role::Admin {
+                t.me_email_change_refused_smtp_off_admin
+            } else {
+                t.me_email_change_refused_smtp_off
+            })
         }
         sui_id_core::email_change::RequestChangeOutcome::Sent
         | sui_id_core::email_change::RequestChangeOutcome::MailFailed => None,

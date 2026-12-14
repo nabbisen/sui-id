@@ -429,6 +429,7 @@ pub static STRINGS_EN: Strings = Strings {
     me_email_change_refused_same_address: "That is already your address.",
     me_email_change_refused_too_many: "Too many requests in the last 24 hours. Try again later.",
     me_email_change_refused_smtp_off: "Changing your email needs to send a confirmation mail, which this server is not configured to send. Ask your administrator.",
+    me_email_change_refused_smtp_off_admin: "Changing your email needs to send a confirmation mail, which this server is not configured to send. Set up outgoing mail under System \u{2192} Email first.",
     me_email_change_confirm_title: "Confirm this change",
     me_email_change_confirm_lede: |new_address| {
         format!("A confirmation link will be sent to {new_address}.")
@@ -1249,6 +1250,7 @@ pub static STRINGS_EN: Strings = Strings {
     me_overview_email_send_link_button: "Send verification link",
     me_overview_email_not_verified_smtp_on: "Password reset links are sent only to a verified address.",
     me_overview_email_not_verified_smtp_off: "Verification needs email, which this server does not send. Ask your administrator if you need to recover your account.",
+    me_overview_email_not_verified_smtp_off_admin: "Verification needs email, which this server does not send. Set up outgoing mail under System \u{2192} Email to enable it.",
     me_overview_email_sent_flash: |address| {
         format!("A link was sent to {address}. It works for 24 hours.")
     },

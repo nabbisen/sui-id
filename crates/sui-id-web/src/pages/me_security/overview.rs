@@ -199,10 +199,18 @@ pub fn render_me_overview(
                 }
                 .into_any(),
             ),
-            EmailVerificationDisplay::NotVerified { smtp_enabled: false } => Some(
-                view! { <p class="muted text-caption">{t.me_overview_email_not_verified_smtp_off}</p> }
-                    .into_any(),
-            ),
+            EmailVerificationDisplay::NotVerified { smtp_enabled: false } => {
+                // G1: the one reader who can act on this -- an
+                // administrator looking at their own account -- is
+                // pointed at the setting instead of told to ask someone
+                // else, who would just be themselves.
+                let text = if shell.role == sui_id_store::models::Role::Admin {
+                    t.me_overview_email_not_verified_smtp_off_admin
+                } else {
+                    t.me_overview_email_not_verified_smtp_off
+                };
+                Some(view! { <p class="muted text-caption">{text}</p> }.into_any())
+            }
             EmailVerificationDisplay::Verified
             | EmailVerificationDisplay::Directory
             | EmailVerificationDisplay::NoAddress => None,
@@ -235,15 +243,24 @@ pub fn render_me_overview(
             ),
             // F2: with SMTP off, `request_change` would refuse the button
             // immediately, so it is not offered -- the line explains why
-            // and names the fix (ask an administrator to configure it).
-            (_, None) if !smtp_enabled => Some(
-                view! {
-                    <div class="row mt-2">
-                        <p class="muted text-caption">{t.me_email_change_refused_smtp_off}</p>
-                    </div>
-                }
-                .into_any(),
-            ),
+            // and names the fix. G1: for an administrator -- the one
+            // reader who can act on it -- that fix is naming the
+            // setting, not telling them to ask themselves.
+            (_, None) if !smtp_enabled => {
+                let text = if shell.role == sui_id_store::models::Role::Admin {
+                    t.me_email_change_refused_smtp_off_admin
+                } else {
+                    t.me_email_change_refused_smtp_off
+                };
+                Some(
+                    view! {
+                        <div class="row mt-2">
+                            <p class="muted text-caption">{text}</p>
+                        </div>
+                    }
+                    .into_any(),
+                )
+            }
             (_, None) => Some(
                 view! {
                     <div class="row mt-2">
