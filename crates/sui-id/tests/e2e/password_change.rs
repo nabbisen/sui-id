@@ -114,6 +114,60 @@ async fn me_password_change_happy_path_replaces_password() {
     assert!(!new_cookie.is_empty());
 }
 
+/// RFC 003 requirement 1: self-service password change is one of the four
+/// named entry points `enforce_hibp` must run at (`me_security.rs:108`).
+/// With `hibp_mode = Block` and the new password seeded as breached, the
+/// change is refused and the old password keeps working.
+#[tokio::test]
+async fn me_password_change_refuses_a_breached_password_in_block_mode() {
+    let (state, _mailer, hibp) = test_app_with_hibp();
+    let s1 = complete_setup_and_login(&state).await;
+    set_hibp_mode(&state, sui_id_store::models::HibpMode::Block).await;
+    let new_pw = "the-breached-tester-password";
+    hibp.set_breached(new_pw, 4242);
+
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/me/security/password")
+                .header(header::COOKIE, format!("sui_id_session={s1}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("page");
+    let csrf = extract_csrf_cookie(resp.headers()).expect("csrf");
+
+    let body = format!(
+        "_csrf={}&current_password={}&new_password={}&confirm_password={}",
+        csrf,
+        urlencode(PASSWORD),
+        urlencode(new_pw),
+        urlencode(new_pw)
+    );
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/me/security/password")
+                .header(
+                    header::COOKIE,
+                    format!("sui_id_session={s1}; sui_id_csrf={csrf}"),
+                )
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(body))
+                .expect("req"),
+        )
+        .await
+        .expect("change");
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+    // The old password still authenticates: the refused change made no write.
+    let new_cookie = login_again_for_admin(&state, USERNAME, PASSWORD).await;
+    assert!(!new_cookie.is_empty());
+}
+
 #[tokio::test]
 async fn me_password_change_wrong_current_is_refused() {
     let state = test_app();

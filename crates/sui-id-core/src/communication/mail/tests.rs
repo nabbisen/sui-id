@@ -383,12 +383,18 @@ mod starttls_library_behaviour {
         }
     }
 
-    /// Control: `smtp-starttls-extension-required`. The EHLO reply never
-    /// advertises STARTTLS (no `250 STARTTLS`/`250-STARTTLS` line); the
-    /// library refuses to fall back to plaintext AUTH, and `send` must
-    /// surface that as an ordinary failure, not hang or panic.
+    /// Control: `smtp-starttls-defenses-are-reached`, half 1. The EHLO
+    /// reply never advertises STARTTLS (no `250 STARTTLS`/`250-STARTTLS`
+    /// line); `wasm-smtp`'s own `ProtocolError::ExtensionUnavailable`
+    /// refuses to fall back to plaintext AUTH. Asserted on the error's
+    /// own text, not merely `is_err()` -- a bare `expect_err` cannot
+    /// distinguish this refusal from the session timeout firing for an
+    /// unrelated reason (M2); captured bytes prove the client never sent
+    /// anything past EHLO, in particular no `MAIL FROM`.
     #[tokio::test]
     async fn a_relay_that_never_advertises_starttls_is_refused() {
+        let after_ehlo: std::sync::Arc<tokio::sync::Mutex<Vec<u8>>> = Default::default();
+        let captured = after_ehlo.clone();
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("addr");
         tokio::spawn(async move {
@@ -401,9 +407,16 @@ mod starttls_library_behaviour {
             let _ = socket
                 .write_all(b"250-stand-in.test\r\n250 PIPELINING\r\n")
                 .await;
-            // Hold the connection so the client's own read, not an EOF,
-            // is what it would have to act on if it kept going.
-            tokio::time::sleep(Duration::from_secs(5)).await;
+            // Whatever the client sends next (there should be nothing)
+            // is captured, not acted on; held open so a read, not an
+            // EOF, is what the client would see if it kept going.
+            let mut buf = [0u8; 256];
+            loop {
+                match socket.read(&mut buf).await {
+                    Ok(0) | Err(_) => return,
+                    Ok(n) => captured.lock().await.extend_from_slice(&buf[..n]),
+                }
+            }
         });
 
         let db = test_db();
@@ -416,15 +429,39 @@ mod starttls_library_behaviour {
         let outcome = tokio::time::timeout(Duration::from_secs(3), sender.send(mail()))
             .await
             .expect("must not hang -- the refusal must be immediate, not a timeout");
-        outcome.expect_err(
+        let err = outcome.expect_err(
             "a relay that never advertises STARTTLS must fail the send, not fall back to plaintext",
+        );
+        let text = err.to_string();
+        assert!(
+            text.contains("did not advertise"),
+            "expected the library's own extension-unavailable wording, got: {text}"
+        );
+        assert!(
+            !text.contains("timed out"),
+            "this must be the protocol refusal, not the session timeout: {text}"
+        );
+        assert!(
+            after_ehlo.lock().await.is_empty(),
+            "the client must send nothing after EHLO -- in particular no AUTH or MAIL FROM -- \
+             once STARTTLS is unavailable"
         );
     }
 
-    /// Control: `smtp-starttls-injection-residue-refused`. Extra bytes
+    /// Control: `smtp-starttls-defenses-are-reached`, half 2. Extra bytes
     /// arriving in the same read as the STARTTLS `220` reply (an on-path
     /// attacker's pipelined command, RFC 3207 §5 / CVE-2011-1575's shape)
     /// must refuse the upgrade rather than silently absorbing them.
+    /// `wasm-smtp`'s own injection defence lives entirely inside
+    /// `connect_starttls`'s internals, with no toggle sui-id's own code
+    /// calls or skips -- there is no product-code mutation that changes
+    /// this test's outcome (unlike the extension-advertised check above,
+    /// which sui-id's own mode dispatch chooses to call or not). What is
+    /// checkable, and what this asserts, is that sui-id's own call
+    /// surfaces the library's refusal by its exact wording, and that
+    /// nothing resembling the injected command ever reaches a TLS-wrapped
+    /// write (there is nothing to capture after the 220+injection write,
+    /// since the plaintext socket is dropped once STARTTLS fails).
     #[tokio::test]
     async fn a_pipelined_command_after_the_starttls_220_is_refused() {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
@@ -457,13 +494,64 @@ mod starttls_library_behaviour {
         let outcome = tokio::time::timeout(Duration::from_secs(3), sender.send(mail()))
             .await
             .expect("must not hang -- the refusal must be immediate, not a timeout");
-        outcome.expect_err(
+        let err = outcome.expect_err(
             "a pipelined command right after the STARTTLS 220 must refuse the upgrade, not \
              silently start TLS over a channel that may carry an attacker's injected command",
         );
+        let text = err.to_string();
+        assert!(
+            text.contains("unread byte"),
+            "expected the library's own buffer-residue wording, got: {text}"
+        );
+        assert!(
+            !text.contains("timed out"),
+            "this must be the protocol refusal, not the session timeout: {text}"
+        );
+    }
+}
+
+mod relay_authenticity {
+    use super::super::*;
+    use std::time::Duration;
+    use sui_id_store::Database;
+    use sui_id_store::crypto::MasterKey;
+    use sui_id_store::models::{SmtpConfigRow, SmtpTlsMode};
+    use tokio::net::TcpListener;
+
+    fn cfg(host: String, port: u16) -> SmtpConfigRow {
+        let now = chrono::Utc::now();
+        SmtpConfigRow {
+            enabled: true,
+            host,
+            port,
+            tls_mode: SmtpTlsMode::StartTls,
+            username: None,
+            password_enc: None,
+            from_address: "sender@sui-id.test".into(),
+            from_name: None,
+            base_url: "https://sui-id.test".into(),
+            created_at: now,
+            updated_at: now,
+        }
     }
 
-    /// Control: `smtp-implicit-tls-certificate-verified`. `cfg.tls_mode =
+    fn test_db() -> Database {
+        Database::open_in_memory(MasterKey::generate()).expect("in-memory db")
+    }
+
+    fn mail() -> OutgoingMail {
+        OutgoingMail {
+            to: "recipient@sui-id.test".into(),
+            subject: "subject".into(),
+            text_body: "body".into(),
+            html_body: None,
+            locale: None,
+        }
+    }
+
+    /// Control: `smtp-relay-certificate-verified-against-default-roots`
+    /// (M3: a peer presenting a *different* identity than the configured
+    /// relay is spoofing, `S`, not tampering, `T`). `cfg.tls_mode =
     /// Implicit` calls `TokioTlsTransport::connect_implicit_tls(&cfg.host,
     /// cfg.port, &cfg.host)` with no root-store override -- our own code
     /// has no seam to trust anything beyond the default platform roots
@@ -473,7 +561,9 @@ mod starttls_library_behaviour {
     /// never adds it to) must be refused, proving verification runs and
     /// is not silently skipped -- the same construction
     /// `crates/sui-id/tests/e2e/tls_mock.rs` uses for federation, with no
-    /// extra trusted root passed here.
+    /// extra trusted root passed here. Asserted on the error's own text
+    /// (M2): a handshake failure reads `"TLS handshake failed"`, distinct
+    /// from a later-stage failure or a session timeout.
     #[tokio::test]
     async fn an_untrusted_self_signed_certificate_is_refused() {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
@@ -522,9 +612,18 @@ mod starttls_library_behaviour {
         let outcome = tokio::time::timeout(Duration::from_secs(3), sender.send(mail()))
             .await
             .expect("must not hang -- a rejected handshake fails promptly");
-        outcome.expect_err(
+        let err = outcome.expect_err(
             "an untrusted self-signed certificate must refuse the connection, proving \
              verification against the default roots actually runs",
+        );
+        let text = err.to_string();
+        assert!(
+            text.contains("TLS handshake failed"),
+            "expected the handshake itself to be refused, got: {text}"
+        );
+        assert!(
+            !text.contains("timed out"),
+            "this must be the handshake refusal, not the session timeout: {text}"
         );
     }
 }
@@ -549,7 +648,7 @@ mod outbox_sealing {
         }
     }
 
-    /// Control: `outbox-recipient-and-payload-sealed-under-distinct-aad`.
+    /// Control: `smtp-outbox-recipient-and-payload-sealed-under-distinct-aad`.
     /// `OutboxMailSender::send` is the one write path for `email_outbox`'s
     /// two encrypted columns -- sent through it for real (no literal
     /// stand-in bytes, unlike the repo-layer fixture rows), then read back
@@ -597,5 +696,159 @@ mod outbox_sealing {
             .expect("payload_enc opens under its own AAD");
         sui_id_store::crypto::open(db.key(), &payload_enc, email_outbox::RECIPIENT_AAD)
             .expect_err("payload_enc must refuse the recipient column's AAD");
+    }
+}
+
+mod recipient_validation {
+    use super::super::*;
+    use std::collections::VecDeque;
+    use std::sync::Arc;
+    use tokio::sync::Mutex as AsyncMutex;
+    use wasm_smtp::{IoError, Transport};
+
+    /// A scripted `Transport` with no real socket: `read` hands back the
+    /// next canned server reply from a fixed script, `write_all` records
+    /// every byte the client sends. Cloning shares the same underlying
+    /// state (an `Arc<Mutex<_>>` each), so a handle kept outside the
+    /// `SmtpClient` that owns the original can still inspect what was
+    /// written after the call returns.
+    #[derive(Clone)]
+    struct ScriptedTransport {
+        replies: Arc<AsyncMutex<VecDeque<&'static [u8]>>>,
+        written: Arc<AsyncMutex<Vec<u8>>>,
+    }
+
+    impl ScriptedTransport {
+        fn new(replies: &[&'static [u8]]) -> Self {
+            Self {
+                replies: Arc::new(AsyncMutex::new(replies.iter().copied().collect())),
+                written: Arc::new(AsyncMutex::new(Vec::new())),
+            }
+        }
+
+        async fn written_bytes(&self) -> Vec<u8> {
+            self.written.lock().await.clone()
+        }
+    }
+
+    impl Transport for ScriptedTransport {
+        async fn read(&mut self, buf: &mut [u8]) -> Result<usize, IoError> {
+            match self.replies.lock().await.pop_front() {
+                Some(chunk) => {
+                    let n = chunk.len().min(buf.len());
+                    buf[..n].copy_from_slice(&chunk[..n]);
+                    Ok(n)
+                }
+                None => Ok(0),
+            }
+        }
+
+        async fn write_all(&mut self, buf: &[u8]) -> Result<(), IoError> {
+            self.written.lock().await.extend_from_slice(buf);
+            Ok(())
+        }
+
+        async fn close(&mut self) -> Result<(), IoError> {
+            Ok(())
+        }
+    }
+
+    fn cfg() -> sui_id_store::models::SmtpConfigRow {
+        let now = chrono::Utc::now();
+        sui_id_store::models::SmtpConfigRow {
+            enabled: true,
+            host: "stand-in.test".into(),
+            port: 587,
+            tls_mode: sui_id_store::models::SmtpTlsMode::StartTls,
+            username: None,
+            password_enc: None,
+            from_address: "sender@sui-id.test".into(),
+            from_name: None,
+            base_url: "https://sui-id.test".into(),
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    fn mail(to: &str) -> OutgoingMail {
+        OutgoingMail {
+            to: to.into(),
+            subject: "subject".into(),
+            text_body: "body".into(),
+            html_body: None,
+            locale: None,
+        }
+    }
+
+    const GREETING_AND_EHLO: &[&[u8]] = &[
+        b"220 stand-in.test ESMTP\r\n",
+        b"250-stand-in.test\r\n250 OK\r\n",
+    ];
+    const FULL_DIALOGUE: &[&[u8]] = &[
+        b"220 stand-in.test ESMTP\r\n",
+        b"250-stand-in.test\r\n250 OK\r\n",
+        b"250 OK\r\n",       // MAIL FROM
+        b"250 OK\r\n",       // RCPT TO
+        b"354 go ahead\r\n", // DATA
+        b"250 OK: queued\r\n",
+        b"221 bye\r\n", // QUIT
+    ];
+
+    /// Control: `smtp-recipient-crlf-refused-before-mail-from` (M4). sui-id
+    /// passes the same recipient string as both the envelope `RCPT TO`
+    /// address and the message's `To:` header. `wasm-smtp` 0.15.2's own
+    /// `protocol::validate_address` refuses CR/LF (and NUL, `<`, `>`,
+    /// whitespace) before any command referencing the address is written --
+    /// confirmed here on sui-id's own call path (`authenticate_and_dispatch`
+    /// -> `SmtpClient::send_message`), not merely in the library's own
+    /// tests: a header-injecting recipient and a command-injecting
+    /// recipient are both refused with the library's own
+    /// `"mail address must not contain CR or LF"` wording before any
+    /// envelope command referencing it is written -- the stand-in records
+    /// the connect-time `EHLO` (unconditional, before either recipient is
+    /// even looked at) but never a `MAIL FROM` or `RCPT` for either hostile
+    /// case. A clean recipient is the positive control: the same call
+    /// succeeds and `MAIL FROM`, `RCPT`, and `DATA` are all written.
+    #[tokio::test]
+    async fn a_crlf_laden_recipient_is_refused_before_any_command_is_written() {
+        for hostile in [
+            "victim@sui-id.test\r\nBcc:attacker@evil.test",
+            "victim@sui-id.test\r\nMAIL FROM:attacker@evil.test",
+        ] {
+            let transport = ScriptedTransport::new(GREETING_AND_EHLO);
+            let written = transport.clone();
+            let client = SmtpClient::connect(transport, "sui-id-test")
+                .await
+                .expect("connect over the scripted transport");
+
+            let outcome =
+                authenticate_and_dispatch(client, &cfg(), None, Some(&mail(hostile))).await;
+            let err = outcome.expect_err("a CR/LF-laden recipient must be refused");
+            assert!(
+                err.to_string().contains("must not contain CR or LF"),
+                "expected the library's own CR/LF refusal wording, got: {err}"
+            );
+            let sent = written.written_bytes().await;
+            let sent_text = String::from_utf8_lossy(&sent);
+            assert!(
+                !sent_text.contains("MAIL FROM") && !sent_text.contains("RCPT"),
+                "no envelope command referencing the recipient may reach the wire for a \
+                 refused recipient, got: {sent_text}"
+            );
+        }
+
+        let transport = ScriptedTransport::new(FULL_DIALOGUE);
+        let written = transport.clone();
+        let client = SmtpClient::connect(transport, "sui-id-test")
+            .await
+            .expect("connect over the scripted transport");
+        authenticate_and_dispatch(client, &cfg(), None, Some(&mail("clean@sui-id.test")))
+            .await
+            .expect("a clean recipient must succeed");
+        let sent = written.written_bytes().await;
+        let sent_text = String::from_utf8_lossy(&sent);
+        assert!(sent_text.contains("MAIL FROM"), "{sent_text}");
+        assert!(sent_text.contains("RCPT"), "{sent_text}");
+        assert!(sent_text.contains("DATA"), "{sent_text}");
     }
 }
