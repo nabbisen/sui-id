@@ -604,8 +604,12 @@ pub struct Strings {
     pub password_too_long_flash: fn(usize) -> String,
     /// RFC 097 M5 stage 2 part 4 fix dispatch item 1: an optional
     /// email field that does not look like an address
-    /// (`CoreError::InvalidEmailAddress`), shown by the admin
-    /// create-user form and the setup wizard.
+    /// (`CoreError::InvalidEmailAddress`). `0.100.0` conformance
+    /// follow-up (F3): the one wording for this refusal, at every site
+    /// that writes or sends to an address and finds it unshaped --
+    /// the admin create-user form, the setup wizard, and both
+    /// self-service and administrator-driven email change. Says what
+    /// is expected, not just that the check failed.
     pub invalid_email_address_flash: &'static str,
     /// Common navigational link from forgot-password / reset-password
     /// flows back to the login screen. Reused across multiple
@@ -643,7 +647,6 @@ pub struct Strings {
     pub me_email_change_form_title: &'static str,
     pub me_email_change_form_label: &'static str,
     pub me_email_change_form_button: &'static str,
-    pub me_email_change_refused_invalid_address: &'static str,
     pub me_email_change_refused_same_address: &'static str,
     pub me_email_change_refused_too_many: &'static str,
     /// RFC 001 requirement 6 (0.100.0 fix round): SMTP is unconfigured
@@ -1060,6 +1063,10 @@ pub struct Strings {
     /// Link on the user's page opening the admin change-email form. Not
     /// shown for a directory (LDAP) user.
     pub user_detail_email_change_link: &'static str,
+    /// `0.100.0` conformance follow-up (F2): shown in place of
+    /// [`Self::user_detail_email_change_link`] with SMTP off -- names
+    /// the administrator's own fix, not the account holder's.
+    pub user_detail_email_change_unavailable_smtp_off: &'static str,
     /// "Change to `<new>` waiting for confirmation, until `<expires>`",
     /// the same shape as the person's own overview page. Two
     /// arguments: new address, then the formatted expiry.
@@ -1084,6 +1091,20 @@ pub struct Strings {
     /// (dispatch §3.6), with a link to the user's own page (which
     /// carries the recovery-link action, RFC 103).
     pub admin_email_change_cannot_sign_in_notice: fn(&str) -> String,
+    /// `0.100.0` conformance follow-up (F1): `RequestChangeOutcome::RefusedDirectory`
+    /// on the administrator's own form -- names the account being
+    /// acted on, since the administrator is not the one whose address
+    /// this is.
+    pub admin_email_change_refused_directory: fn(&str) -> String,
+    /// `0.100.0` conformance follow-up (F1): `RequestChangeOutcome::RefusedSameAddress`
+    /// on the administrator's own form, same reason as
+    /// [`Self::admin_email_change_refused_directory`].
+    pub admin_email_change_refused_same_address: fn(&str) -> String,
+    /// `0.100.0` conformance follow-up (F1): `RequestChangeOutcome::RefusedSmtpOff`
+    /// on the administrator's own form -- names what the administrator
+    /// can do (set up outgoing mail), not "ask your administrator",
+    /// since the reader already is one.
+    pub admin_email_change_refused_smtp_off: fn(&str) -> String,
     /// Link from the user's page to the admin page's own account.
     pub user_detail_email_change_recovery_link: &'static str,
     /// Shown on the user's page after an administrator's

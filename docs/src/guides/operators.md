@@ -818,7 +818,16 @@ message is marked `failed` and is not retried again.
 To watch delivery, [Prometheus metrics](#prometheus-metrics) below
 exports `sui_id_email_outbox_enqueued_total` and
 `sui_id_email_outbox_failed_total`, the latter labelled by `reason`.
-There is no queue-depth gauge: a rising failed count is the signal.
+`reason` is one of two values: `transport`, a delivery attempt that
+failed and was scheduled for retry (one of the first four, above),
+and `permanent`, a row that will not be retried again, either because
+it just used its fifth and final attempt or because it could not even
+be opened (for example, a payload that fails to decrypt). A single
+mail that never gets through therefore counts four `transport`
+failures, one for each of its first four attempts, and then exactly
+one `permanent` failure for its fifth and last -- five failures in
+all, not five `permanent` ones. There is no queue-depth gauge: a
+rising failed count is the signal.
 
 Dev mode (`sui-id dev`) does not use the outbox; it sends directly and
 does not retry.

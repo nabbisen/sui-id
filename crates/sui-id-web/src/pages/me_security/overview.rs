@@ -25,6 +25,11 @@ pub struct MeOverviewData {
     /// same page (RFC 101 R3's dispatch §3.3): what happened to the
     /// request. `None` on an ordinary `GET`.
     pub flash: Option<Flash>,
+    /// `0.100.0` conformance follow-up (F2): whether the server can send
+    /// mail at all. With this `false`, the "Change email" button is not
+    /// offered (whatever `email_verification` or `pending_email_change`
+    /// say) -- `request_change` would refuse it immediately regardless.
+    pub smtp_enabled: bool,
 }
 
 /// The account's email-verification state, as the overview page shows it
@@ -93,6 +98,7 @@ pub fn render_me_overview(
             email_verification,
             pending_email_change,
             flash,
+            smtp_enabled,
             ..
         } = data;
         let event_rows: Vec<_> = recent_events
@@ -223,6 +229,17 @@ pub fn render_me_overview(
                             <input type="hidden" name="_csrf" value=csrf_for_email_change_cancel />
                             <button type="submit" class="secondary">{t.me_overview_email_pending_cancel_button}</button>
                         </form>
+                    </div>
+                }
+                .into_any(),
+            ),
+            // F2: with SMTP off, `request_change` would refuse the button
+            // immediately, so it is not offered -- the line explains why
+            // and names the fix (ask an administrator to configure it).
+            (_, None) if !smtp_enabled => Some(
+                view! {
+                    <div class="row mt-2">
+                        <p class="muted text-caption">{t.me_email_change_refused_smtp_off}</p>
                     </div>
                 }
                 .into_any(),

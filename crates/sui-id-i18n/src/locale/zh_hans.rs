@@ -396,7 +396,7 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     reset_password_failed_flash: "密码重置失败，请重试。",
     password_too_short_flash: |n| format!("密码必须至少为 {n} 个字符。"),
     password_too_long_flash: |n| format!("密码过长（最多 {n} 个字符）。"),
-    invalid_email_address_flash: "邮箱地址格式不正确。",
+    invalid_email_address_flash: "请输入类似 name@example.com 的地址。",
     back_to_login: "返回登录",
 
     verify_email_signed_in_title: "确认邮箱地址",
@@ -422,7 +422,6 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     me_email_change_form_title: "更改邮箱地址",
     me_email_change_form_label: "新邮箱地址",
     me_email_change_form_button: "继续",
-    me_email_change_refused_invalid_address: "这看起来不是一个邮箱地址。",
     me_email_change_refused_same_address: "这已经是您当前的地址。",
     me_email_change_refused_too_many: "过去24小时内请求过多，请稍后再试。",
     me_email_change_refused_smtp_off: "更改邮箱需要发送确认邮件，但此服务器未配置邮件发送。请联系管理员。",
@@ -963,6 +962,7 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
 
     // Admin email change (RFC 101 series 2, R5; RFC 150 §3)
     user_detail_email_change_link: "更改邮箱",
+    user_detail_email_change_unavailable_smtp_off: "更改此地址前，请先在 系统 → 邮件 中配置邮件发送。",
     user_detail_email_pending_change: |new_address, expires| {
         format!("正在等待确认更改为 {new_address}，截止 {expires}")
     },
@@ -985,6 +985,15 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     admin_email_change_confirm_cancel: "取消",
     admin_email_change_cannot_sign_in_notice: |username| {
         format!("如果 {username} 无法登录，请先为其发行恢复链接。")
+    },
+    admin_email_change_refused_directory: |username| {
+        format!("{username} 的地址由目录管理，无法在此处验证。")
+    },
+    admin_email_change_refused_same_address: |username| format!("这已经是 {username} 的地址。"),
+    admin_email_change_refused_smtp_off: |username| {
+        format!(
+            "更改 {username} 的邮箱需要发送确认邮件，但此服务器未配置邮件发送。请先在 系统 → 邮件 中配置。"
+        )
     },
     user_detail_email_change_recovery_link: "发行恢复链接",
     user_detail_email_change_sent_flash: "确认链接已发送。变更将在对方确认后生效。",
