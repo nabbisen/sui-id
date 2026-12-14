@@ -1,18 +1,27 @@
 # RFC 155 — handoff
 
-**RFC.** [`../../proposed/155-every-console-account-holds-a-second-factor.md`](../../proposed/155-every-console-account-holds-a-second-factor.md)
+**RFC.** [`../../accepted/155-every-console-account-holds-a-second-factor.md`](../../accepted/155-every-console-account-holds-a-second-factor.md)
 
 **Status.**
 - **Proposed 2026-12-15**, by the architect, as RFC 154 §8 recommended and `@nabbisen` chose on 2026-12-06.
 - **Revised 2026-12-15**, before any decision, after the architect's [second review](architect-second-review-2026-12-15.md)
-  against both principles. It made ten changes, two of them defects. D1 to D9 await a decision.
-- Nothing is dispatched. Nothing may be built before the RFC is Accepted (RFC 000).
+  against both principles. It made ten changes, two of them defects.
+- **Accepted 2026-12-15**, D1 to D9 as recommended ([design review record](design-review-2026-12-15.md)).
+- **Dispatched 2026-12-15**: [the series](0.100.0-rfc-155-series-2026-12-15.md), two commits on `stage/0.100.0-rfc-155`, one review.
 
-**Whose turn it is:** the approver's, to accept, amend or decline D1 to D9. The implementation role has nothing here yet.
+**Whose turn it is:** the implementation role's, on [the series](0.100.0-rfc-155-series-2026-12-15.md). They can start now.
+
+## Documents
+
+| Document | What it is |
+|---|---|
+| [`architect-second-review-2026-12-15.md`](architect-second-review-2026-12-15.md) | The architect's review of D1 to D9 against both principles (V1 to V10) |
+| [`design-review-2026-12-15.md`](design-review-2026-12-15.md) | The approver's decision, verbatim |
+| [`0.100.0-rfc-155-series-2026-12-15.md`](0.100.0-rfc-155-series-2026-12-15.md) | **The series dispatch**: commit 1, test fixtures; commit 2, the rule |
 
 ## The decisions
 
-Each is argued in the RFC's §4, with its alternative. Answer each as recommended, or name the one to change.
+Each is argued in the RFC's §4, with its alternative. All nine were accepted as recommended on 2026-12-15.
 
 | | Decision | Recommended | The alternative |
 |---|---|---|---|

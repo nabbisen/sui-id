@@ -1,10 +1,17 @@
 # RFC 155 — Every console account holds a second factor
 
-**Status.** Proposed
+**Status.** Accepted
+**Accepted on.** 2026-12-15
+**Approved by.** `@nabbisen`, 2026-12-15, on the revised RFC (`b0a8d13a`): *"Accepted with the recommendations."* D1 to D9
+are accepted, each as recommended.
+**Independent design review.** [Design review record](../handoffs/155-every-console-account-holds-a-second-factor/design-review-2026-12-15.md):
+`@nabbisen`, who authored neither the RFC nor its revision, reviewed both and decided. The revision is the architect's
+own second review, and is not independent of the author. The implementation role has not seen the RFC.
+**Implementation owner.** The implementation role, through the series dispatch in the handoff (D9).
 **Security review.** Required. It changes who can use the administration console at all: a console account with only a
 password can no longer act there.
 **Design prerequisites.** None.
-**Implementation prerequisites.** This RFC Accepted.
+**Implementation prerequisites.** This RFC Accepted (2026-12-15). Built as one series in two commits (D9).
 **Closure prerequisites.** Each condition in §6 is held by a test that a named mutation makes fail. The threat model's
 step-up entry states the new property as a dated entry (§5.6). Released in `0.100.0`.
 **Tracks.** RFC 154 §8, *"A second factor required for administrators"*: `@nabbisen`, 2026-12-06, *"Next RFC, after 154
