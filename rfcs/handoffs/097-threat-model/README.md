@@ -14,8 +14,9 @@ inventory) is **dispatched 2026-11-25** as `0.94.0` P6:
 `contracts/threat-model.toml` (12 boundaries, one `analysed`); the gate is **G24**
 (`scripts/check-threat-model.py`).
 
-**Whose turn it is:** the architect's: the fix dispatch for the four gaps part 4 measured
-([fix-round 3 review](0.100.0-m5-stage-2-part-4-fix-round-3-review-2026-12-14.md), *What part 4 leaves*), then RFC 155.
+**Whose turn it is:** the implementation role's, on the [mail and password conformance fixes](0.100.0-mail-and-password-conformance-2026-12-14.md), dispatched
+2026-12-14. They can start now. The four gaps part 4 measured, with one corrected: the worker's delivery outcomes stay
+operational (RFC 094 `O02`), and their failure counter gets wired. The architect's: RFC 155.
 
 **Part 4 landed 2026-12-14** (`3f113f3f`, by a rebase onto `main`), after three fix rounds
 ([review](0.100.0-m5-stage-2-part-4-fix-round-3-review-2026-12-14.md)). `smtp` and `hibp` are `analysed`, so nine
@@ -83,6 +84,7 @@ delivered it.
 | [`0.100.0-m5-stage-2-part-4-fix-round-review-2026-12-14.md`](./0.100.0-m5-stage-2-part-4-fix-round-review-2026-12-14.md) | **Part 4's fix-round review**: not accepted; a second round, N1 to N7 |
 | [`0.100.0-m5-stage-2-part-4-fix-round-2-review-2026-12-14.md`](./0.100.0-m5-stage-2-part-4-fix-round-2-review-2026-12-14.md) | **Part 4's fix-round 2 review**: not accepted; a third round, P1 and P2 |
 | [`0.100.0-m5-stage-2-part-4-fix-round-3-review-2026-12-14.md`](./0.100.0-m5-stage-2-part-4-fix-round-3-review-2026-12-14.md) | **Part 4's fix-round 3 review**: accepted; landed at `3f113f3f`, and what part 4 leaves |
+| [`0.100.0-mail-and-password-conformance-2026-12-14.md`](./0.100.0-mail-and-password-conformance-2026-12-14.md) | **Mail and password conformance fixes**: `check_address` at user creation, one breached-password refusal, nothing queued with SMTP off, the outbox failure counter |
 
 ## Known boundaries the current model omits
 
