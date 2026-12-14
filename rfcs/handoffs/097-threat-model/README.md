@@ -14,9 +14,9 @@ inventory) is **dispatched 2026-11-25** as `0.94.0` P6:
 `contracts/threat-model.toml` (12 boundaries, one `analysed`); the gate is **G24**
 (`scripts/check-threat-model.py`).
 
-**Whose turn it is:** the implementation role's, on part 4 (`smtp` and `hibp`), dispatched 2026-12-14:
-[`0.100.0-m5-stage-2-part-4-smtp-and-hibp-2026-12-14.md`](0.100.0-m5-stage-2-part-4-smtp-and-hibp-2026-12-14.md). They
-can start now. The architect's: RFC 155.
+**Whose turn it is:** the implementation role's, on part 4's fix round (M1 to M9). They can start now. Part 4
+(`smtp` and `hibp`, [dispatch](0.100.0-m5-stage-2-part-4-smtp-and-hibp-2026-12-14.md)) was reviewed 2026-12-14 and not
+accepted: [review](0.100.0-m5-stage-2-part-4-review-2026-12-14.md). The architect's: RFC 155.
 
 **Stage 2's first seven boundaries are `analysed`** (2026-12-13). Part 3 (`ldap`, `dynamic-registration`) landed at
 `0a39df9c` after one fix round ([review](0.100.0-m5-stage-2-part-3-fix-round-review-2026-12-13.md)). That review also
@@ -76,6 +76,7 @@ delivered it.
 | [`0.94.0-p6-the-inventory-and-its-gate-2026-11-25.md`](./0.94.0-p6-the-inventory-and-its-gate-2026-11-25.md) | **Stage 1's dispatch**: the inventory contract, and G24, which keeps it complete against the routes, tables and CLI commands |
 | [`0.99.0-m5-stage-2-seven-worksheets-2026-12-11.md`](./0.99.0-m5-stage-2-seven-worksheets-2026-12-11.md) | **Stage 2's dispatch**: G24 made to check a worksheet's claims, and the STRIDE worksheets for seven boundaries |
 | [`0.100.0-m5-stage-2-part-4-smtp-and-hibp-2026-12-14.md`](./0.100.0-m5-stage-2-part-4-smtp-and-hibp-2026-12-14.md) | **Stage 2 part 4's dispatch**: the `smtp` and `hibp` worksheets |
+| [`0.100.0-m5-stage-2-part-4-review-2026-12-14.md`](./0.100.0-m5-stage-2-part-4-review-2026-12-14.md) | **Part 4's review**: not accepted; one fix round, M1 to M9 |
 
 ## Known boundaries the current model omits
 
