@@ -19,7 +19,7 @@ A user flow with sui-id looks like this:
 |---|---|---|
 | Binary count | 1 | 3–10 (app + DB + cache + …) |
 | Runtime deps | `ca-certificates` only (downloaded static binary), or system OpenSSL/libc (built from source) | JVM / Node / container runtime |
-| Database | SQLite (bundled) | PostgreSQL / MariaDB |
+| Database | SQLite, bundled: nothing else to run. PostgreSQL and MariaDB/MySQL are accepted, not built yet ([FAQ](./faq.md#can-i-use-sui-id-with-postgresql)) | PostgreSQL / MariaDB, run separately |
 | Backup | `sui-id backup` (one tar file) | dump + restore procedure |
 | Sensitive-column encryption | XChaCha20-Poly1305 | depends on DB driver |
 | JWT signing | Ed25519 only | RS256 default |

@@ -57,14 +57,21 @@ recovered.
 
 ## Can I use sui-id with PostgreSQL?
 
-Not yet. SQLite is the only supported backend. RFC 009 in the roadmap
-sketches alternative SQL backend support.
+Not yet. SQLite is the only backend today. PostgreSQL, then MariaDB/MySQL,
+are accepted in [RFC 009](https://github.com/nabbisen/sui-id/blob/main/rfcs/accepted/009-sql-backends.md) and not built; no release is
+set for them yet. Each must pass the same conformance tests as SQLite before
+it is supported.
 
 ## Can I run multiple instances?
 
-No. sui-id uses SQLite in WAL mode and assumes a single writer. SQLite is the
-only supported backend, and work on alternative backends is frozen under the
-current [roadmap](https://github.com/nabbisen/sui-id/blob/main/ROADMAP.md) programme.
+No. Run one sui-id server per database. Rate limits, the revoked-token cache
+and the signing-key cache live in process memory, so a second server would
+apply every rate limit again, and could accept a token the first had revoked.
+
+Nothing refuses a second server today. RFC 009 adds a lease that makes a
+second server refuse to start, on every backend, PostgreSQL included. Running
+several servers on one database needs its own RFC, taken up when a deployment
+needs it.
 
 ## How do I enable HTTPS?
 

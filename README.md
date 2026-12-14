@@ -16,9 +16,12 @@ what that does and does not mean.
 ## Overview
 
 sui-id is an Identity-as-a-Service you run yourself. It speaks OpenID Connect
-on the front end, stores its data in a single SQLite file, and ships
-as one binary. There is no separate database service, no
-embedded JavaScript runtime, and no ambient cloud dependency.
+on the front end and ships as one binary, with no embedded JavaScript runtime
+and no ambient cloud dependency.
+
+Today it stores its data in SQLite: one file, and no database service to run.
+PostgreSQL and MariaDB/MySQL, for services that already run a relational
+database, are accepted and not built yet. See [Storage](#storage).
 
 ![The admin sign-in page](https://raw.githubusercontent.com/nabbisen/sui-id/main/docs/src/assets/screenshot-admin-login.png)
 
@@ -49,6 +52,25 @@ is not the right tool today. RFC 025 sketches the expansion path for
 a future multi-tenant capability, but that work is explicitly
 not-yet-scheduled.
 
+## Storage
+
+| Backend | Status | Suits |
+|---|---|---|
+| SQLite (bundled) | **Supported** | a minimal start: one file, nothing else to run |
+| PostgreSQL | Accepted ([RFC 009](rfcs/accepted/009-sql-backends.md)), not built yet | a service that already runs PostgreSQL |
+| MariaDB / MySQL | Accepted (RFC 009), after PostgreSQL | a service that already runs MariaDB or MySQL |
+
+No release is set for PostgreSQL or MariaDB/MySQL yet. RFC 009 requires each
+backend to pass the same conformance tests as SQLite before it is supported.
+
+**One server per database, on every backend.** Rate limits, the
+revoked-token cache and the signing-key cache live in process memory. A
+second server on the same database would apply every rate limit again, and
+could accept a token the first had revoked. Nothing refuses a second server
+today, so run one. RFC 009 adds a lease that makes a second server refuse to
+start, PostgreSQL included. Running several servers on one database needs
+its own RFC, taken up when a deployment needs it.
+
 ## Why
 
 Running an IDaaS in production usually means accepting one of two trade-offs:
@@ -56,8 +78,9 @@ delegate identity to a SaaS vendor (lose control, gain auditability), or stand
 up Keycloak / Authelia / Authentik (gain control, gain a pile of moving
 parts). sui-id picks a different point in the design space:
 
-- **Single binary, single SQLite file.** No JVM, no separate token database,
-  no message bus. `sui-id backup` writes the whole state to one tar file.
+- **Single binary, few moving parts.** No JVM, no separate token database,
+  no message bus. On SQLite the whole state is one file, and `sui-id backup`
+  writes it to one tar file.
 - **Encryption that doesn't depend on filesystem trust.** Sensitive columns
   are sealed with XChaCha20-Poly1305 using a master key kept *outside* the
   database file. What that does and does not protect is set out in the
@@ -184,7 +207,8 @@ After setup, point your relying party at:
 ## Design notes
 
 - **Storage:** SQLite via `rusqlite` with the bundled feature; one connection,
-  WAL mode. The schema lives in `crates/sui-id-store/src/migrations/`.
+  WAL mode. The schema lives in `crates/sui-id-store/src/migrations/`. Other
+  backends: see [Storage](#storage).
 - **Crypto:** XChaCha20-Poly1305 for column encryption; Ed25519 for JWT
   signing; Argon2id for passwords. Implementations are pulled from the
   RustCrypto ecosystem.

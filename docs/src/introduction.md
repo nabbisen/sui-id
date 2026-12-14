@@ -3,9 +3,13 @@
 > A self-hosted, single-binary OpenID Connect provider written in Rust.
 
 sui-id is an Identity-as-a-Service you run yourself. It speaks OpenID Connect
-on the front end, stores its data in a single SQLite file, and ships
-as one binary. There is no separate database service, no
-embedded JavaScript runtime, and no ambient cloud dependency.
+on the front end and ships as one binary, with no embedded JavaScript runtime
+and no ambient cloud dependency.
+
+Today it stores its data in SQLite: one file, and no database service to run.
+PostgreSQL and MariaDB/MySQL, for services that already run a relational
+database, are accepted and not built yet. See
+[the FAQ](./getting-started/faq.md#can-i-use-sui-id-with-postgresql).
 
 ## Who is this for?
 
