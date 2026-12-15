@@ -1691,7 +1691,9 @@ async fn door_me_security_mfa_enroll_confirm() {
     use sui_id_core::totp;
 
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    // RFC 155 D2: the no-factor exception -- this test starts and
+    // confirms a fresh enrolment itself.
+    let session = complete_setup_and_login_without_second_factor(&state).await;
 
     // Start enrolment once (its own stale/fresh behaviour is covered by
     // `door_me_security_mfa_enroll_start` above) to get a pending secret.
@@ -1762,7 +1764,9 @@ async fn door_me_security_mfa_enroll_confirm() {
 #[tokio::test]
 async fn door_me_security_mfa_disable() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    // RFC 155 D2: the no-factor exception -- `enroll_mfa_for` below
+    // does its own fresh enrolment.
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     enroll_mfa_for(&state, &session).await;
     drive_door_route(
         &state,
@@ -1777,7 +1781,8 @@ async fn door_me_security_mfa_disable() {
 #[tokio::test]
 async fn door_me_security_mfa_recovery_codes_regenerate() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    // RFC 155 D2: same reason as the disable test above.
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     enroll_mfa_for(&state, &session).await;
     drive_door_route(
         &state,

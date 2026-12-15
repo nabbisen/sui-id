@@ -121,14 +121,21 @@ async fn post_select_account(
 /// Sign in as `username`/`password`, presenting `existing_session` (if
 /// any) so the command replaces it (RFC 152 D2, Q6) — generalises
 /// `r152_q6_prompt_reauth`'s own `sign_in_password`, which hard-codes
-/// the bootstrap admin, to a caller-chosen account.
+/// the bootstrap admin, to a caller-chosen account. `totp_secret`,
+/// Base32, is `Some` exactly when `username` holds a second factor (RFC
+/// 155 D2) — the login then redirects to `/admin/login/mfa` instead of
+/// setting `sui_id_session` straight back, and this follows that
+/// challenge the same way [`login_with_totp`] does.
 async fn sign_in_as(
     state: &AppState,
     existing_session: Option<&str>,
     next: &str,
     username: &str,
     password: &str,
+    totp_secret: Option<&str>,
 ) -> String {
+    use sui_id_core::totp;
+
     let body = format!(
         "username={}&password={}&next={}",
         urlencode(username),
@@ -154,6 +161,85 @@ async fn sign_in_as(
         "login must succeed and move on, got {}",
         resp.status()
     );
+    if let Some(secret_b32) = totp_secret {
+        let location = resp
+            .headers()
+            .get(header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_owned();
+        assert!(
+            location.ends_with("/admin/login/mfa"),
+            "sign_in_as: a factor-holding account must be sent to the MFA challenge, got {location}"
+        );
+        let pending = extract_set_cookie(resp.headers(), "sui_id_pending_mfa")
+            .expect("sign_in_as: pending-mfa cookie set");
+        let challenge_resp = build_router(state.clone())
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri("/admin/login/mfa")
+                    .header(header::COOKIE, format!("sui_id_pending_mfa={pending}"))
+                    .body(Body::empty())
+                    .expect("req"),
+            )
+            .await
+            .expect("mfa challenge get");
+        let csrf = extract_set_cookie(challenge_resp.headers(), "sui_id_csrf")
+            .expect("sign_in_as: csrf cookie set");
+        let secret = decode_b32(secret_b32);
+        // See `common::login_again_for_admin`: the server only accepts a
+        // step in `now_step - 1 ..= now_step + 1` AND strictly past the
+        // account's own replay cursor, so a naive `+1` nudge can collide
+        // with a step the bootstrap login already consumed. Pick the
+        // smallest still-acceptable step; wait for the next window if
+        // none is currently free.
+        let user = sui_id_store::repos::users::find_by_username(&state.db, username)
+            .await
+            .expect("sign_in_as: account exists");
+        let totp_row = sui_id_store::repos::user_totp::get(&state.db, user.id)
+            .await
+            .expect("totp lookup")
+            .expect("sign_in_as: MFA challenge with no confirmed TOTP factor");
+        let mut attempts = 0;
+        let step = loop {
+            let now_step = state.clock.now().timestamp() / 30;
+            if let Some(step) = (now_step - 1..=now_step + 1).find(|s| *s > totp_row.last_used_step)
+            {
+                break step;
+            }
+            attempts += 1;
+            assert!(
+                attempts < 80,
+                "sign_in_as: no acceptable TOTP step after 40s -- \
+                 state.clock isn't advancing (a pinned MockClock?)"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        };
+        let code = totp::code_for_step(&secret, step).await;
+        let resp = build_router(state.clone())
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/admin/login/mfa")
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .header(
+                        header::COOKIE,
+                        format!("sui_id_pending_mfa={pending}; sui_id_csrf={csrf}"),
+                    )
+                    .body(Body::from(format!("code={code:06}&_csrf={csrf}")))
+                    .expect("req"),
+            )
+            .await
+            .expect("mfa challenge post");
+        assert_eq!(
+            resp.status(),
+            StatusCode::SEE_OTHER,
+            "sign_in_as: expected a redirect after a correct code"
+        );
+        return extract_set_cookie(resp.headers(), "sui_id_session")
+            .expect("sign_in_as: session cookie set after mfa");
+    }
     extract_set_cookie(resp.headers(), "sui_id_session").expect("new session cookie")
 }
 
@@ -302,7 +388,7 @@ async fn c3_a_chosen_marker_is_bound_to_its_session_and_its_exact_request() {
     let state = test_app();
     let session_a = complete_setup_and_login(&state).await;
     create_second_user(&state, "bob", "bob-the-tester-password").await;
-    let session_b = sign_in_as(&state, None, "/me/", "bob", "bob-the-tester-password").await;
+    let session_b = sign_in_as(&state, None, "/me/", "bob", "bob-the-tester-password", None).await;
 
     let (client_id, _secret) = create_client(&state, &session_a).await;
     let (_verifier, challenge) = pkce_pair();
@@ -371,6 +457,7 @@ async fn c4_switching_accounts_replaces_the_first_session_and_issues_a_code_for_
         &next,
         "bob",
         "bob-the-tester-password",
+        None,
     )
     .await;
 
@@ -410,7 +497,11 @@ async fn c4_switching_accounts_replaces_the_first_session_and_issues_a_code_for_
 async fn c5_select_account_login_binds_the_same_account_and_reshows_the_choice_for_a_different_one()
 {
     let state = test_app();
-    let session_a = complete_setup_and_login(&state).await;
+    // RFC 155 commit 2: `create_client` below is a genuine admin-console
+    // write, now checked, so alice needs the factor-bearing default --
+    // `sign_in_as`'s own `totp_secret` parameter (above) carries her
+    // through the MFA challenge part (a)'s re-login hits.
+    let (session_a, secret_a) = complete_setup_and_login_with_secret(&state).await;
     create_second_user(&state, "bob", "bob-the-tester-password").await;
     let (client_id, client_secret) = create_client(&state, &session_a).await;
     let (verifier, challenge) = pkce_pair();
@@ -434,7 +525,15 @@ async fn c5_select_account_login_binds_the_same_account_and_reshows_the_choice_f
     assert!(!body.contains(r#"id="username""#), "{body}");
     let next = qp(&login_url, "next").expect("next");
 
-    let session_a2 = sign_in_as(&state, Some(&session_a), &next, USERNAME, PASSWORD).await;
+    let session_a2 = sign_in_as(
+        &state,
+        Some(&session_a),
+        &next,
+        USERNAME,
+        PASSWORD,
+        Some(&secret_a),
+    )
+    .await;
     let resp = get(&state, &next, Some(&session_a2)).await;
     assert!(
         resp.status().is_redirection() && location(&resp).starts_with("https://rp.test/cb"),
@@ -459,6 +558,7 @@ async fn c5_select_account_login_binds_the_same_account_and_reshows_the_choice_f
         &next2,
         "bob",
         "bob-the-tester-password",
+        None,
     )
     .await;
     let resp = get(&state, &next2, Some(&session_b)).await;

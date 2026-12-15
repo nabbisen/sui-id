@@ -443,7 +443,13 @@ async fn federation_first_sign_in_resolver_skips_a_retired_name() {
 #[tokio::test]
 async fn rename_and_release_without_fresh_step_up_redirect_and_write_nothing() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    // Deliberately the no-factor setup helper, not the now-factor-bearing
+    // default `complete_setup_and_login` (RFC 155 D2) -- this test's own
+    // point (two lines below) is that the session *predates* the
+    // enrolment, so its `last_step_up_at` is `None`; the factor-bearing
+    // default would already leave a fresh `totp` proof on the session,
+    // which could never go stale the way this test needs.
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let session_id = sui_id_shared::ids::SessionId::from_str(&session).expect("parse session id");
     let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await

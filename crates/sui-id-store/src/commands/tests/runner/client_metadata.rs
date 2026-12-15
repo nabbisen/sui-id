@@ -44,7 +44,7 @@ async fn a_c01_create() {
     // same as every other gated command.
     assert_eq!(
         event.note.as_deref(),
-        Some("consent_policy=none step_up=fresh:password:7")
+        Some("consent_policy=none step_up=fresh:totp:7")
     );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_exactly_once_coverage("C01");
@@ -332,7 +332,7 @@ async fn a_c07_secret() {
     );
     assert_eq!(
         crate::registry::note_field(&note, "step_up").as_deref(),
-        Some("fresh:password:7")
+        Some("fresh:totp:7")
     );
     assert!(
         !note.contains("new-hash") && !note.contains("old-hash"),

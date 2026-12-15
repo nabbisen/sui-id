@@ -132,7 +132,10 @@ async fn edit_page_ignores_a_caller_supplied_rotated_secret_query_parameter() {
 #[tokio::test]
 async fn totp_enrollment_start_response_is_no_store() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    // RFC 155 D2: the no-factor exception -- this test starts a fresh
+    // enrolment, which the now-default factor-bearing admin can't do
+    // (U12/U15 refuse re-enrolling over an existing factor).
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let csrf = fetch_csrf(&state, &session).await;
     let body = format!("_csrf={csrf}&current_password={}", urlencode(PASSWORD));
     let resp = build_router(state.clone())
@@ -159,7 +162,8 @@ async fn totp_enrollment_start_response_is_no_store() {
 #[tokio::test]
 async fn recovery_codes_at_enrollment_response_is_no_store() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    // RFC 155 D2: same reason as the test above -- a fresh enrolment.
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     // enroll_mfa_for drives both /enroll/start and /enroll/confirm; the
     // response headers it returns to the caller aren't exposed, so this
     // test drives /enroll/confirm directly to inspect them, following the
@@ -223,7 +227,9 @@ async fn recovery_codes_at_enrollment_response_is_no_store() {
 #[tokio::test]
 async fn recovery_codes_regenerated_response_is_no_store() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    // RFC 155 D2: the no-factor exception -- `enroll_mfa_for` below does
+    // its own fresh enrolment.
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let (secret_b32, _codes) = enroll_mfa_for(&state, &session).await;
     let secret = decode_b32(&secret_b32);
 

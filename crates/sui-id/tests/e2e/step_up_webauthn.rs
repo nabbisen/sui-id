@@ -18,7 +18,10 @@ use tower::ServiceExt;
 async fn step_up_form_shows_passkey_section_for_users_with_passkey() {
     use chrono::Utc;
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    // RFC 155 D2: the factor-bearing default enrols TOTP, but this
+    // test's own point is a passkey-*only* account (no code field to
+    // offer) -- start from no factor, then add just the passkey below.
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let user = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await
         .expect("alice");

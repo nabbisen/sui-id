@@ -61,6 +61,13 @@ async fn session_no_idle_timeout_when_disabled() {
 #[tokio::test]
 async fn session_idle_timeout_revokes_after_window() {
     let state = test_app();
+    // Not migrated to `complete_setup_and_login_with_factor` (RFC 155
+    // commit 1): that helper's own TOTP-login round trip leaves a
+    // second live session row for this admin (the bootstrap session
+    // plus the one `login_with_totp` creates), and the revoked-count
+    // assertion below counts every session for this user, not just
+    // the one under test -- it needs the single session this plain
+    // helper leaves behind.
     let session = complete_setup_and_login(&state).await;
     // Configure a 60-second idle timeout.
     sui_id_store::repos::server_settings::update_idle_session_timeout(
@@ -129,7 +136,13 @@ async fn session_cap_evicts_oldest_in_fifo() {
     let state = test_app();
     // First login also runs setup. After this, there is 1 active
     // session.
-    let s1 = complete_setup_and_login(&state).await;
+    //
+    // RFC 155 commit 1: `login_once` below re-authenticates as this
+    // same admin with a plain password POST and expects `sui_id_session`
+    // straight back, with no MFA-challenge handling -- unrelated to this
+    // test's own point (the session cap), so it stays on the no-factor
+    // fixture.
+    let s1 = complete_setup_and_login_without_second_factor(&state).await;
     // Set cap = 2 (only valid post-setup since the row needs to
     // exist).
     sui_id_store::repos::server_settings::update_max_concurrent_sessions(
@@ -217,7 +230,12 @@ async fn session_cap_evicts_oldest_in_fifo() {
 #[tokio::test]
 async fn session_cap_disabled_keeps_all_sessions() {
     let state = test_app();
-    let _s1 = complete_setup_and_login(&state).await;
+    // RFC 155 commit 1: `login_once` below re-authenticates as this
+    // same admin with a plain password POST and expects `sui_id_session`
+    // straight back, with no MFA-challenge handling -- unrelated to this
+    // test's own point (the session cap), so it stays on the no-factor
+    // fixture.
+    let _s1 = complete_setup_and_login_without_second_factor(&state).await;
     // Default cap = 0 = disabled.
 
     // Login twice more without changing the cap.

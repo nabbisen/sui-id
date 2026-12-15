@@ -153,7 +153,12 @@ async fn r11_1a_audit_outage_known_user_wrong_password() {
     assert_eq!(failed_login_count(&control, USERNAME).await, 1);
 
     let state = test_app();
-    complete_setup_and_login(&state).await;
+    // RFC 155 D2: the bootstrap default now already holds a factor, but
+    // this test's own point is a single-step password login during an
+    // audit outage (a correct password must get the uniform failure,
+    // not a 303 to the MFA challenge) -- the no-factor fixture keeps
+    // that single-step shape.
+    complete_setup_and_login_without_second_factor(&state).await;
     break_audit_log(&state).await;
 
     let (unknown_status, unknown_body, _) = post_login(&state, "nobody-here", WRONG).await;

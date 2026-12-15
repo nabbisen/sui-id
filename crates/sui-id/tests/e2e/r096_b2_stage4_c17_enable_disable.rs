@@ -221,6 +221,11 @@ async fn finish_federated_flow(state: &AppState, state_param: &str) -> (String, 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn check_and_enable_lets_a_real_sign_in_through_then_disable_takes_it_away() {
     let mut state = test_app();
+    // RFC 155 commit 1: the console-factor requirement lives at the
+    // commit (`class_a_body`), not only the HTTP door, and
+    // `check_and_enable`/`disable_federation_provider` are called
+    // directly here, bypassing `/admin/*` -- give the admin a factor
+    // now so RFC 155 commit 2 doesn't refuse it later.
     let session_cookie = super::common::complete_setup_and_login(&state).await;
     state.http_client = std::sync::Arc::new(Some(super::tls_mock::federation_test_client(
         super::tls_mock::LoopbackFixtureResolver,

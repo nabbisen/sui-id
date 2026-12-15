@@ -155,7 +155,10 @@ async fn chain_walk(
 #[tokio::test]
 async fn e1_login_post_to_an_oauth2_next_walks_to_the_client() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    // RFC 155 D2: this test POSTs a raw username/password and expects
+    // the continue page straight back -- no MFA-challenge handling, and
+    // its own point is the continue-page redirect shape, not MFA.
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let (client_id, _secret) = create_client(&state, &session).await;
     let (_verifier, challenge) = pkce_pair();
     let next = authorize_url(&client_id, &challenge, "");
@@ -232,7 +235,9 @@ async fn e1_login_post_to_an_oauth2_next_walks_to_the_client() {
 #[tokio::test]
 async fn an_unknown_client_id_gives_the_unnamed_heading_and_never_leaks_outside_the_link() {
     let state = test_app();
-    complete_setup_and_login(&state).await;
+    // RFC 155 D2: same reason as E1 above -- a raw login POST with no
+    // MFA-challenge handling.
+    complete_setup_and_login_without_second_factor(&state).await;
     let unknown_client_id = sui_id_shared::ids::ClientId::new().to_string();
     let (_verifier, challenge) = pkce_pair();
     let next = authorize_url(&unknown_client_id, &challenge, "");
@@ -597,7 +602,11 @@ async fn e6b_a_scope_narrowed_after_consent_is_shown_takes_the_continue_page() {
 #[tokio::test]
 async fn e1_login_success_audit_row_is_identical_whichever_response_it_took() {
     let state = test_app();
-    let session_a = complete_setup_and_login(&state).await;
+    // RFC 155 D2: both logins below are raw username/password POSTs
+    // expecting `auth.login.success` straight back -- no MFA-challenge
+    // handling, and the account's own factor state isn't this test's
+    // point (the audit row's shape, independent of the response taken).
+    let session_a = complete_setup_and_login_without_second_factor(&state).await;
     let user_id = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await
         .expect("user")
@@ -678,7 +687,9 @@ async fn e1_login_success_audit_row_is_identical_whichever_response_it_took() {
 #[tokio::test]
 async fn e2_local_mfa_challenge_to_an_oauth2_next_walks_to_the_client() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    // RFC 155 D2: this test enrols its own fresh factor below -- the
+    // factor-bearing default would already hold one.
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let (totp_secret, _codes) = enroll_mfa_for(&state, &session).await;
     let totp_secret = decode_b32(&totp_secret);
     let (client_id, _secret) = create_client(&state, &session).await;

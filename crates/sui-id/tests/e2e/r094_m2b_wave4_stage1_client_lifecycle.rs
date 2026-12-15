@@ -11,6 +11,11 @@ use sui_id_store::models::Role;
 #[tokio::test]
 async fn disable_client_through_the_admin_handler_revokes_tokens_and_is_audited() {
     let state = test_app();
+    // RFC 155 commit 1: this admin's console-factor requirement will
+    // live at the commit (`class_a_body`), not only the HTTP door, so
+    // it applies even though this test calls `set_client_disabled`
+    // directly rather than through `/admin/*` -- give it a factor now
+    // so RFC 155 commit 2 doesn't refuse it later.
     let session = complete_setup_and_login(&state).await;
     let admin_id = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await

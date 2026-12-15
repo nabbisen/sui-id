@@ -71,7 +71,7 @@ async fn step_up_get_renders_form_with_return_to() {
 #[tokio::test]
 async fn step_up_get_without_a_second_factor_renders_the_password_form() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let resp = build_router(state)
         .oneshot(
             Request::builder()
@@ -281,9 +281,12 @@ async fn step_up_post_with_wrong_code_returns_400_with_flash() {
 #[tokio::test]
 async fn step_up_redirects_when_mfa_admin_lacks_fresh() {
     // Verify the gate fires from a sensitive admin handler when
-    // the admin has MFA enrolled but no recent step-up.
+    // the admin has MFA enrolled but no recent step-up. RFC 155 D2: the
+    // bootstrap default now already holds a factor and a fresh step-up
+    // proof, which is exactly what this test needs to NOT have yet --
+    // it enrols MFA itself below, on a session that must predate it.
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    let session = complete_setup_and_login_without_second_factor(&state).await;
 
     // Enrol MFA on the admin so the gate has something to gate
     // against.

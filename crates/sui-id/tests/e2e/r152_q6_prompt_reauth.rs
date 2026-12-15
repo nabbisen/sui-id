@@ -194,7 +194,13 @@ async fn authorize_to_code(state: &AppState, url: &str, session: &str) -> String
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn prompt_login_forces_one_fresh_sign_in_then_never_loops() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    // RFC 155 commit 1: `sign_in_password` below re-authenticates as
+    // this same admin with a plain password POST and expects
+    // `sui_id_session` straight back, with no MFA-challenge handling --
+    // a factor on this account would redirect that POST to
+    // `/admin/login/mfa` instead, so this test stays on the no-factor
+    // fixture (its own point is prompt/reauth logic, not MFA).
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let (client_id, client_secret) = create_client(&state, &session).await;
     let (verifier, challenge) = pkce_pair();
     let before = state.clock.now().timestamp();
@@ -366,7 +372,13 @@ async fn max_age_zero_always_demands_a_fresh_sign_in_and_is_satisfied_on_return(
     let mut state = test_app();
     let t0: chrono::DateTime<chrono::Utc> = "2024-01-01T00:00:00Z".parse().expect("fixed instant");
     state.clock = Arc::new(MockClock::at(t0));
-    let session = complete_setup_and_login(&state).await;
+    // RFC 155 commit 1: `sign_in_password` below re-authenticates as
+    // this same admin with a plain password POST and expects
+    // `sui_id_session` straight back, with no MFA-challenge handling --
+    // a factor on this account would redirect that POST to
+    // `/admin/login/mfa` instead, so this test stays on the no-factor
+    // fixture (its own point is prompt/reauth logic, not MFA).
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let (client_id, client_secret) = create_client(&state, &session).await;
     let (verifier, challenge) = pkce_pair();
 
@@ -761,7 +773,14 @@ async fn admin_login_with_a_session_forwards_unless_reauth_is_set() {
 #[tokio::test]
 async fn next_keeps_prompt_max_age_id_token_hint_and_the_marker_across_sign_in() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    // RFC 155 commit 1: this test's own raw `/admin/login` POST below
+    // re-authenticates as this same admin with a plain password and
+    // expects `login_post` to move straight on to `next`, with no
+    // MFA-challenge handling -- a factor on this account would redirect
+    // that POST to `/admin/login/mfa` instead, so this test stays on
+    // the no-factor fixture (its own point is prompt/reauth logic, not
+    // MFA).
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let (client_id, client_secret) = create_client(&state, &session).await;
     let (verifier0, challenge0) = pkce_pair();
 

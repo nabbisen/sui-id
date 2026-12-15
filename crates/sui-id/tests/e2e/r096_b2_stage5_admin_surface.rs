@@ -363,7 +363,10 @@ async fn every_post_without_a_csrf_token_is_refused() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn enable_confirm_without_fresh_step_up_redirects_and_returns_without_executing() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    // RFC 155 D2: the factor-bearing default already holds a confirmed
+    // factor and a fresh step-up proof -- this test needs a session
+    // that predates the enrolment below, so it starts with neither.
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await
         .expect("admin user");
@@ -443,7 +446,9 @@ async fn enable_confirm_without_fresh_step_up_redirects_and_returns_without_exec
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn disable_confirm_without_fresh_step_up_redirects_preserving_its_own_path() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    // RFC 155 D2: same reason as the enable-confirm test above -- a
+    // session that must predate the enrolment below.
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await
         .expect("admin user");

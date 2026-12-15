@@ -285,7 +285,10 @@ async fn every_get_reachable_show_nav_route_renders_the_account_menu() {
 #[tokio::test]
 async fn mfa_setup_renders_the_account_menu() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    // RFC 155 D2: the no-factor exception -- this test renders the
+    // enrolment page itself, which only shows for an account that
+    // hasn't enrolled yet.
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let csrf = fetch_csrf(&state, &session).await;
     let resp = post_form(
         &state,
@@ -308,7 +311,9 @@ async fn mfa_setup_renders_the_account_menu() {
 #[tokio::test]
 async fn recovery_link_refused_renders_the_account_menu() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    // The test's own point (see the doc comment above): the admin must
+    // genuinely hold no factor for D6's refusal to fire.
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await
         .expect("admin user");

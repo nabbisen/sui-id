@@ -55,6 +55,20 @@ async fn admin() -> Admin {
     Admin { state, id, session }
 }
 
+/// Same as [`admin`], but genuinely factor-less (RFC 155 D2: `admin`
+/// itself now holds one by default) -- for
+/// `r102_b4_no_second_factor_steps_up_with_a_fresh_password`, whose own
+/// point is the pre-154 account with no second factor at all.
+async fn admin_without_second_factor() -> Admin {
+    let state = test_app();
+    let session = complete_setup_and_login_without_second_factor(&state).await;
+    let id = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin")
+        .id;
+    Admin { state, id, session }
+}
+
 /// Give the admin a second factor (a passkey row is enough for the
 /// in-transaction check).
 async fn give_second_factor(a: &Admin) {
@@ -202,7 +216,7 @@ async fn r102_b4_fresh_step_up_is_recorded_on_every_gated_command() {
 /// command here records `fresh:password:<age>`, not `not_required`.
 #[tokio::test]
 async fn r102_b4_no_second_factor_steps_up_with_a_fresh_password() {
-    let a = admin().await;
+    let a = admin_without_second_factor().await;
     for (action, note, actor) in run_all_five(&a).await {
         let note = note.unwrap_or_else(|| panic!("{action}: no note"));
         let evidence = step_up_of(&note);

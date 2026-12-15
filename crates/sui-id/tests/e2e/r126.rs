@@ -202,7 +202,10 @@ async fn d5_the_costliest_call_site_does_not_stall_a_health_check_either() {
     // the codebase. If any call site were still blocking a worker thread,
     // this is the one most likely to make it visible.
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    // RFC 155 D2: the bootstrap admin now already holds a factor by
+    // default, so this test's own fresh enrolment (the thing it's
+    // actually measuring the cost of) needs the no-factor fixture.
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let _ = enroll_mfa_for(&state, &session).await;
     let per_probe_deadline = probe_deadline(calibrate_single_hash_cost().await);
 

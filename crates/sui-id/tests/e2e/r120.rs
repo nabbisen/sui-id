@@ -638,8 +638,14 @@ async fn setup_steps_refuse_a_user_who_is_not_an_administrator() {
 #[tokio::test]
 async fn setup_steps_require_csrf_from_an_administrator() {
     // fails before
+    //
+    // RFC 155 D2: the factor-bearing default signs the wizard's own
+    // session out and returns a different, re-logged-in one -- but
+    // RFC 156 D1's first-run window is bound to the exact session that
+    // opened it, so these steps need that original session, not the
+    // factor-bearing default's.
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let before = settings(&state).await;
     let before_audit = settings_audit(&state).await;
     for (path, field, value) in STEPS {
@@ -653,8 +659,12 @@ async fn setup_steps_require_csrf_from_an_administrator() {
 #[tokio::test]
 async fn setup_steps_by_an_administrator_apply_and_audit_the_old_and_new_value() {
     // fails before (no audit row)
+    //
+    // RFC 155 D2: same reason as `setup_steps_require_csrf_from_an_
+    // administrator` above -- the first-run window is bound to the
+    // session the wizard itself opened it on.
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await
         .unwrap()
@@ -723,8 +733,13 @@ async fn setup_steps_by_an_administrator_apply_and_audit_the_old_and_new_value()
 /// which only ever visits `/setup/hibp` once.
 #[tokio::test]
 async fn setup_steps_once_the_window_closes_setup_hibp_moves_to_settings() {
+    // RFC 155 D2: same reason as `setup_steps_require_csrf_from_an_
+    // administrator` above -- the first-run window is bound to the
+    // session the wizard itself opened it on, and this test's own
+    // point is that the *first* post closes it (via S02's own commit),
+    // not that it starts closed.
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let csrf = fetch_csrf(&state, &session).await;
 
     let resp = post_step(
@@ -772,7 +787,10 @@ async fn setup_steps_are_rate_limited() {
     // still trip the limiter.
     for (path, field, value) in [("/setup/lang", "lang", "en")] {
         let state = test_app();
-        let session = complete_setup_and_login(&state).await;
+        // RFC 155 D2: same reason as the other `r120` tests above --
+        // the first-run window is bound to the session the wizard
+        // itself opened it on.
+        let session = complete_setup_and_login_without_second_factor(&state).await;
         let csrf = fetch_csrf(&state, &session).await;
         let mut limited = false;
         for _ in 0..40 {
@@ -806,8 +824,12 @@ async fn setup_steps_do_nothing_before_initialization() {
 #[tokio::test]
 async fn setup_step_forms_carry_the_csrf_pair() {
     // fails before
+    //
+    // RFC 155 D2: same reason as the other `r120` tests above -- the
+    // first-run window is bound to the session the wizard itself
+    // opened it on.
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     for path in ["/setup/lang", "/setup/hibp"] {
         let resp = build_router(state.clone())
             .oneshot(
