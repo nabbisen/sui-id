@@ -8,8 +8,14 @@
   against both principles. It made ten changes, two of them defects.
 - **Accepted 2026-12-15**, D1 to D9 as recommended ([design review record](design-review-2026-12-15.md)).
 - **Dispatched 2026-12-15**: [the series](0.100.0-rfc-155-series-2026-12-15.md), two commits on `stage/0.100.0-rfc-155`, one review.
+- **Stopped 2026-12-15**, by the implementation role, before any commit: the dispatch's fixture scope missed every
+  administrator who acts through a shared helper, and five commands are run both on oneself and on others.
+  [Answered](0.100.0-rfc-155-stop-report-answer-2026-12-15.md) the same day, except the first-run steps (below).
 
-**Whose turn it is:** the implementation role's, on [the series](0.100.0-rfc-155-series-2026-12-15.md). They can start now.
+**Whose turn it is:**
+- **The implementation role's**, on [the answer](0.100.0-rfc-155-stop-report-answer-2026-12-15.md) §6: commit 1 as its
+  §2 amends it, then commit 2 with its §3 mechanism. They can start now. Only the setup wizard's first-run steps wait.
+- **`@nabbisen`'s**, on one open question: the first-run steps, below.
 
 ## Documents
 
@@ -18,6 +24,7 @@
 | [`architect-second-review-2026-12-15.md`](architect-second-review-2026-12-15.md) | The architect's review of D1 to D9 against both principles (V1 to V10) |
 | [`design-review-2026-12-15.md`](design-review-2026-12-15.md) | The approver's decision, verbatim |
 | [`0.100.0-rfc-155-series-2026-12-15.md`](0.100.0-rfc-155-series-2026-12-15.md) | **The series dispatch**: commit 1, test fixtures; commit 2, the rule |
+| [`0.100.0-rfc-155-stop-report-answer-2026-12-15.md`](0.100.0-rfc-155-stop-report-answer-2026-12-15.md) | **The answer to the stop report**: the fixture default flipped; self-service computed as actor = subject; the first-run question for the owner |
 
 ## The decisions
 
@@ -34,6 +41,19 @@ Each is argued in the RFC's §4, with its alternative. All nine were accepted as
 | D7 | One definition | one store function replaces five copies | keep the copies |
 | D8 | The words | *two-factor authentication* and *admin console*, one line per reader (account holder, promoting administrator, dashboard) | — |
 | D9 | Delivery | `0.100.0`, one series dispatch: test fixtures, then the rule, one review | two dispatches, two reviews |
+
+## Open question: the setup wizard's first-run steps
+
+Argued in [the answer](0.100.0-rfc-155-stop-report-answer-2026-12-15.md), §4. The wizard's language and breach-check
+steps are taken by the new administrator before they can have a factor. D2 says the only exception to the check is a
+command declared self-service, meaning an account acting on itself. These steps are not that. RFC 155 did not consider
+them, so any way through amends D2.
+
+| | Option | What it means |
+|---|---|---|
+| **A** | **A second declared exception, `actor: first_run;` (recommended)** | Only S01, S02 and S12, and only inside RFC 156's first-run window. The window is checked in the command's own transaction against the one session it was opened for. The wizard's pages get their own extractor, which cannot open a console page. The administrator can do what that session already could before RFC 155, once, until the window closes. |
+| B | A factor step in the wizard, before language and breach check | D3's rejected alternative: a second path to the same place. |
+| C | Remove both steps from the wizard | Both settings stay on the console pages. The first administrator sees the default language until they set up a factor. |
 
 ## Questions recorded for later
 
