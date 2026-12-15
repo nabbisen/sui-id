@@ -79,7 +79,9 @@ async fn drive_to_id_token_claims(state: &AppState, session_cookie: &str) -> ser
 #[tokio::test]
 async fn id_token_carries_acr_1_and_amr_pwd_for_password_only_login() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    // RFC 155 D2: the bootstrap admin holds a factor by default now, so
+    // a genuinely password-only login needs the no-factor fixture.
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let claims = drive_to_id_token_claims(&state, &session).await;
     assert_eq!(
         claims["acr"].as_str(),
@@ -95,65 +97,14 @@ async fn id_token_carries_acr_1_and_amr_pwd_for_password_only_login() {
     assert_eq!(amr, vec!["pwd"]);
 }
 
-/// Helper: enrol TOTP for the freshly-set-up admin and return the
-/// shared secret bytes ready for `totp::code_for_step`.
-async fn enroll_totp_for_test(state: &AppState, session_cookie: &str) -> Vec<u8> {
-    let (secret_b32, _codes) = enroll_mfa_for(state, session_cookie).await;
-    decode_b32(&secret_b32)
-}
-
-/// Helper: log in with password+TOTP and return the resulting session
-/// cookie. Mirrors `mfa_enroll_then_login_with_totp_succeeds` but
-/// extracted so MFA-related tests can re-use it.
-async fn login_with_totp_for_test(state: &AppState, secret: &[u8]) -> String {
-    use sui_id_core::totp;
-    let router = build_router(state.clone());
-    let req = Request::builder()
-        .method(Method::POST)
-        .uri("/admin/login")
-        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-        .body(Body::from(
-            "username=alice&password=alice-the-tester-password",
-        ))
-        .expect("req");
-    let resp = router.oneshot(req).await.expect("login");
-    let pending =
-        extract_set_cookie(resp.headers(), "sui_id_pending_mfa").expect("pending_mfa cookie");
-
-    let step = chrono::Utc::now().timestamp() / 30 + 1;
-    let code = totp::code_for_step(secret, step).await;
-
-    let router = build_router(state.clone());
-    let req = Request::builder()
-        .method(Method::GET)
-        .uri("/admin/login/mfa")
-        .header(header::COOKIE, format!("sui_id_pending_mfa={pending}"))
-        .body(Body::empty())
-        .expect("req");
-    let resp = router.oneshot(req).await.expect("mfa GET");
-    let csrf = extract_set_cookie(resp.headers(), "sui_id_csrf").expect("csrf");
-
-    let router = build_router(state.clone());
-    let req = Request::builder()
-        .method(Method::POST)
-        .uri("/admin/login/mfa")
-        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-        .header(
-            header::COOKIE,
-            format!("sui_id_pending_mfa={pending}; sui_id_csrf={csrf}"),
-        )
-        .body(Body::from(format!("code={code:06}&_csrf={csrf}")))
-        .expect("req");
-    let resp = router.oneshot(req).await.expect("mfa POST");
-    extract_set_cookie(resp.headers(), "sui_id_session").expect("session cookie after MFA success")
-}
-
 #[tokio::test]
 async fn id_token_carries_acr_2_and_amr_with_mfa_after_totp_login() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
-    let secret = enroll_totp_for_test(&state, &session).await;
-    let new_session = login_with_totp_for_test(&state, &secret).await;
+    // RFC 155 D2: the default bootstrap admin already holds a factor,
+    // so this test's own fresh enrolment needs the no-factor fixture.
+    let session = complete_setup_and_login_without_second_factor(&state).await;
+    let (secret_b32, _codes) = enroll_mfa_for(&state, &session).await;
+    let new_session = login_with_totp(&state, USERNAME, PASSWORD, &secret_b32).await;
     let claims = drive_to_id_token_claims(&state, &new_session).await;
 
     assert_eq!(
@@ -173,9 +124,11 @@ async fn id_token_carries_acr_2_and_amr_with_mfa_after_totp_login() {
 #[tokio::test]
 async fn refresh_grant_preserves_acr_and_amr_from_original_session() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
-    let secret = enroll_totp_for_test(&state, &session).await;
-    let new_session = login_with_totp_for_test(&state, &secret).await;
+    // RFC 155 D2: same as above -- the default bootstrap admin already
+    // holds a factor.
+    let session = complete_setup_and_login_without_second_factor(&state).await;
+    let (secret_b32, _codes) = enroll_mfa_for(&state, &session).await;
+    let new_session = login_with_totp(&state, USERNAME, PASSWORD, &secret_b32).await;
 
     let (client_id, client_secret) = create_client(&state, &new_session).await;
     let (verifier, challenge) = pkce_pair();

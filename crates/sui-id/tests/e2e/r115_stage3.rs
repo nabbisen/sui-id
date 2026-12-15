@@ -118,9 +118,11 @@ async fn r115_s3_the_new_user_form_warns_an_administrator_who_cannot_issue_the_l
             .any(|l| body.contains(l.strings().users_create_needs_second_factor))
     };
     // The setup administrator has no second factor: the warning is on the form,
-    // before the account exists.
+    // before the account exists. RFC 155 D2: the bootstrap default now
+    // already holds a factor, so this test needs the no-factor fixture
+    // explicitly to keep testing the no-factor case.
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let bare = super::r103_stage3::Admin {
         state,
         id: sui_id_shared::ids::UserId::new(),

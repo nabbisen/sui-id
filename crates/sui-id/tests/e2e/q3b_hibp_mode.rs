@@ -189,7 +189,10 @@ async fn strengthening_saves_directly_with_no_step_up() {
 #[tokio::test]
 async fn weakening_with_no_fresh_step_up_is_not_saved() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    // RFC 155 D2: the factor-bearing default already enrols a TOTP
+    // factor and a fresh step-up proof -- this test needs the *absence*
+    // of a fresh step-up specifically (see below), so start with none.
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     seed_hibp_mode(&state, HibpMode::Block).await;
 
     // The admin has MFA enrolled (step 3's helper does this too, but

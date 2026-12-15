@@ -9,10 +9,10 @@ fn fresh_db() -> Database {
     Database::open_in_memory(MasterKey::generate()).expect("db")
 }
 
-/// A stand-in for the authorizing admin's `UserId` in tests that
-/// call `create_user` — not a real `AdminActor` (this crate
-/// can't name that type), just the `UserId` its caller-discipline
-/// contract asks for.
+/// The authorizing admin's `UserId` in tests that call `create_user` or
+/// the U38/U39 display-name/language commands — not a real `AdminActor`
+/// (this crate can't name that type), just the `UserId` its
+/// caller-discipline contract asks for.
 fn an_admin() -> UserId {
     UserId::new()
 }
@@ -115,12 +115,14 @@ async fn seed_active_session(db: &Database, user_id: UserId) -> sui_id_shared::i
     id
 }
 
-/// An administrator with a live session and no second factor: the acting
-/// side of a step-up-gated command (RFC 102 B4). RFC 154 D1/D2: its
-/// session carries a fresh password proof, exactly as a real password
-/// sign-in for a no-second-factor account marks one (L01) — the step-up
-/// evidence this produces is `fresh:password:0`, not `not_required` (that
-/// free pass is gone).
+/// An administrator with a live session and a held second factor (RFC
+/// 155 D2: the product's normal state) and a fresh step-up proof (RFC
+/// 102 B4) -- the acting side of a step-up-gated command, and of any
+/// other command this crate's tests run as an administrator. RFC 154
+/// D1/D2: the session also carries a fresh password proof, exactly as a
+/// real password sign-in marks one (L01), so a test asserting step-up
+/// freshness from the password side alone is unaffected by the factor
+/// this adds.
 async fn an_admin_session(db: &Database) -> (UserId, sui_id_shared::ids::SessionId) {
     an_admin_session_stepped_up_at(db, Utc::now()).await
 }
@@ -135,19 +137,93 @@ async fn an_admin_session_stepped_up_at(
     db: &Database,
     at: DateTime<Utc>,
 ) -> (UserId, sui_id_shared::ids::SessionId) {
+    let (admin_id, id) = an_admin_session_without_second_factor_stepped_up_at(db, at).await;
+    give_second_factor(db, admin_id, id, at).await;
+    (admin_id, id)
+}
+
+/// RFC 155 D7: seed a confirmed TOTP secret directly, the way RFC 115 D6
+/// already does for seeded credentials -- this is provisioning a starting
+/// condition, not an administrator's own enrolment choice, so it bypasses
+/// U12/U13's commands the same way dev-mode seeding bypasses U01's.
+///
+/// RFC 102 B4/154 D1: once an account holds a factor, a password-only
+/// proof no longer counts as fresh -- `session_step_up_evidence_within_tx`
+/// asks for the factor's own method. Re-stamping the session's step-up
+/// as `totp` at the same instant `at` keeps every caller's freshness
+/// arithmetic (`at`, `at + N seconds`) meaning what it said before this
+/// function existed, the same way a real TOTP challenge during sign-in
+/// would have stamped it.
+async fn give_second_factor(
+    db: &Database,
+    user_id: UserId,
+    session_id: sui_id_shared::ids::SessionId,
+    at: DateTime<Utc>,
+) {
+    repos::user_totp::upsert_pending(db, user_id, b"test-fixture-totp-secret-placeholder")
+        .await
+        .expect("seed totp");
+    db.with_conn(move |c| {
+        c.execute(
+            "UPDATE user_totp SET enabled = 1 WHERE user_id = ?1",
+            [user_id.to_string()],
+        )?;
+        repos::sessions::record_step_up_within_tx(c, session_id, "totp", at)
+    })
+    .await
+    .expect("enable seeded totp and re-stamp step-up");
+}
+
+/// An administrator with a live session and **no** second factor -- the
+/// exception to [`an_admin_session`]'s now-normal state, for a test whose
+/// own point is the no-factor administrator: a step-up-freshness
+/// transition from password-only to stale (RFC 154 D1/D3), or a factor's
+/// own first enrolment (U12/U15 refuse re-enrolling over an existing
+/// factor, so a test of enrolment itself must start with none).
+async fn an_admin_session_without_second_factor(
+    db: &Database,
+) -> (UserId, sui_id_shared::ids::SessionId) {
+    an_admin_session_without_second_factor_stepped_up_at(db, Utc::now()).await
+}
+
+/// Same as [`an_admin_session_without_second_factor`], but the proof's
+/// instant is the caller's to choose -- see
+/// [`an_admin_session_stepped_up_at`].
+async fn an_admin_session_without_second_factor_stepped_up_at(
+    db: &Database,
+    at: DateTime<Utc>,
+) -> (UserId, sui_id_shared::ids::SessionId) {
     let mut admin = a_user();
     admin.is_admin = true;
     admin.role = crate::models::Role::Admin;
     repos::users::create(db, &admin)
         .await
         .expect("create admin");
+    let id = a_session_for_stepped_up_at(db, admin.id, at).await;
+    (admin.id, id)
+}
+
+/// A live, password-fresh session for a user row the caller already
+/// created (and already gave whatever role it needs) -- the shared tail
+/// of [`an_admin_session_without_second_factor_stepped_up_at`], split out
+/// for a test that must seed its own admin row directly (RFC 155's
+/// commit-layer check needs the *acting* identity to be a real row with
+/// `Role::Admin`, which a test asserting an exact admin count cannot get
+/// from a second, separate admin without inflating that count -- see
+/// `user_admin.rs`'s U05 last-admin-guard tests, which act *as* the
+/// admin under test instead of through an uncounted third party).
+async fn a_session_for_stepped_up_at(
+    db: &Database,
+    user_id: UserId,
+    at: DateTime<Utc>,
+) -> sui_id_shared::ids::SessionId {
     let id = sui_id_shared::ids::SessionId::new();
     let now = Utc::now();
     repos::sessions::insert(
         db,
         &SessionRow {
             id,
-            user_id: admin.id,
+            user_id,
             expires_at: now + TimeDelta::hours(1),
             created_at: now,
             revoked_at: None,
@@ -161,7 +237,7 @@ async fn an_admin_session_stepped_up_at(
     )
     .await
     .expect("seed admin session");
-    (admin.id, id)
+    id
 }
 
 /// A step-up-fresh actor, same shape as [`an_admin_session`], but

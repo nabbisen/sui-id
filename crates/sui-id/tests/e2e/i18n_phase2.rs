@@ -79,7 +79,11 @@ async fn profile_renders_in_ja_with_cookie_override() {
 #[tokio::test]
 async fn mfa_setup_renders_in_en() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    // RFC 155 D2: the factor-bearing default would refuse this test's
+    // own enrolment start (an account can't enrol a second TOTP over
+    // an existing one) -- this test's own point is the no-factor
+    // enrolment page.
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     // First GET /me/security/overview to obtain a CSRF token cookie.
     let router = build_router(state.clone());
     let prof_resp = router

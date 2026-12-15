@@ -237,7 +237,7 @@ async fn s08_apply_writes_smtp_config_and_appends_exactly_one_audit_row() {
     assert_eq!(event.action, "settings.pending_change.applied");
     assert_eq!(
         crate::registry::note_field(event.note.as_deref().expect("note"), "step_up").as_deref(),
-        Some("fresh:password:7")
+        Some("fresh:totp:7")
     );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_exactly_once_coverage("S08");

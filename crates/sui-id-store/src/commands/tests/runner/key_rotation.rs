@@ -240,7 +240,7 @@ async fn a_k03_signing_delete() {
     );
     assert_eq!(
         crate::registry::note_field(&note, "step_up").as_deref(),
-        Some("fresh:password:7")
+        Some("fresh:totp:7")
     );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_exactly_once_coverage("K03");

@@ -60,13 +60,13 @@ async fn update_client_commits_all_three_events_together() {
     // freshly-computed `step_up` attribute.
     assert_eq!(
         by_action.get("client.update").copied().flatten(),
-        Some("step_up=fresh:password:7"),
+        Some("step_up=fresh:totp:7"),
         "C02's note: {by_action:?}"
     );
     assert_eq!(
         by_action.get("client.update_form").copied().flatten(),
         Some(
-            "allowed_scopes_count=2 post_logout_redirect_uris_count=1 consent_policy=always step_up=fresh:password:7"
+            "allowed_scopes_count=2 post_logout_redirect_uris_count=1 consent_policy=always step_up=fresh:totp:7"
         ),
         "C03's note: {by_action:?}"
     );
@@ -76,7 +76,7 @@ async fn update_client_commits_all_three_events_together() {
             .copied()
             .flatten(),
         Some(
-            "homepage_uri_changed=true privacy_policy_uri_changed=true tos_uri_changed=true step_up=fresh:password:7"
+            "homepage_uri_changed=true privacy_policy_uri_changed=true tos_uri_changed=true step_up=fresh:totp:7"
         ),
         "C10's note: {by_action:?}"
     );

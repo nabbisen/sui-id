@@ -47,7 +47,10 @@ async fn seed_stepped_up_session(
 async fn mfa_enroll_then_login_with_totp_succeeds() {
     use sui_id_core::totp;
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    // RFC 155 D2: the bootstrap admin holds a factor by default now; this
+    // test does its own fresh enrolment, which U12/U15 refuse over an
+    // existing one, so it needs the no-factor exception.
+    let session = complete_setup_and_login_without_second_factor(&state).await;
 
     // Enrol.
     let (secret_b32, _codes) = enroll_mfa_for(&state, &session).await;
@@ -125,7 +128,10 @@ async fn mfa_enroll_then_login_with_totp_succeeds() {
 #[tokio::test]
 async fn mfa_login_with_wrong_code_returns_401() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    // RFC 155 D2: the bootstrap admin holds a factor by default now; this
+    // test does its own fresh enrolment, which U12/U15 refuse over an
+    // existing one, so it needs the no-factor exception.
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let _ = enroll_mfa_for(&state, &session).await;
 
     // Password login → pending.
@@ -170,7 +176,10 @@ async fn mfa_login_with_wrong_code_returns_401() {
 #[tokio::test]
 async fn mfa_login_with_recovery_code_succeeds_and_consumes_code() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    // RFC 155 D2: the bootstrap admin holds a factor by default now; this
+    // test does its own fresh enrolment, which U12/U15 refuse over an
+    // existing one, so it needs the no-factor exception.
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let (_secret_b32, codes) = enroll_mfa_for(&state, &session).await;
     let one_code = codes[0].clone();
 
@@ -265,7 +274,10 @@ async fn mfa_login_with_recovery_code_succeeds_and_consumes_code() {
 #[tokio::test]
 async fn mfa_disable_lets_user_log_in_with_password_only() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    // RFC 155 D2: the bootstrap admin holds a factor by default now; this
+    // test does its own fresh enrolment, which U12/U15 refuse over an
+    // existing one, so it needs the no-factor exception.
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let (secret_b32, _recovery_codes) = enroll_mfa_for(&state, &session).await;
     let csrf = fetch_csrf(&state, &session).await;
     // RFC 102 B3: recovery codes no longer satisfy step-up, so step up with

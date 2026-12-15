@@ -496,7 +496,7 @@ async fn r103_s4_a_lapse_between_the_gate_and_the_commit_redirects_to_step_up_an
 #[tokio::test]
 async fn r103_s4_an_administrator_with_no_second_factor_is_told_so_not_bounced() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let id = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await
         .expect("admin")

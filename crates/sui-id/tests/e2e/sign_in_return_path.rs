@@ -89,7 +89,10 @@ async fn already_signed_in_get_next_must_be_same_site() {
 #[tokio::test]
 async fn login_post_form_next_must_be_same_site() {
     let state = test_app();
-    complete_setup_and_login(&state).await;
+    // A password-only POST here must land directly on `/admin`; RFC 155's
+    // factor-bearing default would redirect to the MFA challenge instead,
+    // so bootstrap without a second factor.
+    complete_setup_and_login_without_second_factor(&state).await;
     for bad in BAD {
         let resp = send(
             &state,
@@ -230,7 +233,10 @@ async fn complete_totp_and_get_location(
 #[tokio::test]
 async fn local_mfa_pending_next_cookie_write_rejects_a_bad_value() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    // This test enrolls its own fresh factor below; RFC 155's
+    // factor-bearing default would already hold one, and enrolling a
+    // second is refused (U12/U15), so bootstrap without one.
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let (secret_b32, _codes) = enroll_mfa_for(&state, &session).await;
     for bad in BAD {
         let (pending, next_cookie) = password_step_to_mfa(&state, bad).await;
@@ -266,7 +272,8 @@ async fn local_mfa_pending_next_cookie_write_rejects_a_bad_value() {
 #[tokio::test]
 async fn local_mfa_pending_next_cookie_read_rejects_a_bad_value_even_if_already_stored() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    // Same reason as `local_mfa_pending_next_cookie_write_rejects_a_bad_value`.
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let (secret_b32, _codes) = enroll_mfa_for(&state, &session).await;
     for bad in BAD {
         let (pending, _) = password_step_to_mfa(&state, "").await;
@@ -293,7 +300,8 @@ async fn local_mfa_pending_next_cookie_read_rejects_a_bad_value_even_if_already_
 #[tokio::test]
 async fn webauthn_pending_next_cookie_read_rejects_a_bad_value() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    // Same reason as `local_mfa_pending_next_cookie_write_rejects_a_bad_value`.
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     enroll_mfa_for(&state, &session).await;
     for bad in BAD {
         let (pending, _) = password_step_to_mfa(&state, "").await;

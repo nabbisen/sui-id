@@ -392,7 +392,13 @@ async fn healthz_returns_ok_and_does_not_leak_state() {
 #[tokio::test]
 async fn login_rate_limit_returns_429_with_retry_after() {
     let state = test_app();
-    let _session = complete_setup_and_login(&state).await;
+    // RFC 155 D2: the factor-bearing default makes two real
+    // `/admin/login` HTTP round trips of its own (the TOTP enrolment's
+    // re-login), consuming budget from the same IP-keyed login limiter
+    // this test's own loop measures -- the no-factor fixture's account
+    // creation signs its session in at the store layer, not through
+    // `/admin/login`, so it leaves the budget untouched.
+    let _session = complete_setup_and_login_without_second_factor(&state).await;
 
     // The window arithmetic (what "exhausted" means, when it resets) is
     // already proven deterministically, with a controllable clock, by

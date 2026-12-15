@@ -636,7 +636,14 @@ async fn existing_link_non_admin_with_a_valid_next_is_not_overridden_by_the_defa
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn fed_user_with_mfa_gets_the_mfa_step_not_a_session() {
     let mut state = test_app();
-    complete_setup_and_login(&state).await;
+    // RFC 155 D2: this test's own `COUNT(*)` assertions below are
+    // table-wide, no actor filter -- the factor-bearing default's own
+    // password+MFA login round trip would legitimately (and
+    // correctly) add an `auth.login.password_ok_mfa_required` row of
+    // its own, polluting them. This test's subject is the federated
+    // user, not the bootstrap admin, so the no-factor fixture (no MFA
+    // round trip at setup) keeps the counts clean.
+    complete_setup_and_login_without_second_factor(&state).await;
     state.http_client = std::sync::Arc::new(Some(super::tls_mock::federation_test_client(
         super::tls_mock::LoopbackFixtureResolver,
     )));

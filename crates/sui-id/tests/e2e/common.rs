@@ -257,7 +257,43 @@ pub fn random_registration_token_plaintext() -> String {
     raw.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// RFC 155 D2: the product's normal state is a console account that holds
+/// a second factor, so this -- the fixture nearly every e2e test calls to
+/// get an administrator -- is now factor-bearing by default. The one
+/// exception is [`complete_setup_and_login_without_second_factor`], for a
+/// test whose own point is the no-factor administrator (the architect's
+/// stop-report answer, 2026-12-15, §2).
 pub async fn complete_setup_and_login(state: &AppState) -> String {
+    complete_setup_and_login_with_secret(state).await.0
+}
+
+/// Same as [`complete_setup_and_login`], but also returns the TOTP
+/// secret (Base32) for a caller that needs to compute further codes
+/// (step-up, re-login, and the like).
+pub async fn complete_setup_and_login_with_secret(state: &AppState) -> (String, String) {
+    let first_session = complete_setup_and_login_without_second_factor(state).await;
+    let (secret_b32, _recovery_codes) = enroll_mfa_for(state, &first_session).await;
+    // Leave one session: the password-only session the setup wizard
+    // itself signed in with is no longer needed once the factor-bearing
+    // one below exists, and a fixture that leaves two live sessions for
+    // one account is a trap for any test that counts them (RFC 155
+    // commit 1's own trap 4).
+    if let Ok(id) = first_session.parse() {
+        let _ = sui_id_core::session::logout(&state.db, id).await;
+    }
+    let session = login_with_totp(state, USERNAME, PASSWORD, &secret_b32).await;
+    (session, secret_b32)
+}
+
+/// The exception to [`complete_setup_and_login`]'s now-normal state: the
+/// setup wizard's administrator, signed in, with **no** second factor.
+/// For a test whose own point is the no-factor administrator -- a
+/// step-up-freshness transition from password-only to stale (RFC 154
+/// D1/D3), a factor's own first enrolment, an `amr`/`acr` claim that
+/// asserts password-only authentication, or anything RFC 103 D6 /
+/// RFC 155 §5.3 ("an administrator with no second factor is told so")
+/// still needs to exercise.
+pub async fn complete_setup_and_login_without_second_factor(state: &AppState) -> String {
     let router = build_router(state.clone());
     // The 3-step wizard's form lives at /setup/admin and now
     // requires a matching `confirm_password` field. We don't supply
@@ -575,8 +611,15 @@ pub fn urlencode(s: &str) -> String {
 /// `/admin/login` directly. The bootstrap helper already does the
 /// setup wizard; this is the path tests use to add a *parallel*
 /// session under the same identity (e.g. for testing concurrent
-/// session caps and revoke-others flows).
+/// session caps and revoke-others flows). RFC 155 D2: the bootstrap
+/// administrator holds a factor by default now, so this follows the
+/// `/admin/login/mfa` challenge itself when the login redirects there --
+/// looking the account's own confirmed TOTP secret up in the database
+/// directly (no caller-supplied secret needed, so every existing caller
+/// keeps working unchanged).
 pub async fn login_again_for_admin(state: &AppState, username: &str, password: &str) -> String {
+    use sui_id_core::totp;
+
     let body = format!(
         "username={}&password={}",
         urlencode(username),
@@ -599,7 +642,122 @@ pub async fn login_again_for_admin(state: &AppState, username: &str, password: &
             return rest.split(';').next().unwrap_or("").to_owned();
         }
     }
-    panic!("login_again_for_admin: no session cookie set");
+    let location = resp
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    if !location.ends_with("/admin/login/mfa") {
+        panic!(
+            "login_again_for_admin: no session cookie set, no MFA redirect either (got {location})"
+        );
+    }
+    let pending = extract_set_cookie(resp.headers(), "sui_id_pending_mfa")
+        .expect("login_again_for_admin: pending-mfa cookie set");
+    let user = sui_id_store::repos::users::find_by_username(&state.db, username)
+        .await
+        .expect("login_again_for_admin: account exists");
+    let totp_row = sui_id_store::repos::user_totp::get(&state.db, user.id)
+        .await
+        .expect("totp lookup")
+        .expect("login_again_for_admin: MFA challenge with no confirmed TOTP factor");
+    let secret = sui_id_store::repos::user_totp::decrypt_secret(&state.db, &totp_row)
+        .await
+        .expect("decrypt confirmed totp secret");
+
+    let challenge_resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/admin/login/mfa")
+                .header(header::COOKIE, format!("sui_id_pending_mfa={pending}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("mfa challenge get");
+    let csrf = extract_set_cookie(challenge_resp.headers(), "sui_id_csrf")
+        .expect("login_again_for_admin: csrf cookie set");
+    // The server only ever accepts `now_step - 1 ..= now_step + 1` (RFC
+    // 6238's drift window, `sui-id-core/src/authn/totp.rs`), and only a
+    // step strictly past the account's own replay cursor -- so a test
+    // calling this helper more than ~3 times for the same account
+    // within one real 30-second window (bootstrap login_with_totp,
+    // then two or more `login_again_for_admin`s back to back) can
+    // genuinely run out of acceptable steps until real time moves on.
+    // Pick the smallest still-acceptable step; if none is left in the
+    // current window, wait for the next one rather than submit a code
+    // the server can never accept.
+    let mut attempts = 0;
+    let step = loop {
+        let now_step = state.clock.now().timestamp() / 30;
+        if let Some(step) = (now_step - 1..=now_step + 1).find(|s| *s > totp_row.last_used_step) {
+            break step;
+        }
+        attempts += 1;
+        assert!(
+            attempts < 80,
+            "login_again_for_admin: no acceptable TOTP step after 40s -- \
+             state.clock isn't advancing (a pinned MockClock?)"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    };
+    let code = totp::code_for_step(&secret, step).await;
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/admin/login/mfa")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header(
+                    header::COOKIE,
+                    format!("sui_id_pending_mfa={pending}; sui_id_csrf={csrf}"),
+                )
+                .body(Body::from(format!("code={code:06}&_csrf={csrf}")))
+                .expect("req"),
+        )
+        .await
+        .expect("mfa challenge post");
+    extract_set_cookie(resp.headers(), "sui_id_session")
+        .expect("login_again_for_admin: session cookie set after mfa")
+}
+
+/// Like [`login_again_for_admin`], for a plain account. `/admin/login`'s
+/// default `next` (`/admin`) is an `AdminReaders`-audience target (RFC
+/// 102 A7), which refuses a non-console role outright -- no redirect, no
+/// cookie, `login_no_admin_access` instead. Sending `next=/me/security`
+/// asks for the `Any`-audience target every role may reach, the same way
+/// an OIDC `/oauth2/authorize` redirect to `/admin/login` does for the
+/// relying-party case.
+pub async fn login_again_for_self_service(
+    state: &AppState,
+    username: &str,
+    password: &str,
+) -> String {
+    let body = format!(
+        "username={}&password={}&next=%2Fme%2Fsecurity",
+        urlencode(username),
+        urlencode(password)
+    );
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/admin/login")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(body))
+                .expect("req"),
+        )
+        .await
+        .expect("login");
+    for v in resp.headers().get_all(header::SET_COOKIE) {
+        let s = v.to_str().expect("utf8");
+        if let Some(rest) = s.strip_prefix("sui_id_session=") {
+            return rest.split(';').next().unwrap_or("").to_owned();
+        }
+    }
+    panic!("login_again_for_self_service: no session cookie set");
 }
 
 /// Decode a Base32 (RFC 4648, no padding) secret string into raw
@@ -689,8 +847,9 @@ pub async fn enroll_mfa_for(state: &AppState, session: &str) -> (String, Vec<Str
         secret, db_secret,
         "rendered TOTP secret must match stored pending secret"
     );
-    let now = chrono::Utc::now().timestamp();
-    let step = now / 30;
+    // `state.clock`, not wall-clock `Utc::now()` -- same reason as
+    // `login_with_totp` above.
+    let step = state.clock.now().timestamp() / 30;
     let code = totp::code_for_step(&db_secret, step).await;
 
     // Confirm.
@@ -730,6 +889,154 @@ pub async fn enroll_mfa_for(state: &AppState, session: &str) -> (String, Vec<Str
         codes.len()
     );
     (secret_b32, codes)
+}
+
+/// RFC 155 commit 1: one login round trip through the real
+/// `/admin/login` and `/admin/login/mfa` posts, computing the code from
+/// `secret_b32` at the request's own instant -- the same two-step proof
+/// `mfa::mfa_enroll_then_login_with_totp_succeeds` already drove by hand.
+/// Every one of RFC 155's console-account fixtures below ends by calling
+/// this, once the account already holds a confirmed TOTP secret.
+pub async fn login_with_totp(
+    state: &AppState,
+    username: &str,
+    password: &str,
+    secret_b32: &str,
+) -> String {
+    use sui_id_core::totp;
+
+    let body = format!(
+        "username={}&password={}",
+        urlencode(username),
+        urlencode(password)
+    );
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/admin/login")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(body))
+                .expect("req"),
+        )
+        .await
+        .expect("login");
+    assert_eq!(
+        resp.status(),
+        StatusCode::SEE_OTHER,
+        "login_with_totp: expected a redirect to the MFA challenge"
+    );
+    let location = resp
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        location.ends_with("/admin/login/mfa"),
+        "login_with_totp: expected the MFA challenge, got redirect to {location}"
+    );
+    let pending = extract_set_cookie(resp.headers(), "sui_id_pending_mfa")
+        .expect("login_with_totp: pending-mfa cookie set");
+
+    let challenge_resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/admin/login/mfa")
+                .header(header::COOKIE, format!("sui_id_pending_mfa={pending}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("mfa challenge get");
+    let csrf = extract_set_cookie(challenge_resp.headers(), "sui_id_csrf")
+        .expect("login_with_totp: csrf cookie set");
+
+    let secret = decode_b32(secret_b32);
+    // `state.clock`, not wall-clock `Utc::now()` -- the server verifies
+    // against the app's clock (`sui-id-core/src/authn/mfa.rs`), and a
+    // caller running under a `MockClock` pinned away from real time
+    // needs this to agree with it (the architect's stop-report answer,
+    // 2026-12-15, §2 condition 4). +1 dodges the replay cursor an
+    // earlier enrolment step may already have advanced past -- the same
+    // nudge `mfa::mfa_enroll_then_login_with_totp_succeeds` uses.
+    let step = state.clock.now().timestamp() / 30 + 1;
+    let code = totp::code_for_step(&secret, step).await;
+
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/admin/login/mfa")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header(
+                    header::COOKIE,
+                    format!("sui_id_pending_mfa={pending}; sui_id_csrf={csrf}"),
+                )
+                .body(Body::from(format!("code={code:06}&_csrf={csrf}")))
+                .expect("req"),
+        )
+        .await
+        .expect("mfa challenge post");
+    assert_eq!(
+        resp.status(),
+        StatusCode::SEE_OTHER,
+        "login_with_totp: expected a redirect after a correct code"
+    );
+    extract_set_cookie(resp.headers(), "sui_id_session")
+        .expect("login_with_totp: session cookie set")
+}
+
+/// Give an already-created, already-signed-in console account
+/// (`first_session`, from [`login_again_for_admin`] or the account's own
+/// first sign-in) a confirmed TOTP secret, and sign it back in through
+/// [`login_with_totp`]. Covers RFC 155's "an existing account" case, a
+/// sibling of [`complete_setup_and_login_with_factor`]'s "the
+/// setup-created administrator."
+pub async fn enroll_factor_and_relogin(
+    state: &AppState,
+    username: &str,
+    password: &str,
+    first_session: &str,
+) -> (String, String) {
+    let (secret_b32, _recovery_codes) = enroll_mfa_for(state, first_session).await;
+    let session = login_with_totp(state, username, password, &secret_b32).await;
+    (session, secret_b32)
+}
+
+/// Create a brand-new console account (`is_admin` picks administrator vs.
+/// plain user at creation; an auditor is a role flip afterward -- see
+/// `r096_b2_stage5_admin_surface::demote_to_auditor` -- since
+/// `CreateUserSpec` has no `role` field), give it a confirmed TOTP
+/// secret, and sign it in through [`login_with_totp`]. Covers RFC 155's
+/// "creates a console account" case for tests that need a *second*
+/// console account alongside the setup-created one.
+pub async fn create_console_account_with_factor(
+    state: &AppState,
+    actor: &AdminActor,
+    username: &str,
+    password: &str,
+    is_admin: bool,
+) -> (UserId, String, String) {
+    let row = create_user_with_password(
+        &state.db,
+        &state.clock,
+        actor,
+        sui_id_core::admin::CreateUserSpec {
+            username,
+            display_name: Some(username),
+            email: None,
+            is_admin,
+        },
+        password,
+    )
+    .await
+    .expect("create console account");
+    let first_session = login_again_for_admin(state, username, password).await;
+    let (session, secret_b32) =
+        enroll_factor_and_relogin(state, username, password, &first_session).await;
+    (row.id, session, secret_b32)
 }
 
 /// A six-digit TOTP code that no window accepts for `secret`: not the code
