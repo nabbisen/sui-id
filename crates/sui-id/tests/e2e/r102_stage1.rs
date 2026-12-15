@@ -213,8 +213,12 @@ pub(super) fn answered_a_step_up_path(r: &Resp) -> bool {
 }
 
 /// A signed-in admin with TOTP enabled. Returns (session, secret bytes).
+/// RFC 155 D2: the bootstrap admin holds a factor by default now, so this
+/// starts from the no-factor fixture -- the enrolment below is this
+/// helper's whole point, and re-enrolling over an existing factor is
+/// refused (U12/U15).
 pub(super) async fn totp_user(state: &AppState) -> (String, Vec<u8>) {
-    let session = complete_setup_and_login(state).await;
+    let session = complete_setup_and_login_without_second_factor(state).await;
     let (secret_b32, _codes) = enroll_mfa_for(state, &session).await;
     (session, decode_b32(&secret_b32))
 }
@@ -303,7 +307,7 @@ async fn r102_b7_stolen_session_with_a_factor_cannot_add_one_without_step_up() {
 #[tokio::test]
 async fn r102_b7_passkey_holder_cannot_enrol_totp_without_step_up_even_with_password() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let user = user_of(&state, &session).await;
     add_fake_passkey(&state, user).await;
 
@@ -337,7 +341,7 @@ async fn r102_b7_passkey_holder_cannot_enrol_totp_without_step_up_even_with_pass
 #[tokio::test]
 async fn r102_b7_a_fresh_login_proof_satisfies_enrolment_immediately() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let ok = post(&state, "/me/security/mfa/enroll/start", &session, "").await;
     assert_eq!(ok.status, StatusCode::OK);
     assert_eq!(
@@ -357,7 +361,7 @@ async fn r102_b7_a_fresh_login_proof_satisfies_enrolment_immediately() {
 #[tokio::test]
 async fn r102_b7_d1_end_to_end_at_three_sites() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let admin_id = user_of(&state, &session).await;
 
     // Site 1: `/me/security`'s sign-out of other sessions.
@@ -533,7 +537,7 @@ async fn r102_b7_d1_end_to_end_at_three_sites() {
 #[tokio::test]
 async fn r102_b7_clients_set_disabled_walks_through_step_up() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let (client_id, _secret) = create_client(&state, &session).await;
 
     make_step_up_stale(&state, &session).await;
@@ -607,7 +611,7 @@ async fn r102_b7_clients_set_disabled_walks_through_step_up() {
 #[tokio::test]
 async fn r102_b7_local_user_without_a_factor_needs_the_password() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     // Let the login's own step-up proof go stale, so this account
     // reaches the gate with no fresh proof -- same as any account
     // whose freshness window has lapsed.
@@ -692,7 +696,7 @@ async fn r102_b7_local_user_without_a_factor_needs_the_password() {
 #[tokio::test]
 async fn r102_b7_local_user_without_a_factor_reaches_the_gate_at_regenerate_too() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     make_step_up_stale(&state, &session).await;
 
     let r = post(
@@ -984,7 +988,7 @@ async fn r102_l06_five_failures_revoke_the_session() {
 async fn r102_step_up_bucket_refuses_a_burst() {
     let state = test_app();
     // No second factor: every step-up attempt is a wrong factor.
-    let s1 = complete_setup_and_login(&state).await;
+    let s1 = complete_setup_and_login_without_second_factor(&state).await;
     let s2 = sign_in(&state, USERNAME, PASSWORD).await;
     let s3 = sign_in(&state, USERNAME, PASSWORD).await;
     // Ten attempts spread over three sessions stay under each session's
@@ -1037,7 +1041,7 @@ async fn r102_a9_storage_failure_on_the_success_path_is_not_counted() {
 #[tokio::test]
 async fn r102_b3_recovery_code_does_not_satisfy_step_up() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let (_secret, codes) = enroll_mfa_for(&state, &session).await;
     let user = user_of(&state, &session).await;
     // Enrolment confirm already left a fresh TOTP proof (L02) -- record
@@ -1076,7 +1080,7 @@ async fn r102_b3_recovery_code_does_not_satisfy_step_up() {
 #[tokio::test]
 async fn r102_factor_added_rolls_back_with_its_write() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let ok = post(
         &state,
         "/me/security/mfa/enroll/start",

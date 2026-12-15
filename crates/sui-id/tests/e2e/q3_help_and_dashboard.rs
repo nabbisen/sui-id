@@ -278,10 +278,23 @@ async fn every_console_and_account_page_has_a_nonempty_lede() {
 // ---------- test 5 & 6: the first-run path's steps, folding, and the
 // SMTP-prompt de-duplication ----------
 
+// RFC 155 commit 1: deliberately still the plain, no-factor
+// `complete_setup_and_login` below, not `complete_setup_and_login_with_factor`
+// -- this test's own first half depends on the admin starting with *no*
+// MFA enrolled yet ("Fresh admin: steps 1-3 open, step 1 not done"), then
+// enrolling one mid-test to see the step fold to "done". Pre-enrolling a
+// factor would falsify that starting state. RFC 155 commit 2 (not done
+// yet) will need its own, separate fix here -- this test's "fresh, no
+// factor" admin will no longer be able to reach `/admin` at all once the
+// console gate lands, which conflicts with testing the dashboard's own
+// first-run-path copy. Flagged for the architect/commit 2, not fixed here.
 #[tokio::test]
 async fn the_first_run_path_opens_with_recommended_and_optional_steps_and_folds() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    // RFC 155 D2: this test's whole point is a fresh admin with steps
+    // 1-3 still open, then completing step 1 (MFA) itself below -- the
+    // factor-bearing default would start step 1 already done.
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let ja = sui_id_i18n::Locale::Ja.strings();
 
     // Fresh admin: steps 1-3 open (no "Done" badge on any of them,

@@ -103,7 +103,7 @@ async fn a_c05_disable() {
     );
     assert_eq!(
         crate::registry::note_field(&note, "step_up").as_deref(),
-        Some("fresh:password:7")
+        Some("fresh:totp:7")
     );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_exactly_once_coverage("C05");
@@ -204,7 +204,7 @@ async fn a_c21_enable() {
     assert_eq!(event.action, "client.enable");
     assert_eq!(
         event.note.as_deref(),
-        Some("step_up=fresh:password:7"),
+        Some("step_up=fresh:totp:7"),
         "enable carries only step_up -- in particular no refresh_tokens_revoked"
     );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
@@ -312,7 +312,7 @@ async fn a_c06_delete() {
     );
     assert_eq!(
         crate::registry::note_field(&note, "step_up").as_deref(),
-        Some("fresh:password:7")
+        Some("fresh:totp:7")
     );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_exactly_once_coverage("C06");

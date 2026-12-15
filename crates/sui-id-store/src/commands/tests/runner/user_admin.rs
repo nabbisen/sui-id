@@ -141,7 +141,7 @@ async fn u02_disable_flips_flag_revokes_session_and_records_reason() {
     assert_eq!(tail.action, "user.disable");
     assert_eq!(
         tail.note.as_deref(),
-        Some("reason=policy%20violation step_up=fresh:password:7")
+        Some("reason=policy%20violation step_up=fresh:totp:7")
     );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_exactly_once_coverage("U02");
@@ -172,7 +172,7 @@ async fn u02_disable_without_reason_records_only_the_step_up_evidence() {
         .into_iter()
         .next()
         .expect("row");
-    assert_eq!(tail.note.as_deref(), Some("step_up=fresh:password:7"));
+    assert_eq!(tail.note.as_deref(), Some("step_up=fresh:totp:7"));
 }
 
 #[tokio::test]
@@ -213,7 +213,7 @@ async fn u02_stale_password_proof_on_a_totp_admin_rolls_back_at_the_gate() {
     // not satisfy a gated command's own re-check either (RFC 154 D3:
     // freshness counts only at the account's *current* strength).
     let db = fresh_db();
-    let (admin, session) = an_admin_session(&db).await;
+    let (admin, session) = an_admin_session_without_second_factor(&db).await;
     repos::user_totp::upsert_pending(&db, admin, b"totp-secret-placeholder")
         .await
         .expect("seed totp");
@@ -269,7 +269,7 @@ async fn u03_enable_clears_disabled_flag_and_appends_event() {
         .next()
         .expect("row");
     assert_eq!(tail.action, "user.enable");
-    assert_eq!(tail.note.as_deref(), Some("step_up=fresh:password:7"));
+    assert_eq!(tail.note.as_deref(), Some("step_up=fresh:totp:7"));
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_exactly_once_coverage("U03");
 }
@@ -342,7 +342,7 @@ async fn u04_delete_soft_deletes_revokes_session_and_records_reason() {
     assert_eq!(tail.action, "user.delete");
     assert_eq!(
         tail.note.as_deref(),
-        Some("reason=gdpr%20request step_up=fresh:password:7")
+        Some("reason=gdpr%20request step_up=fresh:totp:7")
     );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_exactly_once_coverage("U04");
@@ -415,7 +415,7 @@ async fn u05_role_change_updates_role_and_records_old_and_new_role() {
     assert_eq!(tail.action, "user.role_change");
     assert_eq!(
         tail.note.as_deref(),
-        Some("old_role=admin new_role=user step_up=fresh:password:7")
+        Some("old_role=admin new_role=user step_up=fresh:totp:7")
     );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_exactly_once_coverage("U05");
@@ -561,7 +561,7 @@ async fn u05_a_fresh_change_to_auditor_records_fresh_step_up() {
     assert_eq!(tail.action, "user.role_change");
     assert_eq!(
         tail.note.as_deref(),
-        Some("old_role=user new_role=auditor step_up=fresh:password:7")
+        Some("old_role=user new_role=auditor step_up=fresh:totp:7")
     );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
 }
@@ -1016,7 +1016,7 @@ async fn u40_rename_updates_username_and_retires_the_old_one_recording_old_and_n
         Some(
             format!(
                 "old_username={old_username} new_username=renamed \
-                 step_up=fresh:password:7"
+                 step_up=fresh:totp:7"
             )
             .as_str()
         )
@@ -1281,7 +1281,7 @@ async fn u41_releases_a_renamed_away_name_removing_its_retired_row() {
         Some(
             format!(
                 "username={old_username} last_holder_id={} \
-                 step_up=fresh:password:7",
+                 step_up=fresh:totp:7",
                 user.id
             )
             .as_str()

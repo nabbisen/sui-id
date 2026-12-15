@@ -411,7 +411,14 @@ async fn authorize_and_exchange_code_series2(
 #[tokio::test]
 async fn request_without_fresh_step_up_redirects_and_records_nothing_self_and_admin() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    // Deliberately the no-factor setup helper, not the now-factor-
+    // bearing `complete_setup_and_login` default -- this test's own
+    // point is the transition from a fresh *password-only* proof to a
+    // stale one the moment a factor is enrolled (RFC 154 D3); the
+    // factor-bearing default would already leave a fresh `totp` proof
+    // on the session, which this test's own enrolment below could
+    // never make stale.
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await
         .expect("admin");
@@ -1661,6 +1668,42 @@ async fn admin_posting_their_own_account_to_the_admin_route_is_refused() {
 // for an account with no second factor (step-up is a no-op for one).
 // ---------------------------------------------------------------------
 
+/// RFC 155 series, commit 1: R7's tests below exercise the self-service
+/// step-up gate (`/me/security/*`, exempt from the console's upcoming
+/// factor/role check) -- nothing administrator-specific. The setup
+/// wizard's forced-admin was only ever a convenient account to carry
+/// RFC 154 D1's "a fresh password proof satisfies an account with no
+/// second factor" case. A plain user is the honest subject now that a
+/// console account is expected to hold a factor. Bootstraps the app
+/// (the setup wizard always creates the first admin) and returns a
+/// *separate*, plain user account's id and a real, fresh session for
+/// it (a real `/admin/login`, not `sign_in_as`, so the login's own
+/// password proof is fresh -- `r7_confirm_screen_never_carries_a_
+/// password_field` depends on that).
+async fn bootstrap_and_login_plain_user(state: &AppState, username: &str) -> (UserId, String) {
+    let bootstrap_session = complete_setup_and_login(state).await;
+    let bootstrap_admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("bootstrap admin");
+    let actor = admin_actor_on_session(bootstrap_admin.id, &bootstrap_session);
+    let row = create_user_with_password(
+        &state.db,
+        &state.clock,
+        &actor,
+        sui_id_core::admin::CreateUserSpec {
+            username,
+            display_name: Some(username),
+            email: None,
+            is_admin: false,
+        },
+        PASSWORD,
+    )
+    .await
+    .expect("create plain user");
+    let session = login_again_for_self_service(state, username, PASSWORD).await;
+    (row.id, session)
+}
+
 /// R7 item 1 (the finding, as a test): a password-only account, no
 /// second factor, with a *stale* session (RFC 154 D1/D2: a fresh
 /// sign-in's own password proof would satisfy the gate on its own --
@@ -1678,18 +1721,15 @@ async fn admin_posting_their_own_account_to_the_admin_route_is_refused() {
 #[tokio::test]
 async fn r7_a_stolen_session_alone_cannot_move_the_address() {
     let (state, mailer) = test_app_with_mailer();
-    let session = complete_setup_and_login(&state).await;
-    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
-        .await
-        .expect("admin");
+    let (target_id, session) = bootstrap_and_login_plain_user(&state, "r7-target-1").await;
     enable_smtp_row(&state).await;
-    set_email_and_verify(&state, admin.id, "victim@idp.test").await;
+    set_email_and_verify(&state, target_id, "victim@idp.test").await;
     // RFC 154 D1/D2: the login above already left a fresh password
     // proof -- a stolen session needs to be a *stale* one to test
     // "the cookie alone, with no proof" at all.
     make_step_up_stale(&state, &session).await;
 
-    let before = sui_id_store::repos::audit::recent_for_user(&state.db, admin.id, 50)
+    let before = sui_id_store::repos::audit::recent_for_user(&state.db, target_id, 50)
         .await
         .expect("audit")
         .into_iter()
@@ -1719,7 +1759,7 @@ async fn r7_a_stolen_session_alone_cannot_move_the_address() {
         location(&resp)
     );
 
-    let after = sui_id_store::repos::audit::recent_for_user(&state.db, admin.id, 50)
+    let after = sui_id_store::repos::audit::recent_for_user(&state.db, target_id, 50)
         .await
         .expect("audit")
         .into_iter()
@@ -1729,7 +1769,7 @@ async fn r7_a_stolen_session_alone_cannot_move_the_address() {
 
     let live = sui_id_store::repos::email_change_requests::find_live_for_user(
         &state.db,
-        admin.id,
+        target_id,
         state.clock.now(),
     )
     .await
@@ -1737,11 +1777,11 @@ async fn r7_a_stolen_session_alone_cannot_move_the_address() {
     assert!(live.is_none(), "nothing was written");
     assert!(mailer.drain().await.is_empty(), "no mail was sent");
 
-    let admin_after = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+    let target_after = sui_id_store::repos::users::get(&state.db, target_id)
         .await
-        .expect("admin");
+        .expect("target");
     assert_eq!(
-        admin_after.email.as_deref(),
+        target_after.email.as_deref(),
         Some("victim@idp.test"),
         "the account's own address is unchanged"
     );
@@ -1772,17 +1812,14 @@ async fn r7_a_stolen_session_alone_cannot_move_the_address() {
 #[tokio::test]
 async fn r7_a_wrong_password_is_refused_and_records_nothing() {
     let (state, mailer) = test_app_with_mailer();
-    let session = complete_setup_and_login(&state).await;
-    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
-        .await
-        .expect("admin");
-    set_email_and_verify(&state, admin.id, "victim@idp.test").await;
+    let (target_id, session) = bootstrap_and_login_plain_user(&state, "r7-target-2").await;
+    set_email_and_verify(&state, target_id, "victim@idp.test").await;
     // RFC 154 D1/D2: a fresh login's own password proof would satisfy
     // the gate on its own; make it stale so this reaches the step-up
     // page's password check at all.
     make_step_up_stale(&state, &session).await;
 
-    let before = sui_id_store::repos::audit::recent_for_user(&state.db, admin.id, 50)
+    let before = sui_id_store::repos::audit::recent_for_user(&state.db, target_id, 50)
         .await
         .expect("audit")
         .into_iter()
@@ -1837,7 +1874,7 @@ async fn r7_a_wrong_password_is_refused_and_records_nothing() {
         "L06 counts this the same as a wrong step-up code"
     );
 
-    let after = sui_id_store::repos::audit::recent_for_user(&state.db, admin.id, 50)
+    let after = sui_id_store::repos::audit::recent_for_user(&state.db, target_id, 50)
         .await
         .expect("audit")
         .into_iter()
@@ -1847,7 +1884,7 @@ async fn r7_a_wrong_password_is_refused_and_records_nothing() {
 
     let live = sui_id_store::repos::email_change_requests::find_live_for_user(
         &state.db,
-        admin.id,
+        target_id,
         state.clock.now(),
     )
     .await
@@ -1863,11 +1900,8 @@ async fn r7_a_wrong_password_is_refused_and_records_nothing() {
 async fn r7_the_right_password_lets_the_request_through() {
     let (state, mailer) = test_app_with_mailer();
     enable_smtp_row(&state).await;
-    let session = complete_setup_and_login(&state).await;
-    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
-        .await
-        .expect("admin");
-    set_email_and_verify(&state, admin.id, "victim@idp.test").await;
+    let (target_id, session) = bootstrap_and_login_plain_user(&state, "r7-target-3").await;
+    set_email_and_verify(&state, target_id, "victim@idp.test").await;
 
     let csrf = csrf_via_overview(&state, &session).await;
     let resp = request_self(&state, &session, &csrf, "new@idp.test", PASSWORD).await;
@@ -1970,11 +2004,8 @@ async fn r7_a_federated_account_with_no_second_factor_is_challenged_everywhere()
 #[tokio::test]
 async fn r7_confirm_screen_never_carries_a_password_field() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
-    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
-        .await
-        .expect("admin");
-    set_email_and_verify(&state, admin.id, "victim@idp.test").await;
+    let (target_id, session) = bootstrap_and_login_plain_user(&state, "r7-target-5").await;
+    set_email_and_verify(&state, target_id, "victim@idp.test").await;
 
     let csrf = csrf_via_overview(&state, &session).await;
     let body = format!("_csrf={csrf}&new_address={}", urlencode("new@idp.test"));
@@ -2039,10 +2070,10 @@ async fn r7_confirm_screen_never_carries_a_password_field() {
     // Enrol a second factor; the step-up page now asks for a code
     // instead, and a password no longer satisfies it (D3).
     let secret = b"r101-series2-r7-step-up-secret\x00";
-    sui_id_store::repos::user_totp::upsert_pending(&state.db, admin.id, secret)
+    sui_id_store::repos::user_totp::upsert_pending(&state.db, target_id, secret)
         .await
         .expect("pending");
-    sui_id_store::repos::user_totp::confirm_with_recovery(&state.db, admin.id, b"[]")
+    sui_id_store::repos::user_totp::confirm_with_recovery(&state.db, target_id, b"[]")
         .await
         .expect("confirm");
 

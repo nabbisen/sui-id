@@ -72,7 +72,7 @@ async fn u07_reset_removes_totp_and_passkeys_and_appends_event() {
     assert_eq!(tail.action, "mfa.admin_reset");
     assert_eq!(
         tail.note.as_deref(),
-        Some("totp=removed passkeys=2 reason=lost%20authenticator step_up=fresh:password:7")
+        Some("totp=removed passkeys=2 reason=lost%20authenticator step_up=fresh:totp:7")
     );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_exactly_once_coverage("U07");
@@ -108,7 +108,7 @@ async fn u07_reset_with_no_factors_reports_absent_and_zero() {
         .expect("row");
     assert_eq!(
         tail.note.as_deref(),
-        Some("totp=absent passkeys=0 step_up=fresh:password:7")
+        Some("totp=absent passkeys=0 step_up=fresh:totp:7")
     );
 }
 

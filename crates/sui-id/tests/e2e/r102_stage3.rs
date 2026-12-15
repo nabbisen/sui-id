@@ -191,7 +191,11 @@ struct MfaAdmin {
 
 async fn mfa_admin() -> MfaAdmin {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    // RFC 155 D2: the bootstrap admin holds a factor by default now, so
+    // this starts from the no-factor fixture -- the enrolment below is
+    // this helper's whole point, and re-enrolling over an existing
+    // factor is refused (U12/U15).
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let (secret_b32, codes) = enroll_mfa_for(&state, &session).await;
     let user = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await

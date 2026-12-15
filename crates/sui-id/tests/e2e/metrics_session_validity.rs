@@ -179,7 +179,11 @@ async fn an_idle_session_is_refused_and_the_revocation_is_audited() {
         })
         .await
         .expect("before counts");
-    assert_eq!(before, (0, 0));
+    // RFC 155 D2: `complete_setup_and_login`'s factor-bearing default
+    // signs its own first, password-only session out before returning,
+    // which already revokes one session and audits it -- `before` is a
+    // baseline to diff against below, not an assertion that nothing
+    // has happened yet.
 
     state.clock = Arc::new(MockClock::at(reference + chrono::Duration::seconds(61)));
 
@@ -205,7 +209,7 @@ async fn an_idle_session_is_refused_and_the_revocation_is_audited() {
         })
         .await
         .expect("after counts");
-    assert_eq!(after, (1, 1));
+    assert_eq!(after, (before.0 + 1, before.1 + 1));
 }
 
 #[tokio::test]

@@ -7,7 +7,6 @@
 //! stages call.
 
 use super::common::*;
-use super::r102_stage1::sign_in;
 use super::r103_stage1::{
     Resp, complete, events, exec, is_invalid_link_page, issue_token, reset_app, send,
 };
@@ -381,7 +380,11 @@ async fn r103_s3_deleting_the_user_revokes_the_link() {
 async fn r103_s3_a_self_service_password_change_revokes_the_link() {
     let (state, mailer, _admin) = reset_app().await;
     let (token, id) = issue_token(&state, &mailer).await;
-    let session = sign_in(&state, USERNAME, PASSWORD).await;
+    // RFC 155 D2: the bootstrap admin holds a factor by default now, so
+    // `sign_in` (a raw, non-MFA-aware POST) can't get this re-login a
+    // session back -- `login_again_for_admin` (common.rs) follows the
+    // MFA challenge itself.
+    let session = login_again_for_admin(&state, USERNAME, PASSWORD).await;
 
     let csrf = fetch_csrf(&state, &session).await;
     let new_pw = "the-new-tester-password";
@@ -498,7 +501,7 @@ async fn r103_s3_refusals_write_no_token_and_no_event() {
 #[tokio::test]
 async fn r103_s3_an_administrator_with_no_second_factor_cannot_issue_on_the_web() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
+    let session = complete_setup_and_login_without_second_factor(&state).await;
     let id = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await
         .expect("admin")

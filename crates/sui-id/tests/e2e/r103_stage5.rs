@@ -282,7 +282,11 @@ async fn r103_s5_overview_shows_a_self_service_completion() {
     let (token, _) = issue_token(&state, &mailer).await;
     let done = complete(&state, &token).await;
     assert!(done.completed(), "{}", done.status);
-    let session = sign_in(&state, USERNAME, "brand-new-secure-pw-12345").await;
+    // RFC 155 D2: the bootstrap admin holds a factor by default now, so
+    // `sign_in` (a raw, non-MFA-aware POST) can't get this re-login a
+    // session back -- `login_again_for_admin` (common.rs) follows the
+    // MFA challenge itself.
+    let session = login_again_for_admin(&state, USERNAME, "brand-new-secure-pw-12345").await;
     let body = overview_body(&state, &session).await;
     assert_only(&body, COMPLETED_SELF);
 }

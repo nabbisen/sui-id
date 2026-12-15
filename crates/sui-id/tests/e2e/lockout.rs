@@ -141,7 +141,11 @@ async fn successful_login_clears_partial_failure_count() {
     use sui_id_store::repos::users;
 
     let state = test_app();
-    let _ = complete_setup_and_login(&state).await;
+    // RFC 155 D2: a factor-bearing alice would only get a partial
+    // (password-ok, pending-MFA) success from the raw `/admin/login`
+    // POST below, which doesn't clear the counter by itself -- this
+    // test's own point is the full-success case.
+    let _ = complete_setup_and_login_without_second_factor(&state).await;
 
     // Two failures (under the threshold; no lock yet).
     for _ in 0..2 {
