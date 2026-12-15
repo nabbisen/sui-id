@@ -11,11 +11,15 @@
 - **Stopped 2026-12-15**, by the implementation role, before any commit: the dispatch's fixture scope missed every
   administrator who acts through a shared helper, and five commands are run both on oneself and on others.
   [Answered](0.100.0-rfc-155-stop-report-answer-2026-12-15.md) the same day, except the first-run steps (below).
+- **Stopped again 2026-12-15**: S12 runs at setup's step 2, so the check refuses every setup. [Answered](0.100.0-rfc-155-commit1-blocker-answer-2026-12-15.md):
+  commit 1 goes first, on a tree without the check.
 
 **Whose turn it is:**
-- **The implementation role's**, on [the answer](0.100.0-rfc-155-stop-report-answer-2026-12-15.md) §6: commit 1 as its
-  §2 amends it, then commit 2 with its §3 mechanism. They can start now. Only the setup wizard's first-run steps wait.
-- **`@nabbisen`'s**, on one open question: the first-run steps, below.
+- **The implementation role's**, on [the blocker answer](0.100.0-rfc-155-commit1-blocker-answer-2026-12-15.md) §1:
+  commit 1, verified on a tree without commit 2's check. They can start now. Commit 2 is built locally, but is not
+  committed until the first-run question is answered.
+- **`@nabbisen`'s**, on one open question: the first-run steps, below. It now blocks commit 2 in full: without an
+  answer, setup cannot complete under the check.
 
 ## Documents
 
@@ -24,6 +28,7 @@
 | [`architect-second-review-2026-12-15.md`](architect-second-review-2026-12-15.md) | The architect's review of D1 to D9 against both principles (V1 to V10) |
 | [`design-review-2026-12-15.md`](design-review-2026-12-15.md) | The approver's decision, verbatim |
 | [`0.100.0-rfc-155-series-2026-12-15.md`](0.100.0-rfc-155-series-2026-12-15.md) | **The series dispatch**: commit 1, test fixtures; commit 2, the rule |
+| [`0.100.0-rfc-155-commit1-blocker-answer-2026-12-15.md`](0.100.0-rfc-155-commit1-blocker-answer-2026-12-15.md) | **The answer to the commit 1 blocker**: commit 1 verified without the check; refusals split by cause (H1) |
 | [`0.100.0-rfc-155-stop-report-answer-2026-12-15.md`](0.100.0-rfc-155-stop-report-answer-2026-12-15.md) | **The answer to the stop report**: the fixture default flipped; self-service computed as actor = subject; the first-run question for the owner |
 
 ## The decisions
@@ -45,7 +50,8 @@ Each is argued in the RFC's §4, with its alternative. All nine were accepted as
 ## Open question: the setup wizard's first-run steps
 
 Argued in [the answer](0.100.0-rfc-155-stop-report-answer-2026-12-15.md), §4. The wizard's language and breach-check
-steps are taken by the new administrator before they can have a factor. D2 says the only exception to the check is a
+steps, and S12, which opens the first-run window at step 2, are taken by the new administrator before they can have a
+factor. D2 says the only exception to the check is a
 command declared self-service, meaning an account acting on itself. These steps are not that. RFC 155 did not consider
 them, so any way through amends D2.
 
