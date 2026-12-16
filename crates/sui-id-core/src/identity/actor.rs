@@ -11,7 +11,10 @@
 //! **Security properties:**
 //! - **P1 (deny by construction):** No admin domain mutation is callable
 //!   without an [`AdminActor`]; no [`AdminActor`] exists without passing
-//!   the role check in [`Actor::into_admin`].
+//!   the role check in [`Actor::into_admin`]. RFC 155 D2 (`0.100.0`):
+//!   that check now also refuses a console account (`Admin`/`Auditor`)
+//!   with no second factor -- the door, beside `class_a_body`'s own
+//!   in-transaction form of the same rule.
 //! - **P2 (read/write separation):** [`ReadOnlyAdminActor`] reaches no
 //!   mutation signature; an Auditor session cannot mutate even if a handler
 //!   is mis-wired.
@@ -40,6 +43,7 @@ pub struct Actor {
     user_id: UserId,
     role: Role,
     session_id: SessionId,
+    holds_second_factor: bool,
 }
 
 impl Actor {
@@ -52,11 +56,22 @@ impl Actor {
     ///
     /// The caller is responsible for ensuring `user_id`, `role`, and
     /// `session_id` come from a verified, non-expired session row.
-    pub fn from_session(user_id: UserId, role: Role, session_id: SessionId) -> Self {
+    /// `holds_second_factor` (RFC 155 D7) is irrelevant to a non-console
+    /// role; pass the real value from [`sui_id_store::repos::users::holds_second_factor`]
+    /// when the caller has one, `false` otherwise ([`Self::into_admin`]
+    /// and [`Self::into_read_admin`] fail on role alone for `User`, so
+    /// the value never changes that outcome).
+    pub fn from_session(
+        user_id: UserId,
+        role: Role,
+        session_id: SessionId,
+        holds_second_factor: bool,
+    ) -> Self {
         Self {
             user_id,
             role,
             session_id,
+            holds_second_factor,
         }
     }
 
@@ -75,15 +90,26 @@ impl Actor {
         self.session_id
     }
 
+    /// Whether the authenticated account holds a second factor (RFC 155
+    /// D7). Meaningful only for a console role; see [`Self::from_session`].
+    pub fn holds_second_factor(&self) -> bool {
+        self.holds_second_factor
+    }
+
     /// Attempt to produce an [`AdminActor`] (write-capable).
     ///
-    /// Succeeds only if the actor's role is `Admin`. Delegates the decision
-    /// to the RFC 082 authorization core to keep the rule in one place.
+    /// Succeeds only if the actor's role is `Admin` **and** (RFC 155 D2)
+    /// the account holds a second factor. Delegates the role decision to
+    /// the RFC 082 authorization core to keep that rule in one place.
     ///
     /// On failure, returns `Err(self)` so the caller can convert to a
-    /// different capability or return a 403.
+    /// different capability or return a 403 -- or, on the factor refusal
+    /// specifically, redirect to the account's two-factor setup (D2's
+    /// door).
     pub fn into_admin(self) -> Result<AdminActor, Actor> {
-        if authz::authorize(self.role, Action::AdminWriteUsers) == Decision::Permit {
+        if authz::authorize(self.role, Action::AdminWriteUsers) == Decision::Permit
+            && self.holds_second_factor
+        {
             Ok(AdminActor(self))
         } else {
             Err(self)
@@ -92,9 +118,13 @@ impl Actor {
 
     /// Attempt to produce a [`ReadOnlyAdminActor`] (read-only admin or auditor).
     ///
-    /// Succeeds for `Admin` and `Auditor` roles; fails for `User`.
+    /// Succeeds for `Admin` and `Auditor` roles, and (RFC 155 D2) only
+    /// when the account holds a second factor; fails for `User` and for
+    /// a console role with none.
     pub fn into_read_admin(self) -> Result<ReadOnlyAdminActor, Actor> {
-        if authz::authorize(self.role, Action::AdminReadUsers) == Decision::Permit {
+        if authz::authorize(self.role, Action::AdminReadUsers) == Decision::Permit
+            && self.holds_second_factor
+        {
             Ok(ReadOnlyAdminActor(self))
         } else {
             Err(self)
@@ -146,12 +176,14 @@ impl AdminActor {
     ///
     /// There is no upgrade path; once downgraded, the capability is read-only.
     pub fn as_read_only(&self) -> ReadOnlyAdminActor {
-        // Safe to construct directly: AdminActor already passed the Admin check,
-        // and Admin ⊇ Auditor in the read permission set.
+        // Safe to construct directly: AdminActor already passed the Admin
+        // and (RFC 155 D2) factor checks, and Admin ⊇ Auditor in the read
+        // permission set.
         ReadOnlyAdminActor(Actor {
             user_id: self.0.user_id,
             role: self.0.role,
             session_id: self.0.session_id,
+            holds_second_factor: self.0.holds_second_factor,
         })
     }
 

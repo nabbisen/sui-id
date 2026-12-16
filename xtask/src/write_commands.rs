@@ -28,7 +28,7 @@ const REQUIRED: &[&str] = &[
     "files",
     "test_id",
 ];
-const DERIVED: &[&str] = &["event", "descriptor"];
+const DERIVED: &[&str] = &["event", "descriptor", "self_service"];
 const OPTIONAL: &[&str] = &["sealed_by"];
 
 fn allowed_keys() -> Vec<&'static str> {
@@ -47,6 +47,12 @@ pub struct DeclaredCommand {
     pub line: usize,
     pub events: Vec<String>,
     pub descriptors: Vec<String>,
+    /// RFC 155 D2/Q2: declared `actor: self_service;` -- the macro's own
+    /// generated `SelfServiceCommand` marker. A plain substring check on
+    /// the same blanked `body` every other field here is read from: the
+    /// clause is a fixed keyword, not a value with its own syntax to
+    /// parse.
+    pub self_service: bool,
 }
 
 /// Everything about one `[[command]]` row this check needs, read generically
@@ -64,6 +70,7 @@ pub struct Row {
     pub descriptor: Option<Vec<String>>,
     pub sealed_by: Option<toml::Value>,
     pub test_id: Option<String>,
+    pub self_service: Option<toml::Value>,
     pub keys: Vec<String>,
 }
 
@@ -86,6 +93,7 @@ impl Row {
             descriptor: t.get("descriptor").and_then(string_list),
             sealed_by: t.get("sealed_by").cloned(),
             test_id: t.get("test_id").and_then(|v| v.as_str()).map(str::to_owned),
+            self_service: t.get("self_service").cloned(),
             keys: t.keys().cloned().collect(),
         }
     }
@@ -351,6 +359,7 @@ pub fn read_commands(root: &Path, failures: &mut Vec<String>) -> BTreeMap<String
                     line,
                     events,
                     descriptors,
+                    self_service: body.contains("actor: self_service;"),
                 },
             );
         }
@@ -483,12 +492,32 @@ pub fn check_derived(
                         _ => {}
                     }
                 }
+                // RFC 155 D2/Q2/H3: `self_service` is a bool, not a list
+                // like `event`/`descriptor` above, so it gets its own
+                // comparison rather than joining their tuple loop.
+                match &row.self_service {
+                    None => failures.push(format!(
+                        "(C) row {rid}: `self_service` is missing; the code says {:?}",
+                        info.self_service
+                    )),
+                    Some(toml::Value::Boolean(v)) if *v != info.self_service => {
+                        failures.push(format!(
+                            "(C) row {rid}: `self_service` is {v}; the code says {}",
+                            info.self_service
+                        ));
+                    }
+                    Some(toml::Value::Boolean(_)) => {}
+                    Some(_) => failures.push(format!(
+                        "(C) row {rid}: `self_service` must be true or false"
+                    )),
+                }
             }
         } else if matches!(row.sealed, Some(toml::Value::Boolean(false))) {
             for key in DERIVED {
                 let present = match *key {
                     "event" => row.event.is_some(),
-                    _ => row.descriptor.is_some(),
+                    "descriptor" => row.descriptor.is_some(),
+                    _ => row.self_service.is_some(),
                 };
                 if present {
                     failures.push(format!("(C) row {rid}: a planned row carries no `{key}`"));
@@ -671,6 +700,7 @@ pub fn run_test_id_negative_fixture(root: &Path) -> std::process::ExitCode {
             descriptor: None,
             sealed_by: None,
             test_id: Some(format!("`{bogus}`")),
+            self_service: None,
             keys: Vec::new(),
         },
     );
@@ -754,7 +784,7 @@ fn toml_list(items: &[String]) -> String {
 pub fn fix_text(text: &str, code: &BTreeMap<String, DeclaredCommand>) -> String {
     let id_re = Regex::new(r#"^id = "([^"]+)""#).expect("fixed pattern");
     let sealed_re = Regex::new(r"^sealed = true\b").expect("fixed pattern");
-    let derived_re = Regex::new(r"^(event|descriptor) = ").expect("fixed pattern");
+    let derived_re = Regex::new(r"^(event|descriptor|self_service) = ").expect("fixed pattern");
 
     let mut out: Vec<String> = Vec::new();
     let mut block: Vec<String> = Vec::new();
@@ -778,6 +808,7 @@ pub fn fix_text(text: &str, code: &BTreeMap<String, DeclaredCommand>) -> String 
         if sealed && let Some(info) = rid.as_ref().and_then(|rid| code.get(rid)) {
             kept.push(format!("event = {}", toml_list(&info.events)));
             kept.push(format!("descriptor = {}", toml_list(&info.descriptors)));
+            kept.push(format!("self_service = {}", info.self_service));
         }
         out.extend(kept);
         out.push(String::new());

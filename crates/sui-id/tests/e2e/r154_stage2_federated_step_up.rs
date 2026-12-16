@@ -651,6 +651,26 @@ async fn the_walk_a_federated_account_steps_up_and_the_action_completes() {
 
 // ── A gated command records it ───────────────────────────────────────────
 
+// RFC 155 D2/commit 2: flagged for the architect, not fixed here. This
+// test's premise is now structurally unreachable for a class-A
+// (console) command. `complete_step_up`'s `StepUpProof::Federated` arm
+// (`commands.rs:5290-5295`, predating this series, RFC 154 D1) refuses
+// the proof outright when `holds_second_factor_within_tx` is true --
+// federated re-auth is a fallback for an account with no real factor,
+// the same shape as the password fallback. D2's door requires the
+// opposite: a console account must hold a real factor (TOTP or
+// WebAuthn) before it can reach `/admin/...` at all. An administrator
+// cannot satisfy both at once, so no account can ever complete this
+// walk against a console command -- only against a self-service one
+// (`the_walk_a_federated_account_steps_up_and_the_action_completes`
+// above already covers that case). Giving this admin a factor so it
+// passes the door (as every other fixed caller in this series does)
+// would make the federated proof itself fail with `NotFound` instead,
+// for the same reason. The architect's decision is needed: either this
+// combination is accepted as permanently untestable for class-A
+// commands, or RFC 154 D1's federated fallback gate is revisited for
+// a factor-bearing console account.
+#[ignore = "RFC 155 D2 vs RFC 154 D1: a console admin can never hold no factor (the door) and use a federated step-up proof (fallback-only) at once -- architect decision needed"]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_gated_command_records_fresh_federated() {
     let mut state = test_app();

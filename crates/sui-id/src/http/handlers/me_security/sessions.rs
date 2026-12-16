@@ -162,10 +162,14 @@ pub async fn sessions_tab_get(
     let user = sui_id_store::repos::users::get(&app.db, user_id)
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+    let holds_second_factor = sui_id_store::repos::users::holds_second_factor(&app.db, user_id)
+        .await
+        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
     let shell = MeShellData {
         username: user.username,
         role: user.role,
         active_tab: MeTab::Sessions,
+        holds_second_factor,
     };
 
     let raw_session = jar

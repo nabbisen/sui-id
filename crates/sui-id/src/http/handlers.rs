@@ -261,10 +261,22 @@ where
         if !user.role.is_admin() || user.is_disabled || user.is_deleted {
             return Err(HttpError::html(CoreError::Forbidden));
         }
-        // RFC 081: construct typed AdminActor.
-        let actor = Actor::from_session(uid, user.role, session_id)
-            .into_admin()
+        // RFC 155 D2: the door's own read of D7's one definition.
+        let holds_factor = users::holds_second_factor(&app.db, uid)
+            .await
             .map_err(|_| HttpError::html(CoreError::Forbidden))?;
+        // RFC 081: construct typed AdminActor. The role check just above
+        // already passed, so a refusal here is the factor (RFC 155 D2) --
+        // mapped to `ConsoleFactorRequired` so the HTML path redirects to
+        // the account's two-factor section, the same as `class_a_body`'s
+        // in-transaction form of the same rule.
+        let actor = Actor::from_session(uid, user.role, session_id, holds_factor)
+            .into_admin()
+            .map_err(|_| {
+                HttpError::html(CoreError::Store(
+                    sui_id_store::StoreError::ConsoleFactorRequired,
+                ))
+            })?;
         Ok(CurrentAdmin(uid, actor, user.username))
     }
 }
@@ -300,10 +312,19 @@ where
         if !user.role.can_read_admin() || user.is_disabled || user.is_deleted {
             return Err(HttpError::html(CoreError::Forbidden));
         }
-        // RFC 081: construct typed ReadOnlyAdminActor.
-        let actor = Actor::from_session(uid, user.role, session_id)
-            .into_read_admin()
+        // RFC 155 D2: the door's own read of D7's one definition.
+        let holds_factor = users::holds_second_factor(&app.db, uid)
+            .await
             .map_err(|_| HttpError::html(CoreError::Forbidden))?;
+        // RFC 081: construct typed ReadOnlyAdminActor. See `CurrentAdmin`
+        // above for why a refusal here maps to `ConsoleFactorRequired`.
+        let actor = Actor::from_session(uid, user.role, session_id, holds_factor)
+            .into_read_admin()
+            .map_err(|_| {
+                HttpError::html(CoreError::Store(
+                    sui_id_store::StoreError::ConsoleFactorRequired,
+                ))
+            })?;
         Ok(CurrentAdminOrAuditor(uid, user.role, actor, user.username))
     }
 }
@@ -1040,23 +1061,6 @@ pub fn gated_command_error(
         CoreError::Store(sui_id_store::StoreError::StepUpRequired) => Ok(step_up_redirect(target)),
         other => Err(HttpError::html(other)),
     }
-}
-
-/// Whether `admin_id` holds a genuine second factor (RFC 103 D6):
-/// stricter than the general step-up rule, which RFC 154 D1 widened to
-/// also accept a first-factor password proof. Issuing a recovery link
-/// requires this stronger proof regardless, so `admin/users.rs` reads it
-/// directly here rather than through `require_fresh_step_up` -- but only
-/// through this one named function, never `user_has_mfa` itself (fix
-/// round F7; `step_up::tests::no_other_handler_reimplements_the_rule`
-/// enforces it).
-pub async fn administrator_has_second_factor(
-    app: &AppState,
-    admin_id: UserId,
-) -> Result<bool, HttpError> {
-    sui_id_core::step_up::user_has_mfa(&app.db, admin_id)
-        .await
-        .map_err(HttpError::html)
 }
 
 /// What proving the first factor, for a user with **no** second factor,

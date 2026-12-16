@@ -288,15 +288,17 @@ fn unlink_federation_keeps_its_two_ids_in_order_through_the_round_trip() {
 /// is the only one left.
 ///
 /// Fix round F7: `admin/users.rs` used to be exempted file-wide for
-/// `user_has_mfa` (RFC 103 D6 needs a genuine second-factor proof for
+/// `user_has_mfa` (RFC 103 D6 needed a genuine second-factor proof for
 /// issuing a recovery link, stricter than the general rule RFC 154 D1
-/// widened to also accept a password proof). That exemption is gone --
-/// `admin/users.rs` now calls `administrator_has_second_factor`
-/// (`handlers.rs`), the one function allowed to call `user_has_mfa`
-/// directly, and since `handlers.rs` itself sits outside this walk (it is
-/// this directory's sibling, not under it), no exemption is needed here
-/// at all: a `user_has_mfa` call appearing anywhere this walk reaches is
-/// always the rule being reimplemented.
+/// widened to also accept a password proof). That exemption, and the
+/// `handlers.rs` function it named (`administrator_has_second_factor`),
+/// are both gone: RFC 155 D2/item 8 removed D6's own check entirely,
+/// since the console door now holds the same requirement for every
+/// administrator command before any of this could run. `handlers.rs`
+/// sits outside this walk either way (it is this directory's sibling,
+/// not under it), so no exemption is needed here: a `user_has_mfa` call
+/// appearing anywhere this walk reaches is always the rule being
+/// reimplemented.
 #[test]
 fn no_other_handler_reimplements_the_rule() {
     let handlers_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/http/handlers");

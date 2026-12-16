@@ -209,29 +209,43 @@ async fn r102_b4_fresh_step_up_is_recorded_on_every_gated_command() {
     }
 }
 
-/// RFC 154 D1: the pre-154 free pass for an account with no second
-/// factor is gone. `admin()`'s login already left a fresh password
-/// proof on the session (L01/D2), which satisfies the gate for an
-/// account that currently has no second factor (D1) — so every gated
-/// command here records `fresh:password:<age>`, not `not_required`.
+/// RFC 154 D1's pre-154 free pass for an account with no second factor
+/// is gone -- a password proof satisfies the gate regardless. RFC 155
+/// D2/R2 supersedes what that meant for an *administrator* specifically:
+/// a console account with no factor at all is refused at the commit,
+/// before a fresh password proof (or any step-up freshness question)
+/// is ever reached, for every one of the five commands `run_all_five`
+/// drives. `set_user_disabled` stands in for all five here; the A/B/C
+/// classification table (RFC 155 commit 2) is the exhaustive sweep
+/// across all actor-bearing commands.
 #[tokio::test]
-async fn r102_b4_no_second_factor_steps_up_with_a_fresh_password() {
+async fn r102_b4_no_second_factor_is_refused_before_any_step_up_question() {
     let a = admin_without_second_factor().await;
-    for (action, note, actor) in run_all_five(&a).await {
-        let note = note.unwrap_or_else(|| panic!("{action}: no note"));
-        let evidence = step_up_of(&note);
-        let age: i64 = evidence
-            .strip_prefix("fresh:password:")
-            .unwrap_or_else(|| panic!("{action}: {evidence}"))
-            .parse()
-            .expect("seconds");
-        assert!((0..=300).contains(&age), "{action}: age {age}");
-        assert_eq!(
-            actor.as_deref(),
-            Some(a.id.to_string().as_str()),
-            "{action}: actor"
-        );
-    }
+    let actor = admin_actor_on_session(a.id, &a.session);
+    let bob = UserId::new();
+    let err = sui_id_core::admin::set_user_disabled(
+        &a.state.db,
+        &a.state.clock,
+        &actor,
+        bob,
+        true,
+        Some("r".into()),
+    )
+    .await
+    .expect_err("a no-factor administrator cannot run this at all");
+    assert!(
+        matches!(err, CoreError::Store(StoreError::ConsoleFactorRequired)),
+        "{err:?}"
+    );
+    assert_eq!(
+        scalar(
+            &a.state,
+            "SELECT COUNT(*) FROM audit_log WHERE action = 'user.disable'".into()
+        )
+        .await,
+        0,
+        "the refused attempt wrote nothing"
+    );
 }
 
 #[tokio::test]

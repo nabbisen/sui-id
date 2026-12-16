@@ -34,6 +34,12 @@ that choice is argued in the review package.
 **Accountable owner and approver.** `@nabbisen`.
 **RFC author / architect.** High-capability model, requirements-architect role.
 **Handoff.** [`../handoffs/120-consent-and-setup-prove-the-caller/README.md`](../handoffs/120-consent-and-setup-prove-the-caller/README.md)
+**Superseded in part.** 2026-12-16, by RFC 155's amendment (§10): RFC 155's option C (`0.100.0`) retired the setup
+wizard's language and HIBP-mode steps (RFC 012) and the first-run window (RFC 156 D1) gating them, which this RFC's
+D5 covered. `/setup/lang` and `/setup/hibp` are now unconditional, unauthenticated redirects that write nothing;
+they no longer require an administrator, CSRF or a rate limit, because they no longer change server-wide security
+posture at all. D5's first-run exemption is superseded; D1 to D4, D6 and D7 stand — D6's route list still applies,
+since the four retired rows are in it.
 
 ## Summary
 

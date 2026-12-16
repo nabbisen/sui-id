@@ -52,7 +52,8 @@ impl Fixture {
                  files = [\"crates/store/src/commands.rs\"]\n\
                  test_id = \"none -- fixture, not meant to resolve\"\n\
                  event = [\"thing.done\"]\n\
-                 descriptor = [\"A01_DONE\"]\n"
+                 descriptor = [\"A01_DONE\"]\n\
+                 self_service = false\n"
             ),
         );
         f.write(

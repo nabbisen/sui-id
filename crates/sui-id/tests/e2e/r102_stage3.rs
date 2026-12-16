@@ -403,7 +403,7 @@ async fn r102_l02_append_failure_changes_nothing_and_looks_like_a_wrong_code() {
     let ordinary = challenge(
         &control.state,
         &control_pending,
-        &a_code_no_window_accepts(&control.secret).await,
+        &a_code_no_window_accepts(&control.state, &control.secret).await,
     )
     .await;
     assert_eq!(ordinary.status, StatusCode::UNAUTHORIZED);
@@ -633,7 +633,7 @@ async fn r102_l07_four_wrong_codes_then_the_right_one_signs_in() {
         let r = challenge(
             &a.state,
             &pending,
-            &a_code_no_window_accepts(&a.secret).await,
+            &a_code_no_window_accepts(&a.state, &a.secret).await,
         )
         .await;
         assert_eq!(r.status, StatusCode::UNAUTHORIZED);
@@ -653,7 +653,12 @@ async fn r102_l07_five_wrong_codes_lock_the_account_across_pending_rows() {
     // password: the count carries over (A8).
     let first = pending_for(&a).await;
     for _ in 0..2 {
-        challenge(&a.state, &first, &a_code_no_window_accepts(&a.secret).await).await;
+        challenge(
+            &a.state,
+            &first,
+            &a_code_no_window_accepts(&a.state, &a.secret).await,
+        )
+        .await;
     }
     let second = pending_for(&a).await;
     assert_eq!(pending_rows(&a.state, a.user).await, 2);
@@ -661,7 +666,7 @@ async fn r102_l07_five_wrong_codes_lock_the_account_across_pending_rows() {
         challenge(
             &a.state,
             &second,
-            &a_code_no_window_accepts(&a.secret).await,
+            &a_code_no_window_accepts(&a.state, &a.secret).await,
         )
         .await;
     }
@@ -673,7 +678,7 @@ async fn r102_l07_five_wrong_codes_lock_the_account_across_pending_rows() {
     challenge(
         &a.state,
         &second,
-        &a_code_no_window_accepts(&a.secret).await,
+        &a_code_no_window_accepts(&a.state, &a.secret).await,
     )
     .await;
 
@@ -722,7 +727,7 @@ async fn r102_u08_unlock_after_an_mfa_lockout_leaves_the_next_wrong_code_at_coun
         challenge(
             &a.state,
             &pending,
-            &a_code_no_window_accepts(&a.secret).await,
+            &a_code_no_window_accepts(&a.state, &a.secret).await,
         )
         .await;
     }
@@ -750,7 +755,12 @@ async fn r102_u08_unlock_after_an_mfa_lockout_leaves_the_next_wrong_code_at_coun
 
     // The next wrong code is the first, not the sixth.
     let fresh = pending_for(&a).await;
-    let r = challenge(&a.state, &fresh, &a_code_no_window_accepts(&a.secret).await).await;
+    let r = challenge(
+        &a.state,
+        &fresh,
+        &a_code_no_window_accepts(&a.state, &a.secret).await,
+    )
+    .await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
     assert_eq!(mfa_failures(&a.state, a.user).await, 1, "count 1");
     assert_eq!(

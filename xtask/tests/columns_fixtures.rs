@@ -153,6 +153,7 @@ files = ["crates/sui-id-store/src/repos/things.rs"]
 test_id = "none -- fixture, not meant to resolve"
 event = ["user.create"]
 descriptor = ["U01_CREATE"]
+self_service = false
 
 [[command]]
 id = "U02"
@@ -166,6 +167,7 @@ files = ["crates/sui-id-store/src/repos/things.rs"]
 test_id = "none -- fixture, not meant to resolve"
 event = ["user.disable"]
 descriptor = ["U02_DISABLE"]
+self_service = false
 
 [[command]]
 id = "U07"
@@ -179,6 +181,7 @@ files = ["crates/sui-id-store/src/repos/things.rs"]
 test_id = "none -- fixture, not meant to resolve"
 event = ["mfa.admin_reset"]
 descriptor = ["U07_RESET"]
+self_service = false
 
 [[command]]
 id = "U08"
@@ -192,6 +195,7 @@ files = ["crates/sui-id-store/src/repos/things.rs"]
 test_id = "none -- fixture, not meant to resolve"
 event = ["admin.user.unlock"]
 descriptor = ["U08_UNLOCK"]
+self_service = false
 "#;
 
 const MATRIX: &str = "\

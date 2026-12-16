@@ -95,6 +95,35 @@ pub async fn base32_encode(bytes: &[u8]) -> String {
     out
 }
 
+/// Decode an RFC 4648 Base32 string (upper- or lower-case, padding
+/// optional) back to bytes. `None` on a character outside the
+/// alphabet. [`base32_encode`]'s inverse -- RFC 155's dev-mode factor
+/// seeding (item 9) is the one caller, decoding `DevAdmin::totp_secret`
+/// back to the raw secret the seeding function and the published
+/// `otpauth://` URI both need.
+pub fn base32_decode(s: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(s.len() * 5 / 8);
+    let mut buf: u32 = 0;
+    let mut bits: u32 = 0;
+    for c in s.chars() {
+        if c == '=' {
+            break;
+        }
+        let v = match c.to_ascii_uppercase() {
+            'A'..='Z' => c.to_ascii_uppercase() as u32 - 'A' as u32,
+            '2'..='7' => c as u32 - '2' as u32 + 26,
+            _ => return None,
+        };
+        buf = (buf << 5) | v;
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xff) as u8);
+        }
+    }
+    Some(out)
+}
+
 /// Build the `otpauth://totp/...` URI an authenticator app expects.
 ///
 /// `issuer` and `account` should be percent-encoded already; the caller

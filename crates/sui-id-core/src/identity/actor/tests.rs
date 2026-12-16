@@ -3,7 +3,7 @@ use sui_id_shared::ids::{SessionId, UserId};
 use sui_id_store::models::Role;
 
 fn make_actor(role: Role) -> Actor {
-    Actor::from_session(UserId::new(), role, SessionId::new())
+    Actor::from_session(UserId::new(), role, SessionId::new(), true)
 }
 
 // ── Conversion tests ──────────────────────────────────────────────────────
@@ -102,7 +102,36 @@ fn actor_authorize_delegates_to_authz_core() {
 fn self_actor_user_id_matches_authenticated_user() {
     let user_id = UserId::new();
     let session_id = SessionId::new();
-    let actor = Actor::from_session(user_id, Role::User, session_id);
+    let actor = Actor::from_session(user_id, Role::User, session_id, false);
     let self_actor = actor.into_self();
     assert_eq!(self_actor.user_id(), user_id);
+}
+
+// ── RFC 155 D2: the door also checks the factor ───────────────────────────
+
+#[test]
+fn admin_without_factor_cannot_convert_to_admin_actor() {
+    let actor = Actor::from_session(UserId::new(), Role::Admin, SessionId::new(), false);
+    assert!(
+        actor.into_admin().is_err(),
+        "an Admin with no second factor must not produce AdminActor"
+    );
+}
+
+#[test]
+fn admin_without_factor_cannot_convert_to_read_admin_actor() {
+    let actor = Actor::from_session(UserId::new(), Role::Admin, SessionId::new(), false);
+    assert!(
+        actor.into_read_admin().is_err(),
+        "an Admin with no second factor must not produce ReadOnlyAdminActor"
+    );
+}
+
+#[test]
+fn auditor_without_factor_cannot_convert_to_read_admin_actor() {
+    let actor = Actor::from_session(UserId::new(), Role::Auditor, SessionId::new(), false);
+    assert!(
+        actor.into_read_admin().is_err(),
+        "an Auditor with no second factor must not produce ReadOnlyAdminActor"
+    );
 }

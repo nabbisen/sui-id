@@ -94,7 +94,7 @@ pub async fn users_get(
 /// `GET /admin/users/new` — isolated create-user form.
 pub async fn users_new_get(
     state_ext: AppStateExt,
-    CurrentAdminOrAuditor(admin_id, _role, ref actor, username): CurrentAdminOrAuditor,
+    CurrentAdminOrAuditor(_admin_id, _role, ref actor, username): CurrentAdminOrAuditor,
     crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
     jar: CookieJar,
 ) -> Result<Response, HttpError> {
@@ -104,18 +104,12 @@ pub async fn users_new_get(
     }
     let State(app) = state_ext;
     let token = crate::csrf::ensure_token(&jar);
-    // The account is created without a password and activated through a
-    // recovery link, and issuing one needs the administrator's own second
-    // factor (RFC 103 D6). Say so *before* the form is filled in, not on the
-    // confirm screen after the account already exists (RFC 115 stage 2 review).
-    let has_second_factor =
-        crate::handlers::administrator_has_second_factor(&app, admin_id).await?;
-    let flash = (!has_second_factor).then(|| Flash {
-        kind: FlashKind::Warn,
-        text: lang.strings().users_create_needs_second_factor.to_owned(),
-    });
+    // RFC 103 D6's own warning here is gone (RFC 155 D2/item 8): the
+    // door already refused this actor if it held no second factor, long
+    // before this handler could run, so issuing a recovery link below
+    // is never blocked by a factor this page could have warned about.
     let resp = Html(render_users_new(
-        flash,
+        None,
         token.clone(),
         app.is_dev_mode,
         lang,
@@ -667,9 +661,9 @@ async fn recovery_refused_page(
         | RecoveryRefusedKind::ReasonTooLong
         | RecoveryRefusedKind::ReasonHasControlCharacters => StatusCode::BAD_REQUEST,
         RecoveryRefusedKind::TargetUnknown => StatusCode::NOT_FOUND,
-        RecoveryRefusedKind::TargetIsSelf
-        | RecoveryRefusedKind::TargetIsAdmin
-        | RecoveryRefusedKind::NeedsSecondFactor => StatusCode::FORBIDDEN,
+        RecoveryRefusedKind::TargetIsSelf | RecoveryRefusedKind::TargetIsAdmin => {
+            StatusCode::FORBIDDEN
+        }
         RecoveryRefusedKind::TargetNonLocal
         | RecoveryRefusedKind::TargetFederated
         | RecoveryRefusedKind::TargetDisabled
@@ -707,13 +701,14 @@ fn refused_kind(why: sui_id_store::errors::RecoveryRefusal) -> RecoveryRefusedKi
 }
 
 /// GET /admin/users/{id}/recovery-link-confirm: the confirm screen for
-/// issuing a recovery link (RFC 103 D6). It needs a fresh step-up like the
-/// other dangerous operations, and says up front when the viewing
-/// administrator holds no second factor, which D6 requires. Display only:
-/// U37 re-checks both in its transaction.
+/// issuing a recovery link (RFC 103 D6). It needs a fresh step-up like
+/// the other dangerous operations; D6's own "the viewing administrator
+/// holds no second factor" warning is gone (RFC 155 D2/item 8) -- the
+/// door already refused this actor if that were so. U37 re-checks the
+/// step-up in its transaction.
 pub async fn users_recovery_link_confirm_get(
     state_ext: AppStateExt,
-    CurrentAdminOrAuditor(admin_id, _role, ref actor, admin_username): CurrentAdminOrAuditor,
+    CurrentAdminOrAuditor(_admin_id, _role, ref actor, admin_username): CurrentAdminOrAuditor,
     crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
     ctx: crate::handlers::SessionContext,
     jar: CookieJar,
@@ -733,17 +728,6 @@ pub async fn users_recovery_link_confirm_get(
     let user = users::get(&app.db, target)
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)))?;
-    if !crate::handlers::administrator_has_second_factor(&app, admin_id).await? {
-        return Ok(recovery_refused_page(
-            &app,
-            lang,
-            admin_username,
-            &jar,
-            &id,
-            RecoveryRefusedKind::NeedsSecondFactor,
-        )
-        .await);
-    }
     let token = crate::csrf::ensure_token(&jar);
     let data = ConfirmRecoveryLinkData {
         user_id: id,
@@ -814,22 +798,14 @@ pub async fn users_recovery_link(
     {
         Ok(link) => link,
         Err(CoreError::Store(sui_id_store::StoreError::StepUpRequired)) => {
-            // The step-up lapsed between the gate and the commit, or the
-            // administrator has no second factor to step up with (D6). A
-            // redirect to the step-up page would be a dead end for the
-            // second case, so say so instead.
-            if crate::handlers::administrator_has_second_factor(&app, admin_id).await? {
-                return Ok(crate::handlers::step_up_redirect(&step_up_target));
-            }
-            return Ok(recovery_refused_page(
-                &app,
-                lang,
-                admin_username,
-                &jar,
-                &id,
-                RecoveryRefusedKind::NeedsSecondFactor,
-            )
-            .await);
+            // The step-up lapsed between the gate and the commit. RFC
+            // 155 D2/item 8: it can no longer mean "no second factor to
+            // step up with" -- the door already refused this actor if
+            // that were so, and the one way it could still become true
+            // mid-flight (removed in a parallel request) surfaces as
+            // `ConsoleFactorRequired` below, through the generic `Err`
+            // arm's redirect, not as `StepUpRequired`.
+            return Ok(crate::handlers::step_up_redirect(&step_up_target));
         }
         Err(CoreError::Store(sui_id_store::StoreError::RecoveryRefused(why))) => {
             if matches!(why, sui_id_store::errors::RecoveryRefusal::Throttled) {
@@ -960,6 +936,10 @@ pub async fn users_role_confirm_get(
     let user = users::get(&app.db, target)
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)))?;
+    // RFC 155 D8: read once, for the confirm screen's own notice.
+    let target_holds_factor = users::holds_second_factor(&app.db, target)
+        .await
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
     let token = crate::csrf::ensure_token(&jar);
     let data = ConfirmRoleChangeData {
         user_id: id,
@@ -968,6 +948,7 @@ pub async fn users_role_confirm_get(
         new_role,
         csrf_token: token.clone(),
         admin_username,
+        target_holds_factor,
     };
     let resp = Html(render_confirm_role_change(data, app.is_dev_mode, lang)).into_response();
     Ok(with_csrf_cookie(resp, &app, &token))

@@ -65,15 +65,29 @@ fn account_renders_the_account_menu_with_no_console_links() {
 fn for_person_chooses_console_for_admin_and_auditor_account_for_user() {
     use sui_id_store::models::Role;
     assert!(matches!(
-        Chrome::for_person("alice".to_string(), Role::Admin),
+        Chrome::for_person("alice".to_string(), Role::Admin, true),
         Chrome::ConsolePersonal { .. }
     ));
     assert!(matches!(
-        Chrome::for_person("alice".to_string(), Role::Auditor),
+        Chrome::for_person("alice".to_string(), Role::Auditor, true),
         Chrome::ConsolePersonal { .. }
     ));
     assert!(matches!(
-        Chrome::for_person("alice".to_string(), Role::User),
+        Chrome::for_person("alice".to_string(), Role::User, true),
+        Chrome::Account { .. }
+    ));
+}
+
+#[test]
+fn for_person_without_a_factor_gets_account_even_for_admin_and_auditor() {
+    // RFC 155 D2: nothing offered that the door would then refuse.
+    use sui_id_store::models::Role;
+    assert!(matches!(
+        Chrome::for_person("alice".to_string(), Role::Admin, false),
+        Chrome::Account { .. }
+    ));
+    assert!(matches!(
+        Chrome::for_person("alice".to_string(), Role::Auditor, false),
         Chrome::Account { .. }
     ));
 }

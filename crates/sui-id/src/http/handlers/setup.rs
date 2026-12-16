@@ -1,5 +1,13 @@
-//! Setup wizard endpoints — 5-step flow
-//! (welcome → admin → language → hibp-mode → done).
+//! Setup wizard endpoints — 3-step flow (welcome → account → done).
+//!
+//! RFC 155's option C (`0.100.0`) removed the wizard's two middle steps
+//! (display language, RFC 012; HIBP policy, RFC 012) and the first-run
+//! window (RFC 156 D1) that gated them: every console account must hold
+//! a second factor to use the admin console (RFC 155 D2/R2), and the
+//! administrator this wizard creates never has one yet, so no command a
+//! factor-less session could run belongs in the wizard any more. Both
+//! settings those steps used to ask for now live only in the admin
+//! console, set after the administrator has enrolled a factor.
 //!
 //! ## Step structure
 //!
@@ -11,15 +19,18 @@
 //!   display name, password, password confirmation.
 //! - `POST /setup/admin` — consumes the form, creates the admin and
 //!   the first signing key, marks the system initialized, auto-logs
-//!   the operator in, and redirects to `/setup/lang`.
-//! - `GET /setup/lang` — Step 3: display-language picker (RFC 012).
-//! - `POST /setup/lang` — writes `server_settings.default_lang` and
-//!   redirects to `/setup/hibp`.
-//! - `GET /setup/hibp` — Step 4: HIBP policy picker (RFC 012).
-//! - `POST /setup/hibp` — writes `server_settings.hibp_mode` and
-//!   redirects to `/setup/done`.
-//! - `GET /setup/done` — Step 5: completion. Success message and
+//!   the operator in, and redirects to `/setup/done`.
+//! - `GET /setup/done` — Step 3: completion. Success message and
 //!   a button to enter the admin dashboard.
+//!
+//! ## Retired steps
+//!
+//! `/setup/lang` and `/setup/hibp` (GET and POST) are kept only as
+//! unconditional redirects to the console pages that now own these
+//! settings (`/admin/settings/basic`, `/admin/settings/authentication`),
+//! with no extractor and no write — the same shape every already-
+//! completed deployment's `require_first_run_window` gave an
+//! authenticated admin outside the window, before this amendment.
 //!
 //! ## Encryption key
 //!
@@ -45,10 +56,8 @@
 //! - `/setup` and `/setup/admin` redirect to `/admin/login` if the
 //!   system is already initialized — there's no first admin to
 //!   create twice.
-//! - `/setup/lang` and `/setup/hibp` (GET and POST) require an authenticated
-//!   administrator; the POSTs also require CSRF and take the setup rate limit,
-//!   and audit what they change (RFC 120 D5). They are registered as one group
-//!   in `router.rs` so that a step added there inherits the requirement.
+//! - `/setup/lang` and `/setup/hibp` require nothing at all: they write
+//!   nothing, so there is no state for a guard to protect.
 //! - `/setup/done` is informational only and renders any time;
 //!   if a curious operator types it in by hand before completing
 //!   step 2, they see a generic "setup not yet complete" notice
@@ -63,13 +72,10 @@ use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use sui_id_core::errors::CoreError;
 use sui_id_core::{session, setup};
-use sui_id_store::repos::{server_settings, state};
-use sui_id_web::{
-    Flash, FlashKind, render_setup_admin, render_setup_done, render_setup_hibp, render_setup_lang,
-    render_setup_welcome,
-};
+use sui_id_store::repos::state;
+use sui_id_web::{Flash, FlashKind, render_setup_admin, render_setup_done, render_setup_welcome};
 
-// ---------- 画面 1 — welcome ----------
+// ---------- screen 1 — welcome ----------
 
 /// Optional `?lang=xx` query: an explicit language choice from the
 /// setup wizard's welcome screen language picker (v0.48.2). When
@@ -144,7 +150,7 @@ pub async fn welcome_get(
     Ok(Html(render_setup_welcome(None, lang, &token)).into_response())
 }
 
-// ---------- 画面 2 — admin form ----------
+// ---------- screen 2 — admin form ----------
 
 /// v0.48.4: `?token=xxx` carries the setup token from the welcome screen.
 /// The admin form renders it as a hidden input so the operator never
@@ -289,10 +295,10 @@ pub async fn admin_post(
     .await;
 
     match outcome {
-        Ok((created, proof)) => {
-            // Auto-login the new admin so step 4 is reachable as
+        Ok(_created) => {
+            // Auto-login the new admin so step 3 is reachable as
             // an authenticated session, and the post-setup
-            // "enter admin" link in step 4 lands on the dashboard
+            // "enter admin" link in step 3 lands on the dashboard
             // immediately rather than the login page.
             let session_row = session::login(
                 &app.db,
@@ -303,22 +309,10 @@ pub async fn admin_post(
             )
             .await
             .map_err(HttpError::html)?;
-            // RFC 156 D1: open the first-run window on this exact session,
-            // immediately after it signs in — the one caller `proof`'s
-            // private constructor allows.
-            sui_id_store::commands::open_first_run_window(
-                &app.db,
-                created.user_id,
-                session_row.id,
-                proof,
-                app.clock.now(),
-            )
-            .await
-            .map_err(|e| HttpError::html(CoreError::from(e)))?;
             let cookie =
                 session_cookie(session_row.id.to_string(), app.config.server.cookie_secure);
             let jar = jar.add(cookie);
-            Ok((jar, Redirect::to("/setup/lang")).into_response())
+            Ok((jar, Redirect::to("/setup/done")).into_response())
         }
         Err(e) => {
             let flash = Flash {
@@ -342,200 +336,34 @@ pub async fn admin_post(
     }
 }
 
-// ---------- 画面 3 — language selection (RFC 012) ----------
+// ---------- retired steps — language and HIBP-mode pickers ----------
 //
-// Steps 3 and 4 are reached with the session that step 2 opened for the new
-// administrator; each requires an administrator, CSRF and a rate limit, and
-// audits what it changes (RFC 120 D5). Before the system is initialized
-// there is no administrator, so no request satisfies the requirement, and
-// nothing is written.
-//
-// RFC 156 D1: a request also needs the first-run window open **for this
-// exact session** — closed for good once the breach-check choice commits
-// (S02's `FirstRun` authority) or once that session ends. Both steps check
-// it and redirect to the console page where the setting now lives; this
-// check here is a convenience only — the authoritative check is S02's own,
-// inside its own transaction.
+// RFC 155's option C (`0.100.0`) removed these two steps (RFC 012)
+// along with the first-run window (RFC 156 D1) that used to gate them.
+// Both settings now live only in the admin console, set after the
+// administrator has a factor. These four handlers write nothing and
+// require nothing — unconditional redirects, for GET and POST alike,
+// to the console page that owns the setting, matching the exact
+// response every already-completed deployment gave an authenticated
+// admin outside the window, before this amendment.
 
-#[derive(Deserialize)]
-pub struct SetupLangForm {
-    #[serde(rename = "_csrf", default)]
-    pub csrf: String,
-    #[serde(default)]
-    pub lang: String,
+pub async fn lang_get() -> Redirect {
+    Redirect::to("/admin/settings/basic?setup_moved=1")
 }
 
-/// The CSRF cookie for a step form, and the token its hidden field must carry.
-fn form_csrf(app: &crate::AppState, jar: CookieJar) -> (CookieJar, String) {
-    let token = crate::csrf::ensure_token(&jar);
-    let jar = jar.add(crate::csrf::csrf_cookie(
-        token.clone(),
-        app.config.server.cookie_secure,
-    ));
-    (jar, token)
+pub async fn lang_post() -> Redirect {
+    Redirect::to("/admin/settings/basic?setup_moved=1")
 }
 
-/// RFC 156 D1: is `session_id` the one session the first-run window is
-/// still open for? `Err` carries the redirect a step page sends an
-/// outside-the-window request to — the console page the setting moved to,
-/// with a notice query flag `authentication_get`/`basic_get` render.
-#[allow(clippy::result_large_err)]
-async fn require_first_run_window(
-    app: &crate::AppState,
-    session_id: sui_id_shared::ids::SessionId,
-    moved_to: &str,
-) -> Result<(), axum::response::Response> {
-    let open = server_settings::get(&app.db)
-        .await
-        .map(|s| s.first_run_session_id == Some(session_id))
-        .unwrap_or(false);
-    if open {
-        Ok(())
-    } else {
-        Err(Redirect::to(&format!("{moved_to}?setup_moved=1")).into_response())
-    }
+pub async fn hibp_get() -> Redirect {
+    Redirect::to("/admin/settings/authentication?setup_moved=1")
 }
 
-pub async fn lang_get(
-    state_ext: AppStateExt,
-    _admin: crate::handlers::CurrentAdmin,
-    ctx: crate::handlers::SessionContext,
-    crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
-    jar: CookieJar,
-) -> Result<axum::response::Response, HttpError> {
-    let axum::extract::State(app) = state_ext;
-    if let Err(redirect) =
-        require_first_run_window(&app, ctx.session_id, "/admin/settings/basic").await
-    {
-        return Ok(redirect);
-    }
-    // Pre-fill with current server default (falls back to "ja" if not yet set).
-    let current = server_settings::get(&app.db)
-        .await
-        .map(|s| s.default_lang)
-        .unwrap_or_else(|_| "ja".into());
-    let (jar, token) = form_csrf(&app, jar);
-    Ok((jar, Html(render_setup_lang(None, &current, &token, lang))).into_response())
+pub async fn hibp_post() -> Redirect {
+    Redirect::to("/admin/settings/authentication?setup_moved=1")
 }
 
-pub async fn lang_post(
-    state_ext: AppStateExt,
-    crate::handlers::CurrentAdmin(admin_id, _, _): crate::handlers::CurrentAdmin,
-    ctx: crate::handlers::SessionContext,
-    crate::handlers::ClientIp(ip): crate::handlers::ClientIp,
-    jar: CookieJar,
-    Form(form): Form<SetupLangForm>,
-) -> Result<axum::response::Response, HttpError> {
-    let axum::extract::State(app) = state_ext;
-    if let Err(redirect) =
-        require_first_run_window(&app, ctx.session_id, "/admin/settings/basic").await
-    {
-        return Ok(redirect);
-    }
-    crate::handlers::enforce_rate_limit(
-        &app.limiters,
-        &app.clock,
-        crate::handlers::RateLimitKey::Setup,
-        ip,
-        crate::handlers::ErrorAs::Html,
-    )?;
-    crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
-    // Validate and normalise the choice; fall back to "ja".
-    let chosen = match form.lang.as_str() {
-        "en" => "en",
-        _ => "ja",
-    };
-    // Parse as Locale to confirm it's a valid tag before writing.
-    let locale = sui_id_i18n::Locale::parse(chosen).unwrap_or_default();
-    sui_id_store::commands::change_default_lang(
-        &app.db,
-        admin_id,
-        locale.tag().to_owned(),
-        app.clock.now(),
-    )
-    .await
-    .map_err(|e| HttpError::html(CoreError::from(e)))?;
-    Ok(Redirect::to("/setup/hibp").into_response())
-}
-
-// ---------- 画面 4 — HIBP mode (RFC 012) ----------
-
-#[derive(Deserialize)]
-pub struct SetupHibpForm {
-    #[serde(rename = "_csrf", default)]
-    pub csrf: String,
-    #[serde(default)]
-    pub hibp_mode: String,
-}
-
-pub async fn hibp_get(
-    state_ext: AppStateExt,
-    _admin: crate::handlers::CurrentAdmin,
-    ctx: crate::handlers::SessionContext,
-    crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
-    jar: CookieJar,
-) -> Result<axum::response::Response, HttpError> {
-    let axum::extract::State(app) = state_ext;
-    if let Err(redirect) =
-        require_first_run_window(&app, ctx.session_id, "/admin/settings/authentication").await
-    {
-        return Ok(redirect);
-    }
-    let current = server_settings::get(&app.db)
-        .await
-        .map(|s| s.hibp_mode.as_str().to_owned())
-        .unwrap_or_else(|_| "warn".into());
-    let (jar, token) = form_csrf(&app, jar);
-    Ok((jar, Html(render_setup_hibp(None, &current, &token, lang))).into_response())
-}
-
-pub async fn hibp_post(
-    state_ext: AppStateExt,
-    crate::handlers::CurrentAdmin(admin_id, _, _): crate::handlers::CurrentAdmin,
-    ctx: crate::handlers::SessionContext,
-    crate::handlers::ClientIp(ip): crate::handlers::ClientIp,
-    jar: CookieJar,
-    Form(form): Form<SetupHibpForm>,
-) -> Result<axum::response::Response, HttpError> {
-    let axum::extract::State(app) = state_ext;
-    if let Err(redirect) =
-        require_first_run_window(&app, ctx.session_id, "/admin/settings/authentication").await
-    {
-        return Ok(redirect);
-    }
-    crate::handlers::enforce_rate_limit(
-        &app.limiters,
-        &app.clock,
-        crate::handlers::RateLimitKey::Setup,
-        ip,
-        crate::handlers::ErrorAs::Html,
-    )?;
-    crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
-    let mode: sui_id_store::models::HibpMode = match form.hibp_mode.as_str() {
-        "off" => sui_id_store::models::HibpMode::Off,
-        "block" => sui_id_store::models::HibpMode::Block,
-        _ => sui_id_store::models::HibpMode::Warn,
-    };
-    // Disabling the breach-password check is a change of security posture: it
-    // is audited with the old and the new value, in the same transaction.
-    // RFC 156 D1/D2: the setup wizard's first-run choice, verified again
-    // (against the window, not merely this gate) inside S02's own
-    // transaction — the actual guarantee behind the convenience check above.
-    sui_id_store::commands::change_hibp_mode(
-        &app.db,
-        admin_id,
-        mode,
-        sui_id_store::commands::HibpModeAuthority::FirstRun {
-            session_id: ctx.session_id,
-        },
-        app.clock.now(),
-    )
-    .await
-    .map_err(|e| HttpError::html(CoreError::from(e)))?;
-    Ok(Redirect::to("/setup/done").into_response())
-}
-
-// ---------- 画面 5 — completion ----------
+// ---------- screen 3 — completion ----------
 
 pub async fn done_get(
     state_ext: AppStateExt,

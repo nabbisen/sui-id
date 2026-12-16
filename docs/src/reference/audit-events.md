@@ -81,10 +81,12 @@ event at all (see the threat model).
   `settings.hibp_mode.changed` (RFC 156 D1/D2), and by
   `settings.idle_timeout.changed`, `settings.max_sessions.changed` and
   `settings.password_min_len.changed` (`0.99.0` stage 1 §3.3).
-- `not_applicable:first_run`: the setup wizard's own first-run window, not a
-  signed-in administrator's session, is what the action is checked against.
-  Written only by `settings.hibp_mode.changed`, for the wizard's first-run
-  choice (RFC 156 D1/D2).
+- `not_applicable:first_run`: historical. The setup wizard's own first-run
+  window, not a signed-in administrator's session, was what the action was
+  checked against; written only by `settings.hibp_mode.changed`, for the
+  wizard's first-run choice (RFC 156 D1/D2). RFC 155's option C (`0.100.0`,
+  2026-12-16) removed the wizard's HIBP-mode step and the window along with
+  it -- an old row may still carry this value, but nothing writes it now.
 
 Before RFC 154, an administrator with no second factor recorded
 `not_required:no_second_factor` here and passed the gate with no challenge
@@ -341,13 +343,12 @@ transaction as the change it records.
 
 | Event name | Label | Description |
 |---|---|---|
-| `settings.hibp_mode.changed` | — | An administrator set the breach-password (HIBP) check mode, from the setup wizard or Sign-in settings. A weakening change outside the setup wizard's first-run window requires a fresh step-up, re-checked in the same transaction. Attributes: `old`, `new`, `step_up`. Written with the change, in one transaction, and whether or not the value differs. |
-| `settings.default_language.changed` | — | An administrator set the server default language, from the admin settings page or the setup wizard. Attributes: `old`, `new`. Written with the change, in one transaction. |
+| `settings.hibp_mode.changed` | — | An administrator set the breach-password (HIBP) check mode, from Sign-in settings. A weakening change requires a fresh step-up, re-checked in the same transaction. Attributes: `old`, `new`, `step_up`. Written with the change, in one transaction, and whether or not the value differs. |
+| `settings.default_language.changed` | — | An administrator set the server default language, from the admin settings page. Attributes: `old`, `new`. Written with the change, in one transaction. |
 | `settings.idle_timeout.changed` | — | An administrator set the idle-session-timeout value from the admin settings page (`0` turns it off: idle sessions are no longer signed out, and a session then lasts until its fixed lifetime of `SESSION_LIFETIME_HOURS` hours). A strengthening (a shorter timeout, or turning it on from off) saves immediately and records `step_up=not_required:strengthening`; a weakening (a longer timeout, or turning it off) requires a fresh step-up, re-checked in the same transaction, and records `step_up=fresh:<method>:<seconds>` from the confirmation screen. Attributes: `old`, `new` (seconds) and `step_up`. Unlike before `0.99.0` stage 1, an unchanged value writes and records nothing. |
 | `settings.max_sessions.changed` | — | An administrator set the concurrent-session cap from the admin settings page (`0` turns the cap off: one account may keep more sessions open at once). A strengthening (a lower cap, or turning it on from off) saves immediately and records `step_up=not_required:strengthening`; a weakening (a higher cap, or turning it off) requires a fresh step-up, re-checked in the same transaction, and records `step_up=fresh:<method>:<seconds>` from the confirmation screen. Attributes: `old`, `new` and `step_up`. Unlike before `0.99.0` stage 1, an unchanged value writes and records nothing. |
 | `settings.metrics_token.rotated` | — | The `/metrics` endpoint's bearer token was rotated via the CLI (`sui-id admin rotate-metrics-token`). No attributes — neither the new nor the old token hash is recorded. Written with the change, in one transaction. |
 | `settings.password_min_len.changed` | — | An administrator set the minimum new-password character count, from *Sign-in settings* (existing passwords are not affected). A strengthening (a higher minimum) saves immediately and records `step_up=not_required:strengthening`; a weakening (a lower minimum, down to the floor) requires a fresh step-up, re-checked in the same transaction, and records `step_up=fresh:<method>:<seconds>` from the confirmation screen. Attributes: `old`, `new` and `step_up`. Refused outside 12-128 before the transaction opens. Unlike before `0.99.0` stage 1, an unchanged value writes and records nothing. |
-| `settings.first_run.opened` | — | The first-run window opened, immediately after the web setup wizard creates the initial administrator. While open, that one session may reach `/setup/lang` and `/setup/hibp` outside the ordinary administrator step-up rule; `/setup/hibp`'s own success closes it. No attributes. |
 
 ## Pending settings change events (RFC 090)
 
@@ -399,3 +400,12 @@ appear in an existing audit log, and this section is where to look one up.
   User revoked all sessions except the current one. Replaced by
   `auth.sessions.revoked`, which also covers the RP-initiated-logout surface
   this event never did.
+- `settings.first_run.opened` — retired by RFC 155's option C (`0.100.0`,
+  2026-12-16). The first-run window opened, immediately after the web setup
+  wizard created the initial administrator, so that one session could reach
+  `/setup/lang` and `/setup/hibp` outside the ordinary administrator step-up
+  rule. Those two steps and the window are removed entirely: every console
+  account must hold a second factor to use the admin console, and the
+  wizard's administrator never has one yet. The two settings those steps
+  used to ask for (server default language, HIBP check mode) are now set
+  only in the admin console, after a factor is enrolled.

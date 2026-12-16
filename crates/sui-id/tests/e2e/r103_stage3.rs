@@ -498,6 +498,10 @@ async fn r103_s3_refusals_write_no_token_and_no_event() {
     );
 }
 
+/// RFC 103 D6's own "no second factor -> cannot issue" rule is gone
+/// (RFC 155 D2/item 8): the refusal here is now the console door's own
+/// commit-time check, the same one every other class-A command with a
+/// no-factor administrator gets.
 #[tokio::test]
 async fn r103_s3_an_administrator_with_no_second_factor_cannot_issue_on_the_web() {
     let state = test_app();
@@ -507,11 +511,26 @@ async fn r103_s3_an_administrator_with_no_second_factor_cannot_issue_on_the_web(
         .expect("admin")
         .id;
     let a = Admin { state, id, session };
-    let bob = target_user(&a, "bob").await;
+    // `target_user` creates its target through the real, audited U01 --
+    // which this admin, holding no second factor, can no longer commit
+    // at all. The target's own existence is not this test's point, so
+    // it is seeded directly instead.
+    let bob = UserId::new();
+    exec(
+        &a.state,
+        format!(
+            "INSERT INTO users (id, username, is_admin, role, is_disabled, is_deleted, \
+             user_uuid, failed_login_count, source, created_at, updated_at) \
+             VALUES ('{bob}', 'bob', 0, 'user', 0, 0, '{}', 0, 'local', \
+             '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            uuid::Uuid::new_v4()
+        ),
+    )
+    .await;
     let r = issue_web(&a, bob).await;
     assert!(
-        matches!(r, Err(CoreError::Store(StoreError::StepUpRequired))),
-        "not_required is refused for this operation: {r:?}"
+        matches!(r, Err(CoreError::Store(StoreError::ConsoleFactorRequired))),
+        "a no-factor administrator cannot commit this at all: {r:?}"
     );
     assert_eq!(
         scalar(

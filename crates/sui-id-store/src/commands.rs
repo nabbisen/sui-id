@@ -202,12 +202,7 @@ fn session_step_up_evidence_within_tx(
             other => other,
         },
     )?;
-    let has_second_factor: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM user_totp WHERE user_id = ?1 AND enabled = 1) \
-         OR EXISTS(SELECT 1 FROM user_webauthn_credentials WHERE user_id = ?1)",
-        [actor.to_string()],
-        |r| r.get(0),
-    )?;
+    let has_second_factor = crate::repos::users::holds_second_factor_within_tx(conn, actor)?;
     let is_federated: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM federation_link WHERE user_id = ?1)",
         [actor.to_string()],
@@ -1291,6 +1286,7 @@ crate::declare_write_command! {
     /// for this `UserId`" (see its own doc comment).
     command U09 = "U09" {
         system_principal: forbidden;
+        actor: self_service;
         enum U09Event {
             Changed {
                 user_id: UserId,
@@ -1342,7 +1338,7 @@ pub async fn change_password_self(
     keep_current_session: Option<sui_id_shared::ids::SessionId>,
     revoke_others: bool,
 ) -> StoreResult<crate::registry::Audited<(usize, usize)>> {
-    let context = AuthorizedCommandContext::<U09>::for_authorized_actor(user_id, None);
+    let context = AuthorizedCommandContext::<U09>::for_actor_on(user_id, user_id, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, U09>| {
         crate::repos::credentials::upsert_within_tx(tx.tx(), &credential)?;
         let now = chrono::Utc::now();
@@ -2481,6 +2477,7 @@ crate::declare_write_command! {
     /// U42 — self-service email verification.
     command U42 = "U42" {
         system_principal: forbidden;
+        actor: self_service;
         enum U42Event {
             Verified {
                 user_id: UserId,
@@ -2518,7 +2515,7 @@ pub async fn verify_email(
     token_id: sui_id_shared::ids::EmailVerificationTokenId,
     now: chrono::DateTime<chrono::Utc>,
 ) -> StoreResult<crate::registry::Audited<()>> {
-    let context = AuthorizedCommandContext::<U42>::for_authorized_actor(user_id, None);
+    let context = AuthorizedCommandContext::<U42>::for_actor_on(user_id, user_id, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, U42>| {
         crate::repos::email_verification_tokens::mark_consumed_within_tx(
             tx.tx(),
@@ -2643,6 +2640,7 @@ crate::declare_write_command! {
     /// §6.3, RFC 150 §3).
     command U11 = "U11" {
         system_principal: forbidden;
+        actor: self_service;
         enum U11Event {
             RequestedBySelf {
                 user_id: UserId,
@@ -2745,7 +2743,14 @@ pub async fn request_email_change(
     now: chrono::DateTime<chrono::Utc>,
 ) -> StoreResult<crate::registry::Audited<RequestEmailChangeOutcome>> {
     let target_user_id = row.user_id;
-    let context = AuthorizedCommandContext::<U11>::for_authorized_actor(actor, None);
+    // RFC 155 D2/R2: U11 is declared `self_service`, and `subject` is
+    // always the real target -- the account requesting its own email
+    // change (`admin_id: None`, where `actor == target_user_id`) and an
+    // administrator requesting it for someone else (`admin_id: Some`,
+    // where `actor` is the administrator, `!= target_user_id`) both
+    // construct the context the same way. `class_a_body` exempts the
+    // former (`subject == actor`) and checks the latter.
+    let context = AuthorizedCommandContext::<U11>::for_actor_on(actor, target_user_id, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, U11>| {
         let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, actor, now)?;
         let outcome = if admin_id == Some(target_user_id) {
@@ -2863,6 +2868,7 @@ crate::declare_write_command! {
     /// started the request.
     command U44 = "U44" {
         system_principal: forbidden;
+        actor: self_service;
         enum U44Event {
             Changed {
                 user_id: UserId,
@@ -2960,7 +2966,7 @@ pub async fn confirm_email_change(
     change_request_id: sui_id_shared::ids::EmailChangeRequestId,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<crate::registry::Audited<()>, ConfirmEmailChangeError> {
-    let context = AuthorizedCommandContext::<U44>::for_authorized_actor(user_id, None);
+    let context = AuthorizedCommandContext::<U44>::for_actor_on(user_id, user_id, None);
     let result = db
         .class_a(context, move |tx: &mut ClassATx<'_, U44>| {
             let consumed = crate::repos::email_change_requests::mark_consumed_within_tx(
@@ -3062,6 +3068,7 @@ crate::declare_write_command! {
     /// U45 — cancel a pending email change, self or administrator.
     command U45 = "U45" {
         system_principal: forbidden;
+        actor: self_service;
         enum U45Event {
             CancelledBySelf {
                 user_id: UserId,
@@ -3135,7 +3142,10 @@ pub async fn cancel_email_change(
     target_user_id: UserId,
     now: chrono::DateTime<chrono::Utc>,
 ) -> StoreResult<Option<crate::registry::Audited<()>>> {
-    let context = AuthorizedCommandContext::<U45>::for_authorized_actor(actor, None);
+    // RFC 155 D2/R2: same shape as U11 above -- declared `self_service`,
+    // `subject` is always `target_user_id`, exempt only when that's who
+    // `actor` is too.
+    let context = AuthorizedCommandContext::<U45>::for_actor_on(actor, target_user_id, None);
     let result = db
         .class_a(context, move |tx: &mut ClassATx<'_, U45>| {
             let change_request_id =
@@ -3391,6 +3401,7 @@ crate::declare_write_command! {
     /// outside this transaction, by `sui-id-core`.
     command L01 = "L01" {
         system_principal: forbidden;
+        actor: self_service;
         enum L01Event {
             Success { user_id: UserId, evicted: i64 } => &L01_SUCCESS,
         }
@@ -3432,7 +3443,7 @@ pub async fn sign_in_with_password(
     replaces: Option<SessionId>,
 ) -> StoreResult<crate::registry::Audited<i64>> {
     let user_id = session.user_id;
-    let context = AuthorizedCommandContext::<L01>::for_authorized_actor(user_id, None);
+    let context = AuthorizedCommandContext::<L01>::for_actor_on(user_id, user_id, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, L01>| {
         let now = session.created_at;
         crate::repos::users::record_password_login_within_tx(tx.tx(), user_id, now)?;
@@ -3455,6 +3466,7 @@ crate::declare_write_command! {
     /// directory password a user source just verified.
     command L03 = "L03" {
         system_principal: forbidden;
+        actor: self_service;
         enum L03Event {
             Success { user_id: UserId, source: String, stable_id: String, evicted: i64 } => &L01_SUCCESS,
         }
@@ -3504,7 +3516,7 @@ pub async fn sign_in_from_directory(
     replaces: Option<SessionId>,
 ) -> StoreResult<crate::registry::Audited<i64>> {
     let user_id = session.user_id;
-    let context = AuthorizedCommandContext::<L03>::for_authorized_actor(user_id, None);
+    let context = AuthorizedCommandContext::<L03>::for_actor_on(user_id, user_id, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, L03>| {
         let now = session.created_at;
         crate::repos::users::upsert_ldap_shadow_within_tx(tx.tx(), &shadow, user_id, now)?;
@@ -3573,6 +3585,7 @@ crate::declare_write_command! {
     /// -- the same reasoning L03's doc comment gives.
     command L08 = "L08" {
         system_principal: forbidden;
+        actor: self_service;
         enum L08Event {
             PendingMfaIssued { user_id: UserId } => &L08_PENDING_MFA,
         }
@@ -3604,7 +3617,7 @@ pub async fn sign_in_from_directory_mfa_required(
     pending: crate::models::LoginPendingMfaRow,
 ) -> StoreResult<crate::registry::Audited<crate::models::LoginPendingMfaRow>> {
     let user_id = pending.user_id;
-    let context = AuthorizedCommandContext::<L08>::for_authorized_actor(user_id, None);
+    let context = AuthorizedCommandContext::<L08>::for_actor_on(user_id, user_id, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, L08>| {
         let now = pending.created_at;
         crate::repos::users::upsert_ldap_shadow_within_tx(tx.tx(), &shadow, user_id, now)?;
@@ -3644,6 +3657,7 @@ crate::declare_write_command! {
     /// identity the callback just verified.
     command L04 = "L04" {
         system_principal: forbidden;
+        actor: self_service;
         enum L04Event {
             Success { user_id: UserId, provider: String, evicted: i64 } => &L04_SUCCESS,
         }
@@ -3737,7 +3751,7 @@ pub async fn sign_in_federated(
     replaces: Option<SessionId>,
 ) -> StoreResult<crate::registry::Audited<i64>> {
     let user_id = session.user_id;
-    let context = AuthorizedCommandContext::<L04>::for_authorized_actor(user_id, None);
+    let context = AuthorizedCommandContext::<L04>::for_actor_on(user_id, user_id, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, L04>| {
         let now = session.created_at;
         crate::repos::federation_login_attempt::complete_within_tx(tx.tx(), attempt_id)?;
@@ -3793,6 +3807,7 @@ crate::declare_write_command! {
     /// never the upstream `sub` or email that identified them.
     command F04 = "F04" {
         system_principal: forbidden;
+        actor: self_service;
         enum F04Event {
             Provisioned { user_id: UserId, provider_id: FederationProviderId } => &F04_PROVISIONED,
         }
@@ -3858,7 +3873,7 @@ pub async fn provision_federated_user(
     replaces: Option<SessionId>,
 ) -> StoreResult<crate::registry::Audited<i64>> {
     let user_id = session.user_id;
-    let context = AuthorizedCommandContext::<F04>::for_authorized_actor(user_id, None);
+    let context = AuthorizedCommandContext::<F04>::for_actor_on(user_id, user_id, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, F04>| {
         let now = session.created_at;
         crate::repos::federation_login_attempt::complete_within_tx(tx.tx(), attempt_id)?;
@@ -4855,6 +4870,7 @@ crate::declare_write_command! {
     /// verified outside this transaction.
     command L02 = "L02" {
         system_principal: forbidden;
+        actor: self_service;
         enum L02Event {
             Success { user_id: UserId, method: &'static str, evicted: i64 } => &L02_SUCCESS,
         }
@@ -4924,7 +4940,7 @@ pub async fn complete_second_factor(
     replaces: Option<SessionId>,
 ) -> StoreResult<crate::registry::Audited<crate::models::SessionRow>> {
     let user_id = session.user_id;
-    let context = AuthorizedCommandContext::<L02>::for_authorized_actor(user_id, None);
+    let context = AuthorizedCommandContext::<L02>::for_actor_on(user_id, user_id, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, L02>| {
         let now = session.created_at;
         crate::repos::login_pending_mfa::consume_within_tx(tx.tx(), pending_id, user_id, now)?;
@@ -5014,6 +5030,7 @@ crate::declare_write_command! {
     /// actor is the user whose password produced the pending row.
     command L07 = "L07" {
         system_principal: forbidden;
+        actor: self_service;
         enum L07Event {
             Failure { user_id: UserId, count: i64 } => &L07_FAILURE,
             Lockout { user_id: UserId, count: i64, locked_for_secs: i64 } => &L07_LOCKOUT,
@@ -5067,7 +5084,7 @@ pub async fn record_second_factor_failure(
     user_id: UserId,
     lock_window_for_count: impl Fn(i64) -> Option<chrono::TimeDelta> + Send + 'static,
 ) -> StoreResult<crate::registry::Audited<SecondFactorFailureOutcome>> {
-    let context = AuthorizedCommandContext::<L07>::for_authorized_actor(user_id, None);
+    let context = AuthorizedCommandContext::<L07>::for_actor_on(user_id, user_id, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, L07>| {
         let count = crate::repos::users::increment_mfa_failure_within_tx(tx.tx(), user_id)?;
         if count >= MFA_FAILURE_LOCKOUT_THRESHOLD {
@@ -5167,6 +5184,7 @@ crate::declare_write_command! {
     /// transaction.
     command L05 = "L05" {
         system_principal: forbidden;
+        actor: self_service;
         enum L05Event {
             Success { user_id: UserId, method: &'static str, gate: String } => &L05_SUCCESS,
         }
@@ -5239,7 +5257,7 @@ pub async fn complete_step_up(
     gate: String,
     now: chrono::DateTime<chrono::Utc>,
 ) -> StoreResult<crate::registry::Audited<()>> {
-    let context = AuthorizedCommandContext::<L05>::for_authorized_actor(user_id, None);
+    let context = AuthorizedCommandContext::<L05>::for_actor_on(user_id, user_id, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, L05>| {
         crate::repos::sessions::require_live_session_within_tx(tx.tx(), session_id, user_id, now)?;
         let method = match proof {
@@ -5257,12 +5275,8 @@ pub async fn complete_step_up(
                 "webauthn"
             }
             StepUpProof::Password => {
-                let has_second_factor: bool = tx.tx().query_row(
-                    "SELECT EXISTS(SELECT 1 FROM user_totp WHERE user_id = ?1 AND enabled = 1) \
-                     OR EXISTS(SELECT 1 FROM user_webauthn_credentials WHERE user_id = ?1)",
-                    [user_id.to_string()],
-                    |r| r.get(0),
-                )?;
+                let has_second_factor =
+                    crate::repos::users::holds_second_factor_within_tx(tx.tx(), user_id)?;
                 let is_federated: bool = tx.tx().query_row(
                     "SELECT EXISTS(SELECT 1 FROM federation_link WHERE user_id = ?1)",
                     [user_id.to_string()],
@@ -5274,12 +5288,8 @@ pub async fn complete_step_up(
                 "password"
             }
             StepUpProof::Federated { attempt_id } => {
-                let has_second_factor: bool = tx.tx().query_row(
-                    "SELECT EXISTS(SELECT 1 FROM user_totp WHERE user_id = ?1 AND enabled = 1) \
-                     OR EXISTS(SELECT 1 FROM user_webauthn_credentials WHERE user_id = ?1)",
-                    [user_id.to_string()],
-                    |r| r.get(0),
-                )?;
+                let has_second_factor =
+                    crate::repos::users::holds_second_factor_within_tx(tx.tx(), user_id)?;
                 if has_second_factor {
                     return Err(crate::StoreError::NotFound);
                 }
@@ -5355,6 +5365,7 @@ crate::declare_write_command! {
     /// signed-in user whose session made the attempt.
     command L06 = "L06" {
         system_principal: forbidden;
+        actor: self_service;
         enum L06Event {
             Failure { user_id: UserId, count: i64 } => &L06_FAILURE,
             SessionRevoked { user_id: UserId, count: i64 } => &L06_SESSION_REVOKED,
@@ -5403,7 +5414,7 @@ pub async fn record_step_up_failure(
     session_id: sui_id_shared::ids::SessionId,
     now: chrono::DateTime<chrono::Utc>,
 ) -> StoreResult<crate::registry::Audited<StepUpFailureOutcome>> {
-    let context = AuthorizedCommandContext::<L06>::for_authorized_actor(user_id, None);
+    let context = AuthorizedCommandContext::<L06>::for_actor_on(user_id, user_id, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, L06>| {
         let count = crate::repos::sessions::increment_step_up_failure_within_tx(
             tx.tx(),
@@ -5488,6 +5499,7 @@ crate::declare_write_command! {
     /// `0.99.0` stage 1: now re-checks step-up freshness.
     command U12 = "U12" {
         system_principal: forbidden;
+        actor: self_service;
         enum U12Event {
             Added {
                 user_id: UserId,
@@ -5524,7 +5536,7 @@ pub async fn confirm_totp_enrollment(
     last_used_step: i64,
     now: chrono::DateTime<chrono::Utc>,
 ) -> StoreResult<crate::registry::Audited<()>> {
-    let context = AuthorizedCommandContext::<U12>::for_authorized_actor(user_id, None);
+    let context = AuthorizedCommandContext::<U12>::for_actor_on(user_id, user_id, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, U12>| {
         let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, user_id, now)?;
         crate::repos::user_totp::confirm_with_recovery_within_tx(
@@ -5543,6 +5555,7 @@ crate::declare_write_command! {
     /// `0.99.0` stage 1: now re-checks step-up freshness.
     command U14 = "U14" {
         system_principal: forbidden;
+        actor: self_service;
         enum U14Event {
             Added {
                 user_id: UserId,
@@ -5576,7 +5589,7 @@ pub async fn regenerate_recovery_codes(
     sealed_recovery_codes: Vec<u8>,
     now: chrono::DateTime<chrono::Utc>,
 ) -> StoreResult<crate::registry::Audited<()>> {
-    let context = AuthorizedCommandContext::<U14>::for_authorized_actor(user_id, None);
+    let context = AuthorizedCommandContext::<U14>::for_actor_on(user_id, user_id, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, U14>| {
         let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, user_id, now)?;
         crate::repos::user_totp::set_recovery_codes_within_tx(
@@ -5594,6 +5607,7 @@ crate::declare_write_command! {
     /// `0.99.0` stage 1: now re-checks step-up freshness.
     command U15 = "U15" {
         system_principal: forbidden;
+        actor: self_service;
         enum U15Event {
             Added {
                 user_id: UserId,
@@ -5628,7 +5642,7 @@ pub async fn register_passkey(
     now: chrono::DateTime<chrono::Utc>,
 ) -> StoreResult<crate::registry::Audited<()>> {
     let user_id = row.user_id;
-    let context = AuthorizedCommandContext::<U15>::for_authorized_actor(user_id, None);
+    let context = AuthorizedCommandContext::<U15>::for_actor_on(user_id, user_id, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, U15>| {
         let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, user_id, now)?;
         crate::repos::user_webauthn_credentials::create_within_tx(tx.tx(), &row)?;
@@ -5704,6 +5718,7 @@ crate::declare_write_command! {
     /// `0.99.0` stage 1: now re-checks step-up freshness.
     command U13 = "U13" {
         system_principal: forbidden;
+        actor: self_service;
         enum U13Event {
             Removed {
                 user_id: UserId,
@@ -5742,7 +5757,7 @@ pub async fn disable_totp(
     session_id: sui_id_shared::ids::SessionId,
     now: chrono::DateTime<chrono::Utc>,
 ) -> StoreResult<crate::registry::Audited<()>> {
-    let context = AuthorizedCommandContext::<U13>::for_authorized_actor(user_id, None);
+    let context = AuthorizedCommandContext::<U13>::for_actor_on(user_id, user_id, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, U13>| {
         let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, user_id, now)?;
         let removed = crate::repos::user_totp::delete_within_tx(tx.tx(), user_id)?;
@@ -5759,6 +5774,7 @@ crate::declare_write_command! {
     /// `0.99.0` stage 1: now re-checks step-up freshness.
     command U16 = "U16" {
         system_principal: forbidden;
+        actor: self_service;
         enum U16Event {
             Removed {
                 user_id: UserId,
@@ -5794,7 +5810,7 @@ pub async fn delete_passkey(
     credential_id: sui_id_shared::ids::WebauthnCredentialId,
     now: chrono::DateTime<chrono::Utc>,
 ) -> StoreResult<crate::registry::Audited<()>> {
-    let context = AuthorizedCommandContext::<U16>::for_authorized_actor(user_id, None);
+    let context = AuthorizedCommandContext::<U16>::for_actor_on(user_id, user_id, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, U16>| {
         let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, user_id, now)?;
         crate::repos::user_webauthn_credentials::delete_within_tx(tx.tx(), credential_id, user_id)?;
@@ -5827,6 +5843,7 @@ crate::declare_write_command! {
     /// U17 — rename a passkey (self-service), with `auth.mfa.factor_renamed`.
     command U17 = "U17" {
         system_principal: forbidden;
+        actor: self_service;
         enum U17Event {
             Renamed { user_id: UserId } => &MFA_FACTOR_RENAMED,
         }
@@ -5859,7 +5876,7 @@ pub async fn rename_passkey(
     credential_id: String,
     new_nickname: String,
 ) -> StoreResult<crate::registry::Audited<()>> {
-    let context = AuthorizedCommandContext::<U17>::for_authorized_actor(user_id, None);
+    let context = AuthorizedCommandContext::<U17>::for_actor_on(user_id, user_id, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, U17>| {
         crate::repos::user_webauthn_credentials::update_nickname_within_tx(
             tx.tx(),
@@ -5931,6 +5948,7 @@ crate::declare_write_command! {
     /// U18 — revoke one session, with `auth.session.revoked`.
     command U18 = "U18" {
         system_principal: permitted;
+        actor: self_service;
         enum U18Event {
             Revoked { user_id: UserId, trigger: SessionRevokeTrigger } => &U18_SESSION_REVOKED,
         }
@@ -5967,7 +5985,7 @@ pub async fn revoke_session(
     trigger: SessionRevokeTrigger,
     now: DateTime<Utc>,
 ) -> StoreResult<crate::registry::Audited<()>> {
-    let context = AuthorizedCommandContext::<U18>::for_authorized_actor(actor, None);
+    let context = AuthorizedCommandContext::<U18>::for_actor_on(actor, actor, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, U18>| {
         let _ = crate::repos::sessions::revoke_within_tx(tx.tx(), session_id, now)?;
         Ok(((), U18Event::Revoked { user_id, trigger }))
@@ -6178,6 +6196,7 @@ crate::declare_write_command! {
     /// `RevokedBySelfService`, now re-checks step-up freshness.
     command U19 = "U19" {
         system_principal: permitted;
+        actor: self_service;
         enum U19Event {
             Revoked { user_id: UserId, trigger: SessionsRevokeTrigger, count: usize, identified_by: SessionsIdentifiedBy } => &U19_SESSIONS_REVOKED,
             RevokedBySelfService { user_id: UserId, count: usize, step_up: SessionStepUpEvidence } => &U19_SESSIONS_REVOKED,
@@ -6227,7 +6246,7 @@ pub async fn revoke_all_sessions_for_user_as_user(
     trigger: SessionsRevokeTrigger,
     now: DateTime<Utc>,
 ) -> StoreResult<crate::registry::Audited<usize>> {
-    let context = AuthorizedCommandContext::<U19>::for_authorized_actor(user_id, None);
+    let context = AuthorizedCommandContext::<U19>::for_actor_on(user_id, user_id, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, U19>| {
         let count = crate::repos::sessions::revoke_all_for_user_within_tx(tx.tx(), user_id, now)?;
         Ok((
@@ -6284,7 +6303,7 @@ pub async fn revoke_other_sessions_for_user(
     keep: SessionId,
     now: DateTime<Utc>,
 ) -> StoreResult<crate::registry::Audited<usize>> {
-    let context = AuthorizedCommandContext::<U19>::for_authorized_actor(user_id, None);
+    let context = AuthorizedCommandContext::<U19>::for_actor_on(user_id, user_id, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, U19>| {
         let step_up = session_step_up_evidence_within_tx(tx.tx(), keep, user_id, now)?;
         let count = crate::repos::sessions::revoke_all_for_user_except_within_tx(
@@ -6327,6 +6346,7 @@ crate::declare_write_command! {
     /// `auth.consent.revoked`.
     command U20 = "U20" {
         system_principal: forbidden;
+        actor: self_service;
         enum U20Event {
             Revoked { user_id: UserId, client_id: ClientId } => &CONSENT_REVOKED,
         }
@@ -6357,7 +6377,7 @@ pub async fn revoke_consent(
     user_id: UserId,
     client_id: ClientId,
 ) -> StoreResult<crate::registry::Audited<()>> {
-    let context = AuthorizedCommandContext::<U20>::for_authorized_actor(user_id, None);
+    let context = AuthorizedCommandContext::<U20>::for_actor_on(user_id, user_id, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, U20>| {
         crate::repos::user_consent::revoke_with_tokens_within_tx(tx.tx(), user_id, client_id)?;
         Ok(((), U20Event::Revoked { user_id, client_id }))
@@ -6390,6 +6410,7 @@ crate::declare_write_command! {
     /// U21 — grant or update a consent grant, with `auth.consent.granted`.
     command U21 = "U21" {
         system_principal: forbidden;
+        actor: self_service;
         enum U21Event {
             Granted {
                 user_id: UserId,
@@ -6428,7 +6449,7 @@ pub async fn grant_consent(
     granted_scopes: String,
     now: DateTime<Utc>,
 ) -> StoreResult<crate::registry::Audited<crate::repos::user_consent::ConsentGrantOutcome>> {
-    let context = AuthorizedCommandContext::<U21>::for_authorized_actor(user_id, None);
+    let context = AuthorizedCommandContext::<U21>::for_actor_on(user_id, user_id, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, U21>| {
         let change = crate::repos::user_consent::upsert_within_tx(
             tx.tx(),
@@ -6976,6 +6997,11 @@ pub async fn change_default_lang(
     lang: String,
     now: DateTime<Utc>,
 ) -> StoreResult<crate::registry::Audited<(String, String)>> {
+    // RFC 155's option C (`0.100.0`) resolved the gap this comment used to
+    // describe (the setup wizard's `/setup/lang` step calling this with a
+    // factor-less administrator) by removing that step entirely -- the
+    // wizard no longer calls this at all, only the admin console does,
+    // always with a console account the door and this check both cover.
     let context = AuthorizedCommandContext::<S01>::for_authorized_actor(admin, None);
     db.class_a(context, move |tx: &mut ClassATx<'_, S01>| {
         let old =
@@ -7021,9 +7047,10 @@ static S02_CHANGED: EventDescriptor = EventDescriptor {
         AttributeSpec {
             name: "step_up",
             description: "what authorized the change: \"not_required:strengthening\" \
-                (StrengthenOnly, never a weakening), \"fresh:<method>:<seconds>\" (the \
-                console's confirmed, stepped-up save), or \"not_applicable:first_run\" (the \
-                setup wizard's first-run exception, RFC 156 D1/D2)",
+                (StrengthenOnly, never a weakening) or \"fresh:<method>:<seconds>\" (the \
+                console's confirmed, stepped-up save). \"not_applicable:first_run\" is a \
+                retired value (RFC 155's option C, `0.100.0`, removed the setup wizard's \
+                first-run exception); an old row may still carry it",
             required: true,
             required_when: None,
         },
@@ -7031,10 +7058,11 @@ static S02_CHANGED: EventDescriptor = EventDescriptor {
 };
 
 crate::declare_write_command! {
-    /// S02 — change the server-wide HIBP check mode. Callers: the setup
-    /// wizard's first-run choice (`FirstRun`), the admin settings page's
-    /// direct save (`StrengthenOnly`) and its confirmation (`Confirmed`)
-    /// (RFC 156 D2).
+    /// S02 — change the server-wide HIBP check mode. Callers: the admin
+    /// settings page's direct save (`StrengthenOnly`) and its
+    /// confirmation (`Confirmed`) (RFC 156 D2). RFC 155's option C
+    /// (`0.100.0`) removed the setup wizard's first-run exception --
+    /// the wizard no longer sets this at all.
     command S02 = "S02" {
         system_principal: forbidden;
         enum S02Event {
@@ -7072,8 +7100,12 @@ impl SealedCommandEvent<S02> for S02Event {
 /// command's transaction**, never against a value a caller read earlier:
 /// a second administrator's change in between could otherwise turn a
 /// "strengthening" save into an unconfirmed weakening (Q3b's review), and
-/// a session's freshness or the first-run window could otherwise lapse
-/// between the HTTP gate and the commit.
+/// a session's freshness could otherwise lapse between the HTTP gate and
+/// the commit.
+///
+/// RFC 155's option C (`0.100.0`) removed the third case this type used
+/// to carry, `FirstRun` (the setup wizard's first-run exception, RFC 156
+/// D1) -- the wizard no longer sets this at all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HibpModeAuthority {
     /// The caller did not confirm or step up: a change that would weaken
@@ -7088,17 +7120,6 @@ pub enum HibpModeAuthority {
     Confirmed {
         session_id: sui_id_shared::ids::SessionId,
     },
-    /// `/setup/hibp` only, during the first-run window (RFC 156 D1):
-    /// re-checked against `server_settings.first_run_session_id` inside
-    /// the transaction. A mismatch (closed window, wrong session, or the
-    /// session no longer live and the actor's) refuses with
-    /// [`StoreError::Conflict`] and writes nothing. Unlike the other two
-    /// authorities, this one **always** records, even when the mode is
-    /// unchanged — it is the deployment's first recorded choice — and it
-    /// closes the window on success.
-    FirstRun {
-        session_id: sui_id_shared::ids::SessionId,
-    },
 }
 
 /// What [`change_hibp_mode`] actually did. The "writes and records
@@ -7111,8 +7132,7 @@ pub enum HibpModeOutcome {
     /// authority that records nothing for that case. Nothing was
     /// written, nothing was recorded.
     Unchanged(crate::models::HibpMode),
-    /// A real change (or `FirstRun`'s always-recorded first choice),
-    /// written and audited together.
+    /// A real change, written and audited together.
     Written(crate::registry::Audited<(crate::models::HibpMode, crate::models::HibpMode)>),
 }
 
@@ -7156,18 +7176,6 @@ pub async fn change_hibp_mode(
                 }
                 evidence.as_attribute()
             }
-            HibpModeAuthority::FirstRun { session_id } => {
-                let window = crate::repos::server_settings::get_within_tx(tx)?.first_run_session_id;
-                if window != Some(session_id) {
-                    return Err(StoreError::Conflict);
-                }
-                crate::repos::sessions::require_live_session_within_tx(tx, session_id, admin, now)
-                    .map_err(|e| match e {
-                        StoreError::NotFound => StoreError::Conflict,
-                        other => other,
-                    })?;
-                "not_applicable:first_run".to_owned()
-            }
         };
         let audited = crate::registry::run_sealed_command_in_tx_with_fault_injector(
             tx,
@@ -7175,12 +7183,6 @@ pub async fn change_hibp_mode(
             move |tx: &mut ClassATx<'_, S02>| -> StoreResult<_> {
                 let old =
                     crate::repos::server_settings::update_hibp_mode_within_tx(tx.tx(), mode, now)?;
-                if matches!(authority, HibpModeAuthority::FirstRun { .. }) {
-                    crate::repos::server_settings::clear_first_run_session_id_within_tx(
-                        tx.tx(),
-                        now,
-                    )?;
-                }
                 Ok((
                     (old, mode),
                     S02Event::Changed {
@@ -7200,9 +7202,7 @@ pub async fn change_hibp_mode(
 
 /// `0.99.0` stage 1 §3.3: shared by S03, S04 and S11 (idle-session
 /// timeout, the concurrent-session cap, and the password minimum
-/// length) — the same two-case authority [`HibpModeAuthority`] gives
-/// S02, minus its `FirstRun` case: none of these three has a
-/// first-run wizard exception.
+/// length) — the same two-case shape [`HibpModeAuthority`] gives S02.
 #[derive(Debug, Clone, Copy)]
 pub enum SettingAuthority {
     /// The direct save: refuses a weakening with [`StoreError::Conflict`],
@@ -7761,22 +7761,6 @@ pub struct InitialSigningKeyMaterial {
     pub public_key: Vec<u8>,
 }
 
-/// RFC 156 D1: proof that a real first run just completed. The only
-/// constructor is `pub(crate)`, called once, inside
-/// [`complete_initial_setup`]'s own transaction — so a value of this type
-/// cannot be fabricated by `sui-id-core`, by the HTTP layer, or by a test
-/// that constructs `UserRow`/`CreatedInitialAdmin` by hand. S12 (`open_
-/// first_run_window`) takes one; see `tests/compile_fail/initial_admin_
-/// created_is_private.rs`, which shows that nothing outside this crate
-/// can construct it.
-pub struct InitialAdminCreated(());
-
-impl InitialAdminCreated {
-    pub(crate) fn new() -> Self {
-        Self(())
-    }
-}
-
 /// Run S10: user, credential, the conditional signing-key bootstrap, the
 /// initialized flag, and the event, all in one transaction.
 ///
@@ -7795,11 +7779,12 @@ impl InitialAdminCreated {
 /// check loses; `StoreError::Conflict` (from `users::create_within_tx`,
 /// unchanged) if the username collides instead.
 ///
-/// Returns [`InitialAdminCreated`] on success — every caller gets one
-/// (both the web wizard and the CLI call this same function), but only
-/// `setup::create_initial_admin`, the web-wizard path, threads it any
-/// further: the CLI path has no HTTP session to open a first-run window
-/// for, and simply drops it.
+/// Every caller (both the web wizard and the CLI) calls this same
+/// function. Previously returned a proof (`InitialAdminCreated`) that
+/// only the web wizard threaded further, to open RFC 156's first-run
+/// window (S12). RFC 155's option C (`0.100.0`) removed that window
+/// entirely -- the wizard asks only for the account now -- so this
+/// returns a plain `Audited<()>`.
 pub async fn complete_initial_setup(
     db: &crate::Database,
     user: crate::models::UserRow,
@@ -7807,7 +7792,7 @@ pub async fn complete_initial_setup(
     signing_key: InitialSigningKeyMaterial,
     authorized_by: SetupAuthorizedBy,
     now: DateTime<Utc>,
-) -> StoreResult<crate::registry::Audited<InitialAdminCreated>> {
+) -> StoreResult<crate::registry::Audited<()>> {
     let user_id = user.id;
     let context = AuthorizedCommandContext::<S10>::for_system_actor(None);
     db.class_a(context, move |tx: &mut ClassATx<'_, S10>| {
@@ -7828,7 +7813,7 @@ pub async fn complete_initial_setup(
         }
         crate::repos::state::mark_initialized_within_tx(tx.tx())?;
         Ok((
-            InitialAdminCreated::new(),
+            (),
             S10Event::Completed {
                 user_id,
                 authorized_by,
@@ -7838,68 +7823,12 @@ pub async fn complete_initial_setup(
     .await
 }
 
-// ── S12 — open the first-run window ──────────────────────────────────────
-//
-// RFC 156 D1. The setup wizard's `/setup/lang` and `/setup/hibp` accept a
-// request only while this window is open, so that an administrator
-// session cannot reach `S02`'s `FirstRun` authority outside the operator's
-// own first run (RFC 120 D5's accepted "narrow first-run exception").
-
-static S12_OPENED: EventDescriptor = EventDescriptor {
-    kind: AuditEventKind::SettingsFirstRunOpened,
-    name: "settings.first_run.opened",
-    class: AuditClass::Atomic,
-    actor: ActorRequirement::Required,
-    target: TargetRequirement::None,
-    attributes: &[],
-};
-
-crate::declare_write_command! {
-    /// S12 — open the first-run window (RFC 156 D1).
-    command S12 = "S12" {
-        system_principal: forbidden;
-        enum S12Event {
-            Opened {} => &S12_OPENED,
-        }
-    }
-}
-
-impl SealedCommandEvent<S12> for S12Event {
-    fn target(&self) -> Option<AuditTarget> {
-        None
-    }
-
-    fn result(&self) -> AuditResult {
-        AuditResult::Ok
-    }
-
-    fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
-        AuditAttributes::builder().build()
-    }
-}
-
-/// Run S12 (open the first-run window) through the Class-A runner.
-///
-/// `_proof` is consumed only for the type it carries, never read: holding
-/// an [`InitialAdminCreated`] is what proves this call follows a genuine
-/// first run, since nothing outside this crate can construct one. The
-/// repo write (`open_first_run_window_within_tx`) is itself the "once per
-/// deployment" guard — `StoreError::Conflict` if the column is already
-/// set, which a concurrent or repeated call to this command would hit.
-pub async fn open_first_run_window(
-    db: &crate::Database,
-    admin: UserId,
-    session_id: sui_id_shared::ids::SessionId,
-    _proof: InitialAdminCreated,
-    now: DateTime<Utc>,
-) -> StoreResult<crate::registry::Audited<()>> {
-    let context = AuthorizedCommandContext::<S12>::for_authorized_actor(admin, None);
-    db.class_a(context, move |tx: &mut ClassATx<'_, S12>| {
-        crate::repos::server_settings::open_first_run_window_within_tx(tx.tx(), session_id, now)?;
-        Ok(((), S12Event::Opened {}))
-    })
-    .await
-}
+// RFC 155's option C (`0.100.0`) removed S12 (`open_first_run_window`)
+// and its window entirely -- the wizard no longer has steps after the
+// account that need one. `AuditEventKind::SettingsFirstRunOpened` and the
+// `settings.first_run.opened` name stay documented as retired
+// (`docs/src/reference/audit-events.md`) so a row an earlier version
+// wrote is still explained; nothing in this crate writes one anymore.
 
 // ── S11 — change the minimum password length ────────────────────────────
 //

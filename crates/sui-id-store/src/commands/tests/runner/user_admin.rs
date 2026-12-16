@@ -9,7 +9,7 @@ async fn u01_creates_the_user_and_no_credential() {
     let user = a_user();
     let before = audit_rows(&db).await;
 
-    let audited = create_user(&db, an_admin(), user.clone())
+    let audited = create_user(&db, an_admin(&db).await, user.clone())
         .await
         .expect("create");
     audited.into_inner();
@@ -51,7 +51,7 @@ async fn u01_a_conflicting_create_writes_nothing() {
 
     let mut dup = a_user();
     dup.id = user.id; // force the conflict
-    let result = create_user(&db, an_admin(), dup).await;
+    let result = create_user(&db, an_admin(&db).await, dup).await;
     assert!(matches!(result, Err(StoreError::Conflict)));
 
     // No new audit row from the failed attempt.
@@ -65,7 +65,7 @@ async fn u01_injected_failure_before_append_rolls_back_the_user_insert() {
     let before_audit = latest_audit_action(&db).await;
 
     db.fault_injector().fail_before_next_append();
-    let result = create_user(&db, an_admin(), user.clone()).await;
+    let result = create_user(&db, an_admin(&db).await, user.clone()).await;
     assert!(result.is_err(), "injected failure must surface as Err");
 
     // The user insert really ran (it's before this injection
@@ -86,7 +86,7 @@ async fn u01_injected_failure_after_append_rolls_back_the_user_insert_and_the_ap
     let before_audit = latest_audit_action(&db).await;
 
     db.fault_injector().fail_after_next_append();
-    let result = create_user(&db, an_admin(), user.clone()).await;
+    let result = create_user(&db, an_admin(&db).await, user.clone()).await;
     assert!(result.is_err(), "injected failure must surface as Err");
 
     assert!(
@@ -569,22 +569,30 @@ async fn u05_a_fresh_change_to_auditor_records_fresh_step_up() {
 #[tokio::test]
 async fn u05_last_admin_guard_blocks_demotion_and_makes_no_change() {
     let db = fresh_db();
-    let (actor, session) = an_actor_session(&db).await;
     let mut only_admin = a_user();
     only_admin.role = crate::models::Role::Admin;
     only_admin.is_admin = true;
     repos::users::create(&db, &only_admin)
         .await
         .expect("create admin");
+    // RFC 155 D2/R2: the acting identity must itself be a real `Admin`
+    // row with a factor now, which an uncounted third party
+    // (`an_actor_session`) can no longer be -- the only admin this test
+    // may act as without inflating the count it asserts is `only_admin`
+    // itself, attempting to demote itself. The guard is the same
+    // "the system must always have an admin" invariant either way.
+    let t = Utc::now();
+    let session = a_session_for_stepped_up_at(&db, only_admin.id, t).await;
+    give_second_factor(&db, only_admin.id, session, t).await;
     let before_audit = latest_audit_action(&db).await;
 
     let result = change_user_role(
         &db,
-        actor,
+        only_admin.id,
         session,
         only_admin.id,
         crate::models::Role::User,
-        Utc::now(),
+        t,
     )
     .await;
     assert!(
@@ -659,7 +667,6 @@ async fn u05_promoting_a_user_is_never_blocked_by_the_last_admin_guard() {
 #[tokio::test]
 async fn u05_concurrent_demotions_of_the_last_two_admins_leave_exactly_one() {
     let db = fresh_db();
-    let (actor, session) = an_actor_session(&db).await;
     let mut admin_a = a_user();
     admin_a.role = crate::models::Role::Admin;
     admin_a.is_admin = true;
@@ -668,34 +675,44 @@ async fn u05_concurrent_demotions_of_the_last_two_admins_leave_exactly_one() {
     admin_b.is_admin = true;
     repos::users::create(&db, &admin_a).await.expect("create a");
     repos::users::create(&db, &admin_b).await.expect("create b");
+    // RFC 155 D2/R2: the acting identity must itself be a real `Admin`
+    // row with a factor now, which an uncounted third party
+    // (`an_actor_session`) can no longer be -- and a third, separate
+    // admin would change the guard's own arithmetic (three admins, not
+    // two, so demoting either target would never reach the "last one"
+    // threshold at all). Acting as `admin_a` keeps exactly the original
+    // two admins in play, at a new cost: if `admin_a`'s own demotion
+    // wins the race, the loser's transaction then finds its actor (also
+    // `admin_a`) no longer `Admin`, and is refused by `class_a_body`'s
+    // role check (`ConsoleRoleRequired`, not `ConsoleFactorRequired` --
+    // the architect's interim review, 2026-12-16, H1: the two conditions
+    // are distinct variants now) instead of U05's own guard -- an
+    // equally real refusal, just a different reason depending on which
+    // side of the race it lands.
+    let t = Utc::now();
+    let session = a_session_for_stepped_up_at(&db, admin_a.id, t).await;
+    give_second_factor(&db, admin_a.id, session, t).await;
+    let actor = admin_a.id;
 
     let handles: Vec<_> = [admin_a.id, admin_b.id]
         .into_iter()
         .map(|target| {
             let db = db.clone();
             tokio::spawn(async move {
-                change_user_role(
-                    &db,
-                    actor,
-                    session,
-                    target,
-                    crate::models::Role::User,
-                    Utc::now(),
-                )
-                .await
+                change_user_role(&db, actor, session, target, crate::models::Role::User, t).await
             })
         })
         .collect();
 
     let mut successes = 0;
-    let mut conflicts = 0;
+    let mut refusals = 0;
     for handle in handles {
         match handle.await.expect("task join") {
             Ok(audited) => {
                 audited.into_inner();
                 successes += 1;
             }
-            Err(StoreError::Conflict) => conflicts += 1,
+            Err(StoreError::Conflict | StoreError::ConsoleRoleRequired) => refusals += 1,
             Err(e) => panic!("unexpected error: {e}"),
         }
     }
@@ -705,14 +722,59 @@ async fn u05_concurrent_demotions_of_the_last_two_admins_leave_exactly_one() {
         "exactly one demotion must win the race, not zero and not both"
     );
     assert_eq!(
-        conflicts, 1,
-        "the loser must see the guard, not a silent success"
+        refusals, 1,
+        "the loser must be refused -- by U05's own guard, or by RFC 155's \
+         role check (its actor no longer `Admin`, if its own demotion is \
+         what won) -- not a silent success"
     );
     assert_eq!(
         repos::users::count_admins(&db).await.expect("count"),
         1,
         "the last admin must never be reachable via a race the pre-check missed"
     );
+}
+
+/// RFC 155 D2/R2, the architect's interim review (2026-12-16, H1):
+/// `class_a_body`'s console check is two distinct conditions, not one --
+/// an actor with no factor at all (`u37_web_needs_a_fresh_step_up`,
+/// `recovery.rs`, asserts `ConsoleFactorRequired`) is a different refusal
+/// from an actor who still holds one but whose role has moved off
+/// `Admin` since the door let it through (demoted mid-flight, or racing
+/// another demotion -- see `u05_concurrent_demotions_of_the_last_two_
+/// admins_leave_exactly_one`, above). This test is that second condition
+/// in isolation, on a command with no U05-shaped guard of its own, so
+/// nothing but `class_a_body` itself can be answering. If the two
+/// variants were ever collapsed back into one, this assertion is the one
+/// that would fail -- `u37`'s factor-less case already covers the other
+/// side, so the pair together proves the split, not just one direction
+/// of it.
+#[tokio::test]
+async fn console_check_role_no_longer_admin_is_console_role_required_not_console_factor_required() {
+    let db = fresh_db();
+    let (actor, _session) = an_admin_session(&db).await;
+    let mut target = a_user();
+    target.display_name = Some("Ann".into());
+    repos::users::create(&db, &target)
+        .await
+        .expect("create target");
+    db.with_conn(move |c| repos::users::set_role_within_tx(c, actor, crate::models::Role::User))
+        .await
+        .expect("demote the actor directly, bypassing change_user_role");
+    let before = audit_rows(&db).await;
+
+    let result = change_user_display_name(&db, actor, target.id, Some("Annie".into())).await;
+    match &result {
+        Err(StoreError::ConsoleRoleRequired) => {}
+        Err(e) => panic!(
+            "a factor-holding actor whose role is no longer Admin must be refused \
+             with ConsoleRoleRequired, not {e}"
+        ),
+        Ok(_) => panic!("expected ConsoleRoleRequired, got Ok"),
+    }
+
+    let row = repos::users::get(&db, target.id).await.expect("get");
+    assert_eq!(row.display_name, Some("Ann".into()), "nothing was written");
+    assert_eq!(audit_rows(&db).await, before, "no audit row either");
 }
 
 #[tokio::test]
@@ -777,7 +839,7 @@ async fn u38_display_name_change_updates_name_and_records_old_and_new() {
     repos::users::create(&db, &user).await.expect("create");
     let before = audit_rows(&db).await;
 
-    let audited = change_user_display_name(&db, an_admin(), user.id, Some("Annie".into()))
+    let audited = change_user_display_name(&db, an_admin(&db).await, user.id, Some("Annie".into()))
         .await
         .expect("display name change");
     audited.into_inner();
@@ -815,7 +877,8 @@ async fn u38_refuses_a_directory_user_inside_the_command() {
     .await;
     let before = audit_rows(&db).await;
 
-    let result = change_user_display_name(&db, an_admin(), user_id, Some("Hijacked".into())).await;
+    let result =
+        change_user_display_name(&db, an_admin(&db).await, user_id, Some("Hijacked".into())).await;
     assert!(result.is_err(), "a directory user's name must be refused");
 
     let row = repos::users::get(&db, user_id).await.expect("get");
@@ -836,7 +899,8 @@ async fn u38_injected_failure_before_append_rolls_back_the_display_name_change()
     let before_audit = latest_audit_action(&db).await;
 
     db.fault_injector().fail_before_next_append();
-    let result = change_user_display_name(&db, an_admin(), user.id, Some("Annie".into())).await;
+    let result =
+        change_user_display_name(&db, an_admin(&db).await, user.id, Some("Annie".into())).await;
     assert!(result.is_err(), "injected failure must surface as Err");
 
     let row = repos::users::get(&db, user.id).await.expect("get");
@@ -849,7 +913,7 @@ async fn u38_injected_failure_before_append_rolls_back_the_display_name_change()
 
     // Control: the same call, with no failure injected, really does
     // change the name.
-    change_user_display_name(&db, an_admin(), user.id, Some("Annie".into()))
+    change_user_display_name(&db, an_admin(&db).await, user.id, Some("Annie".into()))
         .await
         .expect("the control succeeds");
     let row = repos::users::get(&db, user.id).await.expect("get");
@@ -867,7 +931,7 @@ async fn u39_language_change_updates_language_and_records_old_and_new() {
     repos::users::create(&db, &user).await.expect("create");
     let before = audit_rows(&db).await;
 
-    let audited = change_user_language(&db, an_admin(), user.id, Some("ja".into()))
+    let audited = change_user_language(&db, an_admin(&db).await, user.id, Some("ja".into()))
         .await
         .expect("language change");
     audited.into_inner();
@@ -901,7 +965,7 @@ async fn u39_setting_language_to_none_clears_it() {
     user.preferred_lang = Some("ja".into());
     repos::users::create(&db, &user).await.expect("create");
 
-    change_user_language(&db, an_admin(), user.id, None)
+    change_user_language(&db, an_admin(&db).await, user.id, None)
         .await
         .expect("language change")
         .into_inner();
@@ -919,7 +983,7 @@ async fn u39_injected_failure_before_append_rolls_back_the_language_change() {
     let before_audit = latest_audit_action(&db).await;
 
     db.fault_injector().fail_before_next_append();
-    let result = change_user_language(&db, an_admin(), user.id, Some("ja".into())).await;
+    let result = change_user_language(&db, an_admin(&db).await, user.id, Some("ja".into())).await;
     assert!(result.is_err(), "injected failure must surface as Err");
 
     let row = repos::users::get(&db, user.id).await.expect("get");
@@ -932,7 +996,7 @@ async fn u39_injected_failure_before_append_rolls_back_the_language_change() {
 
     // Control: the same call, with no failure injected, really does
     // change the language.
-    change_user_language(&db, an_admin(), user.id, Some("ja".into()))
+    change_user_language(&db, an_admin(&db).await, user.id, Some("ja".into()))
         .await
         .expect("the control succeeds");
     let row = repos::users::get(&db, user.id).await.expect("get");

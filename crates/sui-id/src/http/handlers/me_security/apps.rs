@@ -23,6 +23,9 @@ pub async fn me_apps_get(
     let user = sui_id_store::repos::users::get(&app.db, user_id)
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)))?;
+    let holds_second_factor = sui_id_store::repos::users::holds_second_factor(&app.db, user_id)
+        .await
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
     let grants_raw = sui_id_store::repos::user_consent::list_for_user(&app.db, user_id)
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)))?;
@@ -49,6 +52,7 @@ pub async fn me_apps_get(
         dev_mode: app.is_dev_mode,
         username: user.username,
         role: user.role,
+        holds_second_factor,
     };
 
     let resp = Html(render_me_apps(data, None, lang)).into_response();

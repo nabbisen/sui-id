@@ -26,6 +26,9 @@ pub async fn password_change_get(
     let user = users::get(&app.db, user_id)
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)))?;
+    let holds_second_factor = users::holds_second_factor(&app.db, user_id)
+        .await
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
     let min_len = crate::handlers::password_min_len(&app)
         .await
         .map_err(HttpError::html)?;
@@ -34,6 +37,7 @@ pub async fn password_change_get(
         sui_id_web::PasswordChangeData {
             username: user.username,
             role: user.role,
+            holds_second_factor,
             revoke_others_default: true,
             password_min_length: min_len,
         },
@@ -113,6 +117,8 @@ pub async fn password_change_post(
         // Role doesn't matter for SelfActor; User is a safe floor.
         sui_id_store::models::Role::User,
         keep,
+        // RFC 155 D7: irrelevant to SelfActor, same as the role above.
+        false,
     )
     .into_self();
 
@@ -144,11 +150,15 @@ pub async fn password_change_post(
             let user = users::get(&app.db, user_id)
                 .await
                 .map_err(|e| HttpError::html(CoreError::from(e)))?;
+            let holds_second_factor = users::holds_second_factor(&app.db, user_id)
+                .await
+                .map_err(|e| HttpError::html(CoreError::from(e)))?;
             let token = csrf::ensure_token(&jar);
             let html = sui_id_web::render_password_change(
                 sui_id_web::PasswordChangeData {
                     username: user.username,
                     role: user.role,
+                    holds_second_factor,
                     revoke_others_default: revoke_others,
                     password_min_length: min_len,
                 },

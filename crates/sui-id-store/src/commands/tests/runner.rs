@@ -12,9 +12,12 @@ fn fresh_db() -> Database {
 /// The authorizing admin's `UserId` in tests that call `create_user` or
 /// the U38/U39 display-name/language commands — not a real `AdminActor`
 /// (this crate can't name that type), just the `UserId` its
-/// caller-discipline contract asks for.
-fn an_admin() -> UserId {
-    UserId::new()
+/// caller-discipline contract asks for. RFC 155 D2/R2: `class_a_body`
+/// now resolves this id's role and factor from the database, so (unlike
+/// before RFC 155) it must be a real row — [`an_admin_session`]'s,
+/// factor and all, with its session discarded.
+async fn an_admin(db: &Database) -> UserId {
+    an_admin_session(db).await.0
 }
 
 fn a_user() -> UserRow {

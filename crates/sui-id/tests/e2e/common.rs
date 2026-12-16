@@ -155,7 +155,7 @@ pub fn test_app_with_hibp() -> (
 }
 
 pub fn admin_actor_for(user_id: UserId) -> AdminActor {
-    Actor::from_session(user_id, Role::Admin, SessionId::new())
+    Actor::from_session(user_id, Role::Admin, SessionId::new(), true)
         .into_admin()
         .expect("admin actor")
 }
@@ -197,9 +197,14 @@ pub async fn create_user_with_password(
 /// A step-up-gated command re-reads that session in its transaction (RFC
 /// 102 B4), so an actor with an invented session id is refused there.
 pub fn admin_actor_on_session(user_id: UserId, session: &str) -> AdminActor {
-    Actor::from_session(user_id, Role::Admin, session.parse().expect("session id"))
-        .into_admin()
-        .expect("admin actor")
+    Actor::from_session(
+        user_id,
+        Role::Admin,
+        session.parse().expect("session id"),
+        true,
+    )
+    .into_admin()
+    .expect("admin actor")
 }
 
 /// Set the server-settings `hibp_mode` directly. Tests use this
@@ -477,18 +482,88 @@ pub async fn create_client_with_scopes(
     (codes[0].clone(), codes[1].clone())
 }
 
-/// Fetch a fresh CSRF token from any admin GET. The Set-Cookie value is
-/// the token; the same value goes in the form's `_csrf` field.
+/// Create a test client without going through `/admin/clients` at all --
+/// the system-principal path `create_client_as_system_principal` already
+/// uses for dev/seed data. Some fixtures (an OIDC flow driven by a
+/// password-only or otherwise no-factor console account, by design) need
+/// a client to exist but have no door-passing admin session to create it
+/// with; the admin console is not what they are testing. Same default
+/// scopes as [`create_client`].
+pub async fn create_client_no_admin(state: &AppState) -> (String, String) {
+    let spec = sui_id_core::admin::clients::CreateClientSpec {
+        name: "test-rp",
+        redirect_uris: &["https://rp.test/cb".to_owned()],
+        confidential: true,
+        allowed_scopes: "openid profile email",
+        post_logout_redirect_uris: &[],
+        consent_policy: sui_id_store::models::ConsentPolicy::default(),
+        homepage_uri: None,
+        privacy_policy_uri: None,
+        tos_uri: None,
+    };
+    let created = sui_id_core::admin::clients::create_client_as_system_principal(
+        &state.db,
+        &state.clock,
+        spec,
+        &state.caches,
+    )
+    .await
+    .expect("create client (system principal)");
+    (
+        created.row.id.to_string(),
+        created
+            .generated_secret
+            .expect("confidential client has a secret"),
+    )
+}
+
+/// Give `user_id` a confirmed, enabled TOTP secret directly -- RFC 155
+/// D7 provisioning, not an enrolment choice, for a fixture that needs a
+/// console account to hold a factor partway through (`into_admin`'s own
+/// door check reads live state, so this is enough on its own, with no
+/// session or sign-in side effect).
+pub async fn give_second_factor_directly(state: &AppState, user_id: UserId) {
+    sui_id_store::repos::user_totp::upsert_pending(
+        &state.db,
+        user_id,
+        b"e2e-fixture-totp-secret-placeholder",
+    )
+    .await
+    .expect("seed totp");
+    state
+        .db
+        .with_conn(move |c| {
+            Ok(c.execute(
+                "UPDATE user_totp SET enabled = 1 WHERE user_id = ?1",
+                [user_id.to_string()],
+            )?)
+        })
+        .await
+        .expect("enable seeded totp");
+}
+
+/// Fetch a fresh CSRF token from any signed-in GET. The Set-Cookie value
+/// is the token; the same value goes in the form's `_csrf` field.
+///
+/// RFC 155 D2: this used to hit `/admin`, which worked for *any*
+/// authenticated session because the CSRF cookie is set on every
+/// response (`with_csrf_cookie`), page-agnostic. Once the door started
+/// refusing a console account with no factor, that broke the one
+/// caller that most needs a CSRF token on exactly such a session --
+/// `enroll_mfa_for`, fetching one to *start* enrolling the first
+/// factor. `/me/security/overview` is self-service (`CurrentUser`, no
+/// console gate) and sets the same cookie, so it works before and
+/// after a factor exists.
 pub async fn fetch_csrf(state: &AppState, session_cookie: &str) -> String {
     let router = build_router(state.clone());
     let req = Request::builder()
         .method(Method::GET)
-        .uri("/admin")
+        .uri("/me/security/overview")
         .header(header::COOKIE, format!("sui_id_session={session_cookie}"))
         .body(Body::empty())
         .expect("req");
-    let resp = router.oneshot(req).await.expect("admin GET");
-    extract_set_cookie(resp.headers(), "sui_id_csrf").expect("csrf cookie on admin GET")
+    let resp = router.oneshot(req).await.expect("overview GET");
+    extract_set_cookie(resp.headers(), "sui_id_csrf").expect("csrf cookie on overview GET")
 }
 
 pub fn utf8_encode(s: &str) -> String {
@@ -607,6 +682,48 @@ pub fn urlencode(s: &str) -> String {
     utf8_encode(s)
 }
 
+/// The TOTP step a caller should submit, for an account whose replay
+/// cursor is `last_used_step`: the one chooser every TOTP-submitting
+/// helper in this file calls, so a fix to its logic reaches all of them
+/// at once (the architect's interim review, 2026-12-16, F1 -- before
+/// this function existed, `login_with_totp`, [`login_again_for_admin`]
+/// and `r152_q6c_select_account.rs`'s own `sign_in_as` each picked a
+/// step their own way).
+///
+/// The server accepts `its_own_now_step - 1 ..= its_own_now_step + 1`
+/// (RFC 6238's drift window, `sui-id-core/src/authn/totp.rs`) and only a
+/// step strictly past `last_used_step`. Between this function reading
+/// `state.clock` and the server reading it again when the code arrives,
+/// at most one 30-second boundary should ever pass -- but picking
+/// `now_step - 1` does not survive even that one crossing: if the
+/// server's own read has already moved to `now_step + 1`, its window
+/// becomes `now_step ..= now_step + 2`, which `now_step - 1` has already
+/// fallen out of, and the submission is refused. Starting the search at
+/// `now_step` instead survives exactly one forward crossing, because the
+/// server's window always still contains the step this function is
+/// looking at or the one right after it. Never choose `now_step - 1`.
+///
+/// Picks the smallest acceptable step; if none is free in the current
+/// window (the replay cursor is at or past `now_step + 1`), waits in
+/// bounded increments for the next one rather than submit a code the
+/// server can never accept.
+pub async fn choose_totp_step(state: &AppState, last_used_step: i64) -> i64 {
+    let mut attempts = 0;
+    loop {
+        let now_step = state.clock.now().timestamp() / 30;
+        if let Some(step) = (now_step..=now_step + 1).find(|s| *s > last_used_step) {
+            return step;
+        }
+        attempts += 1;
+        assert!(
+            attempts < 80,
+            "choose_totp_step: no acceptable TOTP step after 40s -- \
+             state.clock isn't advancing (a pinned MockClock?)"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+}
+
 /// Issue a fresh session for the given username/password by hitting
 /// `/admin/login` directly. The bootstrap helper already does the
 /// setup wizard; this is the path tests use to add a *parallel*
@@ -679,30 +796,7 @@ pub async fn login_again_for_admin(state: &AppState, username: &str, password: &
         .expect("mfa challenge get");
     let csrf = extract_set_cookie(challenge_resp.headers(), "sui_id_csrf")
         .expect("login_again_for_admin: csrf cookie set");
-    // The server only ever accepts `now_step - 1 ..= now_step + 1` (RFC
-    // 6238's drift window, `sui-id-core/src/authn/totp.rs`), and only a
-    // step strictly past the account's own replay cursor -- so a test
-    // calling this helper more than ~3 times for the same account
-    // within one real 30-second window (bootstrap login_with_totp,
-    // then two or more `login_again_for_admin`s back to back) can
-    // genuinely run out of acceptable steps until real time moves on.
-    // Pick the smallest still-acceptable step; if none is left in the
-    // current window, wait for the next one rather than submit a code
-    // the server can never accept.
-    let mut attempts = 0;
-    let step = loop {
-        let now_step = state.clock.now().timestamp() / 30;
-        if let Some(step) = (now_step - 1..=now_step + 1).find(|s| *s > totp_row.last_used_step) {
-            break step;
-        }
-        attempts += 1;
-        assert!(
-            attempts < 80,
-            "login_again_for_admin: no acceptable TOTP step after 40s -- \
-             state.clock isn't advancing (a pinned MockClock?)"
-        );
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-    };
+    let step = choose_totp_step(state, totp_row.last_used_step).await;
     let code = totp::code_for_step(&secret, step).await;
     let resp = build_router(state.clone())
         .oneshot(
@@ -958,10 +1052,17 @@ pub async fn login_with_totp(
     // against the app's clock (`sui-id-core/src/authn/mfa.rs`), and a
     // caller running under a `MockClock` pinned away from real time
     // needs this to agree with it (the architect's stop-report answer,
-    // 2026-12-15, §2 condition 4). +1 dodges the replay cursor an
-    // earlier enrolment step may already have advanced past -- the same
-    // nudge `mfa::mfa_enroll_then_login_with_totp_succeeds` uses.
-    let step = state.clock.now().timestamp() / 30 + 1;
+    // 2026-12-15, §2 condition 4). The real replay cursor, not a fixed
+    // `+1` nudge, dodges whatever an earlier enrolment step already
+    // advanced it past (`choose_totp_step`, F1).
+    let user = sui_id_store::repos::users::find_by_username(&state.db, username)
+        .await
+        .expect("login_with_totp: account exists");
+    let totp_row = sui_id_store::repos::user_totp::get(&state.db, user.id)
+        .await
+        .expect("totp lookup")
+        .expect("login_with_totp: MFA challenge with no confirmed TOTP factor");
+    let step = choose_totp_step(state, totp_row.last_used_step).await;
     let code = totp::code_for_step(&secret, step).await;
 
     let resp = build_router(state.clone())
@@ -992,7 +1093,7 @@ pub async fn login_with_totp(
 /// (`first_session`, from [`login_again_for_admin`] or the account's own
 /// first sign-in) a confirmed TOTP secret, and sign it back in through
 /// [`login_with_totp`]. Covers RFC 155's "an existing account" case, a
-/// sibling of [`complete_setup_and_login_with_factor`]'s "the
+/// sibling of [`complete_setup_and_login_with_secret`]'s "the
 /// setup-created administrator."
 pub async fn enroll_factor_and_relogin(
     state: &AppState,
@@ -1046,8 +1147,14 @@ pub async fn create_console_account_with_factor(
 /// as `000000` is not wrong for every secret and time: with
 /// `b"0123456789ABCDEF"` it was the right code at 2026-11-14 22:20:30 UTC,
 /// and a test that sent it as a wrong one failed then.
-pub async fn a_code_no_window_accepts(secret: &[u8]) -> String {
-    let now = chrono::Utc::now().timestamp() / 30;
+///
+/// Reads `state.clock`, not wall-clock `Utc::now()` (the architect's
+/// interim review, 2026-12-16, P1): the server verifies against the
+/// app's clock, so under a fixed `MockClock` the two must agree, or a
+/// "now" computed from real time can name a step the server's pinned
+/// clock still accepts.
+pub async fn a_code_no_window_accepts(state: &AppState, secret: &[u8]) -> String {
+    let now = state.clock.now().timestamp() / 30;
     let mut accepted = Vec::new();
     for step in now - 1..=now + 2 {
         accepted.push(sui_id_core::totp::code_for_step(secret, step).await);

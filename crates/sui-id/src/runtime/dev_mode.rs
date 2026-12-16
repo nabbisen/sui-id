@@ -41,8 +41,16 @@ use sui_id_core::setup::create_initial_admin;
 use sui_id_core::time::SharedClock;
 use sui_id_store::Database;
 use sui_id_store::crypto::MasterKey;
+use zeroize::Zeroize;
 
 // ---------- Public seed API ----------
+
+/// Published Base32 TOTP secret for the seeded dev-mode administrator
+/// (RFC 155 item 9) -- the Base32 of the ASCII bytes `sui-id-dev-mode-
+/// totp`, chosen to be typeable and recognisable, the same spirit as
+/// `admin-admin-admin` below. Not a real secret: it is printed in
+/// plain text on every dev-mode start.
+pub const DEV_ADMIN_TOTP_SECRET_B32: &str = "ON2WSLLJMQWWIZLWFVWW6ZDFFV2G65DQ";
 
 /// In-memory representation of one dev-mode admin/user/client
 /// (parsed from a TOML seed file or derived from CLI flags or
@@ -60,6 +68,15 @@ pub struct DevAdmin {
     pub password: String,
     pub email: Option<String>,
     pub display_name: Option<String>,
+    /// RFC 155 D6 (`0.100.0`, item 9): a Base32 TOTP secret, enabled
+    /// directly (see [`user_totp::seed_enabled`][seed]) so the seeded
+    /// admin already holds a second factor -- every console account
+    /// needs one (D2) and dev mode's whole point is a console reachable
+    /// without clicking through enrolment first. Overridable by the
+    /// seed's `[admin] totp_secret`, next to `password` above.
+    ///
+    /// [seed]: sui_id_store::repos::user_totp::seed_enabled
+    pub totp_secret: String,
 }
 
 #[derive(Debug, Clone)]
@@ -101,6 +118,7 @@ impl Default for DevSeed {
                 password: "admin-admin-admin".into(),
                 email: Some("admin@example.test".into()),
                 display_name: Some("Admin".into()),
+                totp_secret: DEV_ADMIN_TOTP_SECRET_B32.into(),
             },
             users: vec![
                 DevUser {
@@ -156,6 +174,7 @@ struct DevAdminToml {
     password: String,
     email: Option<String>,
     display_name: Option<String>,
+    totp_secret: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -192,6 +211,9 @@ impl DevSeedToml {
                 password: a.password,
                 email: a.email,
                 display_name: a.display_name,
+                totp_secret: a
+                    .totp_secret
+                    .unwrap_or_else(|| DEV_ADMIN_TOTP_SECRET_B32.into()),
             },
             None => defaults.admin,
         };
@@ -291,12 +313,19 @@ pub fn print_dev_warnings(bind: &str, seed_source: &str) {
 }
 
 /// Print a per-credential summary after seeding succeeds.
-pub fn print_seed_summary(seed: &DevSeed, outcome: &SeedOutcome, listen_addr: &str) {
+pub async fn print_seed_summary(seed: &DevSeed, outcome: &SeedOutcome, listen_addr: &str) {
     eprintln!();
     // RFC 047: tab-separated dev summary for easy terminal triple-click copy.
     eprintln!("==== sui-id dev summary =============================");
     eprintln!("listen\thttp://{listen_addr}");
     eprintln!("admin\t{}:{}", seed.admin.username, seed.admin.password);
+    eprintln!("admin totp (base32)\t{}", seed.admin.totp_secret);
+    if let Some(secret) = sui_id_core::totp::base32_decode(&seed.admin.totp_secret) {
+        eprintln!(
+            "admin totp (otpauth)\t{}",
+            sui_id_core::totp::otpauth_uri("sui-id", &seed.admin.username, &secret).await
+        );
+    }
     for u in &seed.users {
         eprintln!("user\t{}:{}", u.username, u.password);
     }
@@ -409,10 +438,7 @@ pub async fn apply_seed(
     setup_token: &str,
     seed: &DevSeed,
 ) -> Result<SeedOutcome> {
-    // Dev mode seeds the first admin directly, with no HTTP session for
-    // RFC 156's first-run window to attach to, so the proof
-    // `create_initial_admin` returns is dropped here, same as the CLI path.
-    let (created, _proof) = create_initial_admin(
+    let created = create_initial_admin(
         db,
         clock,
         setup_token,
@@ -425,6 +451,19 @@ pub async fn apply_seed(
     .await
     .context("creating dev-mode admin")?;
     let admin_id = created.user_id;
+
+    // RFC 155 D6/item 9: the seeded admin already holds a second
+    // factor, enabled directly (not through U12's step-up-gated
+    // `confirm_enrollment`) -- same reasoning as `update_hibp_mode`
+    // just below: a starting condition, not an administrator's own
+    // decision. Without this, every call below that needs an
+    // `AdminActor` would refuse at the door (RFC 155 D2).
+    let mut totp_secret = sui_id_core::totp::base32_decode(&seed.admin.totp_secret)
+        .context("decoding dev-mode admin totp_secret as Base32")?;
+    sui_id_store::repos::user_totp::seed_enabled(db, admin_id, &totp_secret, clock.now())
+        .await
+        .context("seeding dev-mode admin totp_secret")?;
+    totp_secret.zeroize();
 
     // RFC 149 Q3b §7 item 3: the three dev-mode claims ("HIBP off") were
     // false — nothing ever wrote `hibp_mode`, so it stayed at the
@@ -452,6 +491,8 @@ pub async fn apply_seed(
                 admin_id,
                 sui_id_store::models::Role::Admin,
                 sui_id_shared::ids::SessionId::new(),
+                // RFC 155 D2: seeded above, so this is not a guess.
+                true,
             )
             .into_admin()
             .unwrap_or_else(|_| unreachable!("dev-mode initial admin must be admin")),
@@ -546,6 +587,8 @@ pub async fn apply_seed(
                         admin_id,
                         sui_id_store::models::Role::Admin,
                         sui_id_shared::ids::SessionId::new(),
+                        // RFC 155 D2: seeded in `apply_seed`, above.
+                        true,
                     )
                     .into_admin()
                     .unwrap_or_else(|_| unreachable!("dev-mode initial admin must be admin"));

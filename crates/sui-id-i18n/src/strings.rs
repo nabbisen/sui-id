@@ -339,9 +339,28 @@ pub struct Strings {
     pub setup_done_lede: &'static str,
     pub setup_done_next_steps_title: &'static str,
     pub setup_done_next_step_register_clients: &'static str,
-    pub setup_done_next_step_enable_mfa: &'static str,
+    /// RFC 155's interim check, F5/F7: the next-step line naming that
+    /// the admin console needs two-factor authentication, with the same
+    /// verb ("set up") its button uses.
+    pub setup_done_next_step_two_factor: &'static str,
     pub setup_done_next_step_review_settings: &'static str,
-    pub setup_done_enter_admin: &'static str,
+    /// RFC 155's option C (`0.100.0`): names the two console settings
+    /// (by the console's own existing headings) the wizard used to ask
+    /// for and no longer does, with no value shown -- `/setup/done`
+    /// needs no sign-in, and a value here would leak the HIBP mode to
+    /// anyone. Each path arg is `sui_id_web::layout::nav_path(item, t)`
+    /// (RFC 155's F5-F10 check, F11), so a renamed *or regrouped* menu
+    /// item renames the sentence -- not just a renamed one. Args, in
+    /// order: the language setting's label, its path; the breach-check
+    /// setting's label, its path.
+    pub setup_done_console_settings_note: fn(&str, &str, &str, &str) -> String,
+    /// RFC 155 D2/D3: the done page's one button, retargeted from the
+    /// admin console to `/me/security/overview` -- the same page and
+    /// the same line D2 sends every factor-less console request to
+    /// (RFC 155's interim check, F5) -- since the console refuses a
+    /// console account with no factor and the wizard's administrator
+    /// never has one yet.
+    pub setup_done_set_up_two_factor: &'static str,
     pub setup_not_complete_title: &'static str,
     pub setup_not_complete_lede: &'static str,
     pub setup_password_mismatch: &'static str,
@@ -356,27 +375,6 @@ pub struct Strings {
     /// Generic fallback flash text for an otherwise-unmapped
     /// setup-wizard error (e.g. an internal storage failure).
     pub setup_generic_failure: &'static str,
-
-    // ---- RFC 012: Setup wizard — Language step ----
-    pub setup_step_lang: &'static str,
-    pub setup_lang_title: &'static str,
-    pub setup_lang_lede: &'static str,
-    pub setup_lang_field_label: &'static str,
-    pub setup_lang_default_note: &'static str,
-    pub setup_lang_submit: &'static str,
-
-    // ---- RFC 012: Setup wizard — HIBP step ----
-    pub setup_step_hibp: &'static str,
-    pub setup_hibp_step_title: &'static str,
-    pub setup_hibp_step_lede: &'static str,
-    pub setup_hibp_option_off: &'static str,
-    pub setup_hibp_option_off_desc: &'static str,
-    pub setup_hibp_option_warn: &'static str,
-    pub setup_hibp_option_warn_desc: &'static str,
-    pub setup_hibp_option_block: &'static str,
-    pub setup_hibp_option_block_desc: &'static str,
-    pub setup_hibp_step_default_note: &'static str,
-    pub setup_hibp_step_submit: &'static str,
 
     // ---- Step-up auth ----
     pub step_up_title: &'static str,
@@ -973,7 +971,9 @@ pub struct Strings {
     pub dashboard_warn_smtp: &'static str,
     pub dashboard_warn_hibp: &'static str,
     pub dashboard_warn_cookie_insecure: &'static str,
-    pub dashboard_warn_admins_no_mfa: fn(usize) -> String,
+    /// RFC 155 D8: counts auditors too (not just administrators), and
+    /// says *two-factor authentication*, never *MFA*.
+    pub dashboard_warn_console_no_factor: fn(usize) -> String,
     pub dashboard_warn_old_signing_key: fn(i64) -> String,
     pub dashboard_warn_outbox_stuck: fn(usize) -> String,
     /// The dashboard's sign-in chart ranges (RFC 149 Q3's review: these
@@ -1280,7 +1280,6 @@ pub struct Strings {
     pub recovery_refused_target_disabled: &'static str,
     pub recovery_refused_target_deleted: &'static str,
     pub recovery_refused_throttled: &'static str,
-    pub recovery_refused_needs_second_factor: &'static str,
 
     // ---- /me/security tabs (RFC 040) ----
     pub me_tab_overview: &'static str,
@@ -1301,6 +1300,11 @@ pub struct Strings {
     // Overview tab
     /// RFC 149 §3 / Q3 §1 layer 1: the page's own purpose line.
     pub me_overview_lede: &'static str,
+    /// RFC 155 D2/D8: the account page's own line, in place of *"Open
+    /// admin console →"*, for a console account (Admin or Auditor) with
+    /// no second factor. Says *admin console* and *two-factor
+    /// authentication*, and nothing else for either (D8).
+    pub me_overview_console_needs_factor: &'static str,
     pub me_overview_section_status: &'static str,
     pub me_overview_section_activity: &'static str,
     /// "Showing the newest {n}." RFC 149 Q5 §1: no page lists this
@@ -1491,7 +1495,6 @@ pub struct Strings {
     pub users_label_display_name: &'static str,
     pub users_label_email: &'static str,
     pub users_create_password_note: &'static str,
-    pub users_create_needs_second_factor: &'static str,
 
     // ---- Admin: Client edit (RFC 051) ----
     pub client_edit_title: &'static str,
@@ -1647,6 +1650,11 @@ pub struct Strings {
     pub confirm_role_change_impact_to_auditor: &'static str,
     pub confirm_role_change_impact_to_user: &'static str,
     pub confirm_role_change_button: &'static str,
+    /// RFC 155 D8: shown as the confirm screen's own `notice` paragraph
+    /// when promoting an account with no second factor into a console
+    /// role (Admin or Auditor). The promotion is not refused -- an
+    /// administrator cannot enrol a factor for someone else.
+    pub confirm_role_change_target_no_factor: fn(&str) -> String,
     // reset MFA
     pub confirm_reset_mfa_title: &'static str,
     pub confirm_reset_mfa_impact: &'static str,

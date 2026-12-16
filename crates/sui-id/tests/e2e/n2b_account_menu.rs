@@ -304,38 +304,20 @@ async fn mfa_setup_renders_the_account_menu() {
     assert_account_menu(&html, "POST /me/security/mfa/enroll/start");
 }
 
-/// `render_recovery_link_refused` (`recovery_link.rs`): a freshly
-/// set-up admin holds no second factor, so RFC 103 D6 refuses the
-/// issuance outright (`NeedsSecondFactor`) — reachable with no
-/// further setup.
+/// `render_recovery_link_refused` (`recovery_link.rs`): an administrator
+/// cannot issue themselves a recovery link (`TargetIsSelf`) — reachable
+/// with no further setup. RFC 155 D2/item 8: the no-factor refusal this
+/// test used to drive (`NeedsSecondFactor`) is gone; the door now
+/// refuses a no-factor administrator before any admin page, this one
+/// included, so it can no longer reach `recovery_refused_page` at all.
 #[tokio::test]
 async fn recovery_link_refused_renders_the_account_menu() {
-    let state = test_app();
-    // The test's own point (see the doc comment above): the admin must
-    // genuinely hold no factor for D6's refusal to fire.
-    let session = complete_setup_and_login_without_second_factor(&state).await;
-    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
-        .await
-        .expect("admin user");
-    let target = create_user_with_password(
-        &state.db,
-        &sui_id_core::time::system_clock(),
-        &admin_actor_for(admin.id),
-        sui_id_core::admin::CreateUserSpec {
-            username: "n2b-recovery-target",
-            display_name: None,
-            email: None,
-            is_admin: false,
-        },
-        "n2b-recovery-password-1",
-    )
-    .await
-    .expect("create target user");
-    let csrf = fetch_csrf(&state, &session).await;
+    let a = super::r103_stage3::admin().await;
+    let csrf = fetch_csrf(&a.state, &a.session).await;
     let resp = post_form(
-        &state,
-        &format!("/admin/users/{}/recovery-link", target.id),
-        &session,
+        &a.state,
+        &format!("/admin/users/{}/recovery-link", a.id),
+        &a.session,
         &csrf,
         &format!(
             "_csrf={csrf}&_confirmed=1&reason={}",
@@ -343,9 +325,8 @@ async fn recovery_link_refused_renders_the_account_menu() {
         ),
     )
     .await;
-    // RFC 103 D6's refusal page: the issuing admin holds no second
-    // factor, which `recovery_refused_page` maps to 403 — a full
-    // rendered page, not an empty error response.
+    // `TargetIsSelf`'s refusal page: `recovery_refused_page` maps it to
+    // 403 -- a full rendered page, not an empty error response.
     assert_eq!(resp.status(), StatusCode::FORBIDDEN);
     let body = read_body(resp.into_body()).await;
     let html = String::from_utf8_lossy(&body).to_string();

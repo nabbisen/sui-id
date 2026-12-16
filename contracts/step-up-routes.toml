@@ -383,20 +383,6 @@ reason = "this route is the step-up mechanism itself, for a federated account"
 
 [[route]]
 method = "POST"
-path = "/setup/lang"
-handler = "setup::lang_post"
-class = "ungated"
-reason = "the first-run window gates it, not step-up; there is no administrator yet to prove freshness for"
-
-[[route]]
-method = "POST"
-path = "/setup/hibp"
-handler = "setup::hibp_post"
-class = "ungated"
-reason = "the first-run window gates it; the command's own FirstRun authority re-checks that window inside its transaction"
-
-[[route]]
-method = "POST"
 path = "/oauth2/consent"
 handler = "oidc::consent_post"
 class = "ungated"

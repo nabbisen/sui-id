@@ -78,6 +78,35 @@ pub async fn upsert_pending(
     }).await
 }
 
+/// Insert an already-confirmed TOTP enrolment directly, bypassing
+/// `confirm_enrollment`/U12's step-up proof and audit record. RFC 155's
+/// dev-mode factor seeding (item 9) is the one caller: a developer-
+/// chosen starting condition, not an administrator's decision about
+/// it -- the same reasoning `server_settings::update_hibp_mode`'s own
+/// dev-mode caller already gives for its direct write. No recovery
+/// codes are generated; a seeded account that needs them regenerates
+/// for real, through U14. This is a write, not a read of "does this
+/// account hold a factor", so it is not one of RFC 155 D7's two
+/// allowed readers and the source scan does not look for it.
+pub async fn seed_enabled(
+    db: &Database,
+    user_id: UserId,
+    plaintext_secret: &[u8],
+    now: DateTime<Utc>,
+) -> StoreResult<()> {
+    let enc = crate::crypto::seal(db.key(), plaintext_secret, AAD)?;
+    db.with_conn(move |conn| {
+        conn.execute(
+            "INSERT OR REPLACE INTO user_totp \
+             (user_id, secret_enc, enabled, recovery_codes_enc, last_used_step, created_at, confirmed_at) \
+             VALUES (?1, ?2, 1, NULL, 0, ?3, ?3)",
+            params![user_id.to_string(), enc, now],
+        )?;
+        Ok(())
+    })
+    .await
+}
+
 /// Decrypt and return the raw TOTP secret. Caller must zero the buffer.
 pub async fn decrypt_secret(db: &Database, row: &UserTotpRow) -> StoreResult<Vec<u8>> {
     crate::crypto::open(db.key(), &row.secret_enc, AAD)

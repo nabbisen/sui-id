@@ -30,7 +30,11 @@ fn decode_jwt_payload(jwt: &str) -> serde_json::Value {
 /// /token response and decode the ID token claims so individual tests
 /// can assert on `acr` / `amr`.
 async fn drive_to_id_token_claims(state: &AppState, session_cookie: &str) -> serde_json::Value {
-    let (client_id, client_secret) = create_client(state, session_cookie).await;
+    // RFC 155 D2: the client is fixture data for the acr/amr claim this
+    // test is about, not itself under test, and at least one caller's
+    // session (the password-only case) holds no factor and so cannot
+    // reach the admin console's own create-client page.
+    let (client_id, client_secret) = create_client_no_admin(state).await;
     let (verifier, challenge) = pkce_pair();
     let auth_url = format!(
         "/oauth2/authorize?client_id={client_id}&redirect_uri=https%3A%2F%2Frp.test%2Fcb\
