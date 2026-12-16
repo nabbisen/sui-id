@@ -188,12 +188,9 @@ async fn sign_in_as(
         let csrf = extract_set_cookie(challenge_resp.headers(), "sui_id_csrf")
             .expect("sign_in_as: csrf cookie set");
         let secret = decode_b32(secret_b32);
-        // See `common::login_again_for_admin`: the server only accepts a
-        // step in `now_step - 1 ..= now_step + 1` AND strictly past the
-        // account's own replay cursor, so a naive `+1` nudge can collide
-        // with a step the bootstrap login already consumed. Pick the
-        // smallest still-acceptable step; wait for the next window if
-        // none is currently free.
+        // `common::choose_totp_step` (F1): the one chooser every
+        // TOTP-submitting helper calls, so a step the bootstrap login
+        // already consumed is never resubmitted.
         let user = sui_id_store::repos::users::find_by_username(&state.db, username)
             .await
             .expect("sign_in_as: account exists");
@@ -201,21 +198,7 @@ async fn sign_in_as(
             .await
             .expect("totp lookup")
             .expect("sign_in_as: MFA challenge with no confirmed TOTP factor");
-        let mut attempts = 0;
-        let step = loop {
-            let now_step = state.clock.now().timestamp() / 30;
-            if let Some(step) = (now_step - 1..=now_step + 1).find(|s| *s > totp_row.last_used_step)
-            {
-                break step;
-            }
-            attempts += 1;
-            assert!(
-                attempts < 80,
-                "sign_in_as: no acceptable TOTP step after 40s -- \
-                 state.clock isn't advancing (a pinned MockClock?)"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-        };
+        let step = choose_totp_step(state, totp_row.last_used_step).await;
         let code = totp::code_for_step(&secret, step).await;
         let resp = build_router(state.clone())
             .oneshot(

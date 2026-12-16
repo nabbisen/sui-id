@@ -32,7 +32,7 @@ pub fn render_me_language(
         let cur3 = cur.clone();
         let cur4 = cur.clone();
         view! {
-            <Shell title=t.me_language_title.to_string() nav=Chrome::for_person(shell.username, shell.role) lang=lang csrf_token=csrf_token.clone()>
+            <Shell title=t.me_language_title.to_string() nav=Chrome::for_person(shell.username, shell.role, shell.holds_second_factor) lang=lang csrf_token=csrf_token.clone()>
                 <header class="page-header">
                     <h1 class="page-header__title">{t.me_language_title}</h1>
                     <p class="page-header__lede">{t.me_language_lede}</p>

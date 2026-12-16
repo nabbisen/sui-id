@@ -41,16 +41,10 @@ const PENDING_MFA_TTL_SECS: i64 = 5 * 60;
 /// True if the user must complete a second factor before a session is
 /// issued. Either TOTP enrolment or at least one registered WebAuthn
 /// credential counts; the user picks which factor to present at the
-/// challenge page.
+/// challenge page. RFC 155 D7: one of the named copies of this fact,
+/// now a thin name over `users::holds_second_factor`.
 pub async fn is_mfa_enabled(db: &Database, user_id: UserId) -> CoreResult<bool> {
-    let totp_on = user_totp::get(db, user_id)
-        .await?
-        .map(|r| r.enabled)
-        .unwrap_or(false);
-    if totp_on {
-        return Ok(true);
-    }
-    crate::webauthn::has_credentials(db, user_id).await
+    Ok(sui_id_store::repos::users::holds_second_factor(db, user_id).await?)
 }
 
 // ----- enrolment ---------------------------------------------------------

@@ -15,9 +15,12 @@
 # And every command the code declares has a row saying `sealed = true`.
 #
 # `event` lists the audit event names the command can emit; `descriptor` lists
-# the `EventDescriptor` statics they come from. Both are derived, never written
-# by hand: `python3.14 scripts/check-write-commands.py --root . --inventory
-# contracts/write-commands.toml --fix` rewrites them from the code.
+# the `EventDescriptor` statics they come from. `self_service` is RFC 155 D2's
+# own declaration (`actor: self_service;`): true exempts the command from the
+# console door/commit check when its subject equals its actor, false means it
+# is always checked when an actor is present. All three are derived, never
+# written by hand: `cargo xtask audit-structure --fix` rewrites them from the
+# code.
 #
 # `status` says what the row's `files` are:
 #   implemented    code exists and implements what the row describes
@@ -52,6 +55,13 @@
 # `commands::update_federation_provider_allowed_origins` are deleted, no
 # caller left anywhere in `crates/`. The retirement is recorded in
 # command-inventory.md.
+#
+# S12 (open the first-run window) has no row: RFC 155's option C
+# (`0.100.0`, 2026-12-16) removed the setup wizard's language/HIBP steps
+# and the first-run window they used entirely. `commands::
+# open_first_run_window` and `InitialAdminCreated` are deleted, no
+# caller left anywhere in `crates/`. The retirement is recorded in
+# command-inventory.md.
 
 [[command]]
 id = "U01"
@@ -65,6 +75,7 @@ files = ["crates/sui-id-store/src/repos/users.rs"]
 test_id = "`u01_creates_the_user_and_no_credential`, `u01_injected_failure_before_append_rolls_back_the_user_insert`, `u01_injected_failure_after_append_rolls_back_the_user_insert_and_the_append`"
 event = ["user.create"]
 descriptor = ["U01_CREATE"]
+self_service = false
 
 [[command]]
 id = "U02"
@@ -78,6 +89,7 @@ files = ["crates/sui-id-store/src/repos/users.rs", "crates/sui-id-store/src/repo
 test_id = "`u02_disable_flips_flag_revokes_session_and_records_reason`, `u02_injected_failure_before_append_rolls_back_disable_and_session_revoke`"
 event = ["user.disable"]
 descriptor = ["U02_DISABLE"]
+self_service = false
 
 [[command]]
 id = "U03"
@@ -91,6 +103,7 @@ files = ["crates/sui-id-store/src/repos/users.rs"]
 test_id = "`u03_enable_clears_disabled_flag_and_appends_event`, `u03_injected_failure_before_append_rolls_back_the_enable`"
 event = ["user.enable"]
 descriptor = ["U03_ENABLE"]
+self_service = false
 
 [[command]]
 id = "U04"
@@ -104,6 +117,7 @@ files = ["crates/sui-id-store/src/repos/users.rs", "crates/sui-id-store/src/repo
 test_id = "`u04_delete_soft_deletes_revokes_session_and_records_reason`, `u04_injected_failure_before_append_rolls_back_delete_and_session_revoke`"
 event = ["user.delete"]
 descriptor = ["U04_DELETE"]
+self_service = false
 
 [[command]]
 id = "U05"
@@ -117,6 +131,7 @@ files = ["crates/sui-id-store/src/repos/users.rs"]
 test_id = "`u05_role_change_updates_role_and_records_old_and_new_role`, `u05_injected_failure_before_append_rolls_back_the_role_change`, `u05_refuses_a_stale_session_and_makes_no_change`, `u05_last_admin_guard_blocks_demotion_and_makes_no_change`"
 event = ["user.role_change"]
 descriptor = ["U05_ROLE_CHANGE"]
+self_service = false
 
 [[command]]
 id = "U07"
@@ -130,6 +145,7 @@ files = ["crates/sui-id-store/src/repos/user_totp.rs", "crates/sui-id-store/src/
 test_id = "`u07_reset_removes_totp_and_passkeys_and_appends_event`, `u07_injected_failure_before_append_rolls_back_totp_and_passkey_removal`"
 event = ["mfa.admin_reset"]
 descriptor = ["U07_ADMIN_RESET"]
+self_service = false
 
 [[command]]
 id = "U08"
@@ -143,6 +159,7 @@ files = ["crates/sui-id-store/src/repos/users.rs"]
 test_id = "`u08_unlock_clears_lockout_and_appends_actorless_event`, `u08_injected_failure_before_append_rolls_back_the_unlock`"
 event = ["admin.user.unlock"]
 descriptor = ["U08_UNLOCK"]
+self_service = false
 
 [[command]]
 id = "U09"
@@ -156,6 +173,7 @@ files = ["crates/sui-id-store/src/repos/credentials.rs", "crates/sui-id-store/sr
 test_id = "`u09_change_with_sweep_revokes_others_keeps_current_and_appends_counts`, `u09_injected_failure_before_append_rolls_back_credential_and_revocations`, `u09_injected_failure_leaves_the_counter_and_the_lock_exactly_as_they_were`"
 event = ["auth.password.changed_self"]
 descriptor = ["U09_CHANGED_SELF"]
+self_service = true
 
 [[command]]
 id = "U10"
@@ -169,6 +187,7 @@ files = ["crates/sui-id-store/src/repos/password_reset_tokens.rs", "crates/sui-i
 test_id = "`u10_completion_swaps_credential_consumes_token_and_revokes_everything`, `u10_injected_failure_before_append_rolls_back_everything`, `u10_injected_failure_leaves_the_counter_and_the_lock_exactly_as_they_were`"
 event = ["auth.password.reset_completed"]
 descriptor = ["U10_RESET_COMPLETED"]
+self_service = false
 
 [[command]]
 id = "U11"
@@ -182,6 +201,7 @@ files = ["crates/sui-id-store/src/repos/email_change_requests.rs", "crates/sui-i
 test_id = "`u11_records_a_new_request_and_cancels_none_when_there_is_no_earlier_one`, `u11_a_second_request_cancels_the_first`, `u11_an_address_already_in_use_inserts_a_row_born_cancelled`, `u11_refuses_a_directory_target_inside_its_own_transaction`, `u11_refuses_an_administrator_naming_their_own_account`, `u11_address_in_use_and_a_real_request_both_record_ok`, `u11_injected_failure_before_append_rolls_back_the_request`, `u11_refuses_a_stale_session_and_makes_no_change`"
 event = ["auth.email.change_requested", "user.email_change_requested"]
 descriptor = ["U11_SELF", "U11_ADMIN"]
+self_service = true
 
 [[command]]
 id = "U12"
@@ -195,6 +215,7 @@ files = ["crates/sui-id-store/src/repos/user_totp.rs"]
 test_id = "`u12_injected_failure_before_append_leaves_enrollment_unconfirmed`, `u12_refuses_a_stale_session_and_makes_no_change`"
 event = ["auth.mfa.factor_added"]
 descriptor = ["MFA_FACTOR_ADDED"]
+self_service = true
 
 [[command]]
 id = "U13"
@@ -208,6 +229,7 @@ files = ["crates/sui-id-store/src/commands.rs", "crates/sui-id-store/src/repos/u
 test_id = "`u13_injected_failure_before_append_leaves_totp_enrolled`, `u13_against_a_user_with_no_totp_is_notfound_and_writes_no_record`, `u13_refuses_a_stale_session_and_makes_no_change`"
 event = ["auth.mfa.factor_removed"]
 descriptor = ["MFA_FACTOR_REMOVED"]
+self_service = true
 
 [[command]]
 id = "U14"
@@ -221,6 +243,7 @@ files = ["crates/sui-id-store/src/repos/user_totp.rs"]
 test_id = "`u14_injected_failure_before_append_leaves_the_recovery_codes_unchanged`, `u14_refuses_a_stale_session_and_makes_no_change`"
 event = ["auth.mfa.factor_added"]
 descriptor = ["MFA_FACTOR_ADDED"]
+self_service = true
 
 [[command]]
 id = "U15"
@@ -234,6 +257,7 @@ files = ["crates/sui-id-store/src/repos/user_webauthn_credentials.rs"]
 test_id = "`u15_injected_failure_before_append_registers_no_passkey`, `u15_refuses_a_stale_session_and_registers_no_passkey`"
 event = ["auth.mfa.factor_added"]
 descriptor = ["MFA_FACTOR_ADDED"]
+self_service = true
 
 [[command]]
 id = "U16"
@@ -247,6 +271,7 @@ files = ["crates/sui-id-store/src/commands.rs", "crates/sui-id-store/src/repos/u
 test_id = "`u16_injected_failure_before_append_leaves_the_passkey_in_place`, `u16_against_a_nonexistent_credential_is_notfound_and_writes_no_record`, `u16_refuses_a_stale_session_and_makes_no_change`"
 event = ["auth.mfa.factor_removed"]
 descriptor = ["MFA_FACTOR_REMOVED"]
+self_service = true
 
 [[command]]
 id = "U17"
@@ -260,6 +285,7 @@ files = ["crates/sui-id-store/src/commands.rs", "crates/sui-id-store/src/repos/u
 test_id = "`u17_injected_failure_before_append_leaves_the_nickname_unchanged`, `u17_against_a_nonexistent_credential_is_notfound_and_writes_no_record`"
 event = ["auth.mfa.factor_renamed"]
 descriptor = ["MFA_FACTOR_RENAMED"]
+self_service = true
 
 [[command]]
 id = "U18"
@@ -273,6 +299,7 @@ files = ["crates/sui-id-store/src/commands.rs", "crates/sui-id-store/src/repos/s
 test_id = "`u18_idle_timeout_injected_failure_before_append_leaves_session_live`, `u18_self_signout_and_self_service_record_their_own_trigger`"
 event = ["auth.session.revoked"]
 descriptor = ["U18_SESSION_REVOKED"]
+self_service = true
 
 [[command]]
 id = "U19"
@@ -286,6 +313,7 @@ files = ["crates/sui-id-store/src/commands.rs", "crates/sui-id-store/src/repos/s
 test_id = "`u19_rp_initiated_injected_failure_before_append_leaves_sessions_live`, `u19_rp_initiated_via_session_records_the_user_as_actor`, `u19_rp_initiated_via_id_token_hint_records_no_actor`, `u19_self_service_except_keeps_the_named_session_and_counts_the_rest`, `u19_with_no_other_sessions_counts_zero_and_still_records_the_attempt`, `u19_self_service_refuses_a_stale_session_and_makes_no_change`"
 event = ["auth.sessions.revoked"]
 descriptor = ["U19_SESSIONS_REVOKED"]
+self_service = true
 
 [[command]]
 id = "U20"
@@ -299,6 +327,7 @@ files = ["crates/sui-id-store/src/commands.rs", "crates/sui-id-store/src/repos/u
 test_id = "`u20_revokes_the_grant_and_every_refresh_token_for_the_client`, `u20_with_no_refresh_tokens_still_revokes_the_grant`, `u20_against_a_nonexistent_grant_is_notfound_and_writes_no_record`, `u20_injected_failure_before_append_leaves_the_grant_and_tokens_live`"
 event = ["auth.consent.revoked"]
 descriptor = ["CONSENT_REVOKED"]
+self_service = true
 
 [[command]]
 id = "U21"
@@ -312,6 +341,7 @@ files = ["crates/sui-id-store/src/commands.rs", "crates/sui-id-store/src/repos/u
 test_id = "`u21_a_first_approval_is_granted_and_stores_the_scopes`, `u21_a_scope_change_to_an_existing_grant_is_recorded_as_updated`, `u21_injected_failure_before_append_leaves_no_grant_stored`"
 event = ["auth.consent.granted"]
 descriptor = ["CONSENT_GRANTED"]
+self_service = true
 
 [[command]]
 id = "U22"
@@ -325,6 +355,7 @@ files = ["crates/sui-id-store/src/repos/users.rs", "crates/sui-id-store/src/comm
 test_id = "`u22_below_threshold_emits_failure_not_lockout`, `u22_injected_failure_before_append_rolls_back_the_counter_and_the_lock`"
 event = ["auth.login.failure", "auth.lockout"]
 descriptor = ["U22_FAILURE", "U22_LOCKOUT"]
+self_service = false
 
 [[command]]
 id = "U24"
@@ -471,6 +502,7 @@ files = ["crates/sui-id-store/src/repos/email_change_requests.rs", "crates/sui-i
 test_id = "`u44_confirms_and_revokes_outstanding_reset_and_verification_tokens`, `u44_refuses_another_accounts_request_without_consuming_it`, `u44_refuses_and_cancels_when_the_address_was_taken_since_the_request`, `u44_injected_failure_before_append_rolls_back_the_change`"
 event = ["auth.email.changed"]
 descriptor = ["U44_CHANGED"]
+self_service = true
 
 [[command]]
 id = "U45"
@@ -484,6 +516,7 @@ files = ["crates/sui-id-store/src/repos/email_change_requests.rs"]
 test_id = "`u45_cancels_the_live_request_and_records_one_event`, `u45_cancelling_nothing_is_not_an_error`, `u45_admin_cancellation_records_the_admin_event_variant`, `u45_injected_failure_before_append_rolls_back_the_cancel`"
 event = ["auth.email.change_cancelled", "user.email_change_cancelled"]
 descriptor = ["U45_SELF", "U45_ADMIN"]
+self_service = true
 
 [[command]]
 id = "U46"
@@ -519,6 +552,7 @@ files = ["crates/sui-id-store/src/repos/users.rs", "crates/sui-id-store/src/repo
 test_id = "`r102_l01_*`, `r102_a7_*` (e2e)"
 event = ["auth.login.success"]
 descriptor = ["L01_SUCCESS"]
+self_service = true
 
 [[command]]
 id = "L02"
@@ -532,6 +566,7 @@ files = ["crates/sui-id-store/src/repos/login_pending_mfa.rs", "crates/sui-id-st
 test_id = "`r102_l02_*` (e2e)"
 event = ["auth.mfa.success"]
 descriptor = ["L02_SUCCESS"]
+self_service = true
 
 [[command]]
 id = "L07"
@@ -545,6 +580,7 @@ files = ["crates/sui-id-store/src/repos/users.rs", "crates/sui-id-store/src/repo
 test_id = "`r102_l07_*` (e2e)"
 event = ["auth.mfa.failure", "auth.mfa.lockout"]
 descriptor = ["L07_FAILURE", "L07_LOCKOUT"]
+self_service = true
 
 [[command]]
 id = "L03"
@@ -558,6 +594,7 @@ files = ["crates/sui-id-store/src/repos/users.rs", "crates/sui-id-store/src/repo
 test_id = "`r102_l03_*` (e2e)"
 event = ["auth.login.success"]
 descriptor = ["L01_SUCCESS"]
+self_service = true
 
 [[command]]
 id = "L08"
@@ -571,6 +608,7 @@ files = ["crates/sui-id-store/src/repos/users.rs", "crates/sui-id-store/src/repo
 test_id = "`l08_injected_failure_before_append_rolls_back_everything`, `ldap_returning_user_with_a_factor_gets_the_mfa_step` (e2e)"
 event = ["auth.login.password_ok_mfa_required"]
 descriptor = ["L08_PENDING_MFA"]
+self_service = true
 
 [[command]]
 id = "L04"
@@ -584,6 +622,7 @@ files = ["crates/sui-id-store/src/repos/users.rs", "crates/sui-id-store/src/repo
 test_id = "`r102_l04_*` (e2e)"
 event = ["auth.federation.signin.success"]
 descriptor = ["L04_SUCCESS"]
+self_service = true
 
 [[command]]
 id = "L05"
@@ -597,6 +636,7 @@ files = ["crates/sui-id-store/src/repos/sessions.rs", "crates/sui-id-store/src/r
 test_id = "`r102_l05_*`, `r102_bf5_*` (e2e); `commands::tests::runner::login::l05_federated_proof_rolls_back_once_a_second_factor_has_appeared`, `::l05_federated_proof_rolls_back_once_the_link_has_been_removed` (RFC 154 stage 2)"
 event = ["auth.step_up.success"]
 descriptor = ["L05_SUCCESS"]
+self_service = true
 
 [[command]]
 id = "L06"
@@ -610,6 +650,7 @@ files = ["crates/sui-id-store/src/repos/sessions.rs"]
 test_id = "`r102_l06_*` (e2e)"
 event = ["auth.step_up.failure", "auth.step_up.session_revoked"]
 descriptor = ["L06_FAILURE", "L06_SESSION_REVOKED"]
+self_service = true
 
 [[command]]
 id = "U36"
@@ -634,6 +675,7 @@ files = ["crates/sui-id-store/src/repos/password_reset_tokens.rs"]
 test_id = "`u37_*` (store), `r103_s3_*` and `r103_s4_*` (e2e)"
 event = ["user.recovery_link.issued"]
 descriptor = ["U37_ISSUED"]
+self_service = false
 
 [[command]]
 id = "U38"
@@ -647,6 +689,7 @@ files = ["crates/sui-id-store/src/repos/users.rs"]
 test_id = "`u38_display_name_change_updates_name_and_records_old_and_new`, `u38_refuses_a_directory_user_inside_the_command`, `u38_injected_failure_before_append_rolls_back_the_display_name_change`"
 event = ["user.display_name_change"]
 descriptor = ["U38_DISPLAY_NAME_CHANGE"]
+self_service = false
 
 [[command]]
 id = "U39"
@@ -660,6 +703,7 @@ files = ["crates/sui-id-store/src/repos/users.rs"]
 test_id = "`u39_language_change_updates_language_and_records_old_and_new`, `u39_setting_language_to_none_clears_it`, `u39_injected_failure_before_append_rolls_back_the_language_change`"
 event = ["user.language_change"]
 descriptor = ["U39_LANGUAGE_CHANGE"]
+self_service = false
 
 [[command]]
 id = "U40"
@@ -673,6 +717,7 @@ files = ["crates/sui-id-store/src/repos/users.rs", "crates/sui-id-store/src/repo
 test_id = "`u40_rename_updates_username_and_retires_the_old_one_recording_old_and_new`, `u40_refuses_a_directory_user_inside_the_command`, `u40_takes_back_its_own_retired_name_and_removes_the_retired_row`, `u40_refuses_another_users_retired_name`, `u40_injected_failure_before_append_rolls_back_the_rename`"
 event = ["user.username_change"]
 descriptor = ["U40_USERNAME_CHANGE"]
+self_service = false
 
 [[command]]
 id = "U41"
@@ -686,6 +731,7 @@ files = ["crates/sui-id-store/src/repos/retired_usernames.rs", "crates/sui-id-st
 test_id = "`u41_releases_a_renamed_away_name_removing_its_retired_row`, `u41_releases_a_deleted_users_name_setting_its_username_to_its_own_id`, `u41_refuses_a_live_users_name`, `u41_injected_failure_before_append_rolls_back_the_release`"
 event = ["user.username_release"]
 descriptor = ["U41_USERNAME_RELEASE"]
+self_service = false
 
 [[command]]
 id = "U42"
@@ -699,6 +745,7 @@ files = ["crates/sui-id-store/src/repos/email_verification_tokens.rs", "crates/s
 test_id = "`u42_verifies_the_current_address_and_records_the_token_id`, `u42_refuses_another_accounts_token_and_leaves_it_consumable`, `u42_guard_refuses_when_the_address_has_changed`, `u42_refuses_a_replay`, `u42_revokes_the_users_other_outstanding_links_on_success`, `u42_injected_failure_before_append_rolls_back_the_verification`"
 event = ["auth.email.verified"]
 descriptor = ["U42_VERIFIED"]
+self_service = true
 
 [[command]]
 id = "C01"
@@ -712,6 +759,7 @@ files = ["crates/sui-id-store/src/repos/clients.rs"]
 test_id = "`a_c01_create`, `c01_seeded_by_the_system_principal_records_not_applicable`, `c01_refuses_a_stale_session_and_makes_no_change`"
 event = ["client.create"]
 descriptor = ["C01_CREATED"]
+self_service = false
 
 [[command]]
 id = "C02"
@@ -725,6 +773,7 @@ files = ["crates/sui-id-store/src/repos/clients.rs"]
 test_id = "`a_c02_basic`, `c02_refuses_a_stale_session_and_makes_no_change`, `update_client_commits_all_three_events_together`, `c10_injected_failure_inside_update_client_rolls_back_c02_and_c03_too`"
 event = ["client.update"]
 descriptor = ["C02_UPDATED"]
+self_service = false
 
 [[command]]
 id = "C03"
@@ -738,6 +787,7 @@ files = ["crates/sui-id-store/src/repos/clients.rs"]
 test_id = "`a_c03_scopes`, `c03_refuses_a_stale_session_and_makes_no_change`, `update_client_commits_all_three_events_together`, `c10_injected_failure_inside_update_client_rolls_back_c02_and_c03_too`"
 event = ["client.update_form"]
 descriptor = ["C03_FORM_UPDATED"]
+self_service = false
 
 [[command]]
 id = "C04"
@@ -763,6 +813,7 @@ files = ["crates/sui-id-store/src/repos/clients.rs", "crates/sui-id-store/src/re
 test_id = "`a_c05_disable`, `c05_refuses_a_stale_session_and_makes_no_change`, `c05_injected_failure_before_append_rolls_back_the_disable_and_the_revoke`, `disable_client_against_a_nonexistent_client_is_notfound_and_writes_no_record`"
 event = ["client.disable"]
 descriptor = ["C05_DISABLED"]
+self_service = false
 
 [[command]]
 id = "C06"
@@ -776,6 +827,7 @@ files = ["crates/sui-id-store/src/repos/clients.rs", "crates/sui-id-store/src/re
 test_id = "`a_c06_delete`, `c06_refuses_a_stale_session_and_makes_no_change`, `c06_injected_failure_before_append_rolls_back_the_delete_and_the_revoke`, `delete_client_against_a_nonexistent_client_is_notfound_and_writes_no_record`"
 event = ["client.delete"]
 descriptor = ["C06_DELETED"]
+self_service = false
 
 [[command]]
 id = "C07"
@@ -789,6 +841,7 @@ files = ["crates/sui-id-store/src/repos/clients.rs"]
 test_id = "`a_c07_secret`, `c07_refuses_a_stale_session_and_makes_no_change`, `c07_injected_failure_before_append_rolls_back_the_rotation`, `c07_against_a_nonexistent_client_is_notfound_and_writes_no_record`"
 event = ["client.rotate_secret"]
 descriptor = ["C07_ROTATED"]
+self_service = false
 
 [[command]]
 id = "C08"
@@ -802,6 +855,7 @@ files = ["crates/sui-id-store/src/repos/clients.rs"]
 test_id = "`a_c08_dev_secret`"
 event = ["client.dev_secret_set"]
 descriptor = ["C08_DEV_SECRET_SET"]
+self_service = false
 
 [[command]]
 id = "C09"
@@ -827,6 +881,7 @@ files = ["crates/sui-id-store/src/repos/clients.rs", "crates/sui-id-store/src/co
 test_id = "`a_c10_app_identity_change`, `c10_injected_failure_before_append_rolls_back_the_change`, `c10_against_a_nonexistent_client_is_notfound_and_writes_no_record`, `clients_edit_post_updates_app_identity_and_is_audited`, `c10_refuses_a_stale_session_and_makes_no_change`, `update_client_commits_all_three_events_together`, `c10_injected_failure_inside_update_client_rolls_back_c02_and_c03_too`"
 event = ["client.app_identity_changed"]
 descriptor = ["C10_APP_IDENTITY_CHANGED"]
+self_service = false
 
 [[command]]
 id = "C11"
@@ -851,6 +906,7 @@ files = ["crates/sui-id-store/src/commands.rs", "crates/sui-id-store/src/repos/c
 test_id = "`a_c14_registration_issue`, `c14_injected_failure_before_append_leaves_no_token_stored`"
 event = ["client.registration_token.created"]
 descriptor = ["C14_CREATED"]
+self_service = false
 
 [[command]]
 id = "C15"
@@ -864,6 +920,7 @@ files = ["crates/sui-id-store/src/repos/client_registration_token.rs", "crates/s
 test_id = "`a_c15_dynamic_register`"
 event = ["client.dynamic_register"]
 descriptor = ["C15_DYNAMIC_REGISTER"]
+self_service = false
 
 [[command]]
 id = "C16"
@@ -877,6 +934,7 @@ files = ["crates/sui-id-store/src/repos/federation_provider.rs", "crates/sui-id-
 test_id = "`a_c16_provider_create`, `c16_injected_failure_before_append_rolls_back_the_create`, `register_new_federation_provider_creates_and_audits_it`"
 event = ["federation.provider.created"]
 descriptor = ["C16_CREATED"]
+self_service = false
 
 [[command]]
 id = "C17"
@@ -890,6 +948,7 @@ files = ["crates/sui-id-store/src/backend.rs", "crates/sui-id-store/src/db.rs", 
 test_id = "`with_tx_immediate_waits_for_a_held_write_lock_but_with_tx_does_not`, `enable_accepts_a_599_second_old_check`, `enable_refuses_when_the_check_is_exactly_600_seconds_old`, `enable_refuses_a_check_with_a_future_observed_at`, `enable_refuses_when_the_activation_generation_changed_since_the_check`, `enable_refuses_when_the_policy_digest_no_longer_matches`, `enable_refuses_an_already_enabled_provider`, `enable_refuses_a_nonexistent_provider`, `enable_refuses_at_generation_overflow_and_writes_nothing`, `two_preflights_race_the_second_enable_refuses_as_changed_since_the_check`, `c17_enable_injected_failure_before_append_rolls_back_everything`, `c17_disable_disables_an_enabled_provider_and_invalidates_its_flows`, `c17_disable_is_a_no_op_for_an_already_disabled_provider`, `c17_disable_refuses_a_nonexistent_provider`, `c17_disable_injected_failure_before_append_rolls_back_everything`, `enable_from_preflight_is_named_in_exactly_its_definition_and_one_consumer` (scope), `check_and_enable_lets_a_real_sign_in_through_then_disable_takes_it_away` (e2e)"
 event = ["federation.provider.enabled", "federation.provider.disabled"]
 descriptor = ["C17_ENABLED", "C17_DISABLED"]
+self_service = false
 
 [[command]]
 id = "C18"
@@ -903,6 +962,7 @@ files = ["crates/sui-id-store/src/repos/federation_provider.rs", "crates/sui-id-
 test_id = "`delete_refuses_an_enabled_provider`, `delete_refuses_a_nonexistent_provider`, `delete_succeeds_and_cascades_links_and_continuations_but_keeps_the_users`, `deleting_the_same_provider_twice_is_notfound_the_second_time`, `c18_injected_failure_before_append_rolls_back_everything`, `c18_and_c20_are_each_named_in_exactly_their_definition_and_one_shared_consumer` (scope), `a_configured_provider_offers_no_delete_and_its_post_is_refused`, `delete_through_the_admin_surface_states_the_count_and_records_the_audit_row` (e2e)"
 event = ["federation.provider.deleted"]
 descriptor = ["C18_DELETED"]
+self_service = false
 
 [[command]]
 id = "C19"
@@ -927,6 +987,7 @@ files = ["crates/sui-id-store/src/repos/federation_link.rs", "crates/sui-id-stor
 test_id = "`unlink_refuses_a_nonexistent_link`, `unlink_succeeds_and_cascades_continuations_but_keeps_the_user_and_other_links`, `unlinking_the_same_pair_twice_is_notfound_the_second_time`, `c20_injected_failure_before_append_rolls_back_everything`, `c18_and_c20_are_each_named_in_exactly_their_definition_and_one_shared_consumer` (scope), `user_detail_lists_the_link_admin_only_unlinks_auditor_read_only`, `unlink_through_the_admin_surface_keeps_the_user_and_records_the_audit_row` (e2e, asserts both the audit row and the no-link sign-in path afterward)"
 event = ["federation.link.deleted"]
 descriptor = ["C20_DELETED"]
+self_service = false
 
 [[command]]
 id = "C21"
@@ -940,6 +1001,7 @@ files = ["crates/sui-id-store/src/repos/clients.rs"]
 test_id = "`a_c21_enable`, `c21_refuses_a_stale_session_and_makes_no_change`, `c21_injected_failure_before_append_rolls_back_the_enable`, `enable_client_against_a_nonexistent_client_is_notfound_and_writes_no_record`"
 event = ["client.enable"]
 descriptor = ["C21_ENABLED"]
+self_service = false
 
 [[command]]
 id = "C22"
@@ -953,6 +1015,7 @@ files = ["crates/sui-id-store/src/repos/client_registration_token.rs"]
 test_id = "`a_c22_registration_revoke`"
 event = ["client.registration_token.revoked"]
 descriptor = ["C22_REVOKED"]
+self_service = false
 
 [[command]]
 id = "C23"
@@ -966,6 +1029,7 @@ files = ["crates/sui-id-store/src/repos/federation_provider.rs", "crates/sui-id-
 test_id = "`an_enabled_providers_policy_changing_disables_it_and_replaces_every_field`, `an_unchanged_policy_is_a_no_op_and_writes_no_event`, `an_unchanged_secret_is_not_resealed`, `a_changed_secret_is_resealed`, `c23_against_a_nonexistent_provider_is_notfound`, `c23_injected_failure_before_append_rolls_back_everything`, `a_config_version_overflow_refuses_and_writes_nothing`, `the_flow_invalidation_touches_only_the_named_providers_flows`, `replace_policy_refuses_when_the_activation_generation_guard_does_not_match`"
 event = ["federation.provider.policy_updated"]
 descriptor = ["C23_POLICY_UPDATED"]
+self_service = false
 
 [[command]]
 id = "C25"
@@ -979,6 +1043,7 @@ files = ["crates/sui-id-store/src/repos/federation_provider.rs", "crates/sui-id-
 test_id = "`an_enabled_provider_removed_from_config_is_disabled_and_keeps_its_links`, `an_already_disabled_provider_removed_from_config_is_a_no_op`, `c25_against_a_nonexistent_provider_is_notfound`, `c25_injected_failure_before_append_rolls_back_everything`"
 event = ["federation.provider.removed_from_configuration"]
 descriptor = ["C25_REMOVED"]
+self_service = false
 
 [[command]]
 id = "C26"
@@ -992,6 +1057,7 @@ files = ["crates/sui-id-store/src/repos/federation_provider.rs", "crates/sui-id-
 test_id = "`a_changed_display_name_is_applied_without_disabling_the_provider`, `c26_injected_failure_before_append_rolls_back_the_change`"
 event = ["federation.provider.display_name_changed"]
 descriptor = ["C26_DISPLAY_NAME_CHANGED"]
+self_service = false
 
 [[command]]
 id = "F02"
@@ -1040,6 +1106,7 @@ files = [
 test_id = "`commands::tests::f04_provisioned_records_only_provider_id_and_mode`; `commands::tests::runner::federation::f04_provisions_a_new_user_link_session_and_completes_the_attempt`, `::f04_injected_failure_before_append_rolls_back_everything`, `::f04_refuses_when_a_link_for_the_same_upstream_identity_already_exists`, `::f04_refuses_when_the_email_has_already_been_taken`, `::f04_refuses_when_the_username_has_already_been_taken`, `::f04_refuses_when_the_attempt_is_no_longer_exchanging`; `tests/e2e/r096_b1_stage7.rs` end to end"
 event = ["auth.federation.provisioned"]
 descriptor = ["F04_PROVISIONED"]
+self_service = true
 
 [[command]]
 id = "F05"
@@ -1137,6 +1204,7 @@ files = ["crates/sui-id-store/src/repos/refresh_tokens.rs"]
 test_id = "`t04_normal_rotation_revokes_old_inserts_successor_and_appends_rotated`, `t04_injected_failure_before_append_rolls_back_revoke_and_successor_insert`"
 event = ["auth.refresh.rotated", "auth.refresh.theft_detected"]
 descriptor = ["T04_ROTATED", "T04_THEFT_DETECTED"]
+self_service = false
 
 [[command]]
 id = "T05"
@@ -1199,12 +1267,13 @@ class = "A"
 status = "implemented"  # implemented | target-absent | target-legacy
 sealed = true
 owner = "Change default language"
-rationale = "`settings.default_language.changed` with required `old`/`new`; the admin settings page and the setup wizard both call it (converted RFC 094 M2b stage 3 -- previously the admin page's path emitted nothing), `system_principal: forbidden`, actor required"
+rationale = "`settings.default_language.changed` with required `old`/`new`; only the admin settings page calls it (converted RFC 094 M2b stage 3 -- previously the admin page's path emitted nothing; RFC 155's option C, `0.100.0`, removed the setup wizard's own first-run call), `system_principal: forbidden`, actor required"
 mutation_surface = "`server_settings::update_default_lang_within_tx` (via `commands::change_default_lang`)"
 files = ["crates/sui-id-store/src/repos/server_settings.rs"]
 test_id = "`s01_change_default_lang_appends_exactly_one_audit_row`"
 event = ["settings.default_language.changed"]
 descriptor = ["S01_CHANGED"]
+self_service = false
 
 [[command]]
 id = "S02"
@@ -1212,12 +1281,13 @@ class = "A"
 status = "implemented"  # implemented | target-absent | target-legacy
 sealed = true
 owner = "Change HIBP mode"
-rationale = "`settings.hibp_mode.changed` with required `old`/`new` plus `step_up` (RFC 156 D5: the acting session's step-up freshness, re-checked inside this transaction via a fault-injector-aware sibling of the plain-transaction runner, `run_sealed_command_in_tx_with_fault_injector`, since this command's own append does not go through `class_a`). RFC 156 D1/D2 replaced the single `MayWeaken` authority with three (`StrengthenOnly`, `Confirmed { session_id }`, `FirstRun { session_id }`) so the setup wizard's one-shot first-run weakening, an ordinary confirmed step-up weakening, and the settings page's strengthen-only path are each their own, narrower authority rather than one caller-trusted boolean; the setup wizard and Sign-in settings' form both call it (RFC 149 Q3b widened the second caller; converted RFC 094 M2b stage 3 -- no defect closed, already atomic before sealing), `system_principal: forbidden`, actor required"
-mutation_surface = "`server_settings::update_hibp_mode_within_tx`, plus `server_settings::clear_first_run_session_id_within_tx` on the `FirstRun` authority's success path (via `commands::change_hibp_mode`)"
+rationale = "`settings.hibp_mode.changed` with required `old`/`new` plus `step_up` (RFC 156 D5: the acting session's step-up freshness, re-checked inside this transaction via a fault-injector-aware sibling of the plain-transaction runner, `run_sealed_command_in_tx_with_fault_injector`, since this command's own append does not go through `class_a`). Two authorities (`StrengthenOnly`, `Confirmed { session_id }`) so an ordinary confirmed step-up weakening and the settings page's strengthen-only path are each their own, narrower authority rather than one caller-trusted boolean; only Sign-in settings' form calls it (RFC 149 Q3b widened the caller; converted RFC 094 M2b stage 3 -- no defect closed, already atomic before sealing; RFC 155's option C, `0.100.0`, removed the setup wizard's own `FirstRun` authority and caller), `system_principal: forbidden`, actor required"
+mutation_surface = "`server_settings::update_hibp_mode_within_tx` (via `commands::change_hibp_mode`)"
 files = ["crates/sui-id-store/src/repos/server_settings.rs"]
-test_id = "`s02_change_hibp_mode_appends_exactly_one_audit_row`, `s02_injected_failure_before_append_rolls_back_the_change`, `s02_strengthen_only_refuses_a_weakening_of_the_stored_mode`, `s02_strengthen_only_records_not_required_and_an_unchanged_mode_writes_nothing`, `s02_first_run_authority_refuses_a_different_session_for_the_same_admin`, `s02_first_run_authority_refuses_once_the_session_has_signed_out`, `s02_confirmed_refuses_a_stale_session_and_makes_no_change`"
+test_id = "`s02_change_hibp_mode_appends_exactly_one_audit_row`, `s02_injected_failure_before_append_rolls_back_the_change`, `s02_strengthen_only_refuses_a_weakening_of_the_stored_mode`, `s02_strengthen_only_records_not_required_and_an_unchanged_mode_writes_nothing`, `s02_confirmed_refuses_a_stale_session_and_makes_no_change`"
 event = ["settings.hibp_mode.changed"]
 descriptor = ["S02_CHANGED"]
+self_service = false
 
 [[command]]
 id = "S03"
@@ -1231,6 +1301,7 @@ files = ["crates/sui-id-store/src/repos/server_settings.rs"]
 test_id = "`s03_change_idle_session_timeout_appends_exactly_one_audit_row`, `s03_confirmed_refuses_a_stale_session_and_makes_no_change`, `s03_injected_failure_before_append_rolls_back_the_change`, `s03_strengthen_only_refuses_a_weakening_of_the_stored_value`, `s03_strengthen_only_records_not_required_and_an_unchanged_value_writes_nothing`"
 event = ["settings.idle_timeout.changed"]
 descriptor = ["S03_CHANGED"]
+self_service = false
 
 [[command]]
 id = "S04"
@@ -1244,6 +1315,7 @@ files = ["crates/sui-id-store/src/repos/server_settings.rs"]
 test_id = "`s04_change_max_concurrent_sessions_appends_exactly_one_audit_row`, `s04_confirmed_refuses_a_stale_session_and_makes_no_change`, `s04_injected_failure_before_append_rolls_back_the_change`, `s04_strengthen_only_refuses_a_weakening_of_the_stored_value`, `s04_strengthen_only_records_not_required_and_an_unchanged_value_writes_nothing`"
 event = ["settings.max_sessions.changed"]
 descriptor = ["S04_CHANGED"]
+self_service = false
 
 [[command]]
 id = "S05"
@@ -1257,6 +1329,7 @@ files = ["crates/sui-id-store/src/repos/server_settings.rs"]
 test_id = "`s05_rotate_metrics_token_appends_exactly_one_audit_row`"
 event = ["settings.metrics_token.rotated"]
 descriptor = ["S05_ROTATED"]
+self_service = false
 
 [[command]]
 id = "S06"
@@ -1270,6 +1343,7 @@ files = ["crates/sui-id-store/src/repos/smtp_config.rs"]
 test_id = "`s06_change_smtp_config_appends_exactly_one_audit_row`"
 event = ["auth.smtp_config.changed"]
 descriptor = ["S06_CHANGED"]
+self_service = false
 
 [[command]]
 id = "S07"
@@ -1283,6 +1357,7 @@ files = ["crates/sui-id-store/src/repos/pending_settings_change.rs"]
 test_id = "`s07_create_inserts_the_row_and_appends_exactly_one_audit_row`"
 event = ["settings.pending_change.created"]
 descriptor = ["S07_CREATED"]
+self_service = false
 
 [[command]]
 id = "S08"
@@ -1296,6 +1371,7 @@ files = ["crates/sui-id-store/src/repos/pending_settings_change.rs", "crates/sui
 test_id = "`s08_apply_writes_smtp_config_and_appends_exactly_one_audit_row`, `s08_refuses_a_stale_session_and_makes_no_change`, `s08_injected_failure_before_append_rolls_back_the_delete_and_the_smtp_write`, `s08_binding_failure_leaves_the_row_and_smtp_config_intact_and_records_a_denial`, `s08_apply_is_single_use`"
 event = ["settings.pending_change.applied", "settings.pending_change.binding_failed"]
 descriptor = ["S08_APPLIED", "S08_BINDING_FAILED"]
+self_service = false
 
 [[command]]
 id = "S09"
@@ -1309,6 +1385,7 @@ files = ["crates/sui-id-store/src/repos/pending_settings_change.rs"]
 test_id = "`s09_cancel_deletes_the_row_and_appends_exactly_one_audit_row`"
 event = ["settings.pending_change.cancelled"]
 descriptor = ["S09_CANCELLED"]
+self_service = false
 
 [[command]]
 id = "S10"
@@ -1322,6 +1399,7 @@ files = ["crates/sui-id-store/src/commands.rs", "crates/sui-id-store/src/repos/s
 test_id = "`s10_headless_setup_creates_admin_credential_key_and_marks_initialized`, `s10_web_wizard_setup_records_authorized_by_setup_token`, `s10_does_not_duplicate_an_already_active_signing_key`, `s10_against_an_already_initialized_system_writes_no_record`, `s10_concurrent_setup_attempts_only_one_succeeds`, `s10_injected_failure_before_append_leaves_no_partial_state`"
 event = ["admin.setup.completed"]
 descriptor = ["S10_COMPLETED"]
+self_service = false
 
 [[command]]
 id = "S11"
@@ -1335,19 +1413,7 @@ files = ["crates/sui-id-store/src/repos/server_settings.rs"]
 test_id = "`s11_change_password_min_len_appends_exactly_one_audit_row`, `s11_confirmed_refuses_a_stale_session_and_makes_no_change`, `s11_injected_failure_before_append_rolls_back_the_change`, `s11_strengthen_only_refuses_a_weakening_of_the_stored_value`, `s11_strengthen_only_records_not_required_and_an_unchanged_value_writes_nothing`, `s11_refuses_11_and_129_and_accepts_12_and_128`"
 event = ["settings.password_min_len.changed"]
 descriptor = ["S11_CHANGED"]
-
-[[command]]
-id = "S12"
-class = "A"
-status = "implemented"  # implemented | target-absent | target-legacy
-sealed = true
-owner = "Open the first-run window"
-rationale = "`settings.first_run.opened`, no attributes, no target; called once, immediately after S10 creates the initial admin, from the web wizard's own session (`setup::create_initial_admin`'s caller threads the `InitialAdminCreated` proof through). RFC 156 D1: closes RFC 120 D5/D6's first-run exemption down to the one session that just created the admin, for the duration of the setup wizard only -- `/setup/lang` and `/setup/hibp` refuse any other session, and any request once the window closes (`/setup/hibp`'s own success, via S02's `FirstRun` authority, is what closes it; `/setup/lang` never does). `system_principal: forbidden`, actor required. The repo write's own `WHERE first_run_session_id IS NULL` is the \"once per deployment\" guard; a second open affects zero rows and refuses as `StoreError::Conflict`, not silently overwriting a running window."
-mutation_surface = "`server_settings::open_first_run_window_within_tx` (via `commands::open_first_run_window`)"
-files = ["crates/sui-id-store/src/repos/server_settings.rs"]
-test_id = "`s12_opens_the_window_appends_exactly_one_audit_row`, `s12_injected_failure_before_append_rolls_back_the_open`, `s12_a_second_open_is_refused_and_writes_no_record`"
-event = ["settings.first_run.opened"]
-descriptor = ["S12_OPENED"]
+self_service = false
 
 [[command]]
 id = "K01"
@@ -1361,6 +1427,7 @@ files = ["crates/sui-id-store/src/repos/signing_keys.rs"]
 test_id = "`k01_rotates_key_and_appends_audit_row`, `k01_injected_failure_before_append_rolls_back_the_mutation`"
 event = ["signing_key.rotate"]
 descriptor = ["K01_ROTATED"]
+self_service = false
 
 [[command]]
 id = "K02"
@@ -1385,6 +1452,7 @@ files = ["crates/sui-id-store/src/repos/signing_keys.rs"]
 test_id = "`a_k03_signing_delete`, `k03_refuses_a_stale_session_and_makes_no_change`, `k03_injected_failure_before_append_rolls_back_the_delete`, `k03_against_a_nonexistent_key_is_notfound_and_writes_no_record`, `k03_against_the_signer_is_conflict_and_writes_no_record`, `k03_against_a_published_not_yet_signing_key_is_conflict`"
 event = ["signing_key.delete"]
 descriptor = ["K03_DELETED"]
+self_service = false
 
 [[command]]
 id = "K06"
@@ -1409,6 +1477,7 @@ files = ["crates/sui-id-store/src/repos/signing_keys.rs", "crates/sui-id-store/s
 test_id = "`k08_reseal_for_rotation_appends_exactly_one_audit_row_and_writes_the_row`, `k08_refuses_while_a_row_is_already_pending_and_changes_nothing`, `k08_refuses_on_old_fingerprint_mismatch_and_changes_nothing`, `k08_a_failure_between_the_reseal_and_the_row_insert_rolls_back_the_reseal_too`, `k08_a_failure_between_the_insert_and_the_commit_rolls_back_everything`, `k08_leaves_the_wal_checkpointed_to_zero_bytes_on_return`, `k08_reseals_every_one_of_the_six_tables`, `k08_reseals_every_registered_sealed_column`, `k08_refuses_as_not_durable_when_another_connection_holds_the_wal_open`, `k08_reseals_the_sentinel_with_the_data_in_one_transaction`, `k08_writes_a_sentinel_under_the_new_key_when_none_exists`, `k08_refuses_and_changes_nothing_when_the_sentinel_is_not_the_old_keys`"
 event = ["admin.master_key.resealed"]
 descriptor = ["RESEALED_EVENT"]
+self_service = false
 
 [[command]]
 id = "K05"
@@ -1422,6 +1491,7 @@ files = ["crates/sui-id-store/src/master_key_rotation.rs"]
 test_id = "`k05_completes_a_pending_row_and_appends_exactly_one_audit_row`, `k05_run_twice_is_idempotent_with_no_duplicate_event`, `k05_refuses_for_an_unknown_rotation_id`, `k05_refuses_for_a_different_rotation_id_and_changes_nothing`, `k05_a_failure_before_the_append_rolls_back_the_completion`, `k05_leaves_the_wal_checkpointed_to_zero_bytes_on_return`"
 event = ["admin.master_key.rotated"]
 descriptor = ["K05_ROTATED"]
+self_service = false
 
 [[command]]
 id = "K09"
@@ -1435,6 +1505,7 @@ files = ["crates/sui-id-store/src/master_key_rotation.rs"]
 test_id = "`k09_removes_a_remove_after_verified_backup_and_appends_exactly_one_audit_row`, `k09_refuses_when_no_row`, `k09_a_failure_before_the_append_rolls_back_the_removal`"
 event = ["admin.master_key.backup_removed"]
 descriptor = ["BACKUP_REMOVED_EVENT"]
+self_service = false
 
 [[command]]
 id = "K10"
@@ -1448,6 +1519,7 @@ files = ["crates/sui-id-store/src/master_key_rotation.rs"]
 test_id = "`k10_renews_a_retain_until_backup_and_appends_exactly_one_audit_row`, `k10_refuses_when_no_row`, `k10_refuses_for_remove_after_verified_and_changes_nothing`, `k10_refuses_when_the_new_review_at_is_not_in_the_future_and_changes_nothing`, `k10_a_failure_before_the_append_rolls_back_the_renewal`"
 event = ["admin.master_key.backup_renewed"]
 descriptor = ["BACKUP_RENEWED_EVENT"]
+self_service = false
 
 [[command]]
 id = "O01"
@@ -1571,6 +1643,7 @@ files = ["crates/sui-id-store/src/commands.rs", "crates/sui-id-store/src/migrati
 test_id = "`migration_0056_converts_scope_lists_ends_old_tokens_and_backfills_sign_in_time`, `migration_0056_is_atomic_the_rust_step_and_the_sql_share_one_rollback`"
 event = ["client.scope_list.made_explicit"]
 descriptor = ["C27_MADE_EXPLICIT"]
+self_service = false
 
 [[command]]
 id = "T10"
@@ -1584,3 +1657,4 @@ files = ["crates/sui-id-store/src/commands.rs", "crates/sui-id-store/src/migrati
 test_id = "`migration_0056_converts_scope_lists_ends_old_tokens_and_backfills_sign_in_time`, `migration_0056_is_atomic_the_rust_step_and_the_sql_share_one_rollback`"
 event = ["auth.tokens.ended_at_upgrade"]
 descriptor = ["T10_ENDED_AT_UPGRADE"]
+self_service = false

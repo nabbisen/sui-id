@@ -75,7 +75,7 @@ pub fn render_me_sessions(
 
         let revoke_all_confirm = t.me_security_sessions_revoke_all_others_confirm;
         view! {
-            <Shell title=t.me_security_sessions_section.to_string() nav=Chrome::for_person(shell.username, shell.role) lang=lang csrf_token=csrf_token.clone()>
+            <Shell title=t.me_security_sessions_section.to_string() nav=Chrome::for_person(shell.username, shell.role, shell.holds_second_factor) lang=lang csrf_token=csrf_token.clone()>
                 <header class="page-header">
                     <h1 class="page-header__title">{t.me_security_sessions_section}</h1>
                     <p class="page-header__lede">{t.me_security_sessions_lede}</p>

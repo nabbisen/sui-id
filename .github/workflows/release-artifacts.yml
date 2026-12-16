@@ -616,6 +616,35 @@ jobs:
             --data-urlencode "password=release-check-admin-pw-1!" \
             --data-urlencode "confirm_password=release-check-admin-pw-1!"
 
+          # RFC 155 D2: the console now refuses an administrator with no
+          # second factor, so the SMTP settings POST just below needs a
+          # real one first -- the actual enrollment flow (`/me/security`
+          # is self-service, so it is reachable immediately), with the
+          # TOTP code computed right here from the page's own secret.
+          csrf_enroll=$(curl -sL -c "$JAR" -b "$JAR" "$BASE/me/security" \
+            | grep -o 'name="_csrf"[^>]*value="[^"]*"' | head -1 \
+            | sed -E 's/.*value="([^"]*)".*/\1/')
+          enroll_html=$(curl -s -c "$JAR" -b "$JAR" "$BASE/me/security/mfa/enroll/start" \
+            --data-urlencode "_csrf=$csrf_enroll")
+          secret_b32=$(printf '%s' "$enroll_html" \
+            | grep -oE 'class="code ml-1"[^>]*>[A-Z2-7]+' | grep -oE '[A-Z2-7]{10,}')
+          if [ -z "$secret_b32" ]; then
+            echo "::error::could not read the TOTP secret from /me/security/mfa/enroll/start's own page" >&2
+            exit 1
+          fi
+          totp_code=$(python3 -c "import base64, hashlib, hmac, struct, sys, time; secret = base64.b32decode(sys.argv[1]); step = int(time.time()) // 30; digest = hmac.new(secret, struct.pack('>Q', step), hashlib.sha1).digest(); offset = digest[-1] & 0x0f; code = (struct.unpack('>I', digest[offset:offset + 4])[0] & 0x7fffffff) % 1000000; print(f'{code:06d}')" "$secret_b32")
+          csrf_confirm=$(curl -sL -c "$JAR" -b "$JAR" "$BASE/me/security" \
+            | grep -o 'name="_csrf"[^>]*value="[^"]*"' | head -1 \
+            | sed -E 's/.*value="([^"]*)".*/\1/')
+          enroll_status=$(curl -s -o /dev/null -w '%{http_code}' -c "$JAR" -b "$JAR" \
+            "$BASE/me/security/mfa/enroll/confirm" \
+            --data-urlencode "_csrf=$csrf_confirm" \
+            --data-urlencode "code=$totp_code")
+          if [ "$enroll_status" != "200" ]; then
+            echo "::error::MFA enrollment confirm expected 200 (the re-rendered security tab with fresh recovery codes), got $enroll_status" >&2
+            exit 1
+          fi
+
           csrf=$(curl -s -c "$JAR" -b "$JAR" "$BASE/admin/settings/email" \
             | grep -o 'name="_csrf"[^>]*value="[^"]*"' | head -1 \
             | sed -E 's/.*value="([^"]*)".*/\1/')

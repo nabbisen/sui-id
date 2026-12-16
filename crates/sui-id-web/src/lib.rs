@@ -164,8 +164,6 @@ pub use pages::{
     render_settings_security,
     render_setup_admin,
     render_setup_done,
-    render_setup_hibp,
-    render_setup_lang,
     render_setup_welcome,
     render_signing_keys,
     render_step_up,

@@ -61,13 +61,12 @@ async fn session_no_idle_timeout_when_disabled() {
 #[tokio::test]
 async fn session_idle_timeout_revokes_after_window() {
     let state = test_app();
-    // Not migrated to `complete_setup_and_login_with_factor` (RFC 155
-    // commit 1): that helper's own TOTP-login round trip leaves a
-    // second live session row for this admin (the bootstrap session
-    // plus the one `login_with_totp` creates), and the revoked-count
-    // assertion below counts every session for this user, not just
-    // the one under test -- it needs the single session this plain
-    // helper leaves behind.
+    // RFC 155 commit 1: `complete_setup_and_login` is factor-bearing by
+    // default now, and its own TOTP-login round trip signs the wizard's
+    // first, password-only session out before it returns -- exactly one
+    // live session row for this admin, which the revoked-count assertion
+    // below (counting every session for this user, not just the one
+    // under test) depends on.
     let session = complete_setup_and_login(&state).await;
     // Configure a 60-second idle timeout.
     sui_id_store::repos::server_settings::update_idle_session_timeout(

@@ -297,104 +297,12 @@ async fn s02_strengthen_only_records_not_required_and_an_unchanged_mode_writes_n
     assert_eq!(audit_rows(&db).await, before + 1, "nothing new recorded");
 }
 
-/// RFC 156 §6 row 1 (second mutation) and row 2: `FirstRun`'s authority
-/// is the exact session S12 opened the window for, not merely the same
-/// admin acting again. Guards both dropping the column comparison
-/// entirely and narrowing it to the actor instead of the session.
-#[tokio::test]
-async fn s02_first_run_authority_refuses_a_different_session_for_the_same_admin() {
-    let db = fresh_db();
-    let (admin, session) = an_admin_session(&db).await;
-    crate::commands::open_first_run_window(
-        &db,
-        admin,
-        session,
-        crate::commands::InitialAdminCreated::new(),
-        Utc::now(),
-    )
-    .await
-    .expect("open first-run window");
-    let other_session = seed_active_session(&db, admin).await;
-    let before = audit_rows(&db).await;
-
-    let result = crate::commands::change_hibp_mode(
-        &db,
-        admin,
-        crate::models::HibpMode::Off,
-        crate::commands::HibpModeAuthority::FirstRun {
-            session_id: other_session,
-        },
-        Utc::now(),
-    )
-    .await;
-    assert!(
-        matches!(result, Err(StoreError::Conflict)),
-        "a different session for the same admin must not satisfy FirstRun"
-    );
-    let after = crate::repos::server_settings::get(&db)
-        .await
-        .expect("get settings")
-        .hibp_mode;
-    assert_eq!(after, crate::models::HibpMode::Warn, "nothing written");
-    assert_eq!(audit_rows(&db).await, before, "nothing recorded");
-
-    // The session S12 actually opened the window for still works.
-    crate::commands::change_hibp_mode(
-        &db,
-        admin,
-        crate::models::HibpMode::Off,
-        crate::commands::HibpModeAuthority::FirstRun {
-            session_id: session,
-        },
-        Utc::now(),
-    )
-    .await
-    .expect("the opening session satisfies FirstRun");
-}
-
-/// RFC 156 §6 row 3: the window closes with the session that opened it,
-/// not with the admin account in general -- a sign-out before `/setup/
-/// hibp` leaves `first_run_session_id` pointing at a session that no
-/// longer exists to be live.
-#[tokio::test]
-async fn s02_first_run_authority_refuses_once_the_session_has_signed_out() {
-    let db = fresh_db();
-    let (admin, session) = an_admin_session(&db).await;
-    crate::commands::open_first_run_window(
-        &db,
-        admin,
-        session,
-        crate::commands::InitialAdminCreated::new(),
-        Utc::now(),
-    )
-    .await
-    .expect("open first-run window");
-    crate::repos::sessions::revoke(&db, session)
-        .await
-        .expect("sign out");
-    let before = audit_rows(&db).await;
-
-    let result = crate::commands::change_hibp_mode(
-        &db,
-        admin,
-        crate::models::HibpMode::Off,
-        crate::commands::HibpModeAuthority::FirstRun {
-            session_id: session,
-        },
-        Utc::now(),
-    )
-    .await;
-    assert!(
-        matches!(result, Err(StoreError::Conflict)),
-        "a signed-out setup session must not satisfy FirstRun"
-    );
-    let after = crate::repos::server_settings::get(&db)
-        .await
-        .expect("get settings")
-        .hibp_mode;
-    assert_eq!(after, crate::models::HibpMode::Warn, "nothing written");
-    assert_eq!(audit_rows(&db).await, before, "nothing recorded");
-}
+// `s02_first_run_authority_refuses_a_different_session_for_the_same_admin`
+// and `s02_first_run_authority_refuses_once_the_session_has_signed_out`
+// (RFC 156 §6 rows 1-3) tested `HibpModeAuthority::FirstRun`, removed by
+// RFC 155's option C (`0.100.0`) along with S12 and the setup wizard's
+// first-run window -- deleted with it, not rewritten: there is no
+// remaining authority variant for them to guard.
 
 // ── S03 — change idle session timeout ────────────────────────────────────
 //
@@ -1244,92 +1152,11 @@ async fn s06_injected_failure_before_append_rolls_back_the_write() {
     record_rollback_coverage("S06");
 }
 
-// ── S12 — open the first-run window (RFC 156 D1) ─────────────────────────
-
-#[tokio::test]
-async fn s12_opens_the_window_appends_exactly_one_audit_row() {
-    let db = fresh_db();
-    let (admin, session) = an_admin_session(&db).await;
-    let before = audit_rows(&db).await;
-
-    let audited = crate::commands::open_first_run_window(
-        &db,
-        admin,
-        session,
-        crate::commands::InitialAdminCreated::new(),
-        Utc::now(),
-    )
-    .await
-    .expect("open first-run window");
-    audited.into_inner();
-
-    let settings = crate::repos::server_settings::get(&db)
-        .await
-        .expect("get settings");
-    assert_eq!(settings.first_run_session_id, Some(session));
-
-    assert_eq!(
-        latest_audit_action(&db).await.as_deref(),
-        Some("settings.first_run.opened")
-    );
-    assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
-    record_exactly_once_coverage("S12");
-}
-
-#[tokio::test]
-async fn s12_injected_failure_before_append_rolls_back_the_open() {
-    let db = fresh_db();
-    let (admin, session) = an_admin_session(&db).await;
-    let before_audit = latest_audit_action(&db).await;
-
-    db.fault_injector().fail_before_next_append();
-    let result = crate::commands::open_first_run_window(
-        &db,
-        admin,
-        session,
-        crate::commands::InitialAdminCreated::new(),
-        Utc::now(),
-    )
-    .await;
-    assert!(result.is_err(), "injected failure must surface as Err");
-
-    let settings = crate::repos::server_settings::get(&db)
-        .await
-        .expect("get settings");
-    assert_eq!(
-        settings.first_run_session_id, None,
-        "the window must not have opened"
-    );
-    assert_eq!(latest_audit_action(&db).await, before_audit);
-    record_rollback_coverage("S12");
-}
-
-#[tokio::test]
-async fn s12_a_second_open_is_refused_and_writes_no_record() {
-    let db = fresh_db();
-    let (admin, session) = an_admin_session(&db).await;
-    crate::commands::open_first_run_window(
-        &db,
-        admin,
-        session,
-        crate::commands::InitialAdminCreated::new(),
-        Utc::now(),
-    )
-    .await
-    .expect("first open");
-    let before = audit_rows(&db).await;
-
-    let result = crate::commands::open_first_run_window(
-        &db,
-        admin,
-        session,
-        crate::commands::InitialAdminCreated::new(),
-        Utc::now(),
-    )
-    .await;
-    assert!(
-        matches!(result, Err(StoreError::Conflict)),
-        "expected Conflict"
-    );
-    assert_eq!(audit_rows(&db).await, before, "no second event");
-}
+// S12 (open the first-run window, RFC 156 D1) and its three tests
+// (`s12_opens_the_window_appends_exactly_one_audit_row`,
+// `s12_injected_failure_before_append_rolls_back_the_open`,
+// `s12_a_second_open_is_refused_and_writes_no_record`) were removed by
+// RFC 155's option C (`0.100.0`): the setup wizard has no step left that
+// needs a first-run window. Deleted, not rewritten -- there is no
+// successor command to test in their place; their `record_*_coverage`
+// calls go with them (see the audit-coverage matrix's own S12 removal).

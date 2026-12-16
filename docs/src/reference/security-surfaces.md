@@ -22,8 +22,8 @@ A route belongs here because it is public by nature, because it
 authenticates something other than a browser session (a client, a bearer
 token, a one-time token, a pending sign-in), or because it does its own
 session check inline. Every other route in sui-id requires a signed-in
-session. Roughly grouped below in that order — public by nature, first-run
-setup, OAuth/OIDC protocol endpoints, sign-in and account recovery,
+session. Roughly grouped below in that order — public by nature, the setup
+wizard, OAuth/OIDC protocol endpoints, sign-in and account recovery,
 optional operational endpoints — matching how `r120_routes.rs` lists them.
 
 Checked by `r120_routes::the_routes_that_answer_without_an_actor_are_exactly_the_expected_set`
@@ -43,6 +43,10 @@ caller away rather than trusting the classification alone.
 | `GET` | `/setup/admin` | form; redirects once initialized |
 | `POST` | `/setup/admin` | gated by the setup token, and refused once initialized |
 | `GET` | `/setup/done` | informational only |
+| `GET` | `/setup/lang` | retired; redirects to the console's own basic-settings page |
+| `POST` | `/setup/lang` | retired; redirects to the console's own basic-settings page |
+| `GET` | `/setup/hibp` | retired; redirects to the console's own authentication-settings page |
+| `POST` | `/setup/hibp` | retired; redirects to the console's own authentication-settings page |
 | `GET` | `/oauth2/authorize` | resolves the session inline and sends an anonymous user to sign in |
 | `GET` | `/oauth2/logout` | RP-initiated logout: an id_token_hint or the session cookie, inline |
 | `POST` | `/oauth2/token` | client authentication and a one-time code or refresh token |

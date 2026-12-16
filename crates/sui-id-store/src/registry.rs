@@ -49,6 +49,8 @@
 //! - [`SystemPrincipalPermitted`] — sealed transitively through
 //!   `CommandSpec`; see its own doc comment for why no separate seal is
 //!   needed.
+//! - [`SelfServiceCommand`] — sealed the same way, and RFC 155 D2/R2's
+//!   gate on [`AuthorizedCommandContext::for_actor_on`].
 
 use std::marker::PhantomData;
 
@@ -637,10 +639,13 @@ pub enum AuditEventKind {
     AuthEmailChangeCancelled,
     /// `user.email_change_cancelled` — `U45`, an administrator's cancel.
     UserEmailChangeCancelled,
-    /// `settings.first_run.opened` — S12 (RFC 156 D1). The first-run
-    /// window, opened once per deployment, immediately after the first
-    /// administrator's session signs in.
-    SettingsFirstRunOpened,
+    // `settings.first_run.opened` (S12, RFC 156 D1) was removed by RFC 155's
+    // option C (`0.100.0`): the wizard's first-run window is gone, so
+    // nothing constructs this kind anymore. Retired, following
+    // `user.create_warned_hibp`'s (RFC 115 D9) precedent — documented in
+    // `docs/src/reference/audit-events.md`'s "Retired events" section, not
+    // kept here. An old row's own stored name is plain text already; it
+    // renders with no dependency on this enum.
 }
 
 /// The registry entry for one [`AuditEventKind`]. `descriptor()` on a
@@ -1039,6 +1044,20 @@ pub trait SealedCommandEvent<C: CommandSpec>: sealed::Sealed {
 /// ("invoke a system-principal adapter for a user-only command").
 pub trait SystemPrincipalPermitted: CommandSpec {}
 
+/// Marker: command `C` was declared `actor: self_service;` — "an account
+/// acting on itself" (RFC 155 D2) — and so unlocks
+/// [`AuthorizedCommandContext::for_actor_on`], the only constructor that
+/// can ever make `class_a_body` exempt that command's console
+/// factor/role check (and then only for the one call whose `subject`
+/// equals its `actor`, never unconditionally). The default is the
+/// check: a command never declared `self_service` cannot implement this
+/// trait, so `for_actor_on::<ThatCommand>()` fails to compile, the same
+/// way `for_system_actor` fails to compile for a command declared
+/// `system_principal: forbidden;`.
+///
+/// Sealed transitively, the same way as [`SystemPrincipalPermitted`].
+pub trait SelfServiceCommand: CommandSpec {}
+
 // ── Authorization context ───────────────────────────────────────────────
 
 /// Proof that command `C` was authorized. Private fields, no public
@@ -1052,6 +1071,15 @@ pub trait SystemPrincipalPermitted: CommandSpec {}
 pub struct AuthorizedCommandContext<C: CommandSpec> {
     actor: Option<sui_id_shared::ids::UserId>,
     request_id: Option<String>,
+    /// RFC 155 D2/R2: who the actor claims to be acting on. `None` for
+    /// [`Self::for_authorized_actor`] and [`Self::for_system_actor`];
+    /// `Some(subject)` only for [`Self::for_actor_on`], which exists only
+    /// for `C: SelfServiceCommand`. `class_a_body` exempts the console
+    /// factor/role check exactly when `subject == actor`, so the
+    /// exemption is store-computed per call, not caller-asserted: an
+    /// administrator using a self-service-declared command (U11, U45) on
+    /// *someone else* still gets `subject != actor` and is checked.
+    subject: Option<sui_id_shared::ids::UserId>,
     _command: PhantomData<C>,
 }
 
@@ -1062,6 +1090,11 @@ impl<C: CommandSpec> AuthorizedCommandContext<C> {
 
     pub fn request_id(&self) -> Option<&str> {
         self.request_id.as_deref()
+    }
+
+    /// RFC 155 D2/R2: see [`Self::for_actor_on`].
+    pub(crate) fn subject(&self) -> Option<sui_id_shared::ids::UserId> {
+        self.subject
     }
 
     /// Construct a context from a successful authorization decision.
@@ -1094,6 +1127,7 @@ impl<C: CommandSpec> AuthorizedCommandContext<C> {
         Self {
             actor: Some(actor),
             request_id,
+            subject: None,
             _command: PhantomData,
         }
     }
@@ -1109,6 +1143,36 @@ impl<C: SystemPrincipalPermitted> AuthorizedCommandContext<C> {
         Self {
             actor: None,
             request_id,
+            subject: None,
+            _command: PhantomData,
+        }
+    }
+}
+
+impl<C: SelfServiceCommand> AuthorizedCommandContext<C> {
+    /// Construct a context for a command declared `actor: self_service;`,
+    /// recording who `actor` claims to be acting *on* (RFC 155 D2/R2).
+    /// `class_a_body` exempts the console factor/role check exactly when
+    /// `subject == actor` — an account acting on itself. A self-service
+    /// command used by an administrator on a *different* account (U11,
+    /// U45) passes that account's id as `subject`, not the
+    /// administrator's, so `subject != actor` and the check still runs.
+    ///
+    /// Only callable for `C: SelfServiceCommand` — the same compile-time
+    /// gate [`AuthorizedCommandContext::for_system_actor`] uses for
+    /// `SystemPrincipalPermitted`, so a command never declared
+    /// `self_service` structurally cannot be constructed this way, no
+    /// matter what `subject` a caller might otherwise have been tempted
+    /// to assert.
+    pub fn for_actor_on(
+        actor: sui_id_shared::ids::UserId,
+        subject: sui_id_shared::ids::UserId,
+        request_id: Option<String>,
+    ) -> Self {
+        Self {
+            actor: Some(actor),
+            request_id,
+            subject: Some(subject),
             _command: PhantomData,
         }
     }
@@ -1352,6 +1416,36 @@ where
     E: From<StoreError>,
     F: FnOnce(&mut ClassATx<'_, C>) -> Result<(T, C::Event), E>,
 {
+    // RFC 155 D2/R2: before `build` runs, in this same transaction --
+    // not only at the door (`Actor::into_admin`/`into_read_admin`), so a
+    // factor removed between the page and the commit still refuses the
+    // command. A command with no actor (a system/CLI principal) skips
+    // this. So does a self-service command whose `subject` (settable
+    // only via `for_actor_on`, only for `C: SelfServiceCommand`) equals
+    // its `actor` -- an account acting on itself. Everything else,
+    // including a self-service-declared command whose administrator
+    // acted on a *different* account, is checked.
+    //
+    // Two distinct conditions, two distinct variants (the architect's
+    // interim review, 2026-12-16, H1): the role check runs first and
+    // alone decides `ConsoleRoleRequired` -- a factor is meaningless on
+    // an account that is no longer `Admin` at all, so there is nothing
+    // to gain by also reading it. Only once the role holds do we ask
+    // whether it holds a factor, which is `ConsoleFactorRequired`'s own,
+    // narrower question.
+    if let Some(actor_id) = context.actor()
+        && context.subject() != Some(actor_id)
+    {
+        let role = crate::repos::users::get_role_within_tx(tx, actor_id)?;
+        if role != crate::models::Role::Admin {
+            return Err(StoreError::ConsoleRoleRequired);
+        }
+        let holds_factor = crate::repos::users::holds_second_factor_within_tx(tx, actor_id)?;
+        if !holds_factor {
+            return Err(StoreError::ConsoleFactorRequired);
+        }
+    }
+
     let mut class_a_tx = ClassATx {
         write: WriteTx::new(tx),
         context,
@@ -1705,6 +1799,13 @@ macro_rules! __declare_write_command_reject_reserved_field {
 /// [`SystemPrincipalPermitted`] impl; `forbidden` generates nothing, which
 /// is what makes `for_system_actor` uncallable for that command.
 ///
+/// `actor:` is optional, unlike `system_principal:` -- most commands take
+/// it by omission. RFC 155 D2/R2: a command declared `actor: self_service;`
+/// is one an account runs on itself (`/me/*`, the OIDC flow), and
+/// generates a [`SelfServiceCommand`] impl, which is what makes
+/// [`AuthorizedCommandContext::for_actor_on`] callable for it. Any other
+/// spelling fails to compile.
+///
 /// ```ignore
 /// declare_write_command! {
 ///     /// K01 — signing-key rotation.
@@ -1722,6 +1823,7 @@ macro_rules! declare_write_command {
         $(#[$command_meta:meta])*
         command $command_ty:ident = $id:literal {
             system_principal: $system_principal:ident;
+            $(actor: $actor_kind:ident;)?
             enum $event_ty:ident {
                 $(
                     $(#[$variant_meta:meta])*
@@ -1767,6 +1869,7 @@ macro_rules! declare_write_command {
         }
 
         $crate::declare_write_command!(@system_principal $system_principal, $command_ty);
+        $( $crate::declare_write_command!(@actor $actor_kind, $command_ty); )?
     };
 
     (@system_principal permitted, $command_ty:ident) => {
@@ -1774,6 +1877,18 @@ macro_rules! declare_write_command {
     };
 
     (@system_principal forbidden, $command_ty:ident) => {};
+
+    (@actor self_service, $command_ty:ident) => {
+        impl $crate::registry::SelfServiceCommand for $command_ty {}
+    };
+
+    (@actor $other:ident, $command_ty:ident) => {
+        compile_error!(concat!(
+            "declare_write_command!: `actor:` accepts only `self_service;` (RFC 155 D2) -- got `",
+            stringify!($other),
+            "`"
+        ));
+    };
 }
 
 // ── Compile-fail proof scaffolding ──────────────────────────────────────

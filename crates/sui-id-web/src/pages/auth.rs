@@ -241,6 +241,11 @@ pub struct MfaSetupData {
     /// RFC 144 N2c: decides whether the chrome offers the console
     /// links — see [`crate::layout::Chrome::for_person`].
     pub role: sui_id_store::models::Role,
+    /// RFC 155 D2: `Chrome::for_person`'s other half of the same
+    /// predicate. Usually `false` here (this page's whole point is
+    /// enrolling a first factor), but not always: an account that
+    /// already holds a passkey can still reach this page to add TOTP.
+    pub holds_second_factor: bool,
 }
 
 pub fn render_mfa_setup(
@@ -257,9 +262,10 @@ pub fn render_mfa_setup(
             secret_b32,
             username,
             role,
+            holds_second_factor,
         } = data;
         view! {
-            <Shell title=t.mfa_setup_shell_title.to_string() nav=Chrome::for_person(username, role) lang=lang csrf_token=csrf_token.clone()>
+            <Shell title=t.mfa_setup_shell_title.to_string() nav=Chrome::for_person(username, role, holds_second_factor) lang=lang csrf_token=csrf_token.clone()>
                 <header class="page-header">
                     <div>
                         <h1 class="page-header__title">{t.mfa_setup_title}</h1>
@@ -318,6 +324,9 @@ pub struct PasswordChangeData {
     /// RFC 144 N2c: decides whether the chrome offers the console
     /// links — see [`crate::layout::Chrome::for_person`].
     pub role: sui_id_store::models::Role,
+    /// RFC 155 D2: `Chrome::for_person`'s other half of the same
+    /// predicate.
+    pub holds_second_factor: bool,
     /// Pre-filled checked value of "sign out other sessions". The
     /// caller hands it in so a re-render after a validation error
     /// keeps the user's previous choice.
@@ -339,6 +348,7 @@ pub fn render_password_change(
         let PasswordChangeData {
             username,
             role,
+            holds_second_factor,
             revoke_others_default,
             password_min_length,
         } = data;
@@ -351,7 +361,7 @@ pub fn render_password_change(
         view! {
             // RFC 149 §1: one of the person's own pages, so no sidebar
             // item is current. Tab strip added (deferred from RFC-MI-022).
-            <Shell title=t.password_change_title.to_owned() nav=Chrome::for_person(username_for_nav, role) lang=lang csrf_token=csrf_token.clone()>
+            <Shell title=t.password_change_title.to_owned() nav=Chrome::for_person(username_for_nav, role, holds_second_factor) lang=lang csrf_token=csrf_token.clone()>
                 {me_security_tabs(MeTab::Password, lang)}
                 <header class="page-header">
                     <div>

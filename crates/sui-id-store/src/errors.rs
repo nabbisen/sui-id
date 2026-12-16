@@ -81,6 +81,30 @@ pub enum StoreError {
     #[error("a fresh step-up is required")]
     StepUpRequired,
 
+    /// RFC 155 D2/R2: `class_a_body` found, inside the command's own
+    /// transaction, that the acting console account still has the
+    /// `Admin` role the door checked, but does not hold a second
+    /// factor. Checked fresh on every Class-A command that isn't
+    /// `self_service`, not only at the door
+    /// (`Actor::into_admin`/`into_read_admin`) -- a factor removed
+    /// between the page and the commit refuses the command here, even
+    /// though the door already let the request through. Nothing was
+    /// written; the caller redirects to the account page's two-factor
+    /// section.
+    #[error("the admin console requires a second factor")]
+    ConsoleFactorRequired,
+
+    /// RFC 155 D2/R2, the architect's interim review (2026-12-16, H1):
+    /// the same commit-layer check as [`StoreError::ConsoleFactorRequired`],
+    /// for the other condition it used to share that one variant with --
+    /// the acting account's role has moved off `Admin` since the door let
+    /// the request through (demoted mid-flight, or the losing side of a
+    /// race against another demotion). The factor is irrelevant here: an
+    /// account with no `Admin` role at all is refused for that reason,
+    /// whether or not it holds one. Nothing was written.
+    #[error("the admin console requires the Admin role")]
+    ConsoleRoleRequired,
+
     /// RFC 103: U37 (issue a recovery link) refused, before writing
     /// anything. The variant says why, so the operation's caller can show
     /// an explicit message (D5, D8).

@@ -162,6 +162,7 @@ mod r152_q6c_select_account;
 mod r152_q8_discovery_claims;
 mod r153_r6_continue_page;
 mod r154_stage2_federated_step_up;
+mod r155_console_checks;
 mod r156_routes;
 mod refresh_theft;
 mod request_id;

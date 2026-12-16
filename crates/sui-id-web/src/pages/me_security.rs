@@ -39,6 +39,10 @@ pub struct MeShellData {
     /// an auditor keeps the console.
     pub role: sui_id_store::models::Role,
     pub active_tab: MeTab,
+    /// RFC 155 D2: `Chrome::for_person`'s other half of the same
+    /// predicate -- a console role with no second factor gets the
+    /// account menu alone, the same as a plain user.
+    pub holds_second_factor: bool,
 }
 
 /// Static tab definitions for `/me/security/*` and `/me/apps`.

@@ -64,7 +64,7 @@ const EXPECTED: &[(&str, usize)] = &[
     ("crates/sui-id-store/src/repos/refresh_tokens.rs", 7),
     ("crates/sui-id-store/src/repos/signing_keys.rs", 5),
     ("crates/sui-id-store/src/repos/smtp_config.rs", 4),
-    ("crates/sui-id-store/src/repos/user_totp.rs", 10),
+    ("crates/sui-id-store/src/repos/user_totp.rs", 11),
     (
         "crates/sui-id-store/src/repos/user_webauthn_credentials.rs",
         6,

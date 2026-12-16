@@ -22,6 +22,9 @@ pub struct MeAppsData {
     /// RFC 144 N2c: decides whether the chrome offers the console
     /// links — see [`crate::layout::Chrome::for_person`].
     pub role: sui_id_store::models::Role,
+    /// RFC 155 D2: `Chrome::for_person`'s other half of the same
+    /// predicate.
+    pub holds_second_factor: bool,
 }
 
 pub fn render_me_apps(data: MeAppsData, flash: Option<Flash>, lang: sui_id_i18n::Locale) -> String {
@@ -33,6 +36,7 @@ pub fn render_me_apps(data: MeAppsData, flash: Option<Flash>, lang: sui_id_i18n:
             dev_mode,
             username,
             role,
+            holds_second_factor,
         } = data;
 
         let grant_items: Vec<_> = grants
@@ -106,7 +110,7 @@ pub fn render_me_apps(data: MeAppsData, flash: Option<Flash>, lang: sui_id_i18n:
         view! {
             <crate::layout::Shell
                 title=t.me_apps_title.to_owned()
-                nav=crate::layout::Chrome::for_person(username, role)
+                nav=crate::layout::Chrome::for_person(username, role, holds_second_factor)
                 lang=lang
                 csrf_token=csrf_token.clone()
                 dev_mode=dev_mode>

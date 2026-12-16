@@ -45,8 +45,8 @@ pub struct SetupMovedQuery {
     pub setup_moved: Option<String>,
 }
 
-/// RFC 156 D1: the notice a setup step's own window check redirects here
-/// with, once the first-run exception has closed.
+/// RFC 155's option C (`0.100.0`): the notice `/setup/lang`'s retired
+/// redirect sends here, since that step no longer exists at all.
 fn setup_moved_flash(
     q: &SetupMovedQuery,
     t: &'static sui_id_i18n::Strings,

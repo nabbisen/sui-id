@@ -519,9 +519,13 @@ async fn u37_web_needs_a_fresh_step_up() {
         Utc::now(),
     )
     .await;
+    // RFC 155 D2/R2: the commit-layer console check now runs before
+    // U37's own step-up gate ever gets a look -- an administrator with
+    // no factor at all is refused there first, which is a stronger and
+    // earlier refusal than D6's step-up-specific one for this same case.
     assert!(
-        matches!(r, Err(StoreError::StepUpRequired)),
-        "a password proof does not satisfy a second-factor-only gate"
+        matches!(r, Err(StoreError::ConsoleFactorRequired)),
+        "a factor-less administrator is refused by RFC 155's commit-layer check first"
     );
 
     // A factor, but the step-up lapsed.

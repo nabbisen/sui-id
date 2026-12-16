@@ -39,6 +39,7 @@ files = ["crates/store/src/repos/things.rs"]
 test_id = "none -- fixture, not meant to resolve"
 event = ["thing.done"]
 descriptor = ["A01_DONE"]
+self_service = false
 "#;
 
 struct Fixture {

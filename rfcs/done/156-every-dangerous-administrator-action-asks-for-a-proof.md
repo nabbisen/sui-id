@@ -18,6 +18,13 @@ D5 left two gaps against its own R3 and R6, corrected here as the architect's ow
   way to do it that kept the page.
 
 D6's contract gains a third class, `command`, for routes whose only check is the command's in-transaction re-check.
+**Superseded in part.** 2026-12-16, by RFC 155's amendment (§10): RFC 155's option C (`0.100.0`) removed D1's
+first-run window entirely: every console account must hold a second factor to use the admin console, and the
+wizard's administrator never has one yet, so no command a factor-less session could run belongs in the wizard any
+more. `S12`, `InitialAdminCreated`, `server_settings.first_run_session_id` (migration `0064` drops what migration
+`0063` added), and D2's `FirstRun` authority are all deleted; `/setup/lang` and `/setup/hibp` no longer gate on the
+window at all. D1, and D2's `FirstRun` row, are superseded. D2's other two authorities, and D3 through D7, are
+untouched.
 **Independent design review.** [Design review record](../handoffs/156-every-dangerous-administrator-action-asks-for-a-proof/design-review-2026-12-08.md):
 `@nabbisen`, who did not author it, decided on it (ROADMAP §S1a). The architect checked it
 against the project's two principles before putting it, and that check is not independent.

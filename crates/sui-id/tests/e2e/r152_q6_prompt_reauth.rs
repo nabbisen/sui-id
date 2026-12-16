@@ -201,7 +201,7 @@ async fn prompt_login_forces_one_fresh_sign_in_then_never_loops() {
     // `/admin/login/mfa` instead, so this test stays on the no-factor
     // fixture (its own point is prompt/reauth logic, not MFA).
     let session = complete_setup_and_login_without_second_factor(&state).await;
-    let (client_id, client_secret) = create_client(&state, &session).await;
+    let (client_id, client_secret) = create_client_no_admin(&state).await;
     let (verifier, challenge) = pkce_pair();
     let before = state.clock.now().timestamp();
 
@@ -379,7 +379,7 @@ async fn max_age_zero_always_demands_a_fresh_sign_in_and_is_satisfied_on_return(
     // `/admin/login/mfa` instead, so this test stays on the no-factor
     // fixture (its own point is prompt/reauth logic, not MFA).
     let session = complete_setup_and_login_without_second_factor(&state).await;
-    let (client_id, client_secret) = create_client(&state, &session).await;
+    let (client_id, client_secret) = create_client_no_admin(&state).await;
     let (verifier, challenge) = pkce_pair();
 
     // Even moments later, max_age=0 must still demand a fresh sign-in --
@@ -576,8 +576,10 @@ async fn id_token_hint_checks_the_sub_against_whoever_is_signed_in() {
             username: "bob",
             display_name: None,
             email: None,
-            // Needs admin-panel access to create his own client below.
-            is_admin: true,
+            // RFC 155 D2/item 8: creating his own client below no
+            // longer goes through the admin console at all, so bob
+            // needs no admin-panel access to do it.
+            is_admin: false,
         },
         "bobs-password-also-long-enough",
     )
@@ -602,7 +604,7 @@ async fn id_token_hint_checks_the_sub_against_whoever_is_signed_in() {
         resp.status()
     );
     let bob_session = extract_set_cookie(resp.headers(), "sui_id_session").expect("bob session");
-    let (bob_client_id, bob_client_secret) = create_client(&state, &bob_session).await;
+    let (bob_client_id, bob_client_secret) = create_client_no_admin(&state).await;
     let (bob_verifier, bob_challenge) = pkce_pair();
     let bob_code = authorize_to_code(
         &state,
@@ -781,7 +783,7 @@ async fn next_keeps_prompt_max_age_id_token_hint_and_the_marker_across_sign_in()
     // the no-factor fixture (its own point is prompt/reauth logic, not
     // MFA).
     let session = complete_setup_and_login_without_second_factor(&state).await;
-    let (client_id, client_secret) = create_client(&state, &session).await;
+    let (client_id, client_secret) = create_client_no_admin(&state).await;
     let (verifier0, challenge0) = pkce_pair();
 
     // A real, verifying id_token_hint for the signed-in user -- D1

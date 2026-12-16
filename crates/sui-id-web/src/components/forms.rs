@@ -288,11 +288,11 @@ pub fn error_summary(
 //
 // Every radio below already toggles on a real pointer click at the
 // label text (native <label>/<input> behaviour) -- what was missing was
-// anything that showed the result. The three label classes are the only
-// places sui-id puts a radio inside a clickable label:
-//   - setup -> language   (pages/setup/lang.rs)
-//   - setup -> HIBP policy (pages/setup/hibp.rs)
-//   - My account -> language (pages/me_security/language.rs)
+// anything that showed the result. My account -> language
+// (pages/me_security/language.rs) is the one place left that puts a
+// radio inside a clickable label this way -- the setup wizard's own two
+// uses (language, HIBP policy) were removed by RFC 155's option C
+// (`0.100.0`), along with pages/setup/lang.rs and hibp.rs.
 pub(crate) const CHOSEN_OPTION_CSS: &str = r#"
 label.row-gap2-center-clickable:has(input[type="radio"]:checked),
 label.row.row-gap2-center:has(input[type="radio"]:checked) {

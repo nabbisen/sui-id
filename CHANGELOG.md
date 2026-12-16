@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The setup wizard asks only for the administrator account** (welcome → admin → done; was five steps,
+  welcome → admin → default language → password breach check → done). The done page, and `sui-id setup`'s
+  printout, name *Server default language* and *Password breach check* and say where to set them: *System →
+  General* and *Sign-in → Sign-in settings*, once two-factor authentication is set up.
+- **The setup wizard's done page sends the new administrator to set up two-factor authentication**, at
+  `/me/security/overview`, not to the admin console directly — the console stays closed to a console account
+  with no factor (RFC 155 D2), and the wizard's administrator never has it yet.
+
+### Removed
+
+- **The setup wizard's default-language and password-breach-check steps**, and the first-run window that gated
+  them. `/setup/lang` and `/setup/hibp` are now unconditional redirects to the console pages that own those
+  settings.
+
 ## [0.99.0] — 2026-12-12
 
 **Added:** a confirmation screen before lengthening the idle timeout, raising or removing the session cap, or

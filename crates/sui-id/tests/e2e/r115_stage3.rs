@@ -16,9 +16,6 @@ use super::r115_stage2::{
     web_create,
 };
 use axum::http::StatusCode;
-use sui_id_i18n::Locale;
-
-const LOCALES: [Locale; 3] = [Locale::Ja, Locale::En, Locale::ZhHans];
 
 async fn notes(state: &sui_id::AppState) -> Vec<String> {
     state
@@ -111,16 +108,10 @@ async fn r115_s3_an_administrator_created_on_the_web_is_not_exempt() {
 // ── the new-user form warns an administrator with no second factor ────
 
 #[tokio::test]
-async fn r115_s3_the_new_user_form_warns_an_administrator_who_cannot_issue_the_link() {
-    let shows = |body: &str| {
-        LOCALES
-            .iter()
-            .any(|l| body.contains(l.strings().users_create_needs_second_factor))
-    };
-    // The setup administrator has no second factor: the warning is on the form,
-    // before the account exists. RFC 155 D2: the bootstrap default now
-    // already holds a factor, so this test needs the no-factor fixture
-    // explicitly to keep testing the no-factor case.
+async fn r115_s3_the_new_user_form_is_closed_to_an_administrator_with_no_second_factor() {
+    // RFC 155 D2/item 8: this used to warn on the form, rendered OK, that
+    // issuing a recovery link would fail. The door now refuses the whole
+    // page before the handler runs, same as every other console page.
     let state = test_app();
     let session = complete_setup_and_login_without_second_factor(&state).await;
     let bare = super::r103_stage3::Admin {
@@ -129,17 +120,13 @@ async fn r115_s3_the_new_user_form_warns_an_administrator_who_cannot_issue_the_l
         session,
     };
     let r = get_as(&bare, "/admin/users/new").await;
-    assert_eq!(r.status, StatusCode::OK);
-    assert!(shows(&r.body), "the warning is shown");
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert_eq!(r.location.as_deref(), Some("/me/security/overview"));
 
-    // An administrator with a second factor is not warned.
+    // An administrator with a second factor reaches the form normally.
     let a = admin().await;
     let r = get_as(&a, "/admin/users/new").await;
     assert_eq!(r.status, StatusCode::OK);
-    assert!(
-        !shows(&r.body),
-        "no warning for an administrator who can issue"
-    );
 }
 
 // ── D12 ───────────────────────────────────────────────────────────────
@@ -253,6 +240,14 @@ const NOT_A_SECRET: &[(&str, &str, &str)] = &[
     // D6: `--dev` seeds fixture users whose passwords it prints by design.
     ("sui-id/src/runtime/dev_mode.rs", "DevAdminToml", "password"),
     ("sui-id/src/runtime/dev_mode.rs", "DevUserToml", "password"),
+    // RFC 155 D6/item 9: same reasoning, for the dev admin's seeded TOTP
+    // secret -- `--dev` prints it (base32 and as an `otpauth://` URI) by
+    // design, same as the password above.
+    (
+        "sui-id/src/runtime/dev_mode.rs",
+        "DevAdminToml",
+        "totp_secret",
+    ),
     (
         "sui-id/src/runtime/dev_mode.rs",
         "DevClientToml",

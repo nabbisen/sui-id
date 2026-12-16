@@ -113,11 +113,29 @@ async fn dev_mode_flag_overrides_apply_to_seed() {
         .await
         .expect("apply");
 
-    // Login as admin with the overridden password should succeed.
-    let result = sui_id_core::session::login(&db, &clock, "admin", "hunter2-and-then-some", 0)
-        .await
-        .expect("admin login");
-    let _ = result;
+    // Login as admin with the overridden password should succeed --
+    // RFC 155 D6/item 9: the dev-mode admin always holds a seeded
+    // factor, so the password-only `login` wrapper (which assumes
+    // none) would read a correct password as `Unauthenticated`.
+    // `login_with_mfa` reports the password check on its own.
+    let login_outcome = sui_id_core::session::login_with_mfa(
+        &db,
+        &clock,
+        "admin",
+        "hunter2-and-then-some",
+        0,
+        sui_id_core::session::SessionAudience::Any,
+        None,
+    )
+    .await
+    .expect("admin login");
+    assert!(
+        matches!(
+            login_outcome,
+            sui_id_core::session::LoginOutcome::MfaRequired { .. }
+        ),
+        "the seeded admin holds a factor, so a correct password must ask for it"
+    );
 
     // The first client's effective secret is the override.
     assert_eq!(
@@ -167,10 +185,27 @@ client_secret = "api-secret-strong"
         .await
         .expect("apply");
 
-    // Admin login works.
-    let _ = sui_id_core::session::login(&db, &clock, "ops", "ops-pw-strong-enough", 0)
-        .await
-        .expect("admin login");
+    // Admin login works -- RFC 155 D6/item 9: this admin also holds a
+    // seeded factor, so `login_with_mfa` reports the password check,
+    // same reasoning as `dev_mode_flag_overrides_apply_to_seed` above.
+    let login_outcome = sui_id_core::session::login_with_mfa(
+        &db,
+        &clock,
+        "ops",
+        "ops-pw-strong-enough",
+        0,
+        sui_id_core::session::SessionAudience::Any,
+        None,
+    )
+    .await
+    .expect("admin login");
+    assert!(
+        matches!(
+            login_outcome,
+            sui_id_core::session::LoginOutcome::MfaRequired { .. }
+        ),
+        "the seeded admin holds a factor, so a correct password must ask for it"
+    );
 
     // u1 exists, alice and bob do NOT.
     let _u1 = sui_id_store::repos::users::find_by_username(&db, "u1")

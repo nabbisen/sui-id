@@ -270,6 +270,22 @@ fn html_error_response(e: HttpError, code: ApiErrorCode) -> Response {
         return Redirect::to("/admin/login").into_response();
     }
 
+    // RFC 155 D2/R2, item 4 §4 item 3's last bullet (dispatched
+    // 2026-12-15): `class_a_body` found, inside a command's own
+    // transaction, that the acting console account holds the `Admin`
+    // role but no second factor. Nothing was written. Redirect to the
+    // account page's two-factor section for a `GET` and a `POST` alike
+    // -- a plain `Redirect` answers both, since the response carries no
+    // method of its own.
+    if matches!(
+        e.inner,
+        CoreError::Store(sui_id_store::StoreError::ConsoleFactorRequired)
+    ) && matches!(e.representation, ErrorRepresentation::Html)
+        && e.forced_status.is_none()
+    {
+        return Redirect::to("/me/security/overview").into_response();
+    }
+
     let status = e.forced_status.unwrap_or_else(|| {
         StatusCode::from_u16(code.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
     });
@@ -345,3 +361,8 @@ fn safe_user_message(err: &CoreError) -> String {
         | CoreError::ConfigError(_) => "An internal error occurred.".into(),
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+#[path = "errors/tests.rs"]
+mod tests;

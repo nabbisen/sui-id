@@ -338,6 +338,10 @@ pub struct ConfirmRoleChangeData {
     /// RFC 144 (Refresh, §4): the signed-in administrator's own name,
     /// for the account menu — distinct from `username` above.
     pub admin_username: String,
+    /// RFC 155 D8: whether the target already holds a second factor.
+    /// Drives `confirm_role_change_target_no_factor`'s notice when
+    /// promoting into a console role (Admin or Auditor) without one.
+    pub target_holds_factor: bool,
 }
 
 /// What `new_role` will let the account do, shown so the administrator
@@ -367,6 +371,11 @@ pub fn render_confirm_role_change(
             role_label(data.current_role, t),
             role_label(data.new_role, t),
         );
+        // RFC 155 D8: the promotion is not refused -- an administrator
+        // cannot enrol a factor for someone else -- so this is a notice
+        // alongside `impact`, not a replacement for it.
+        let notice = (data.new_role.can_read_admin() && !data.target_holds_factor)
+            .then(|| (t.confirm_role_change_target_no_factor)(&data.username));
         let body = confirm_screen(
             ConfirmScreenData {
                 title: t.confirm_role_change_title.into(),
@@ -381,7 +390,7 @@ pub fn render_confirm_role_change(
                 extra_hidden: vec![("role".into(), data.new_role.as_str().into())],
                 include_reason_field: false,
                 reason_required: false,
-                notice: None,
+                notice,
                 button_label: t.confirm_role_change_button.into(),
                 button_danger: data.new_role != sui_id_store::models::Role::Admin,
                 cancel_url: format!("/admin/users/{}", data.user_id),

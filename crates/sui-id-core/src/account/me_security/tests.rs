@@ -61,6 +61,7 @@ fn self_actor_for(user_id: UserId) -> crate::actor::SelfActor {
         user_id,
         sui_id_store::models::Role::User,
         sui_id_shared::ids::SessionId::new(),
+        false,
     )
     .into_self()
 }

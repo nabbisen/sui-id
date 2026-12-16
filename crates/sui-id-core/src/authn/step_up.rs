@@ -33,7 +33,6 @@
 
 use crate::errors::{CoreError, CoreResult};
 use crate::time::SharedClock;
-use crate::webauthn;
 use chrono::DateTime;
 use sui_id_shared::ids::{SessionId, UserId};
 use sui_id_store::Database;
@@ -128,17 +127,11 @@ pub async fn policy_for_session(
 }
 
 /// Whether the user has any MFA factor enrolled (TOTP enabled
-/// *or* at least one WebAuthn credential).
+/// *or* at least one WebAuthn credential). RFC 155 D7: one of the named
+/// copies of this fact, now a thin name over
+/// `users::holds_second_factor`.
 pub async fn user_has_mfa(db: &Database, user_id: UserId) -> CoreResult<bool> {
-    let totp = user_totp::get(db, user_id)
-        .await?
-        .map(|r| r.enabled)
-        .unwrap_or(false);
-    if totp {
-        return Ok(true);
-    }
-    let has_passkey = webauthn::has_credentials(db, user_id).await?;
-    Ok(has_passkey)
+    Ok(sui_id_store::repos::users::holds_second_factor(db, user_id).await?)
 }
 
 /// Verify a TOTP code entered into a step-up form by an already-signed-in

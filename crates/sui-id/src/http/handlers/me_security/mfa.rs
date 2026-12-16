@@ -24,10 +24,14 @@ pub async fn mfa_get(
     let user = sui_id_store::repos::users::get(&app.db, user_id)
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+    let holds_second_factor = sui_id_store::repos::users::holds_second_factor(&app.db, user_id)
+        .await
+        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
     let shell = MeShellData {
         username: user.username,
         role: user.role,
         active_tab: MeTab::Mfa,
+        holds_second_factor,
     };
     let totp_enabled = user_totp::get(&app.db, user_id)
         .await
@@ -92,6 +96,9 @@ pub async fn mfa_enroll_start(
     let user = sui_id_store::repos::users::get(&app.db, user_id)
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)))?;
+    let holds_second_factor = sui_id_store::repos::users::holds_second_factor(&app.db, user_id)
+        .await
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
     let ticket = sui_id_core::mfa::start_enrollment(&app.db, app.issuer(), user_id, &user.username)
         .await
         .map_err(HttpError::html)?;
@@ -107,6 +114,7 @@ pub async fn mfa_enroll_start(
             secret_b32,
             username: user.username,
             role: user.role,
+            holds_second_factor,
         },
         None,
         token.clone(),
@@ -300,6 +308,9 @@ async fn render_mfa_tab_with_fresh_codes(
         username: user.username,
         role: user.role,
         active_tab: sui_id_web::MeTab::Mfa,
+        // RFC 155 D2: `totp_enabled`/`passkey_count` were just read
+        // above -- D7's definition, inlined rather than re-queried.
+        holds_second_factor: totp_enabled || passkey_count > 0,
     };
     let token = csrf::ensure_token(jar);
     let resp = Html(sui_id_web::render_me_mfa(
