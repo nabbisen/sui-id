@@ -596,10 +596,26 @@ jobs:
         # /setup/admin and /admin/login do not.
         run: |
           set -euo pipefail
-          cat > check.sh <<'SCRIPT'
+          # RFC 155 D2: the console now refuses an administrator with no
+          # second factor, so the SMTP settings POST later in this check
+          # needs a real one first -- the actual enrollment flow
+          # (`/me/security` is self-service, so it is reachable
+          # immediately). `curlimages/curl` has no `python3` (confirmed:
+          # Alpine 3.24, curl/awk/busybox only, no interpreter), so the
+          # TOTP code is computed by the runner, which has one, between
+          # two container runs that share state -- the cookie jar and a
+          # three-line secret/code handoff -- through a bind-mounted
+          # directory rather than each container's own ephemeral one.
+          # `curlimages/curl` runs as its own non-root `curl_user`, which
+          # a bind mount at the directory's default permissions (owned
+          # by the runner's own user) refuses to write to -- world-
+          # writable is fine, as this directory never outlives the job.
+          mkdir -p state
+          chmod 777 state
+          cat > check1.sh <<'SCRIPT1'
           set -eu
           BASE=http://sui-id-release-check:8801
-          JAR=/tmp/cookies.txt
+          JAR=/state/cookies.txt
 
           i=0
           while [ "$i" -lt 60 ]; do
@@ -616,11 +632,6 @@ jobs:
             --data-urlencode "password=release-check-admin-pw-1!" \
             --data-urlencode "confirm_password=release-check-admin-pw-1!"
 
-          # RFC 155 D2: the console now refuses an administrator with no
-          # second factor, so the SMTP settings POST just below needs a
-          # real one first -- the actual enrollment flow (`/me/security`
-          # is self-service, so it is reachable immediately), with the
-          # TOTP code computed right here from the page's own secret.
           csrf_enroll=$(curl -sL -c "$JAR" -b "$JAR" "$BASE/me/security" \
             | grep -o 'name="_csrf"[^>]*value="[^"]*"' | head -1 \
             | sed -E 's/.*value="([^"]*)".*/\1/')
@@ -632,7 +643,15 @@ jobs:
             echo "::error::could not read the TOTP secret from /me/security/mfa/enroll/start's own page" >&2
             exit 1
           fi
-          totp_code=$(python3 -c "import base64, hashlib, hmac, struct, sys, time; secret = base64.b32decode(sys.argv[1]); step = int(time.time()) // 30; digest = hmac.new(secret, struct.pack('>Q', step), hashlib.sha1).digest(); offset = digest[-1] & 0x0f; code = (struct.unpack('>I', digest[offset:offset + 4])[0] & 0x7fffffff) % 1000000; print(f'{code:06d}')" "$secret_b32")
+          printf '%s' "$secret_b32" > /state/secret.txt
+          SCRIPT1
+
+          cat > check2.sh <<'SCRIPT2'
+          set -eu
+          BASE=http://sui-id-release-check:8801
+          JAR=/state/cookies.txt
+          totp_code=$(cat /state/code.txt)
+
           csrf_confirm=$(curl -sL -c "$JAR" -b "$JAR" "$BASE/me/security" \
             | grep -o 'name="_csrf"[^>]*value="[^"]*"' | head -1 \
             | sed -E 's/.*value="([^"]*)".*/\1/')
@@ -668,7 +687,7 @@ jobs:
             --data-urlencode "_csrf=$csrf2"
 
           sleep 8
-          SCRIPT
+          SCRIPT2
 
           # `cut -d=` is not used here: the token is standard base64 and
           # could in principle contain `=` padding, which `cut -d=` would
@@ -681,10 +700,19 @@ jobs:
           fi
           # The setup token is standard base64 (base64ct::Base64) and can
           # contain `/`, so `|` is the sed delimiter here, not `/`.
-          sed -i "s|__TOKEN__|$token|" check.sh
+          sed -i "s|__TOKEN__|$token|" check1.sh
 
           docker run --rm --network sui-id-release-check-net \
-            -v "$PWD/check.sh":/check.sh:ro \
+            -v "$PWD/check1.sh":/check.sh:ro \
+            -v "$PWD/state":/state \
+            --entrypoint sh curlimages/curl@sha256:3b8fde20978e330b401837f24b871ebe2c8d14ff7f07b87990bcd832588a1a75 \
+            /check.sh
+
+          python3 -c "import base64, hashlib, hmac, struct, time; secret = base64.b32decode(open('state/secret.txt', 'rb').read()); step = int(time.time()) // 30; digest = hmac.new(secret, struct.pack('>Q', step), hashlib.sha1).digest(); offset = digest[-1] & 0x0f; code = (struct.unpack('>I', digest[offset:offset + 4])[0] & 0x7fffffff) % 1000000; open('state/code.txt', 'w').write(f'{code:06d}')"
+
+          docker run --rm --network sui-id-release-check-net \
+            -v "$PWD/check2.sh":/check.sh:ro \
+            -v "$PWD/state":/state \
             --entrypoint sh curlimages/curl@sha256:3b8fde20978e330b401837f24b871ebe2c8d14ff7f07b87990bcd832588a1a75 \
             /check.sh
 
