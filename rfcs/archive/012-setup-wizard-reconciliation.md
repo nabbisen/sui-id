@@ -1,6 +1,16 @@
 # RFC 012 — Setup wizard scope: spec ↔ implementation reconciliation
 
-**Status.** Implemented (v0.29.4)
+**Status.** Superseded by [RFC 155 — Every console account holds a second factor](../accepted/155-every-console-account-holds-a-second-factor.md)
+
+> **Archived 2026-12-16.** Implemented in `v0.29.4`. `@nabbisen` chose option C on RFC 155's
+> [first-run options](../handoffs/155-every-console-account-holds-a-second-factor/0.100.0-rfc-155-first-run-options-2026-12-16.md):
+> *"C. Verify carefully it matches my fundamental philosophy."* The setup wizard's language and breach-check steps,
+> which this RFC added, are removed by RFC 155's amendment (§10). Its findings are in that document's §8. In short:
+> - this RFC's security section was shown wrong by RFC 120 D5;
+> - its language step asks a second language question and describes a fallback as the display language;
+> - its design was not built as written.
+>
+> The text below is unchanged.
 **Priority.** High. Spec compliance gap that requires a maintainer
 decision before implementation.
 **Tracks.** v0.29.3 codebase review — high-priority finding #4.

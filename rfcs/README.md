@@ -335,7 +335,6 @@ real-environment soak of the current core before any implementation.
 | 015 | [Documentation consistency pass](./done/015-doc-consistency-pass.md) | v0.29.4 |
 | 014 | [Hot-path caches and benchmark harness](./done/014-hot-path-caches-and-benchmarks.md) | v0.31.0 |
 | 013 | [Reduce SQLite blocking on async handlers](./done/013-db-blocking-mitigation.md) | v0.30.0 |
-| 012 | [Setup wizard scope reconciliation](./done/012-setup-wizard-reconciliation.md) | v0.29.4 |
 | 011 | [Enforce WebAuthn transport at the server](./done/011-webauthn-transport-enforcement.md) | v0.29.4 |
 | 010 | [Revoke sessions on forgot-password](./done/010-forgot-password-revoke.md) | v0.29.4 |
 | 003 | [HIBP scope expansion](./done/003-hibp-expansion.md) | v0.29.4 |
@@ -349,6 +348,7 @@ real-environment soak of the current core before any implementation.
 |-----|----------------|------------------------------------------------------------|
 | 007 | [Multi-tenancy](./archive/007-multi-tenancy.md) | Superseded by [RFC 025](./accepted/025-multi-tenant-expansion.md) |
 | 018 | [RFC lifecycle policy](./archive/018-rfc-lifecycle-policy.md) | Superseded by [RFC 000](./done/000-rfc-lifecycle-policy.md), 2026-09-10 — two documents defined one policy; RFC 000 is the shared source and carries everything 018 required |
+| 012 | [Setup wizard scope reconciliation](./archive/012-setup-wizard-reconciliation.md) | Implemented in v0.29.4; superseded by [RFC 155](./accepted/155-every-console-account-holds-a-second-factor.md)'s amendment, 2026-12-16 — its two wizard steps are removed |
 
 ## Errata: the `Independent design review` field
 

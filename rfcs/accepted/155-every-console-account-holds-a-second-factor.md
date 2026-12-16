@@ -34,6 +34,12 @@ changes, two of them defects:
 - D4 would have trapped an administrator who replaces their phone.
 
 D2, D3, D4, D6, D8 and D9 changed, with §5, §6, §8 and §9.
+**Amended.** 2026-12-16. Material, approved by `@nabbisen`, 2026-12-16: *"C. Verify carefully it matches my
+fundamental philosophy."* This was his choice on [the first-run options](../handoffs/155-every-console-account-holds-a-second-factor/0.100.0-rfc-155-first-run-options-2026-12-16.md), whose §7 and §8 say what C entails.
+The setup wizard's language and breach-check steps are removed. D3, §5 item 4 and §6 change, and §10 is new. D2 is
+unchanged.
+**Supersedes.** [RFC 012](../archive/012-setup-wizard-reconciliation.md)'s two wizard steps. Also, on the same
+amendment, RFC 120 D5's first-run exemption, and RFC 156 D1 and D2's `FirstRun` authority (§10).
 **Accountable owner and approver.** `@nabbisen`.
 **RFC author / architect.** High-capability model, requirements-architect role.
 
@@ -166,7 +172,12 @@ would then be the host.
 It is the same line, on the same page, in every case. The two first-run surfaces point to it:
 - **Setup's done page.** Its one button, *"Go to admin console"*, becomes *"Set up two-factor authentication"*, which
   goes to the account page's two-factor section. Its list says the admin console needs it.
-- **`sui-id setup`.** Its credential printout gains one line saying the same.
+  - *Amended 2026-12-16 (§10):* the wizard is now welcome, account, done.
+  - The list also names the two settings that setup no longer asks for, by their console headings: *Server default
+    language* and *Password breach check*.
+  - It shows neither setting's value, because the page needs no sign-in.
+- **`sui-id setup`.** Its credential printout gains one line saying the same, and, since the amendment, one line naming
+  the same two settings.
 
 **The alternative:** a wizard step that enrols a factor. `sui-id setup`, an upgrade and a reset would still need D2's
 path, so it would be a second path to the same place.
@@ -241,7 +252,7 @@ The split keeps the rule's diff free of 54 fixtures.
 3. **The chrome and the link** (D2). `Chrome::for_person` takes the factor. The account page's console link gives way to
    D8's line. The stale *"forced MFA-setup"* phrase in `Chrome::ConsolePersonal`'s doc is corrected: no such page exists.
 4. **First run** (D3). The setup done page's button and list (`pages/setup/done.rs`), and `sui-id setup`'s printout
-   (`cli/handlers.rs`).
+   (`cli/handlers.rs`). Since the amendment, also §10's removals.
 5. **The removal sentence** (D4). `profile_mfa_disable_confirm` and `profile_passkeys_delete_confirm` gain their
    console-role variant, chosen when the removal would leave no factor.
 6. **One definition** (D7). Add `users::holds_second_factor_within_tx` and `users::holds_second_factor`. The five
@@ -271,6 +282,8 @@ The split keeps the rule's diff free of 54 fixtures.
 | **R2, default:** a command with no `self_service` declaration is checked; a `self_service` one is not | the runner's default inverted |
 | **R5:** a user without a factor uses their account pages and signs in to relying parties unchanged | the door's predicate widened to every role |
 | **D3, first run:** setup's done page leads to the two-factor section; a deployment set up by the wizard, and one by `sui-id setup`, each reaches the admin console after setting up a factor | the done page's button restored to `/admin` |
+| **§10, no first-run write:** after the account step the wizard goes to the done page. `GET` and `POST` on `/setup/lang` and `/setup/hibp` redirect to the console page that holds the setting, at every point in setup, and write nothing | the `POST` writing the setting again |
+| **§10, the done page shows no value:** its body names both settings, and contains neither the server's default language nor its breach-check mode | the current mode rendered into the page |
 | **R3, sole administrator:** after `reset-mfa`, the sole administrator signs in, sets up a factor, and uses the admin console | — (the path test) |
 | **D4:** an administrator removes an only authenticator app, sees the sentence first, returns to D2's path, and enrols again; a user's confirmation has no such sentence | the removal refused; the sentence shown to users |
 | **D5:** a directory console account and a federated one are held to the rule and pass once they hold a factor | the rule skipped for a non-local source |
@@ -315,3 +328,40 @@ The split keeps the rule's diff free of 54 fixtures.
   The host stays the last resort, as today.
 - **Dev mode's published secret** is a credential anyone can read, like the published default password beside it. Dev
   mode's banner already says so, and binding off loopback already asks for confirmation.
+
+## §10: the amendment of 2026-12-16: the first run asks only for the account
+
+**The problem.** The setup wizard asked for two server settings after creating the first administrator, and before
+that administrator could hold a factor. D2 refuses that. RFC 155 had not considered these steps.
+
+**The decision: C.** The wizard is welcome, account, done.
+- *Server default language* and *Password breach check* are set in the admin console, under D2 like every other
+  setting.
+- The [options](../handoffs/155-every-console-account-holds-a-second-factor/0.100.0-rfc-155-first-run-options-2026-12-16.md) argue A, B and C against both principles (§3, §7), and re-examine RFC 012 (§8).
+
+**Removed:**
+- the steps `/setup/lang` and `/setup/hibp`;
+- the first-run window (migration `0063`'s column, dropped by a new migration);
+- S12 and the `InitialAdminCreated` type, whose only use it was;
+- S01's first-run path;
+- S02's `FirstRun` authority.
+
+**After the removal:**
+- **Breach checking has one rule everywhere:** weakening it needs a fresh proof (`Confirmed`), and strengthening needs
+  none (`StrengthenOnly`).
+- **The two old URLs keep the answer they already give** after setup completes on any deployment: a redirect to the
+  console page, with its notice. Nothing is written.
+- **No setting can be written by a console account without a factor**, during setup or after it.
+
+**Kept:**
+- the welcome page's language picker, which sets the language of this browser only;
+- the `settings.first_run.opened` event, listed as retired in `audit-events.md`, so that older audit rows still read
+  correctly;
+- the `not_applicable:first_run` value of `step_up`, described as historical.
+
+**Security.** The first administrator is one password deep until they add a factor (§9). Before this amendment, their
+session could also change two server settings in that time, one of them a security posture. Now it changes none.
+
+**Upgrade.** A deployment whose setup is complete is unaffected. One left part-way through setup, with the window still
+open, loses the window. Its administrator follows D2's path, and finds both settings in the console.
+

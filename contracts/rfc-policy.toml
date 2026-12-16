@@ -46,6 +46,9 @@ min_number = 93
 # that cannot cite what it supersedes records nothing. The archived RFC is
 # named as the thing replaced, not relied on as authority.
 "135" = ["117"]
+# RFC 155's amendment (2026-12-16) supersedes RFC 012's two setup-wizard steps;
+# its header names what it supersedes, as 025 and 135 do.
+"155" = ["012"]
 
 # RFC 133 D2 (G11 condition 9c): an Independent design review field must cite
 # at least one review filed under this RFC's own handoffs/<N>-slug/

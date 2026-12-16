@@ -1015,16 +1015,19 @@ class ReviewRuleGuardTest(unittest.TestCase):
         """The allow-list stays small and every entry is deliberate.
 
         This test exists to make adding an entry a reviewable act, so it pins
-        the exact contents rather than a count. Two entries today:
-        025 -> 007 (the original multi-tenancy sketch), and 135 -> 117, where
-        RFC 135 supersedes RFC 117 and its header must name what it replaces.
+        the exact contents rather than a count. Three entries today:
+        025 -> 007 (the original multi-tenancy sketch); 135 -> 117, where
+        RFC 135 supersedes RFC 117 and its header must name what it replaces;
+        and 155 -> 012, where RFC 155's amendment (2026-12-16) supersedes
+        RFC 012's two setup-wizard steps.
         """
         import tomllib
 
         with (REPO_ROOT / "contracts" / "rfc-policy.toml").open("rb") as f:
             policy = tomllib.load(f)
         self.assertEqual(
-            policy["archive_citations"], {"025": ["007"], "135": ["117"]}
+            policy["archive_citations"],
+            {"025": ["007"], "135": ["117"], "155": ["012"]},
         )
 
 

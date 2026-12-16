@@ -22,14 +22,16 @@
   M1 (a JSON path still gives 500) and M2 (deterministic mapping tests) open.
 
 **Whose turn it is:**
-- **The implementation role's**, on [the M1/M2 check](0.100.0-rfc-155-m1-m2-check-2026-12-16.md): M1 and M2 hold.
-  F4 and the items that do not depend on the first-run answer can start now (§3).
+- **The implementation role's**, on [option C](0.100.0-rfc-155-option-c-2026-12-16.md) §5:
+  1. F4;
+  2. commit 2 with option C and R1, the release check;
+  3. then the authorize language repair.
+
+  **They can start now.**
 - **The cut plan's housekeeping** ([plan](cycle-and-0.100.0-cut-plan-2026-12-16.md), accepted 2026-12-16):
   `CHANGELOG.md` and `ROADMAP.md` are done. [The documentation audit](0.100.0-documentation-audit-series-2026-12-16.md) is dispatched to the implementation
   role, to start **after RFC 155's series lands**.
-- **`@nabbisen`'s**, on [the setup wizard's first-run steps](0.100.0-rfc-155-first-run-options-2026-12-16.md): A, B
-  or C. Re-examined at his question (§7): the architect now recommends **C**. Commit 2 is not committed until the
-  choice is made.
+- **The architect's:** the series return's review.
 
 ## Documents
 
@@ -44,6 +46,7 @@
 | [`0.100.0-rfc-155-f1-f3-p1-h1-check-2026-12-16.md`](0.100.0-rfc-155-f1-f3-p1-h1-check-2026-12-16.md) | **Check of F1, F3, P1 and H1**: done; both refusal mutations fail; H1's HTTP mapping open |
 | [`0.100.0-rfc-155-commit1-interim-review-2026-12-16.md`](0.100.0-rfc-155-commit1-interim-review-2026-12-16.md) | **Interim check of commit 1**: holds; F1 (TOTP step chooser), F2 (the 63 no-factor callers), F3, P1 |
 | [`0.100.0-rfc-155-commit1-blocker-answer-2026-12-15.md`](0.100.0-rfc-155-commit1-blocker-answer-2026-12-15.md) | **The answer to the commit 1 blocker**: commit 1 verified without the check; refusals split by cause (H1) |
+| [`0.100.0-rfc-155-option-c-2026-12-16.md`](0.100.0-rfc-155-option-c-2026-12-16.md) | **Option C, decided 2026-12-16**: verified against both principles; commit 2's additions; R1, the release check; the authorize language repair |
 | [`0.100.0-rfc-155-first-run-options-2026-12-16.md`](0.100.0-rfc-155-first-run-options-2026-12-16.md) | **The setup wizard's first-run steps**: A, B and C against both principles; re-examined, C recommended (§7); RFC 012 re-examined (§8) |
 | [`0.100.0-rfc-155-m1-m2-check-2026-12-16.md`](0.100.0-rfc-155-m1-m2-check-2026-12-16.md) | **The M1/M2 check**: both hold; F4, the test that failed once, is to be reproduced and classified |
 | [`0.100.0-rfc-155-stop-report-answer-2026-12-15.md`](0.100.0-rfc-155-stop-report-answer-2026-12-15.md) | **The answer to the stop report**: the fixture default flipped; self-service computed as actor = subject; the first-run question for the owner |
@@ -64,15 +67,13 @@ Each is argued in the RFC's §4, with its alternative. All nine were accepted as
 | D8 | The words | *two-factor authentication* and *admin console*, one line per reader (account holder, promoting administrator, dashboard) | — |
 | D9 | Delivery | `0.100.0`, one series dispatch: test fixtures, then the rule, one review | two dispatches, two reviews |
 
-## Open question: the setup wizard's first-run steps
+## Decided: the setup wizard's first-run steps
 
-The wizard's language and breach-check steps, and S12, run before the new administrator can hold a factor. RFC 155 did
-not consider them, so any way through amends it. The three options, measured against both principles, are in
-[the options](0.100.0-rfc-155-first-run-options-2026-12-16.md):
-- **A**: a second declared exception, `actor: first_run;`. Recommended on 2026-12-15; **withdrawn**.
-- **B**: two-factor authentication first, on the same page D2 uses, then the settings as an ordinary administrator.
-  Recommended earlier the same day, then superseded.
-- **C**: remove both steps from the wizard; the settings stay in the console. **Recommended** (§7).
+**C.** `@nabbisen`, 2026-12-16: *"C. Verify carefully it matches my fundamental philosophy."*
+- The wizard asks only for the account. Both settings stay in the admin console.
+- The verification against both principles, the corrections to the options paper, and the dispatch are in
+  [option C](0.100.0-rfc-155-option-c-2026-12-16.md).
+- RFC 155 is amended (§10), and RFC 012 is superseded.
 
 ## Questions recorded for later
 
