@@ -24,8 +24,10 @@
 - **The implementation role's**, on [the latest check](0.100.0-rfc-155-h1-http-check-2026-12-16.md) §4:
   M1, M2, then commit 2's remaining items. They can continue now. Commit 2 is not committed until the
   first-run question is answered.
-- **`@nabbisen`'s**, on one open question: the first-run steps, below. It blocks commit 2 in full: without an answer,
-  setup cannot complete under the check.
+- **`@nabbisen`'s**, on two things:
+  - the first-run steps, below. They block commit 2 in full: without an answer, setup cannot complete under the check;
+  - [the `0.100.0` cut plan](cycle-and-0.100.0-cut-plan-2026-12-16.md) §6, Q1 to Q4: the release's scope, and the
+    three housekeeping tasks raised on 2026-12-16.
 
 ## Documents
 
@@ -34,6 +36,7 @@
 | [`architect-second-review-2026-12-15.md`](architect-second-review-2026-12-15.md) | The architect's review of D1 to D9 against both principles (V1 to V10) |
 | [`design-review-2026-12-15.md`](design-review-2026-12-15.md) | The approver's decision, verbatim |
 | [`0.100.0-rfc-155-series-2026-12-15.md`](0.100.0-rfc-155-series-2026-12-15.md) | **The series dispatch**: commit 1, test fixtures; commit 2, the rule |
+| [`cycle-and-0.100.0-cut-plan-2026-12-16.md`](cycle-and-0.100.0-cut-plan-2026-12-16.md) | **The `0.100.0` cut plan**: scope, and `ROADMAP.md`, `CHANGELOG.md` and documentation housekeeping; four questions |
 | [`0.100.0-rfc-155-h1-http-check-2026-12-16.md`](0.100.0-rfc-155-h1-http-check-2026-12-16.md) | **Check of H1's HTTP mapping**: right; M1 and M2 open; the stale cache was the architect's |
 | [`0.100.0-rfc-155-f1-f3-p1-h1-check-2026-12-16.md`](0.100.0-rfc-155-f1-f3-p1-h1-check-2026-12-16.md) | **Check of F1, F3, P1 and H1**: done; both refusal mutations fail; H1's HTTP mapping open |
 | [`0.100.0-rfc-155-commit1-interim-review-2026-12-16.md`](0.100.0-rfc-155-commit1-interim-review-2026-12-16.md) | **Interim check of commit 1**: holds; F1 (TOTP step chooser), F2 (the 63 no-factor callers), F3, P1 |
