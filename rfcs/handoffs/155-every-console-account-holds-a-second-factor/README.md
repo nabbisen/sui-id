@@ -44,7 +44,7 @@
 | [`0.100.0-rfc-155-f1-f3-p1-h1-check-2026-12-16.md`](0.100.0-rfc-155-f1-f3-p1-h1-check-2026-12-16.md) | **Check of F1, F3, P1 and H1**: done; both refusal mutations fail; H1's HTTP mapping open |
 | [`0.100.0-rfc-155-commit1-interim-review-2026-12-16.md`](0.100.0-rfc-155-commit1-interim-review-2026-12-16.md) | **Interim check of commit 1**: holds; F1 (TOTP step chooser), F2 (the 63 no-factor callers), F3, P1 |
 | [`0.100.0-rfc-155-commit1-blocker-answer-2026-12-15.md`](0.100.0-rfc-155-commit1-blocker-answer-2026-12-15.md) | **The answer to the commit 1 blocker**: commit 1 verified without the check; refusals split by cause (H1) |
-| [`0.100.0-rfc-155-first-run-options-2026-12-16.md`](0.100.0-rfc-155-first-run-options-2026-12-16.md) | **The setup wizard's first-run steps**: A, B and C against both principles; re-examined, C recommended (§7) |
+| [`0.100.0-rfc-155-first-run-options-2026-12-16.md`](0.100.0-rfc-155-first-run-options-2026-12-16.md) | **The setup wizard's first-run steps**: A, B and C against both principles; re-examined, C recommended (§7); RFC 012 re-examined (§8) |
 | [`0.100.0-rfc-155-m1-m2-check-2026-12-16.md`](0.100.0-rfc-155-m1-m2-check-2026-12-16.md) | **The M1/M2 check**: both hold; F4, the test that failed once, is to be reproduced and classified |
 | [`0.100.0-rfc-155-stop-report-answer-2026-12-15.md`](0.100.0-rfc-155-stop-report-answer-2026-12-15.md) | **The answer to the stop report**: the fixture default flipped; self-service computed as actor = subject; the first-run question for the owner |
 
