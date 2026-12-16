@@ -217,6 +217,29 @@ tagged-but-unpublished is either published late or recorded as abandoned in
 
 After step 6, `cargo install sui-id` works for end users.
 
+## Writing the CHANGELOG entry
+
+`CHANGELOG.md` follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). These rules apply from
+`0.100.0` on: the [cut plan](https://github.com/nabbisen/sui-id/blob/main/rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md) §4, which `@nabbisen` accepted on 2026-12-16 (*"The recommendations of yours
+are accepted."*).
+
+- **The reader is someone who runs sui-id, or signs in to it.** Write what changed for them, not how it was built.
+- **One bullet per notable change**, in at most two sentences. The RFC and its handoff hold the detail, and a bullet
+  may link to them.
+- **The six types, in this order, each only when it has an entry:** *Added*, *Changed*, *Deprecated*, *Removed*,
+  *Fixed*, *Security*. *Fixed* means a shipped release had the bug.
+- **A summary paragraph of at most three lines**, under the version heading, that names every subsection present.
+- **Gates, tests and CI** get an entry only when a contributor has to act on them: one line under *Changed*.
+- **Every version has a date, and a link reference at the foot of the file**, comparing it with the version before it:
+  `[0.100.0]: https://github.com/nabbisen/sui-id/compare/0.99.0...0.100.0`. `[Unreleased]` compares the newest tag
+  with `HEAD`.
+- **A yanked version's heading gains `[YANKED]`**, as in `## [0.100.0] — 2026-12-20 [YANKED]`. Its text is otherwise
+  left alone.
+- **Published text is not rewritten.** Its GitHub Release body already quotes it word for word. A wrong statement
+  gets a dated correction under it.
+- **Older versions move, unchanged,** to `docs/changelog/`, and the *Older releases* table at the foot names each
+  file. `CHANGELOG.md` keeps the recent releases.
+
 ## Pre-publish checklist
 
 RFC 131 D2/D4: a release cut is one of the three claims that requires
@@ -309,7 +332,9 @@ Before tagging, in addition to Level B on the commit being tagged:
    download section) **is bumped to match** — nothing checks that it
    agrees with the tag, so a missed bump here is silent until an operator
    downloads a stale version with no warning that it is not current.
-3. `CHANGELOG.md` has an entry for the new version.
+3. `CHANGELOG.md` has an entry for the new version, written to
+   [the rules below](#writing-the-changelog-entry), and a link reference for
+   it at the foot of the file.
 4. The git working tree is clean (no `--allow-dirty` for the actual publish).
 5. **The `Security audit` workflow is green on the exact commit being
    tagged**, or every finding it reports is recorded with a reachability
@@ -405,6 +430,9 @@ cargo yank sui-id --version 0.1.0
 
 Run this for every crate in the affected version, in the *reverse* of the
 publish order.
+
+Then mark that version's `CHANGELOG.md` heading `[YANKED]`
+([Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/)).
 
 **A yank is not a withdrawal.** It stops *new* dependents resolving that
 version and leaves every existing lockfile working, so it is a brake, not

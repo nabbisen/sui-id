@@ -10,7 +10,12 @@
 > - Audit the documentation. Are they modular and organized ? Does it reflect the latest situation ? Is they kept
 >   without any stale, old, or wrong statements ? To proceed on it, we may be able to ask dev team to help.
 
-**Status.** A proposal, with four open questions in §6.
+**Status.** Accepted, 2026-12-16. `@nabbisen`: *"The recommendations of yours are accepted."* This record reads it as
+Q1 to Q4 of §6, each as recommended, because the plan is what the reply answered. The first-run question in the handoff
+README was also open at the time. Because answering it amends an Accepted RFC, it is recorded only once he confirms it
+by name (RFC 133 D1).
+
+**Done the same day:** §4, `CHANGELOG.md` (§7).
 
 ## §1: what is there (measured at `e8d8a199`)
 
@@ -151,3 +156,24 @@ reviews the result.**
 | Q4 | The documentation audit | one series by the implementation role after RFC 155, with the method of §5, reviewed by the architect | the architect audits alone, which is slower; or the audit after `0.100.0` |
 
 *"As recommended"* answers all four.
+
+## §7: `CHANGELOG.md`, done 2026-12-16
+
+- **Moved.** `0.31.0` to `0.89.0` (95 sections) went unchanged to `docs/changelog/v0.31-v0.89.md`, and 14
+  repository-relative links were rewritten to resolve from there. `CHANGELOG.md` went from 9133 to 1417 lines.
+- **Link references** were added for `[Unreleased]` and `0.90.0` to `0.99.0`.
+- **No version is yanked.** All six crates were checked on crates.io (146 versions of `sui-id`).
+- **The ten undated headings are not dated.** §4 said to take the date from the tag, but that was wrong:
+  - all ten tags were created on 2026-06-05;
+  - crates.io shows them published on 2026-06-04 or 2026-06-06, after `0.41.0`'s recorded date of 2026-05-15;
+  - `0.35.0` has no tag and was never published.
+
+  The archive's header says so instead of guessing.
+- **The style rule** is in `docs/src/contributing/release-process.md` (*Writing the CHANGELOG entry*), together with
+  checklist item 3 and the yanking step.
+- **Two readers of the old file were found by their tests, and fixed:**
+  - `check-published-versions.py` reads abandoned and superseded versions from `docs/changelog/` as well, because
+    `0.76.10` to `0.80.0`'s records moved;
+  - the extractor's real-file test now uses `0.92.0` instead of the moved `0.88.0`.
+- **G18** has a record for `docs/changelog`, the same ledger as `CHANGELOG.md`.
+- **G16:** the three attributions that moved with the text keep their baseline lines, under the new path.

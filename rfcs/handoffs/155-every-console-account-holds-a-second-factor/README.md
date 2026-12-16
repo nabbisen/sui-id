@@ -13,6 +13,7 @@
   [Answered](0.100.0-rfc-155-stop-report-answer-2026-12-15.md) the same day, except the first-run steps (below).
 - **Stopped again 2026-12-15**: S12 runs at setup's step 2, so the check refuses every setup. [Answered](0.100.0-rfc-155-commit1-blocker-answer-2026-12-15.md):
   commit 1 goes first, on a tree without the check.
+- **The `0.100.0` cut plan accepted 2026-12-16** (Q1 to Q4 as recommended): [plan](cycle-and-0.100.0-cut-plan-2026-12-16.md).
 - **Commit 1 pushed 2026-12-16** (`7d4c9e82`, CI 30 of 30). [Interim check](0.100.0-rfc-155-commit1-interim-review-2026-12-16.md):
   it holds; four items are carried into commit 2. It lands with commit 2, after one review (D9).
 - **F1, F3, P1 and H1 folded in 2026-12-16**, uncommitted. [Checked](0.100.0-rfc-155-f1-f3-p1-h1-check-2026-12-16.md):
@@ -21,13 +22,14 @@
   M1 (a JSON path still gives 500) and M2 (deterministic mapping tests) open.
 
 **Whose turn it is:**
-- **The implementation role's**, on [the latest check](0.100.0-rfc-155-h1-http-check-2026-12-16.md) §4:
-  M1, M2, then commit 2's remaining items. They can continue now. Commit 2 is not committed until the
-  first-run question is answered.
-- **`@nabbisen`'s**, on two things:
-  - the first-run steps, below. They block commit 2 in full: without an answer, setup cannot complete under the check;
-  - [the `0.100.0` cut plan](cycle-and-0.100.0-cut-plan-2026-12-16.md) §6, Q1 to Q4: the release's scope, and the
-    three housekeeping tasks raised on 2026-12-16.
+- **The implementation role's**, on [the latest check](0.100.0-rfc-155-h1-http-check-2026-12-16.md) §4: M1, M2, then
+  commit 2's remaining items. They can continue now. Commit 2 is not committed until the first-run question is
+  answered.
+- **The architect's**, on [the cut plan](cycle-and-0.100.0-cut-plan-2026-12-16.md), accepted 2026-12-16: `ROADMAP.md`
+  (§3) next. `CHANGELOG.md` (§4) is done. The documentation audit's dispatch (§5) is written before RFC 155 lands.
+- **`@nabbisen`'s**, on one confirmation: does *"The recommendations of yours are accepted"* (2026-12-16) also settle
+  the first-run question below as option A? It was open when he replied, and answering it amends RFC 155 D2. So it
+  is not recorded as decided until he says so by name.
 
 ## Documents
 
@@ -36,7 +38,7 @@
 | [`architect-second-review-2026-12-15.md`](architect-second-review-2026-12-15.md) | The architect's review of D1 to D9 against both principles (V1 to V10) |
 | [`design-review-2026-12-15.md`](design-review-2026-12-15.md) | The approver's decision, verbatim |
 | [`0.100.0-rfc-155-series-2026-12-15.md`](0.100.0-rfc-155-series-2026-12-15.md) | **The series dispatch**: commit 1, test fixtures; commit 2, the rule |
-| [`cycle-and-0.100.0-cut-plan-2026-12-16.md`](cycle-and-0.100.0-cut-plan-2026-12-16.md) | **The `0.100.0` cut plan**: scope, and `ROADMAP.md`, `CHANGELOG.md` and documentation housekeeping; four questions |
+| [`cycle-and-0.100.0-cut-plan-2026-12-16.md`](cycle-and-0.100.0-cut-plan-2026-12-16.md) | **The `0.100.0` cut plan**, accepted 2026-12-16: scope, and `ROADMAP.md`, `CHANGELOG.md` and documentation housekeeping |
 | [`0.100.0-rfc-155-h1-http-check-2026-12-16.md`](0.100.0-rfc-155-h1-http-check-2026-12-16.md) | **Check of H1's HTTP mapping**: right; M1 and M2 open; the stale cache was the architect's |
 | [`0.100.0-rfc-155-f1-f3-p1-h1-check-2026-12-16.md`](0.100.0-rfc-155-f1-f3-p1-h1-check-2026-12-16.md) | **Check of F1, F3, P1 and H1**: done; both refusal mutations fail; H1's HTTP mapping open |
 | [`0.100.0-rfc-155-commit1-interim-review-2026-12-16.md`](0.100.0-rfc-155-commit1-interim-review-2026-12-16.md) | **Interim check of commit 1**: holds; F1 (TOTP step chooser), F2 (the 63 no-factor callers), F3, P1 |

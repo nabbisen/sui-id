@@ -82,7 +82,7 @@ LIST_EXCUSED_RE = re.compile(
 )
 
 
-def excused_versions(changelog_path: Path) -> set[str]:
+def excused_versions(changelog_path: Path, archive_dir: Path | None = None) -> set[str]:
     """Versions CHANGELOG.md records as deliberately not published --
     *abandoned* (never published, no good reason to) or *superseded*
     (never published, a later release carries the content and a specific
@@ -107,8 +107,16 @@ def excused_versions(changelog_path: Path) -> set[str]:
     2. An explicit list followed by "is/are abandoned" or "is/are superseded"
        (0.76.10-12's shape, recorded inside 0.78.0's own section rather than
        their own).
+
+    The ledger is `CHANGELOG.md` and, when `archive_dir` is given, every
+    `*.md` file in it: older sections move there unchanged
+    (`docs/changelog/`, 2026-12-16), and a version recorded as abandoned
+    stays recorded after its section moves.
     """
-    text = changelog_path.read_text(encoding="utf-8")
+    texts = [changelog_path.read_text(encoding="utf-8")]
+    if archive_dir is not None and archive_dir.is_dir():
+        texts += [p.read_text(encoding="utf-8") for p in sorted(archive_dir.glob("*.md"))]
+    text = "\n\n".join(texts)
     found: set[str] = set()
     found.update(SECTION_EXCUSED_RE.findall(text))
     for m in LIST_EXCUSED_RE.finditer(text):
@@ -141,7 +149,7 @@ def main(argv: list[str]) -> int:
         return 2
 
     try:
-        excused = excused_versions(root / args.changelog)
+        excused = excused_versions(root / args.changelog, root / "docs" / "changelog")
     except OSError as exc:
         print(f"check-published-versions: cannot read {args.changelog}: {exc}", file=sys.stderr)
         return 2
@@ -168,7 +176,7 @@ def main(argv: list[str]) -> int:
             print(f"check-published-versions: {g}", file=sys.stderr)
         print(
             f"check-published-versions: {tag} is tagged but not fully published, "
-            f"and CHANGELOG.md does not record it as abandoned or superseded",
+            f"and neither CHANGELOG.md nor docs/changelog/ records it as abandoned or superseded",
             file=sys.stderr,
         )
         return 1

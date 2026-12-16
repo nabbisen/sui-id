@@ -147,7 +147,9 @@ class SemverAndExcused(unittest.TestCase):
         stopped at the release check, before any crate or the GitHub
         Release was published. 0.97.1 must stay out, for 0.91.1's
         reason."""
-        found = cpv.excused_versions(REPO_ROOT / "CHANGELOG.md")
+        found = cpv.excused_versions(
+            REPO_ROOT / "CHANGELOG.md", REPO_ROOT / "docs" / "changelog"
+        )
         self.assertEqual(
             found,
             {
