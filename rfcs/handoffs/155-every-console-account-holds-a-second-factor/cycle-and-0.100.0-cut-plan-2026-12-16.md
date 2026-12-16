@@ -15,7 +15,7 @@ Q1 to Q4 of §6, each as recommended, because the plan is what the reply answere
 README was also open at the time. Because answering it amends an Accepted RFC, it is recorded only once he confirms it
 by name (RFC 133 D1).
 
-**Done the same day:** §4, `CHANGELOG.md` (§7).
+**Done the same day:** §4, `CHANGELOG.md` (§7); §3, `ROADMAP.md` (§8).
 
 ## §1: what is there (measured at `e8d8a199`)
 
@@ -177,3 +177,27 @@ reviews the result.**
   - the extractor's real-file test now uses `0.92.0` instead of the moved `0.88.0`.
 - **G18** has a record for `docs/changelog`, the same ledger as `CHANGELOG.md`.
 - **G16:** the three attributions that moved with the text keep their baseline lines, under the new path.
+
+## §8: `ROADMAP.md`, done 2026-12-16
+
+- **The history.** `docs/roadmap-history.md` is the old file, word for word, under one dated heading. Its 164
+  repository-relative links were rewritten to resolve from `docs/`.
+- **The plan.** `ROADMAP.md` went from 1523 to 686 lines, in §3's order:
+  1. *Now*, with whose turn it is;
+  2. *Next*;
+  3. the programme's outcomes, with the milestones one row each;
+  4. the open RFCs;
+  5. the register of deferred items;
+  6. the rules;
+  7. constraints;
+  8. history.
+- **The length that remains is §S1 to §S3**, about 400 lines. They are kept word for word, because they are rulings
+  that G11 and the records cite. Making them shorter would rewrite rulings.
+- **The deferred register** keeps its open rows word for word. The five rows that were closed or are now scheduled
+  are named, with where they went, and are in the history as they stood.
+- **One deviation from §3.** The history has one line per release *cycle*, not per release. Each patch release and
+  each superseded release is named on its cycle's line, so every version since `0.78.0` appears.
+- **Gates:**
+  - G18 has a record for the history file;
+  - G10b checks every link in both files;
+  - G16's baseline moved the 90 attributions that went with the text.

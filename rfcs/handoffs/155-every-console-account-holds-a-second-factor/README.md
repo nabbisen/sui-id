@@ -25,8 +25,9 @@
 - **The implementation role's**, on [the latest check](0.100.0-rfc-155-h1-http-check-2026-12-16.md) §4: M1, M2, then
   commit 2's remaining items. They can continue now. Commit 2 is not committed until the first-run question is
   answered.
-- **The architect's**, on [the cut plan](cycle-and-0.100.0-cut-plan-2026-12-16.md), accepted 2026-12-16: `ROADMAP.md`
-  (§3) next. `CHANGELOG.md` (§4) is done. The documentation audit's dispatch (§5) is written before RFC 155 lands.
+- **The architect's**, on [the cut plan](cycle-and-0.100.0-cut-plan-2026-12-16.md), accepted 2026-12-16:
+  `CHANGELOG.md` (§4) and `ROADMAP.md` (§3) are done. The documentation audit's dispatch (§5) is next, and is written
+  before RFC 155 lands.
 - **`@nabbisen`'s**, on one confirmation: does *"The recommendations of yours are accepted"* (2026-12-16) also settle
   the first-run question below as option A? It was open when he replied, and answering it amends RFC 155 D2. So it
   is not recorded as decided until he says so by name.
