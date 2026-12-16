@@ -26,12 +26,12 @@ gate.
 | **[RFC 155](rfcs/accepted/155-every-console-account-holds-a-second-factor.md)**: every administrator and auditor holds a second factor | commit 1 pushed (`7d4c9e82`); commit 2 in progress, waiting on the first-run question | [handoff](rfcs/handoffs/155-every-console-account-holds-a-second-factor/README.md) |
 | **`CHANGELOG.md`** housekeeping | done 2026-12-16 | [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md) §7 |
 | **`ROADMAP.md`** housekeeping | done 2026-12-16: this file | [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md) §3 |
-| **The documentation audit** | after RFC 155, by the implementation role, as one series | [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md) §5 |
+| **The documentation audit** | dispatched 2026-12-16; starts after RFC 155, by the implementation role, as one series | [dispatch](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-documentation-audit-series-2026-12-16.md) |
 | **Preparation items**: the mechanism-only *Security* entry for the SMTP session bound; the release check's next/session assertion; the nine unwired metrics; two code comments | at the preparation | [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md) §2 |
 
 **Whose turn it is:**
 - **The implementation role's:** RFC 155 commit 2.
-- **The architect's:** the documentation audit's dispatch.
+- **The architect's:** reviews as they arrive. The documentation audit is dispatched, and starts after RFC 155.
 - **`@nabbisen`'s:** one confirmation, on RFC 155's first-run question
   ([handoff README](rfcs/handoffs/155-every-console-account-holds-a-second-factor/README.md)).
 

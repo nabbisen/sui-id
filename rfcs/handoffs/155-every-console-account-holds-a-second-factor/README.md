@@ -25,9 +25,9 @@
 - **The implementation role's**, on [the latest check](0.100.0-rfc-155-h1-http-check-2026-12-16.md) §4: M1, M2, then
   commit 2's remaining items. They can continue now. Commit 2 is not committed until the first-run question is
   answered.
-- **The architect's**, on [the cut plan](cycle-and-0.100.0-cut-plan-2026-12-16.md), accepted 2026-12-16:
-  `CHANGELOG.md` (§4) and `ROADMAP.md` (§3) are done. The documentation audit's dispatch (§5) is next, and is written
-  before RFC 155 lands.
+- **The cut plan's housekeeping** ([plan](cycle-and-0.100.0-cut-plan-2026-12-16.md), accepted 2026-12-16):
+  `CHANGELOG.md` and `ROADMAP.md` are done. [The documentation audit](0.100.0-documentation-audit-series-2026-12-16.md) is dispatched to the implementation
+  role, to start **after RFC 155's series lands**.
 - **`@nabbisen`'s**, on one confirmation: does *"The recommendations of yours are accepted"* (2026-12-16) also settle
   the first-run question below as option A? It was open when he replied, and answering it amends RFC 155 D2. So it
   is not recorded as decided until he says so by name.
@@ -39,6 +39,7 @@
 | [`architect-second-review-2026-12-15.md`](architect-second-review-2026-12-15.md) | The architect's review of D1 to D9 against both principles (V1 to V10) |
 | [`design-review-2026-12-15.md`](design-review-2026-12-15.md) | The approver's decision, verbatim |
 | [`0.100.0-rfc-155-series-2026-12-15.md`](0.100.0-rfc-155-series-2026-12-15.md) | **The series dispatch**: commit 1, test fixtures; commit 2, the rule |
+| [`0.100.0-documentation-audit-series-2026-12-16.md`](0.100.0-documentation-audit-series-2026-12-16.md) | **The documentation audit**, one series, after RFC 155: five commits by area, four questions per page |
 | [`cycle-and-0.100.0-cut-plan-2026-12-16.md`](cycle-and-0.100.0-cut-plan-2026-12-16.md) | **The `0.100.0` cut plan**, accepted 2026-12-16: scope, and `ROADMAP.md`, `CHANGELOG.md` and documentation housekeeping |
 | [`0.100.0-rfc-155-h1-http-check-2026-12-16.md`](0.100.0-rfc-155-h1-http-check-2026-12-16.md) | **Check of H1's HTTP mapping**: right; M1 and M2 open; the stale cache was the architect's |
 | [`0.100.0-rfc-155-f1-f3-p1-h1-check-2026-12-16.md`](0.100.0-rfc-155-f1-f3-p1-h1-check-2026-12-16.md) | **Check of F1, F3, P1 and H1**: done; both refusal mutations fail; H1's HTTP mapping open |
