@@ -22,11 +22,10 @@
   M1 (a JSON path still gives 500) and M2 (deterministic mapping tests) open.
 
 **Whose turn it is:**
-- **The implementation role's**, on [the F5 to F10 check](0.100.0-rfc-155-f5-f10-check-2026-12-16.md) §4:
-  1. F11 and the nits;
-  2. the carried-forward items, including F4 and R1;
-  3. the series return;
-  4. then the authorize language repair.
+- **The implementation role's**, on [the F11 check](0.100.0-rfc-155-f11-check-2026-12-16.md) §3:
+  1. F12 and the carried-forward items, including F4 and R1;
+  2. the series return;
+  3. then the authorize language repair.
 
   **They can start now.**
 - **The cut plan's housekeeping** ([plan](cycle-and-0.100.0-cut-plan-2026-12-16.md), accepted 2026-12-16):
@@ -47,6 +46,7 @@
 | [`0.100.0-rfc-155-f1-f3-p1-h1-check-2026-12-16.md`](0.100.0-rfc-155-f1-f3-p1-h1-check-2026-12-16.md) | **Check of F1, F3, P1 and H1**: done; both refusal mutations fail; H1's HTTP mapping open |
 | [`0.100.0-rfc-155-commit1-interim-review-2026-12-16.md`](0.100.0-rfc-155-commit1-interim-review-2026-12-16.md) | **Interim check of commit 1**: holds; F1 (TOTP step chooser), F2 (the 63 no-factor callers), F3, P1 |
 | [`0.100.0-rfc-155-commit1-blocker-answer-2026-12-15.md`](0.100.0-rfc-155-commit1-blocker-answer-2026-12-15.md) | **The answer to the commit 1 blocker**: commit 1 verified without the check; refusals split by cause (H1) |
+| [`0.100.0-rfc-155-f11-check-2026-12-16.md`](0.100.0-rfc-155-f11-check-2026-12-16.md) | **The F11 check**: F11, F7 and the nits hold; F12, two test comments record mutations other than those run |
 | [`0.100.0-rfc-155-f5-f10-check-2026-12-16.md`](0.100.0-rfc-155-f5-f10-check-2026-12-16.md) | **The F5 to F10 check**: five of six hold; F11 (the sentence copies the menu's grouping), the rest of F7, three nits |
 | [`0.100.0-rfc-155-option-c-interim-check-2026-12-16.md`](0.100.0-rfc-155-option-c-interim-check-2026-12-16.md) | **The option C and D3 interim check**: the removals hold; F5 (the done page's target, from the architect's dispatch) to F10 |
 | [`0.100.0-rfc-155-option-c-start-2026-12-16.md`](0.100.0-rfc-155-option-c-start-2026-12-16.md) | **Start note** for option C: what to do, and how to read the files that are only on `main` |
