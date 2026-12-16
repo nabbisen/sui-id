@@ -15,10 +15,12 @@
   commit 1 goes first, on a tree without the check.
 - **Commit 1 pushed 2026-12-16** (`7d4c9e82`, CI 30 of 30). [Interim check](0.100.0-rfc-155-commit1-interim-review-2026-12-16.md):
   it holds; four items are carried into commit 2. It lands with commit 2, after one review (D9).
+- **F1, F3, P1 and H1 folded in 2026-12-16**, uncommitted. [Checked](0.100.0-rfc-155-f1-f3-p1-h1-check-2026-12-16.md):
+  done, and both H1 mutations fail. H1's HTTP mapping is still open.
 
 **Whose turn it is:**
-- **The implementation role's**, on [the interim check](0.100.0-rfc-155-commit1-interim-review-2026-12-16.md) §3:
-  commit 2's store- and unit-tested items, H1, and F1 to F3. They can continue now. Commit 2 is not committed until the
+- **The implementation role's**, on [the latest check](0.100.0-rfc-155-f1-f3-p1-h1-check-2026-12-16.md) §3:
+  commit 2's remaining items, H1's HTTP mapping among them. They can continue now. Commit 2 is not committed until the
   first-run question is answered.
 - **`@nabbisen`'s**, on one open question: the first-run steps, below. It blocks commit 2 in full: without an answer,
   setup cannot complete under the check.
@@ -30,6 +32,7 @@
 | [`architect-second-review-2026-12-15.md`](architect-second-review-2026-12-15.md) | The architect's review of D1 to D9 against both principles (V1 to V10) |
 | [`design-review-2026-12-15.md`](design-review-2026-12-15.md) | The approver's decision, verbatim |
 | [`0.100.0-rfc-155-series-2026-12-15.md`](0.100.0-rfc-155-series-2026-12-15.md) | **The series dispatch**: commit 1, test fixtures; commit 2, the rule |
+| [`0.100.0-rfc-155-f1-f3-p1-h1-check-2026-12-16.md`](0.100.0-rfc-155-f1-f3-p1-h1-check-2026-12-16.md) | **Check of F1, F3, P1 and H1**: done; both refusal mutations fail; H1's HTTP mapping open |
 | [`0.100.0-rfc-155-commit1-interim-review-2026-12-16.md`](0.100.0-rfc-155-commit1-interim-review-2026-12-16.md) | **Interim check of commit 1**: holds; F1 (TOTP step chooser), F2 (the 63 no-factor callers), F3, P1 |
 | [`0.100.0-rfc-155-commit1-blocker-answer-2026-12-15.md`](0.100.0-rfc-155-commit1-blocker-answer-2026-12-15.md) | **The answer to the commit 1 blocker**: commit 1 verified without the check; refusals split by cause (H1) |
 | [`0.100.0-rfc-155-stop-report-answer-2026-12-15.md`](0.100.0-rfc-155-stop-report-answer-2026-12-15.md) | **The answer to the stop report**: the fixture default flipped; self-service computed as actor = subject; the first-run question for the owner |
