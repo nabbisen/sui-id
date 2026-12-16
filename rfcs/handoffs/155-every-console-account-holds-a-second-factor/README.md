@@ -28,7 +28,8 @@
   `CHANGELOG.md` and `ROADMAP.md` are done. [The documentation audit](0.100.0-documentation-audit-series-2026-12-16.md) is dispatched to the implementation
   role, to start **after RFC 155's series lands**.
 - **`@nabbisen`'s**, on [the setup wizard's first-run steps](0.100.0-rfc-155-first-run-options-2026-12-16.md): A, B
-  or C. The architect now recommends B and withdraws A. Commit 2 is not committed until the choice is made.
+  or C. Re-examined at his question (§7): the architect now recommends **C**. Commit 2 is not committed until the
+  choice is made.
 
 ## Documents
 
@@ -43,7 +44,7 @@
 | [`0.100.0-rfc-155-f1-f3-p1-h1-check-2026-12-16.md`](0.100.0-rfc-155-f1-f3-p1-h1-check-2026-12-16.md) | **Check of F1, F3, P1 and H1**: done; both refusal mutations fail; H1's HTTP mapping open |
 | [`0.100.0-rfc-155-commit1-interim-review-2026-12-16.md`](0.100.0-rfc-155-commit1-interim-review-2026-12-16.md) | **Interim check of commit 1**: holds; F1 (TOTP step chooser), F2 (the 63 no-factor callers), F3, P1 |
 | [`0.100.0-rfc-155-commit1-blocker-answer-2026-12-15.md`](0.100.0-rfc-155-commit1-blocker-answer-2026-12-15.md) | **The answer to the commit 1 blocker**: commit 1 verified without the check; refusals split by cause (H1) |
-| [`0.100.0-rfc-155-first-run-options-2026-12-16.md`](0.100.0-rfc-155-first-run-options-2026-12-16.md) | **The setup wizard's first-run steps**: A, B and C against both principles; B recommended, A withdrawn |
+| [`0.100.0-rfc-155-first-run-options-2026-12-16.md`](0.100.0-rfc-155-first-run-options-2026-12-16.md) | **The setup wizard's first-run steps**: A, B and C against both principles; re-examined, C recommended (§7) |
 | [`0.100.0-rfc-155-m1-m2-check-2026-12-16.md`](0.100.0-rfc-155-m1-m2-check-2026-12-16.md) | **The M1/M2 check**: both hold; F4, the test that failed once, is to be reproduced and classified |
 | [`0.100.0-rfc-155-stop-report-answer-2026-12-15.md`](0.100.0-rfc-155-stop-report-answer-2026-12-15.md) | **The answer to the stop report**: the fixture default flipped; self-service computed as actor = subject; the first-run question for the owner |
 
@@ -70,8 +71,8 @@ not consider them, so any way through amends it. The three options, measured aga
 [the options](0.100.0-rfc-155-first-run-options-2026-12-16.md):
 - **A**: a second declared exception, `actor: first_run;`. Recommended on 2026-12-15; **withdrawn**.
 - **B**: two-factor authentication first, on the same page D2 uses, then the settings as an ordinary administrator.
-  **Recommended.**
-- **C**: remove both steps from the wizard.
+  Recommended earlier the same day, then superseded.
+- **C**: remove both steps from the wizard; the settings stay in the console. **Recommended** (§7).
 
 ## Questions recorded for later
 
