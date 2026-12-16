@@ -32,8 +32,8 @@ gate.
 **Whose turn it is:**
 - **The implementation role's:** RFC 155 commit 2.
 - **The architect's:** reviews as they arrive. The documentation audit is dispatched, and starts after RFC 155.
-- **`@nabbisen`'s:** one confirmation, on RFC 155's first-run question
-  ([handoff README](rfcs/handoffs/155-every-console-account-holds-a-second-factor/README.md)).
+- **`@nabbisen`'s:** a choice of A, B or C for the setup wizard's first-run steps
+  ([options](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-rfc-155-first-run-options-2026-12-16.md)).
 
 ## Next
 
