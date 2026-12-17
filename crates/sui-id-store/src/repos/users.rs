@@ -925,6 +925,17 @@ pub async fn has_mfa(db: &Database, user_id: &UserId) -> StoreResult<bool> {
 /// (`r155_*::no_factor_sql_outside_the_one_function`) fails if the raw
 /// `user_totp`/`user_webauthn_credentials` SQL appears anywhere else
 /// under `crates/*/src/`.
+/// RFC 155 D4: the same OR-combination [`holds_second_factor_within_tx`]'s
+/// SQL computes in one query (an enabled TOTP secret, or any WebAuthn
+/// credential), exposed as a pure function for a caller that already
+/// holds both counts outside a query -- a removal-confirmation page,
+/// asking the same question about the state a removal would leave, not
+/// the live one -- so that caller asks D7's own question rather than
+/// inlining its own copy of the `||`.
+pub fn holds_a_factor(totp_enabled: bool, passkey_count: usize) -> bool {
+    totp_enabled || passkey_count > 0
+}
+
 pub fn holds_second_factor_within_tx(
     conn: &rusqlite::Connection,
     user_id: UserId,

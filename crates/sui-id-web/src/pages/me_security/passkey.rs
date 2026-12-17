@@ -9,6 +9,9 @@ pub struct MePasskeyData {
     pub passkeys: Vec<PasskeyDescriptor>,
     /// False = origin is plain HTTP on a non-localhost host → show warning.
     pub origin_eligible: bool,
+    /// RFC 155 D4: whether the authenticator app is enabled too -- if
+    /// not, deleting the one remaining passkey leaves no factor.
+    pub totp_enabled: bool,
     pub csrf_token: String,
 }
 
@@ -25,8 +28,11 @@ pub fn render_me_passkey(
             shell,
             passkeys,
             origin_eligible,
+            totp_enabled,
             csrf_token,
         } = data;
+        let can_read_admin = shell.role.can_read_admin();
+        let passkey_count = passkeys.len();
         let warning = (!origin_eligible).then(|| {
             view! {
                 <div class="banner banner--warning" role="alert">
@@ -43,6 +49,23 @@ pub fn render_me_passkey(
             let rename_input_id = format!("rename-nickname-{cred_id}");
             let rename_hint_id = format!("rename-nickname-{cred_id}-hint");
             let rename_hint_id_for_span = rename_hint_id.clone();
+            // RFC 155 D4: deleting *this* passkey leaves only the other
+            // passkeys and the authenticator app, through D7's own
+            // combination (holds_a_factor), not a fresh copy of the `||`.
+            let would_have_no_factor_after_delete =
+                !sui_id_store::repos::users::holds_a_factor(totp_enabled, passkey_count - 1);
+            let delete_confirm_text = if can_read_admin && would_have_no_factor_after_delete {
+                format!(
+                    "{} {}",
+                    t.profile_passkeys_delete_confirm, t.me_console_removal_warning
+                )
+            } else {
+                t.profile_passkeys_delete_confirm.to_owned()
+            };
+            let delete_onsubmit = format!(
+                "return confirm('{}');",
+                delete_confirm_text.replace('\'', "\\'")
+            );
             view! {
                 <tr>
                     <td>
@@ -75,7 +98,7 @@ pub fn render_me_passkey(
                         </details>
                     </td>
                     <td>
-                        <form method="post" action=delete_action>
+                        <form method="post" action=delete_action onsubmit=delete_onsubmit>
                             <input type="hidden" name="_csrf" value=csrf/>
                             <button type="submit" class="button danger"
                                     aria-label={format!("{} {nick2}", t.button_delete)}>

@@ -651,28 +651,21 @@ async fn the_walk_a_federated_account_steps_up_and_the_action_completes() {
 
 // ── A gated command records it ───────────────────────────────────────────
 
-// RFC 155 D2/commit 2: flagged for the architect, not fixed here. This
-// test's premise is now structurally unreachable for a class-A
-// (console) command. `complete_step_up`'s `StepUpProof::Federated` arm
-// (`commands.rs:5290-5295`, predating this series, RFC 154 D1) refuses
-// the proof outright when `holds_second_factor_within_tx` is true --
-// federated re-auth is a fallback for an account with no real factor,
-// the same shape as the password fallback. D2's door requires the
-// opposite: a console account must hold a real factor (TOTP or
-// WebAuthn) before it can reach `/admin/...` at all. An administrator
-// cannot satisfy both at once, so no account can ever complete this
-// walk against a console command -- only against a self-service one
-// (`the_walk_a_federated_account_steps_up_and_the_action_completes`
-// above already covers that case). Giving this admin a factor so it
-// passes the door (as every other fixed caller in this series does)
-// would make the federated proof itself fail with `NotFound` instead,
-// for the same reason. The architect's decision is needed: either this
-// combination is accepted as permanently untestable for class-A
-// commands, or RFC 154 D1's federated fallback gate is revisited for
-// a factor-bearing console account.
-#[ignore = "RFC 155 D2 vs RFC 154 D1: a console admin can never hold no factor (the door) and use a federated step-up proof (fallback-only) at once -- architect decision needed"]
+// RFC 155 series check F19 (2026-12-17): RFC 155 already settles what
+// this test's old premise asked the architect. D5 gives a federated
+// console account a sui-id factor like any other; D9 moves every test
+// of an administrator's password step-up (RFC 154 D1) to a user
+// account, and the same rule moves this one -- a console command never
+// records `fresh:federated` by design (that fallback is for an account
+// with no real factor, which a console account can no longer be, per
+// D2's door). What this test protects -- that a gated command records
+// a fresh federated step-up -- still holds for a self-service gated
+// command, so it moves there: a federated **user** (not a console
+// account) with no factor steps up through the provider, then confirms
+// their first authenticator app (U12, `actor: self_service`, whose
+// declaration carries `step_up`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_gated_command_records_fresh_federated() {
+async fn a_self_service_gated_command_records_fresh_federated() {
     let mut state = test_app();
     complete_setup_and_login(&state).await;
     let (issuer, slot) = mock_upstream(SUB, Arc::new(Mutex::new(AuthTime::Now))).await;
@@ -681,38 +674,28 @@ async fn a_gated_command_records_fresh_federated() {
     )));
     add_federation_provider_config(&mut state, &issuer).await;
     let provider_id = seed_provider(&state.db, &issuer).await;
-    let (_admin_id, session) =
-        seed_federated_user_and_session_with_role(&state.db, provider_id, SUB, Role::Admin).await;
-    let target = seed_user_to_disable(&state.db).await;
+    let (_user_id, session) =
+        seed_federated_user_and_session_with_role(&state.db, provider_id, SUB, Role::User).await;
 
-    let started = start_step_up(
-        &state,
-        session,
-        &slot,
-        &format!("/admin/users/{target}/disable-confirm"),
-    )
-    .await;
+    let started = start_step_up(&state, session, &slot, "/me/security/mfa").await;
     let location = location_of(&started);
     let browser_binding =
         extract_set_cookie(&started.headers, "sui_id_fed_browser_binding").expect("binding cookie");
     let callback = callback_as(&state, &location, &browser_binding, Some(session)).await;
     assert!(callback.status.is_redirection(), "{}", callback.status);
 
-    let r = post_me(
-        &state,
-        &format!("/admin/users/{target}/disabled"),
-        session,
-        "disabled=true&_confirmed=1",
-    )
-    .await;
-    assert!(!redirected_to_step_up(&r), "{}", r.status);
+    // `enroll_mfa_for` asserts 200 at both the start and the confirm
+    // POST -- it would see a step-up redirect (303) instead and fail
+    // outright if the federated proof just completed hadn't left U12's
+    // own gate fresh.
+    enroll_mfa_for(&state, &session.to_string()).await;
 
     let note: String = state
         .db
         .with_conn(|c| {
             Ok(c.query_row(
                 "SELECT note FROM audit_log \
-                 WHERE action = 'user.disable' ORDER BY seq DESC LIMIT 1",
+                 WHERE action = 'auth.mfa.factor_added' ORDER BY seq DESC LIMIT 1",
                 [],
                 |r| r.get(0),
             )?)
@@ -727,37 +710,6 @@ async fn a_gated_command_records_fresh_federated() {
         step_up_attr.starts_with("fresh:federated:"),
         "{step_up_attr}"
     );
-}
-
-async fn seed_user_to_disable(db: &sui_id_store::Database) -> UserId {
-    let now = Utc::now();
-    let user = UserRow {
-        email_verified_address: None,
-        id: UserId::new(),
-        username: "r154-disable-target".into(),
-        display_name: None,
-        is_admin: false,
-        role: Role::User,
-        is_disabled: false,
-        is_deleted: false,
-        user_uuid: uuid::Uuid::new_v4(),
-        created_at: now,
-        updated_at: now,
-        failed_login_count: 0,
-        locked_until: None,
-        email: None,
-        preferred_lang: None,
-        email_normalized: None,
-        email_verified_at: None,
-        last_login_at: None,
-        source: UserSource::Local,
-        external_stable_id: None,
-    };
-    let id = user.id;
-    sui_id_store::repos::users::create(db, &user)
-        .await
-        .expect("create target user");
-    id
 }
 
 // ── Session swap ──────────────────────────────────────────────────────
@@ -1445,4 +1397,52 @@ async fn the_page_shows_one_button_per_provider_no_password_or_code_field() {
     }
 
     let _ = provider_id;
+}
+
+/// RFC 155 series check (2026-12-17), F15's D5 row, the federated half:
+/// a federated account promoted to `Admin` is a console account like any
+/// other -- D5 says it needs a sui-id factor of its own, not trust in
+/// the provider's own `amr`. Refused with none; admitted once it holds
+/// one. The session itself is never re-established between the two
+/// checks -- the door reads the account's current factor state, not
+/// anything about how the session was created.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn d5_a_federated_console_account_is_refused_then_admitted_once_it_holds_a_factor() {
+    let mut state = test_app();
+    complete_setup_and_login(&state).await;
+    let (issuer, _slot) = mock_upstream(SUB, Arc::new(Mutex::new(AuthTime::Now))).await;
+    state.http_client = std::sync::Arc::new(Some(super::tls_mock::federation_test_client(
+        super::tls_mock::LoopbackFixtureResolver,
+    )));
+    add_federation_provider_config(&mut state, &issuer).await;
+    let provider_id = seed_provider(&state.db, &issuer).await;
+    let (admin_id, session) =
+        seed_federated_user_and_session_with_role(&state.db, provider_id, SUB, Role::Admin).await;
+
+    let refused = get_me(&state, "/admin", session).await;
+    assert_ne!(
+        refused.status,
+        StatusCode::OK,
+        "no factor yet -- the console door refuses a federated admin just like a local one"
+    );
+
+    state
+        .db
+        .with_conn(move |c| {
+            Ok(c.execute(
+                "INSERT INTO user_webauthn_credentials \
+                 (id, user_id, credential_id, passkey_enc, nickname, created_at) \
+                 VALUES (?1, ?2, X'0104', X'00', 'k3', '2026-01-01T00:00:00Z')",
+                rusqlite::params![uuid::Uuid::new_v4().to_string(), admin_id.to_string()],
+            )?)
+        })
+        .await
+        .expect("seed a factor");
+
+    let admitted = get_me(&state, "/admin", session).await;
+    assert_eq!(
+        admitted.status,
+        StatusCode::OK,
+        "now holding a factor, the same session reaches the console"
+    );
 }

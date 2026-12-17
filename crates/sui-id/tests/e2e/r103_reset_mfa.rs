@@ -11,10 +11,12 @@ use super::r102_stage1::{
 use axum::http::StatusCode;
 use std::path::Path;
 use std::process::{Command, Output};
+use sui_id::build_router;
 use sui_id_shared::ids::UserId;
 use sui_id_store::Database;
 use sui_id_store::crypto::MasterKey;
 use sui_id_store::models::{Role, UserRow, UserSource};
+use tower::ServiceExt;
 
 const REASON: &str = "lost every factor; ticket OPS-42";
 
@@ -380,4 +382,92 @@ async fn r103_web_reset_still_needs_an_admin_session_and_step_up() {
         events[0].1
     );
     assert_eq!(StatusCode::SEE_OTHER, r.status);
+}
+
+/// RFC 155 series check (2026-12-17), F15's R3 row: after an operator
+/// removes a sole administrator's every factor through the real CLI
+/// (the same reset this file otherwise tests at the DB layer), that
+/// administrator can still sign in -- password alone, nothing left to
+/// challenge -- then set up a fresh factor and reach the admin console.
+/// The reset must never strand the one remaining administrator behind
+/// D2's door with no way back in.
+#[tokio::test]
+async fn r103_after_cli_reset_the_sole_admin_signs_in_sets_up_a_factor_and_reaches_the_console() {
+    const PASSWORD: &str = "Str0ng-Passw0rd-2026!";
+    let t = tempfile::tempdir().expect("tempdir");
+    let dir = t.path();
+    let db_path = dir.join("sui-id.sqlite");
+    let key_file = dir.join("sui-id.key");
+    let key = MasterKey::generate();
+    std::fs::write(&key_file, key.to_base64()).expect("key");
+    let db = Database::open(&db_path, key).expect("open db");
+    let clock = sui_id_core::time::system_clock();
+    let created = sui_id_core::setup::create_initial_admin_headless(
+        &db, &clock, "root", PASSWORD, None, None,
+    )
+    .await
+    .expect("create initial admin");
+    // A factor to remove -- raw SQL, the same shape `on_disk_instance`
+    // above uses; how it got there doesn't matter to the reset.
+    let uid = created.user_id;
+    db.with_conn(move |c| {
+        Ok(c.execute(
+            "INSERT INTO user_totp (user_id, secret_enc, enabled, created_at) \
+             VALUES (?1, X'00', 1, '2026-01-01T00:00:00Z')",
+            [uid.to_string()],
+        )?)
+    })
+    .await
+    .expect("seed a factor to remove");
+    sui_id_store::master_key_check::ensure_sentinel_written(&db, db.key())
+        .await
+        .expect("write the sentinel the direct open skipped");
+    drop(db);
+
+    let toml = format!(
+        "[server]\nlisten_addr = \"127.0.0.1:0\"\nissuer = \"https://idp.test\"\n\
+         [storage]\ndb_path = \"{}\"\nkey_file = \"{}\"\n",
+        db_path.display(),
+        key_file.display()
+    );
+    let cfg_path = dir.join("sui-id.toml");
+    std::fs::write(&cfg_path, toml).expect("config");
+
+    let out = reset_mfa(&cfg_path, &["--username", "root", "--reason", REASON]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(factors(dir, uid).await, 0, "the reset removed it");
+
+    let key_again = MasterKey::from_base64(std::fs::read_to_string(&key_file).expect("key").trim())
+        .expect("key");
+    let db = Database::open(&db_path, key_again).expect("reopen db");
+    let (state, _mailer) = app_over_db(db);
+
+    // No factor left to challenge -- `sign_in` expects an immediate
+    // session cookie, panicking if an MFA redirect came back instead.
+    let session = sign_in(&state, "root", PASSWORD).await;
+    enroll_mfa_for(&state, &session).await;
+
+    let resp = build_router(state.clone())
+        .oneshot(
+            axum::http::Request::builder()
+                .method(axum::http::Method::GET)
+                .uri("/admin")
+                .header(
+                    axum::http::header::COOKIE,
+                    format!("sui_id_session={session}"),
+                )
+                .body(axum::body::Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("get /admin");
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "the console is reachable once a factor exists again"
+    );
 }

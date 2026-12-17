@@ -10,6 +10,8 @@ use axum::http::{Method, Request, StatusCode, header};
 use sui_id::build_router;
 
 use super::common::*;
+use super::r102_stage1::sign_in;
+use sui_id_store::models::Role;
 use tower::ServiceExt;
 
 /// A throwaway session for `user_id`, with a fresh password step-up
@@ -512,4 +514,164 @@ async fn admin_mfa_reset_via_http_redirects_and_disables_mfa_requirement() {
     );
 
     assert!(!mfa::is_mfa_enabled(&state.db, carol).await.unwrap());
+}
+
+/// RFC 155 series check (2026-12-17), F15's D4 row: an administrator
+/// removing their only authenticator app sees D4's sentence first --
+/// and the removal itself is never refused (D4 chose "allowed, with a
+/// warning" over "refuse it"); a plain user's own confirmation never
+/// carries that sentence.
+#[tokio::test]
+async fn d4_console_admin_removal_sentence_shown_user_removal_not_refused() {
+    use sui_id_core::totp;
+
+    // Console admin: the bootstrap account (role Admin), with only a
+    // TOTP factor -- disabling it would leave none.
+    let admin_state = test_app();
+    let admin_session = complete_setup_and_login_without_second_factor(&admin_state).await;
+    let (secret_b32, _codes) = enroll_mfa_for(&admin_state, &admin_session).await;
+
+    let page = build_router(admin_state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/me/security/mfa")
+                .header(
+                    header::COOKIE,
+                    format!("sui_id_session={admin_session}; sui_id_lang=en"),
+                )
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("get mfa tab");
+    assert_eq!(page.status(), StatusCode::OK);
+    let body = String::from_utf8_lossy(&read_body(page.into_body()).await).into_owned();
+    assert!(
+        body.contains("admin console will then ask you to set up two-factor authentication again"),
+        "D4's sentence must be in the disable confirmation for a console account: {body}"
+    );
+
+    // Step up, then disable: D4 says removal is allowed, never refused.
+    let csrf = fetch_csrf(&admin_state, &admin_session).await;
+    let next_step = chrono::Utc::now().timestamp() / 30 + 1;
+    let code = totp::code_for_step(&decode_b32(&secret_b32), next_step).await;
+    let step_up = build_router(admin_state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/me/security/step-up")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header(
+                    header::COOKIE,
+                    format!("sui_id_session={admin_session}; sui_id_csrf={csrf}"),
+                )
+                .body(Body::from(format!(
+                    "_csrf={csrf}&code={code:06}&return_to=/me/security/mfa"
+                )))
+                .expect("req"),
+        )
+        .await
+        .expect("step-up");
+    assert!(step_up.status().is_redirection());
+
+    let csrf = fetch_csrf(&admin_state, &admin_session).await;
+    let disable = build_router(admin_state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/me/security/mfa/disable")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header(
+                    header::COOKIE,
+                    format!("sui_id_session={admin_session}; sui_id_csrf={csrf}"),
+                )
+                .body(Body::from(format!("_csrf={csrf}&_confirmed=1")))
+                .expect("req"),
+        )
+        .await
+        .expect("disable");
+    assert!(
+        disable.status().is_redirection(),
+        "D4: removal is allowed, never refused, even when it leaves no factor: {}",
+        disable.status()
+    );
+    let admin_row =
+        sui_id_store::repos::users::find_by_username(&admin_state.db, super::common::USERNAME)
+            .await
+            .expect("admin row");
+    assert!(
+        !sui_id_core::mfa::is_mfa_enabled(&admin_state.db, admin_row.id)
+            .await
+            .unwrap(),
+        "the factor was actually removed, not refused"
+    );
+
+    // Plain user: same enrollment, same confirmation page, no sentence.
+    // Seeded directly (the same raw-`UserRow` shape other fixtures in
+    // this suite use), needing no admin actor of its own.
+    let user_state = test_app();
+    let now = chrono::Utc::now();
+    let plain_user_id = sui_id_shared::ids::UserId::new();
+    sui_id_store::repos::users::create(
+        &user_state.db,
+        &sui_id_store::models::UserRow {
+            email_verified_address: None,
+            id: plain_user_id,
+            username: "plain-user-d4".into(),
+            display_name: None,
+            is_admin: false,
+            role: Role::User,
+            is_disabled: false,
+            is_deleted: false,
+            user_uuid: uuid::Uuid::new_v4(),
+            created_at: now,
+            updated_at: now,
+            failed_login_count: 0,
+            locked_until: None,
+            email: None,
+            preferred_lang: None,
+            email_normalized: None,
+            email_verified_at: None,
+            last_login_at: None,
+            source: sui_id_store::models::UserSource::Local,
+            external_stable_id: None,
+        },
+    )
+    .await
+    .expect("create plain user");
+    sui_id_store::repos::credentials::upsert(
+        &user_state.db,
+        &sui_id_store::models::CredentialRow {
+            user_id: plain_user_id,
+            password_hash: sui_id_core::password::hash_password("plain-user-password-2026!")
+                .await
+                .expect("hash"),
+            updated_at: now,
+        },
+    )
+    .await
+    .expect("set password");
+    let user_session = sign_in(&user_state, "plain-user-d4", "plain-user-password-2026!").await;
+    let (_secret_b32, _codes) = enroll_mfa_for(&user_state, &user_session).await;
+    let page = build_router(user_state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/me/security/mfa")
+                .header(
+                    header::COOKIE,
+                    format!("sui_id_session={user_session}; sui_id_lang=en"),
+                )
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("get mfa tab");
+    assert_eq!(page.status(), StatusCode::OK);
+    let body = String::from_utf8_lossy(&read_body(page.into_body()).await).into_owned();
+    assert!(
+        !body.contains("admin console will then ask you to set up two-factor authentication again"),
+        "D4's sentence must never appear in a plain user's confirmation: {body}"
+    );
 }

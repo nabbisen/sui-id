@@ -1305,6 +1305,13 @@ pub struct Strings {
     /// no second factor. Says *admin console* and *two-factor
     /// authentication*, and nothing else for either (D8).
     pub me_overview_console_needs_factor: &'static str,
+    /// RFC 155 D4: appended to the MFA-disable and passkey-delete
+    /// confirmations for a console account (Admin or Auditor) when the
+    /// removal would leave it with none. A plain user's confirmation
+    /// never shows this -- removal is unconditionally allowed either
+    /// way (D4), this only says what happens next for an account the
+    /// console door (D2) would then refuse.
+    pub me_console_removal_warning: &'static str,
     pub me_overview_section_status: &'static str,
     pub me_overview_section_activity: &'static str,
     /// "Showing the newest {n}." RFC 149 Q5 §1: no page lists this

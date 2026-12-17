@@ -1180,6 +1180,7 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     me_tab_language: "语言",
     me_overview_lede: "你的账户概览：两步验证、通行密钥、活动会话以及最近的活动记录。",
     me_overview_console_needs_factor: "管理控制台需要您账户的双重认证。请在下方使用认证器应用或通行密钥设置。",
+    me_console_removal_warning: "删除后，再次使用管理控制台时将需要重新设置双重认证。",
     me_overview_section_status: "安全状态",
     me_overview_section_activity: "最近活动",
     me_overview_activity_caption: |n| format!("显示最新 {n} 条。"),

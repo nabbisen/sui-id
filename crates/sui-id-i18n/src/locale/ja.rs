@@ -1208,6 +1208,7 @@ pub static STRINGS_JA: Strings = Strings {
     me_tab_language: "言語",
     me_overview_lede: "ご自身のアカウントの概要：2段階認証、パスキー、アクティブなセッション、最近のアクティビティ。",
     me_overview_console_needs_factor: "管理コンソールの利用にはアカウントの 2 段階認証が必要です。下の認証アプリやパスキーで設定してください。",
+    me_console_removal_warning: "削除すると、管理コンソールの利用時に再度 2 段階認証の設定が必要になります。",
     me_overview_section_status: "セキュリティ状態",
     me_overview_section_activity: "最近のアクティビティ",
     me_overview_activity_caption: |n| format!("最新 {n} 件を表示中。"),

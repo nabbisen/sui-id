@@ -518,13 +518,14 @@ async fn render_overview_with_flash(
         sui_id_store::repos::user_webauthn_credentials::count_for_user(&app.db, user_id)
             .await
             .unwrap_or(0);
+    let holds_second_factor = sui_id_store::repos::users::holds_second_factor(&app.db, user_id)
+        .await
+        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
     let shell = MeShellData {
         username: user.username.clone(),
         role: user.role,
         active_tab: MeTab::Overview,
-        // RFC 155 D2: `totp_enabled`/`passkey_count` just above --
-        // D7's definition, inlined rather than re-queried.
-        holds_second_factor: totp_enabled || passkey_count > 0,
+        holds_second_factor,
     };
     let active_session_count = sessions::list_active_for_user(&app.db, user_id)
         .await

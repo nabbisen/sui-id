@@ -302,6 +302,10 @@ pub fn render_me_overview(
                             } else {
                                 view! {
                                     <p class="muted mt-2">{t.me_overview_console_needs_factor}</p>
+                                    <p class="mt-2">
+                                        <a href="/me/security/mfa" class="button secondary">{t.me_tab_mfa}</a>
+                                        <a href="/me/security/passkeys" class="button secondary">{t.me_tab_passkey}</a>
+                                    </p>
                                 }.into_any()
                             }
                         } else {

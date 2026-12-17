@@ -72,6 +72,12 @@ pub async fn passkeys_get(
     let holds_second_factor = sui_id_store::repos::users::holds_second_factor(&app.db, user_id)
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+    let totp_enabled = sui_id_store::repos::user_totp::get(&app.db, user_id)
+        .await
+        .ok()
+        .flatten()
+        .map(|r| r.enabled)
+        .unwrap_or(false);
     let shell = MeShellData {
         username: user.username,
         role: user.role,
@@ -104,6 +110,7 @@ pub async fn passkeys_get(
             shell,
             passkeys: descriptors,
             origin_eligible,
+            totp_enabled,
             csrf_token: csrf_tok.clone(),
         },
         flash,

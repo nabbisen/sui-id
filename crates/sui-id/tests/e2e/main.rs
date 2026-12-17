@@ -163,6 +163,8 @@ mod r152_q8_discovery_claims;
 mod r153_r6_continue_page;
 mod r154_stage2_federated_step_up;
 mod r155_console_checks;
+mod r155_d3_setup_deployment;
+mod r155_seed_enabled_scope;
 mod r156_routes;
 mod refresh_theft;
 mod request_id;

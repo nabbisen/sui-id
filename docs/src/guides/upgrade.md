@@ -56,6 +56,28 @@ before upgrading across more than one or two of them.
 
 ## Version-specific notes
 
+### v0.100.x
+
+See the [`0.100.0` CHANGELOG
+entry](https://github.com/nabbisen/sui-id/blob/0.100.0/CHANGELOG.md#01000).
+
+**An administrator or auditor account with no second factor can no longer
+use the admin console.** If your deployment has one today — check *System →
+Dashboard*, which already warns about this — that account can still sign
+in, but every console page and command now refuses it, redirecting it to
+its own account page to set up two-factor authentication first. This
+applies uniformly to local, directory, and federated accounts. Set up a
+factor for any such account before or immediately after upgrading, so it
+is not locked out of the console.
+
+**The setup wizard asks only for the administrator account now** (welcome
+→ admin → done). The server's default language and its HIBP
+breach-password check moved out of the wizard; set them under *System →
+General* and *Sign-in → Sign-in settings* after setup. The wizard's done
+page, and `sui-id setup`'s printout, now send the new administrator to set
+up two-factor authentication rather than to the console directly — the
+console refuses that account too, until then.
+
 ### v0.99.x
 
 See the [`0.99.0` CHANGELOG

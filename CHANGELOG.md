@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **An administrator or auditor account with no second factor can no longer use the admin console.** Sign-in
+  still succeeds, but every console page and command — local, directory, and federated accounts alike —
+  refuses until the account sets one up, landing it on its own account page instead (RFC 155 D1/D2/D5).
+
+### Added
+
+- **Removing your last remaining second factor warns you first, if you hold an admin or auditor role**:
+  disabling it, or deleting your only passkey, would close the console to you again until you set one up.
+  The removal itself is never refused (RFC 155 D4).
+- **Promoting an account into Admin or Auditor without a second factor says so on the confirmation screen**,
+  since the console stays closed to it until it sets one up itself (RFC 155 D8).
+
 ### Changed
 
 - **The setup wizard asks only for the administrator account** (welcome → admin → done; was five steps,

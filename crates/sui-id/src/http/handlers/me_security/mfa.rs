@@ -304,13 +304,14 @@ async fn render_mfa_tab_with_fresh_codes(
         sui_id_core::mfa::count_recovery_codes_remaining(&app.db, user_id)
             .await
             .unwrap_or(0);
+    let holds_second_factor = sui_id_store::repos::users::holds_second_factor(&app.db, user_id)
+        .await
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
     let shell = sui_id_web::MeShellData {
         username: user.username,
         role: user.role,
         active_tab: sui_id_web::MeTab::Mfa,
-        // RFC 155 D2: `totp_enabled`/`passkey_count` were just read
-        // above -- D7's definition, inlined rather than re-queried.
-        holds_second_factor: totp_enabled || passkey_count > 0,
+        holds_second_factor,
     };
     let token = csrf::ensure_token(jar);
     let resp = Html(sui_id_web::render_me_mfa(

@@ -415,3 +415,372 @@ fn no_factor_sql_outside_the_one_function() {
         offenders.join("\n")
     );
 }
+
+async fn get_as(state: &AppState, path: &str, session: &str) -> StatusCode {
+    build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(path)
+                .header(header::COOKIE, format!("sui_id_session={session}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("get")
+        .status()
+}
+
+async fn demote_to_auditor(state: &AppState, user_id: UserId) {
+    state
+        .db
+        .with_conn(move |c| {
+            Ok(c.execute(
+                "UPDATE users SET role = 'auditor' WHERE id = ?1",
+                [user_id.to_string()],
+            )?)
+        })
+        .await
+        .expect("demote to auditor");
+}
+
+/// RFC 155 series check (2026-12-17), F15's D1/D2 row: a plain GET on a
+/// console page -- `/admin`, read-only, no transaction of its own --
+/// has no commit-layer check behind it at all. Only the door
+/// (`CurrentAdminOrAuditor`'s `into_read_admin` call, `handlers.rs`) can
+/// refuse it, unlike the existing POST test
+/// (`console_factor_required_redirects_to_me_security_overview`),
+/// which reaches U38's own commit-layer re-check regardless of whether
+/// the door itself ran -- both answer the same 303, so that test alone
+/// cannot tell "the door refused it" from "the commit check refused it
+/// anyway". This one can, and does: see the mutation below.
+#[tokio::test]
+async fn console_door_refuses_a_get_for_admin_and_auditor_without_a_factor() {
+    let state = test_app();
+    let session = complete_setup_and_login_without_second_factor(&state).await;
+    let admin_id = {
+        let s: sui_id_shared::ids::SessionId = session.parse().expect("session id");
+        sui_id_store::repos::sessions::get(&state.db, s)
+            .await
+            .expect("session")
+            .user_id
+    };
+
+    // Admin, no factor: refused.
+    assert_ne!(
+        get_as(&state, "/admin", &session).await,
+        StatusCode::OK,
+        "a factor-less admin must not reach a console GET"
+    );
+
+    // Auditor, no factor: refused too -- the same door, not an
+    // admin-only check.
+    demote_to_auditor(&state, admin_id).await;
+    assert_ne!(
+        get_as(&state, "/admin", &session).await,
+        StatusCode::OK,
+        "a factor-less auditor must not reach a console GET either"
+    );
+
+    // Give it a factor: both roles now pass.
+    give_factor(&state, admin_id).await;
+    assert_eq!(
+        get_as(&state, "/admin", &session).await,
+        StatusCode::OK,
+        "an auditor with a factor reaches the console"
+    );
+
+    state
+        .db
+        .with_conn(move |c| {
+            Ok(c.execute(
+                "UPDATE users SET role = 'admin' WHERE id = ?1",
+                [admin_id.to_string()],
+            )?)
+        })
+        .await
+        .expect("promote back to admin");
+    assert_eq!(
+        get_as(&state, "/admin", &session).await,
+        StatusCode::OK,
+        "an admin with a factor reaches the console too"
+    );
+}
+
+async fn post_login(
+    state: &AppState,
+    username: &str,
+    password: &str,
+) -> axum::http::Response<Body> {
+    build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/admin/login")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!(
+                    "username={username}&password={}",
+                    super::common::urlencode(password)
+                )))
+                .expect("req"),
+        )
+        .await
+        .expect("login")
+}
+
+/// RFC 155 series check (2026-12-17), F15's D2 rows ("sign-in" and
+/// "nothing offered"): a factor-less console account's sign-in lands
+/// it on `/me/security/overview`, not any console page, and that
+/// rendered page offers no sidebar and no console link -- `Chrome::
+/// Account`, not `Chrome::ConsolePersonal` -- showing D8's line
+/// instead; once it holds a factor, the same page's chrome switches
+/// to the console sidebar and the account page's own line (D2's
+/// "nothing offered" promise, and D8's line, both end to end through
+/// the real router, not only `Chrome::for_person`'s pure unit test).
+#[tokio::test]
+async fn d2_sign_in_lands_on_the_account_page_with_no_console_link_until_a_factor_exists() {
+    let state = test_app();
+    let session = complete_setup_and_login_without_second_factor(&state).await;
+    let admin_id = {
+        let s: sui_id_shared::ids::SessionId = session.parse().expect("session id");
+        sui_id_store::repos::sessions::get(&state.db, s)
+            .await
+            .expect("session")
+            .user_id
+    };
+
+    // Sign in again (a fresh, independent round trip): /admin/login ->
+    // /admin -> refused -> /me/security/overview.
+    let login_resp = post_login(&state, super::common::USERNAME, super::common::PASSWORD).await;
+    assert_eq!(login_resp.status(), StatusCode::SEE_OTHER);
+    assert_eq!(location(&login_resp).as_deref(), Some("/admin"));
+    let new_session = extract_set_cookie(login_resp.headers(), "sui_id_session")
+        .expect("session cookie on fresh sign-in");
+
+    let admin_get = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/admin")
+                .header(header::COOKIE, format!("sui_id_session={new_session}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("get /admin");
+    assert_eq!(admin_get.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        location(&admin_get).as_deref(),
+        Some("/me/security/overview"),
+        "the sign-in's own next ends up here, not the console"
+    );
+
+    let overview = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/me/security/overview")
+                .header(
+                    header::COOKIE,
+                    format!("sui_id_session={new_session}; sui_id_lang=en"),
+                )
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("get overview");
+    assert_eq!(overview.status(), StatusCode::OK);
+    let body = String::from_utf8_lossy(&read_body(overview.into_body()).await).into_owned();
+    assert!(
+        !body.contains("class=\"app-shell\""),
+        "no factor yet -- no console sidebar: {body}"
+    );
+    assert!(
+        !body.contains("href=\"/admin\" class=\"button secondary\""),
+        "no factor yet -- no console link either: {body}"
+    );
+    assert!(
+        body.contains("The admin console needs two-factor authentication"),
+        "D8's line must show instead: {body}"
+    );
+
+    // Give it a factor. The same session's own account page now has
+    // the console link, and a fresh GET /admin now succeeds directly.
+    give_factor(&state, admin_id).await;
+    let overview_with_factor = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/me/security/overview")
+                .header(
+                    header::COOKIE,
+                    format!("sui_id_session={new_session}; sui_id_lang=en"),
+                )
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("get overview with factor");
+    assert_eq!(overview_with_factor.status(), StatusCode::OK);
+    let body =
+        String::from_utf8_lossy(&read_body(overview_with_factor.into_body()).await).into_owned();
+    assert!(
+        body.contains("class=\"app-shell\""),
+        "with a factor -- the console sidebar returns: {body}"
+    );
+    assert!(
+        body.contains("href=\"/admin\" class=\"button secondary\""),
+        "with a factor -- the console link returns: {body}"
+    );
+    assert_eq!(
+        get_as(&state, "/admin", &new_session).await,
+        StatusCode::OK,
+        "with a factor -- /admin itself is reachable directly"
+    );
+}
+
+/// RFC 155 series check (2026-12-17), F15's D8 row: the remaining two
+/// of D8's three readers (the account page's own line is already
+/// covered by `d2_sign_in_lands_on_the_account_page_with_no_console_link_until_a_factor_exists`
+/// above) -- the promotion-confirm screen's notice, and the dashboard's
+/// count, with an auditor (not only an admin) contributing to it.
+#[tokio::test]
+async fn d8_promotion_confirm_notice_and_dashboard_count_include_an_auditor() {
+    let state = test_app();
+    let created = sui_id_core::setup::create_initial_admin_headless(
+        &state.db,
+        &state.clock,
+        "d8-admin",
+        "Str0ng-Passw0rd-2026!",
+        None,
+        None,
+    )
+    .await
+    .expect("bootstrap an admin directly, bypassing the blocked wizard");
+    let admin_id = created.user_id;
+    give_factor(&state, admin_id).await;
+    // Through the real MFA challenge, so the session's own step-up
+    // freshness is stamped -- `users_role_confirm_get` itself requires
+    // a fresh step-up before rendering (RFC 102 B4), same as the
+    // commit-layer check this file already covers elsewhere.
+    let admin_session = login_again_for_admin(&state, "d8-admin", "Str0ng-Passw0rd-2026!").await;
+
+    let actor = admin_actor_on_session(admin_id, &admin_session);
+    let target = create_user_with_password(
+        &state.db,
+        &state.clock,
+        &actor,
+        sui_id_core::admin::CreateUserSpec {
+            username: "d8-target",
+            display_name: None,
+            email: None,
+            is_admin: false,
+        },
+        "d8-target-password-2026!",
+    )
+    .await
+    .expect("create target user");
+
+    // Promoting a no-factor target into Auditor: the notice appears.
+    let confirm = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!(
+                    "/admin/users/{}/role-confirm?role=auditor",
+                    target.id
+                ))
+                .header(
+                    header::COOKIE,
+                    format!("sui_id_session={admin_session}; sui_id_lang=en"),
+                )
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("get role-confirm");
+    assert_eq!(confirm.status(), StatusCode::OK);
+    let body = String::from_utf8_lossy(&read_body(confirm.into_body()).await).into_owned();
+    assert!(
+        body.contains("d8-target has no two-factor authentication yet"),
+        "D8's promotion notice must show for a no-factor target: {body}"
+    );
+
+    // Give the target a factor: the notice disappears from the same
+    // confirm screen.
+    give_factor(&state, target.id).await;
+    let confirm = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!(
+                    "/admin/users/{}/role-confirm?role=auditor",
+                    target.id
+                ))
+                .header(
+                    header::COOKIE,
+                    format!("sui_id_session={admin_session}; sui_id_lang=en"),
+                )
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("get role-confirm with factor");
+    let body = String::from_utf8_lossy(&read_body(confirm.into_body()).await).into_owned();
+    assert!(
+        !body.contains("has no two-factor authentication yet"),
+        "with a factor -- the notice must be gone: {body}"
+    );
+
+    // Actually promote the target to Auditor (still no factor removed
+    // -- it already has one from the step above), then demote it back
+    // to a no-factor state via raw SQL, so the dashboard sees a console
+    // account (an auditor specifically) with no factor.
+    state
+        .db
+        .with_conn({
+            let id = target.id;
+            move |c| {
+                Ok(c.execute(
+                    "UPDATE users SET role = 'auditor' WHERE id = ?1",
+                    [id.to_string()],
+                )?)
+            }
+        })
+        .await
+        .expect("promote target to auditor");
+    state
+        .db
+        .with_conn({
+            let id = target.id;
+            move |c| {
+                Ok(c.execute(
+                    "UPDATE user_totp SET enabled = 0 WHERE user_id = ?1",
+                    [id.to_string()],
+                )?)
+            }
+        })
+        .await
+        .expect("strip the target's factor again");
+
+    let dashboard = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/admin")
+                .header(
+                    header::COOKIE,
+                    format!("sui_id_session={admin_session}; sui_id_lang=en"),
+                )
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("get dashboard");
+    assert_eq!(dashboard.status(), StatusCode::OK);
+    let body = String::from_utf8_lossy(&read_body(dashboard.into_body()).await).into_owned();
+    assert!(
+        body.contains("1 administrator or auditor account(s) without two-factor authentication"),
+        "the dashboard's count must include the factor-less auditor: {body}"
+    );
+}

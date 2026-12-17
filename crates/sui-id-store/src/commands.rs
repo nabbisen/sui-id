@@ -50,7 +50,7 @@ pub const STEP_UP_FRESHNESS_SECS: i64 = 300;
 /// The `step_up` attribute every gated command's descriptor requires.
 const STEP_UP_ATTRIBUTE: AttributeSpec = AttributeSpec {
     name: "step_up",
-    description: "what authorized the action: \"fresh:<method>:<seconds>\" (method totp, webauthn, or -- RFC 154 D1/D2, an account with no second factor -- password or federated), written by a session-bound caller, or \"not_applicable:system_principal\", written by a caller that took no session at all -- the CLI, or dev mode's own seeding (RFC 156 fix round F5). A row written before RFC 154 stage 2 may instead read \"not_required:no_second_factor\" (stage 1's federated interim); that value no longer occurs for any administrator",
+    description: "what authorized the action: \"fresh:<method>:<seconds>\" (method totp, webauthn, or -- RFC 154 D1/D2, an account with no second factor -- password or federated, so never a console command, since RFC 155), written by a session-bound caller, or \"not_applicable:system_principal\", written by a caller that took no session at all -- the CLI, or dev mode's own seeding (RFC 156 fix round F5). A row written before RFC 154 stage 2 may instead read \"not_required:no_second_factor\" (stage 1's federated interim); that value no longer occurs for any administrator",
     required: true,
     required_when: None,
 };

@@ -50,9 +50,24 @@ pub fn render_me_mfa(
                 </div>
             }
         });
+        // RFC 155 D4: disabling the authenticator app leaves this
+        // account with only its passkeys -- simulate that state (totp
+        // disabled, the same passkey_count already shown above) through
+        // D7's own combination, not a fresh copy of the `||`.
+        let would_have_no_factor_after_disable =
+            !sui_id_store::repos::users::holds_a_factor(false, passkey_count);
+        let mfa_disable_confirm_text =
+            if shell.role.can_read_admin() && would_have_no_factor_after_disable {
+                format!(
+                    "{} {}",
+                    t.profile_mfa_disable_confirm, t.me_console_removal_warning
+                )
+            } else {
+                t.profile_mfa_disable_confirm.to_owned()
+            };
         let mfa_disable_onsubmit = format!(
             "return confirm('{}');",
-            t.profile_mfa_disable_confirm.replace('\'', "\\'")
+            mfa_disable_confirm_text.replace('\'', "\\'")
         );
         let csrf_for_enroll = csrf_token.clone();
         let csrf_for_disable = csrf_token.clone();

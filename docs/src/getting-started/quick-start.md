@@ -159,11 +159,15 @@ so there is nothing to type. The wizard then runs in this order:
 
 1. **Welcome** — a landing page.
 2. **Admin account** — create the first administrator.
-3. **Language** — choose the default UI language.
-4. **Security** — configure HIBP breach-password checking.
-5. **Done** — a link to the admin dashboard.
+3. **Done** — a link to set up two-factor authentication.
 
-After setup (either option), the admin panel is available at `/admin`.
+The server's default language and its HIBP breach-password check are no
+longer part of the wizard; set them later under *System → General* and
+*Sign-in → Sign-in settings*.
+
+After setup (either option), sign in and set up two-factor authentication
+at `/me/security/overview` — the admin console refuses an administrator or
+auditor account with no second factor, so it is not reachable until then.
 
 ## Try it locally (dev mode)
 

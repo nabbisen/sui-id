@@ -1227,6 +1227,7 @@ pub static STRINGS_EN: Strings = Strings {
     me_tab_language: "Language",
     me_overview_lede: "Your account, at a glance: two-step verification, passkeys, active sessions, and recent activity.",
     me_overview_console_needs_factor: "The admin console needs two-factor authentication on your account. Set it up below with an authenticator app or a passkey.",
+    me_console_removal_warning: "The admin console will then ask you to set up two-factor authentication again.",
     me_overview_section_status: "Security status",
     me_overview_section_activity: "Recent activity",
     me_overview_activity_caption: |n| format!("Showing the newest {n}."),
