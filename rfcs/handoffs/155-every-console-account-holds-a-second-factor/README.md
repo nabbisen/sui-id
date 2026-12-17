@@ -22,10 +22,10 @@
   M1 (a JSON path still gives 500) and M2 (deterministic mapping tests) open.
 
 **Whose turn it is:**
-- **The implementation role's**, on [the series check](0.100.0-rfc-155-series-check-2026-12-17.md) §5:
-  1. on `stage/0.100.0-rfc-155-on-main`, F14 to F22, in one fix round;
-  2. CI dispatched on the branch;
-  3. the series return;
+- **The implementation role's**, on [the fix-round check](0.100.0-rfc-155-fix-round-check-2026-12-18.md) §5:
+  1. F23 to F30, in one fix round on `stage/0.100.0-rfc-155-on-main`;
+  2. CI dispatched on the head;
+  3. the return;
   4. then the authorize language repair.
 
   **They can start now.**
@@ -47,6 +47,7 @@
 | [`0.100.0-rfc-155-f1-f3-p1-h1-check-2026-12-16.md`](0.100.0-rfc-155-f1-f3-p1-h1-check-2026-12-16.md) | **Check of F1, F3, P1 and H1**: done; both refusal mutations fail; H1's HTTP mapping open |
 | [`0.100.0-rfc-155-commit1-interim-review-2026-12-16.md`](0.100.0-rfc-155-commit1-interim-review-2026-12-16.md) | **Interim check of commit 1**: holds; F1 (TOTP step chooser), F2 (the 63 no-factor callers), F3, P1 |
 | [`0.100.0-rfc-155-commit1-blocker-answer-2026-12-15.md`](0.100.0-rfc-155-commit1-blocker-answer-2026-12-15.md) | **The answer to the commit 1 blocker**: commit 1 verified without the check; refusals split by cause (H1) |
+| [`0.100.0-rfc-155-fix-round-check-2026-12-18.md`](0.100.0-rfc-155-fix-round-check-2026-12-18.md) | **The fix-round check**: most holds; F23, the CSP blocks every inline confirmation dialog (D4's included, measured in Chromium); F24 to F30 |
 | [`0.100.0-rfc-155-series-check-2026-12-17.md`](0.100.0-rfc-155-series-check-2026-12-17.md) | **The series check**: not ready to land; the branch is rebased onto main; D4 unbuilt, nine §6 rows untested, the trybuild fixture fails on 1.95, F14 to F22 |
 | [`0.100.0-rfc-155-f11-check-2026-12-16.md`](0.100.0-rfc-155-f11-check-2026-12-16.md) | **The F11 check**: F11, F7 and the nits hold; F12, two test comments record mutations other than those run |
 | [`0.100.0-rfc-155-f5-f10-check-2026-12-16.md`](0.100.0-rfc-155-f5-f10-check-2026-12-16.md) | **The F5 to F10 check**: five of six hold; F11 (the sentence copies the menu's grouping), the rest of F7, three nits |
