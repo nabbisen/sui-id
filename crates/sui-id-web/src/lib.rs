@@ -15,6 +15,9 @@
 pub mod components;
 pub mod doc_links;
 pub mod layout;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod no_inline_handlers;
 pub mod pages;
 pub mod tokens;
 

@@ -925,13 +925,14 @@ pub async fn has_mfa(db: &Database, user_id: &UserId) -> StoreResult<bool> {
 /// (`r155_*::no_factor_sql_outside_the_one_function`) fails if the raw
 /// `user_totp`/`user_webauthn_credentials` SQL appears anywhere else
 /// under `crates/*/src/`.
-/// RFC 155 D4: the same OR-combination [`holds_second_factor_within_tx`]'s
-/// SQL computes in one query (an enabled TOTP secret, or any WebAuthn
-/// credential), exposed as a pure function for a caller that already
-/// holds both counts outside a query -- a removal-confirmation page,
-/// asking the same question about the state a removal would leave, not
-/// the live one -- so that caller asks D7's own question rather than
-/// inlining its own copy of the `||`.
+/// RFC 155 D7's own OR-combination (an enabled TOTP secret, or any
+/// WebAuthn credential), as a pure function over the two facts rather
+/// than a query -- [`holds_second_factor_within_tx`] and
+/// [`holds_second_factor`] both read the two facts and return this,
+/// so this is the one definition, not a second copy of it; a
+/// removal-confirmation page (RFC 155 D4) calls it directly with the
+/// counts the state *after* a removal would have, which neither of
+/// those two can express since both read the *live* state.
 pub fn holds_a_factor(totp_enabled: bool, passkey_count: usize) -> bool {
     totp_enabled || passkey_count > 0
 }
@@ -940,14 +941,14 @@ pub fn holds_second_factor_within_tx(
     conn: &rusqlite::Connection,
     user_id: UserId,
 ) -> StoreResult<bool> {
-    let n: i64 = conn.query_row(
+    let (totp_enabled, passkey_count): (bool, i64) = conn.query_row(
         "SELECT \
-            (SELECT COUNT(*) FROM user_totp WHERE user_id = ?1 AND enabled = 1) \
-          + (SELECT COUNT(*) FROM user_webauthn_credentials WHERE user_id = ?1)",
+            (SELECT COUNT(*) FROM user_totp WHERE user_id = ?1 AND enabled = 1) > 0, \
+            (SELECT COUNT(*) FROM user_webauthn_credentials WHERE user_id = ?1)",
         [user_id.to_string()],
-        |row| row.get(0),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
-    Ok(n > 0)
+    Ok(holds_a_factor(totp_enabled, passkey_count as usize))
 }
 
 /// [`holds_second_factor_within_tx`]'s read-only sibling, for a caller (an
@@ -961,14 +962,14 @@ pub fn holds_second_factor_within_tx(
 pub async fn holds_second_factor(db: &Database, user_id: UserId) -> StoreResult<bool> {
     let uid = user_id.to_string();
     db.with_read(move |conn| {
-        let n: i64 = conn
+        let (totp_enabled, passkey_count): (bool, i64) = conn
             .prepare(
                 "SELECT \
-                (SELECT COUNT(*) FROM user_totp WHERE user_id = ?1 AND enabled = 1) \
-              + (SELECT COUNT(*) FROM user_webauthn_credentials WHERE user_id = ?1)",
+                (SELECT COUNT(*) FROM user_totp WHERE user_id = ?1 AND enabled = 1) > 0, \
+                (SELECT COUNT(*) FROM user_webauthn_credentials WHERE user_id = ?1)",
             )?
-            .query_row(params![uid], |row| row.get(0))?;
-        Ok(n > 0)
+            .query_row(params![uid], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(holds_a_factor(totp_enabled, passkey_count as usize))
     })
     .await
 }

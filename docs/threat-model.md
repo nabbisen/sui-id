@@ -1055,6 +1055,15 @@ Two non-obvious choices:
   so a CSRFed completion attempt cannot waste a legitimate
   user's pending challenge.
 
+**2026-12-18 — since `0.100.0`** ([RFC
+155](../rfcs/accepted/155-every-console-account-holds-a-second-factor.md)
+D2), every admin console action needs a second factor, checked at
+the console door before any of this runs. A console account always
+holds one by the time it reaches a step-up gate, so the
+first-factor fallback above (a password proof, or re-proving at an
+upstream provider) is now reached only by a plain user's own
+self-service actions, never by an administrator or auditor.
+
 ## 3.6 User-enumeration neutrality
 
 `/forgot-password`, the login endpoint, and the admin

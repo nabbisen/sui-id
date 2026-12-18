@@ -16,6 +16,17 @@ Three cases, each a fresh browser profile (a first sign-in):
   e5  prompt=consent, deny: as e6, but denying crosses E5
       (error=access_denied, same state, no code).
 
+A fourth, unrelated case (RFC 155 F23): signs in as the seeded dev
+admin and submits the authenticator-disable form, to catch a
+regression of its confirmation dialog -- the server's CSP
+(`script-src 'self'`) blocks an inline `onsubmit` handler the same
+way it blocks an inline `<script>` block, so the dialog silently
+never appeared in a real browser, a property no oneshot or unit test
+(HTML body content only) can see either. Asserts the dialog's own
+text (read over WebDriver's `alert/text`), not just that some dialog
+appeared, then dismisses it and confirms the authenticator is still
+enabled.
+
 Stdlib only. Usage: python3.14 scripts/browser-smoke.py --bin PATH
 [--driver PATH]
 """
@@ -25,12 +36,14 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import hmac
 import http.server
 import json
 import os
 import secrets
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -104,6 +117,31 @@ def parse_client_id(log_text: str) -> str | None:
         if parts[0] == "client" and len(parts) >= 3:
             return parts[2]
     return None
+
+
+def parse_admin_totp_secret(log_text: str) -> str | None:
+    """The seeded admin's Base32 TOTP secret, from the dev summary's
+    tab-separated `admin totp (base32)` line -- read from what
+    `print_seed_summary` actually printed (RFC 155 F28), not from a
+    constant duplicated here, so a summary that printed the wrong
+    secret would fail this job rather than pass it unnoticed."""
+    for line in log_text.splitlines():
+        parts = line.split("\t")
+        if parts[0] == "admin totp (base32)" and len(parts) >= 2:
+            return parts[1]
+    return None
+
+
+def totp_code(secret_b32: str, when: float) -> str:
+    """A TOTP code (RFC 6238: HMAC-SHA1, 30s step, 6 digits) for
+    `secret_b32` at `when` (unix seconds) -- the same recipe
+    release-artifacts.yml uses to sign in as the seeded admin."""
+    secret = base64.b32decode(secret_b32)
+    step = int(when) // 30
+    digest = hmac.new(secret, struct.pack(">Q", step), hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    code = (struct.unpack(">I", digest[offset : offset + 4])[0] & 0x7FFFFFFF) % 1_000_000
+    return f"{code:06d}"
 
 
 def tail_text(path: str, n: int = 40) -> str:
@@ -257,9 +295,10 @@ class Smoke:
             time.sleep(0.1)
         raise Fail(f"timed out after {DEADLINE:.0f}s waiting for {what}")
 
-    def wait_ready(self) -> str:
+    def wait_ready(self) -> tuple[str, str]:
         """Block until sui-id, the seed, and chromedriver are all ready.
-        Returns the seeded client's id."""
+        Returns the seeded client's id and the seeded admin's Base32
+        TOTP secret."""
         self.wait_until(
             lambda: http_ok(f"{self.idp_origin}/.well-known/openid-configuration"),
             "sui-id discovery",
@@ -268,8 +307,12 @@ class Smoke:
             lambda: parse_client_id(tail_text(self.idp_log_path, n=10_000)),
             "the seed summary's client line",
         )
+        admin_totp_secret = self.wait_until(
+            lambda: parse_admin_totp_secret(tail_text(self.idp_log_path, n=10_000)),
+            "the seed summary's admin totp (base32) line",
+        )
         self.wait_until(lambda: http_ok(f"http://127.0.0.1:{self.wd_port}/status"), "chromedriver")
-        return client_id
+        return client_id, admin_totp_secret
 
     # -- raw W3C WebDriver JSON-over-HTTP --------------------------------
 
@@ -429,6 +472,108 @@ class Smoke:
             except Fail:
                 pass
 
+    # -- RFC 155 F23: the disable-authenticator confirmation is a real
+    # native dialog, read and dismissed over WebDriver's alert endpoints
+    # -- a property no oneshot/unit test (HTML body content only) can
+    # see, since the CSP that blocks it only runs in a real browser ----
+
+    def run_mfa_disable_confirm_case(self, admin_totp_secret: str) -> str:
+        args = [
+            "--headless=new",
+            "--no-first-run",
+            f"--user-data-dir={os.path.join(self.work, 'profile-mfa-disable-confirm')}",
+        ]
+        caps = {
+            "capabilities": {
+                "alwaysMatch": {"browserName": "chrome", "goog:chromeOptions": {"args": args}}
+            }
+        }
+        session = self.wd("POST", "/session", caps)
+        sid = session["sessionId"]
+        self.report_versions_once(session)
+
+        def find(css: str):
+            try:
+                found = self.wd("POST", f"/session/{sid}/element", {"using": "css selector", "value": css})
+                return next(iter(found.values()))
+            except Fail:
+                return None
+
+        def click(css: str) -> None:
+            element = find(css)
+            self.wd("POST", f"/session/{sid}/element/{element}/click", {})
+
+        def value(css: str, text: str) -> None:
+            self.wd("POST", f"/session/{sid}/element/{find(css)}/value", {"text": text})
+
+        def url() -> str:
+            return self.wd("GET", f"/session/{sid}/url")
+
+        def alert_text():
+            try:
+                return self.wd("GET", f"/session/{sid}/alert/text")
+            except Fail:
+                return None
+
+        mfa_url = f"{self.idp_origin}/me/security/mfa"
+        disable_button = "form[action='/me/security/mfa/disable'] button[type=submit]"
+        try:
+            try:
+                self.wd("POST", f"/session/{sid}/url", {"url": f"{self.idp_origin}/admin/login"})
+                self.wait_until(lambda: find("input#username"), "the login form")
+                value("input#username", "admin")
+                value("input#password", "admin-admin-admin")
+                click("form[action='/admin/login'] button[type=submit]")
+
+                self.wait_until(lambda: find("input#code"), "the MFA challenge")
+                value("input#code", totp_code(admin_totp_secret, time.time()))
+                click("form[action='/admin/login/mfa'] button[type=submit]")
+                # The MFA POST itself may land through more than one
+                # redirect hop; wait for the browser to actually leave
+                # the challenge page before issuing our own navigation,
+                # or it can race the in-flight one and land nowhere
+                # useful.
+                self.wait_until(
+                    lambda: "/admin/login/mfa" not in url(), "navigation away from the MFA challenge"
+                )
+
+                # A fresh load of the account page, not whatever sign-in
+                # itself landed on, so this exercises a real GET of the
+                # page under the real CSP, not leftover DOM state.
+                self.wd("POST", f"/session/{sid}/url", {"url": mfa_url})
+                self.wait_until(lambda: find(disable_button), "the disable-authenticator form")
+                click(disable_button)
+
+                dialog_text = self.wait_until(alert_text, "the confirmation dialog")
+                needle = "set up two-factor authentication again"
+                if needle not in dialog_text:
+                    raise Fail(
+                        f"dialog text missing RFC 155 D4's sentence (looked for {needle!r}): {dialog_text!r}"
+                    )
+                self.wd("POST", f"/session/{sid}/alert/dismiss", {})
+
+                self.wd("POST", f"/session/{sid}/url", {"url": mfa_url})
+                self.wait_until(
+                    lambda: find(disable_button), "the authenticator still enabled after dismiss"
+                )
+                return "dialog text matched D4's sentence; dismissed; authenticator still enabled"
+            except Fail as e:
+                try:
+                    where = self.wd("GET", f"/session/{sid}/url")
+                except Exception:
+                    where = "(unknown; the session may already be gone)"
+                raise Fail(
+                    f"{e}\n"
+                    f"  browser address: {where}\n"
+                    f"  sui-id log (tail):\n{indent(tail_text(self.idp_log_path))}\n"
+                    f"  chromedriver log (tail):\n{indent(tail_text(self.driver_log_path))}"
+                ) from None
+        finally:
+            try:
+                self.wd("DELETE", f"/session/{sid}")
+            except Fail:
+                pass
+
 
 def run(bin_path: str, driver_path: str) -> int:
     with tempfile.TemporaryDirectory(prefix="browser-smoke-") as work:
@@ -436,7 +581,7 @@ def run(bin_path: str, driver_path: str) -> int:
         smoke.start()
         try:
             try:
-                client_id = smoke.wait_ready()
+                client_id, admin_totp_secret = smoke.wait_ready()
             except Fail as e:
                 print(f"FAIL setup: {e}")
                 return 1
@@ -448,6 +593,12 @@ def run(bin_path: str, driver_path: str) -> int:
                 except Fail as e:
                     failed += 1
                     print(f"FAIL {name}: {e}")
+            try:
+                result = smoke.run_mfa_disable_confirm_case(admin_totp_secret)
+                print(f"PASS mfa-disable-confirm: {result}")
+            except Fail as e:
+                failed += 1
+                print(f"FAIL mfa-disable-confirm: {e}")
             return 1 if failed else 0
         finally:
             smoke.stop()

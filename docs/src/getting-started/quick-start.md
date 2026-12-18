@@ -184,6 +184,13 @@ Dev mode:
   hardcoded defaults. No seed file is read automatically; `--seed PATH` is
   the flag for one. `sui-id dev --help` lists the others: `--bind`, `--db`,
   `--admin-password` and `--client-secret`.
+- The seeded admin already holds an authenticator app (TOTP) — every
+  admin or auditor account needs a second factor to use the console
+  (`0.100.0`), and dev mode's whole point is a console reachable without
+  clicking through enrolment first. Its secret, and an `otpauth://` URI
+  built from it, print at startup alongside the admin and user passwords.
+  The secret is public, the same as the `admin-admin-admin` default
+  password — never reuse it outside dev mode.
 - Disables `cookie_secure` and HIBP checking. Account lockout stays active.
 - Shows a **yellow banner** on every admin page as a reminder.
 

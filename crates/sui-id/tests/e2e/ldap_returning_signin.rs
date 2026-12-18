@@ -594,6 +594,10 @@ fn ldap_mfa_required_branch_calls_the_sealed_command_not_the_bare_upsert() {
 }
 
 async fn get_as(state: &AppState, path: &str, session: &str) -> StatusCode {
+    get_as_resp(state, path, session).await.status()
+}
+
+async fn get_as_resp(state: &AppState, path: &str, session: &str) -> axum::http::Response<Body> {
     build_router(state.clone())
         .oneshot(
             Request::builder()
@@ -605,7 +609,13 @@ async fn get_as(state: &AppState, path: &str, session: &str) -> StatusCode {
         )
         .await
         .expect("get")
-        .status()
+}
+
+fn location(resp: &axum::http::Response<Body>) -> Option<String> {
+    resp.headers()
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned)
 }
 
 /// RFC 155 series check (2026-12-17), F15's D5 row: a directory-sourced
@@ -633,10 +643,16 @@ async fn d5_a_directory_console_account_is_refused_then_admitted_once_it_holds_a
     )
     .await;
 
-    assert_ne!(
-        get_as(&state, "/admin", &session).await,
-        StatusCode::OK,
+    let refused = get_as_resp(&state, "/admin", &session).await;
+    assert_eq!(
+        refused.status(),
+        StatusCode::SEE_OTHER,
         "no factor yet -- the console door refuses a directory admin just like a local one"
+    );
+    assert_eq!(
+        location(&refused).as_deref(),
+        Some("/me/security/overview"),
+        "redirected to the account page"
     );
 
     exec(

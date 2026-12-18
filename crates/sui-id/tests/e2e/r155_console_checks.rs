@@ -417,6 +417,10 @@ fn no_factor_sql_outside_the_one_function() {
 }
 
 async fn get_as(state: &AppState, path: &str, session: &str) -> StatusCode {
+    get_as_resp(state, path, session).await.status()
+}
+
+async fn get_as_resp(state: &AppState, path: &str, session: &str) -> axum::http::Response<Body> {
     build_router(state.clone())
         .oneshot(
             Request::builder()
@@ -428,7 +432,6 @@ async fn get_as(state: &AppState, path: &str, session: &str) -> StatusCode {
         )
         .await
         .expect("get")
-        .status()
 }
 
 async fn demote_to_auditor(state: &AppState, user_id: UserId) {
@@ -467,19 +470,31 @@ async fn console_door_refuses_a_get_for_admin_and_auditor_without_a_factor() {
     };
 
     // Admin, no factor: refused.
-    assert_ne!(
-        get_as(&state, "/admin", &session).await,
-        StatusCode::OK,
+    let refused = get_as_resp(&state, "/admin", &session).await;
+    assert_eq!(
+        refused.status(),
+        StatusCode::SEE_OTHER,
         "a factor-less admin must not reach a console GET"
+    );
+    assert_eq!(
+        location(&refused).as_deref(),
+        Some("/me/security/overview"),
+        "redirected to the account page"
     );
 
     // Auditor, no factor: refused too -- the same door, not an
     // admin-only check.
     demote_to_auditor(&state, admin_id).await;
-    assert_ne!(
-        get_as(&state, "/admin", &session).await,
-        StatusCode::OK,
+    let refused = get_as_resp(&state, "/admin", &session).await;
+    assert_eq!(
+        refused.status(),
+        StatusCode::SEE_OTHER,
         "a factor-less auditor must not reach a console GET either"
+    );
+    assert_eq!(
+        location(&refused).as_deref(),
+        Some("/me/security/overview"),
+        "redirected to the account page"
     );
 
     // Give it a factor: both roles now pass.

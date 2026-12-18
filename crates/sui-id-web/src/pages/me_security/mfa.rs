@@ -65,10 +65,6 @@ pub fn render_me_mfa(
             } else {
                 t.profile_mfa_disable_confirm.to_owned()
             };
-        let mfa_disable_onsubmit = format!(
-            "return confirm('{}');",
-            mfa_disable_confirm_text.replace('\'', "\\'")
-        );
         let csrf_for_enroll = csrf_token.clone();
         let csrf_for_disable = csrf_token.clone();
         let csrf_for_regen = csrf_token.clone();
@@ -107,7 +103,7 @@ pub fn render_me_mfa(
                                     </form>
                                     <form method="post" action="/me/security/mfa/disable"
                                           class="inline-el"
-                                          onsubmit=mfa_disable_onsubmit>
+                                          data-confirm=mfa_disable_confirm_text>
                                         <input type="hidden" name="_csrf" value=csrf_for_disable />
                                         <button type="submit" class="danger">{t.profile_mfa_disable_button}</button>
                                     </form>

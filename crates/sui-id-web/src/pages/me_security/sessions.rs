@@ -56,7 +56,7 @@ pub fn render_me_sessions(
                 view! {
                     <td>
                         <form method="post" action=revoke_action
-                              onsubmit=format!("return confirm('{confirm_js}')")>
+                              data-confirm=confirm_js>
                             <input type="hidden" name="_csrf" value=csrf_row/>
                             <button type="submit" class="secondary danger-text">{revoke_label}</button>
                         </form>
@@ -105,7 +105,7 @@ pub fn render_me_sessions(
                         }}
                         <div class="mt-3">
                             <form method="post" action="/me/security/sessions/revoke-all-others"
-                                  onsubmit=format!("return confirm('{revoke_all_confirm}')")>
+                                  data-confirm=revoke_all_confirm>
                                 <input type="hidden" name="_csrf" value=csrf2/>
                                 <button type="submit" class="secondary">
                                     {t.me_security_sessions_revoke_all_others}

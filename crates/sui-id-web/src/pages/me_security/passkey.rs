@@ -62,10 +62,6 @@ pub fn render_me_passkey(
             } else {
                 t.profile_passkeys_delete_confirm.to_owned()
             };
-            let delete_onsubmit = format!(
-                "return confirm('{}');",
-                delete_confirm_text.replace('\'', "\\'")
-            );
             view! {
                 <tr>
                     <td>
@@ -98,7 +94,7 @@ pub fn render_me_passkey(
                         </details>
                     </td>
                     <td>
-                        <form method="post" action=delete_action onsubmit=delete_onsubmit>
+                        <form method="post" action=delete_action data-confirm=delete_confirm_text>
                             <input type="hidden" name="_csrf" value=csrf/>
                             <button type="submit" class="button danger"
                                     aria-label={format!("{} {nick2}", t.button_delete)}>

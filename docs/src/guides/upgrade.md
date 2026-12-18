@@ -62,7 +62,7 @@ See the [`0.100.0` CHANGELOG
 entry](https://github.com/nabbisen/sui-id/blob/0.100.0/CHANGELOG.md#01000).
 
 **An administrator or auditor account with no second factor can no longer
-use the admin console.** If your deployment has one today — check *System →
+use the admin console.** If your deployment has one today — check *Overview →
 Dashboard*, which already warns about this — that account can still sign
 in, but every console page and command now refuses it, redirecting it to
 its own account page to set up two-factor authentication first. This

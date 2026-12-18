@@ -7,10 +7,11 @@
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
-use sui_id::build_router;
+use sui_id::{AppState, build_router};
 
 use super::common::*;
 use super::r102_stage1::sign_in;
+use sui_id_shared::ids::WebauthnCredentialId;
 use sui_id_store::models::Role;
 use tower::ServiceExt;
 
@@ -673,5 +674,287 @@ async fn d4_console_admin_removal_sentence_shown_user_removal_not_refused() {
     assert!(
         !body.contains("admin console will then ask you to set up two-factor authentication again"),
         "D4's sentence must never appear in a plain user's confirmation: {body}"
+    );
+}
+
+/// `data-confirm="..."` on the page's one passkey-delete form (RFC 155
+/// F23) -- not just anywhere in the body, since F23 moved the
+/// confirmation text from an inline `onsubmit` into this attribute.
+fn passkey_delete_data_confirm(body: &str) -> String {
+    let marker = "data-confirm=\"";
+    let at = body
+        .find(marker)
+        .expect("passkey delete form's data-confirm attribute");
+    let after = &body[at + marker.len()..];
+    let end = after.find('"').expect("data-confirm attribute closes");
+    after[..end].to_owned()
+}
+
+async fn get_me_security_passkeys(state: &AppState, session: &str) -> String {
+    let page = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/me/security/passkeys")
+                .header(
+                    header::COOKIE,
+                    format!("sui_id_session={session}; sui_id_lang=en"),
+                )
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("get passkeys tab");
+    assert_eq!(page.status(), StatusCode::OK);
+    String::from_utf8_lossy(&read_body(page.into_body()).await).into_owned()
+}
+
+async fn get_as_resp(state: &AppState, path: &str, session: &str) -> axum::http::Response<Body> {
+    build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(path)
+                .header(header::COOKIE, format!("sui_id_session={session}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("get")
+}
+
+fn location(resp: &axum::http::Response<Body>) -> Option<String> {
+    resp.headers()
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned)
+}
+
+/// RFC 155 fix round F26: the passkey half of F15's D4 row -- a console
+/// account with only a passkey sees D4's sentence, in the delete
+/// form's own `data-confirm` attribute (F23), when it is the account's
+/// only factor; gaining a second factor removes it from the same
+/// form. Also covers the rest of §6's row that the TOTP-half test
+/// above does not: after the removal the account is back on D2's path
+/// (`GET /admin` -> 303 to `/me/security/overview`), and re-enrolling
+/// restores `/admin`.
+#[tokio::test]
+async fn d4_passkey_half_sentence_and_row_continuation() {
+    let state = test_app();
+    let session = complete_setup_and_login_without_second_factor(&state).await;
+    let admin_row = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin row");
+
+    let cred = sui_id_store::models::UserWebauthnCredentialRow {
+        id: WebauthnCredentialId::new(),
+        user_id: admin_row.id,
+        credential_id: vec![0x01, 0x02, 0x03],
+        passkey_enc: Vec::new(),
+        nickname: "only-passkey".into(),
+        created_at: chrono::Utc::now(),
+        last_used_at: None,
+    };
+    sui_id_store::repos::user_webauthn_credentials::create(&state.db, &cred, b"{}")
+        .await
+        .expect("seed a passkey");
+
+    // Only a passkey: the sentence shows, in the delete form's own
+    // data-confirm attribute.
+    let body = get_me_security_passkeys(&state, &session).await;
+    let confirm = passkey_delete_data_confirm(&body);
+    assert!(
+        confirm.contains("admin console will then ask you to set up two-factor authentication again"),
+        "D4's sentence must be in the passkey delete form's data-confirm attribute: {confirm}"
+    );
+
+    // Gain a second passkey: removing the *first* one would still
+    // leave the second, so the sentence disappears from the body
+    // entirely -- the case `holds_a_factor`'s `passkey_count` argument
+    // (not its `totp_enabled` one) alone decides, unlike the TOTP case
+    // just below.
+    let second_cred = sui_id_store::models::UserWebauthnCredentialRow {
+        id: WebauthnCredentialId::new(),
+        user_id: admin_row.id,
+        credential_id: vec![0x07, 0x08, 0x09],
+        passkey_enc: Vec::new(),
+        nickname: "second-passkey".into(),
+        created_at: chrono::Utc::now(),
+        last_used_at: None,
+    };
+    sui_id_store::repos::user_webauthn_credentials::create(&state.db, &second_cred, b"{}")
+        .await
+        .expect("seed a second passkey");
+    let body = get_me_security_passkeys(&state, &session).await;
+    assert!(
+        !body.contains("admin console will then ask you to set up two-factor authentication again"),
+        "with a second passkey -- the notice must be gone from either form: {body}"
+    );
+    state
+        .db
+        .with_conn(move |conn| {
+            sui_id_store::repos::user_webauthn_credentials::delete_within_tx(
+                conn,
+                second_cred.id,
+                admin_row.id,
+            )
+        })
+        .await
+        .expect("remove the second passkey again");
+
+    // Gain a second factor (TOTP) instead: the sentence disappears from
+    // the same form the same way. The account now holds a factor (the
+    // passkey), so a plain password proof no longer counts as fresh
+    // (RFC 154 D1/D3); stamp a fresh step-up first, the same way the
+    // removal step below does.
+    refresh_step_up(&state, &session).await;
+    let (_secret_b32, _codes) = enroll_mfa_for(&state, &session).await;
+    let body = get_me_security_passkeys(&state, &session).await;
+    let confirm = passkey_delete_data_confirm(&body);
+    assert!(
+        !confirm.contains("admin console will then ask you to set up two-factor authentication again"),
+        "with a second factor -- the notice must be gone: {confirm}"
+    );
+
+    // Back to only-passkey (strip the TOTP factor directly, the same
+    // way r155_console_checks.rs's D8 test does), then actually delete
+    // the passkey through the real route: D4 says removal is allowed,
+    // never refused, even though it is this account's last factor.
+    state
+        .db
+        .with_conn({
+            let id = admin_row.id;
+            move |c| {
+                Ok(c.execute(
+                    "UPDATE user_totp SET enabled = 0 WHERE user_id = ?1",
+                    [id.to_string()],
+                )?)
+            }
+        })
+        .await
+        .expect("strip the TOTP factor again");
+    refresh_step_up(&state, &session).await;
+    let csrf = fetch_csrf(&state, &session).await;
+    let delete = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/me/security/passkeys/{}/delete", cred.id))
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header(
+                    header::COOKIE,
+                    format!("sui_id_session={session}; sui_id_csrf={csrf}"),
+                )
+                .body(Body::from(format!("_csrf={csrf}")))
+                .expect("req"),
+        )
+        .await
+        .expect("delete passkey");
+    assert!(
+        delete.status().is_redirection(),
+        "the removal refused: D4 says removal is allowed, never refused, got {}",
+        delete.status()
+    );
+
+    // The rest of §6's row: back on D2's path.
+    let refused = get_as_resp(&state, "/admin", &session).await;
+    assert_eq!(
+        refused.status(),
+        StatusCode::SEE_OTHER,
+        "with no factor left, /admin must refuse again"
+    );
+    assert_eq!(
+        location(&refused).as_deref(),
+        Some("/me/security/overview"),
+        "redirected to the account page"
+    );
+
+    // Re-enrol: /admin is reachable again.
+    enroll_mfa_for(&state, &session).await;
+    let readmitted = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/admin")
+                .header(header::COOKIE, format!("sui_id_session={session}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("get /admin");
+    assert_eq!(
+        readmitted.status(),
+        StatusCode::OK,
+        "re-enrolling restores /admin"
+    );
+
+    // A plain (non-console) user with only a passkey never sees the
+    // sentence -- it is never a console account, so there is no
+    // console-closing consequence to warn about.
+    let user_state = test_app();
+    let now = chrono::Utc::now();
+    let plain_user_id = sui_id_shared::ids::UserId::new();
+    sui_id_store::repos::users::create(
+        &user_state.db,
+        &sui_id_store::models::UserRow {
+            email_verified_address: None,
+            id: plain_user_id,
+            username: "plain-user-d4-passkey".into(),
+            display_name: None,
+            is_admin: false,
+            role: Role::User,
+            is_disabled: false,
+            is_deleted: false,
+            user_uuid: uuid::Uuid::new_v4(),
+            created_at: now,
+            updated_at: now,
+            failed_login_count: 0,
+            locked_until: None,
+            email: None,
+            preferred_lang: None,
+            email_normalized: None,
+            email_verified_at: None,
+            last_login_at: None,
+            source: sui_id_store::models::UserSource::Local,
+            external_stable_id: None,
+        },
+    )
+    .await
+    .expect("create plain user");
+    sui_id_store::repos::credentials::upsert(
+        &user_state.db,
+        &sui_id_store::models::CredentialRow {
+            user_id: plain_user_id,
+            password_hash: sui_id_core::password::hash_password("plain-user-password-2026!")
+                .await
+                .expect("hash"),
+            updated_at: now,
+        },
+    )
+    .await
+    .expect("set password");
+    // Sign in before the passkey exists -- the account would otherwise
+    // already hold a factor at sign-in time and face a passkey
+    // challenge instead of landing with a plain session cookie.
+    let user_session =
+        sign_in(&user_state, "plain-user-d4-passkey", "plain-user-password-2026!").await;
+    let plain_cred = sui_id_store::models::UserWebauthnCredentialRow {
+        id: WebauthnCredentialId::new(),
+        user_id: plain_user_id,
+        credential_id: vec![0x04, 0x05, 0x06],
+        passkey_enc: Vec::new(),
+        nickname: "plain-user-passkey".into(),
+        created_at: now,
+        last_used_at: None,
+    };
+    sui_id_store::repos::user_webauthn_credentials::create(&user_state.db, &plain_cred, b"{}")
+        .await
+        .expect("seed the plain user's passkey");
+    let body = get_me_security_passkeys(&user_state, &user_session).await;
+    let confirm = passkey_delete_data_confirm(&body);
+    assert!(
+        !confirm.contains("admin console will then ask you to set up two-factor authentication again"),
+        "the sentence shown to users: D4's sentence must never appear in a plain user's \
+         passkey delete confirmation: {confirm}"
     );
 }

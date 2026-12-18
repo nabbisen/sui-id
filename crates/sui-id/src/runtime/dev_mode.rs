@@ -313,33 +313,55 @@ pub fn print_dev_warnings(bind: &str, seed_source: &str) {
 }
 
 /// Print a per-credential summary after seeding succeeds.
-pub async fn print_seed_summary(seed: &DevSeed, outcome: &SeedOutcome, listen_addr: &str) {
-    eprintln!();
+/// The dev summary's lines, in print order -- a plain `Vec<String>` so
+/// a caller (a test, in particular) can extract one, such as the
+/// printed `admin totp (base32)` line, without parsing stderr or
+/// duplicating a secret already known elsewhere. `print_seed_summary`
+/// is a thin `eprintln!` loop over this; the two can never print
+/// different things because there is only the one place that builds
+/// them.
+pub async fn seed_summary_lines(
+    seed: &DevSeed,
+    outcome: &SeedOutcome,
+    listen_addr: &str,
+) -> Vec<String> {
     // RFC 047: tab-separated dev summary for easy terminal triple-click copy.
-    eprintln!("==== sui-id dev summary =============================");
-    eprintln!("listen\thttp://{listen_addr}");
-    eprintln!("admin\t{}:{}", seed.admin.username, seed.admin.password);
-    eprintln!("admin totp (base32)\t{}", seed.admin.totp_secret);
+    let mut lines = vec![
+        "==== sui-id dev summary =============================".to_string(),
+        format!("listen\thttp://{listen_addr}"),
+        format!("admin\t{}:{}", seed.admin.username, seed.admin.password),
+        format!("admin totp (base32)\t{}", seed.admin.totp_secret),
+    ];
     if let Some(secret) = sui_id_core::totp::base32_decode(&seed.admin.totp_secret) {
-        eprintln!(
+        lines.push(format!(
             "admin totp (otpauth)\t{}",
             sui_id_core::totp::otpauth_uri("sui-id", &seed.admin.username, &secret).await
-        );
+        ));
     }
     for u in &seed.users {
-        eprintln!("user\t{}:{}", u.username, u.password);
+        lines.push(format!("user\t{}:{}", u.username, u.password));
     }
     for c in &outcome.clients {
         let secret_part = c.client_secret.as_deref().unwrap_or("(public)");
         let uris = c.redirect_uris.join(",");
-        eprintln!(
+        lines.push(format!(
             "client\t{}\t{}\t{}\t{}",
             c.name, c.client_id, secret_part, uris
-        );
+        ));
     }
-    eprintln!("=====================================================");
-    eprintln!("OIDC discovery:\thttp://{listen_addr}/.well-known/openid-configuration");
-    eprintln!("Admin console: \thttp://{listen_addr}/admin");
+    lines.push("=====================================================".to_string());
+    lines.push(format!(
+        "OIDC discovery:\thttp://{listen_addr}/.well-known/openid-configuration"
+    ));
+    lines.push(format!("Admin console: \thttp://{listen_addr}/admin"));
+    lines
+}
+
+pub async fn print_seed_summary(seed: &DevSeed, outcome: &SeedOutcome, listen_addr: &str) {
+    eprintln!();
+    for line in seed_summary_lines(seed, outcome, listen_addr).await {
+        eprintln!("{line}");
+    }
 }
 
 /// Prompt for `yes` confirmation when binding to an

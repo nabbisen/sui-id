@@ -3,14 +3,17 @@
 //! Composes the design tokens (`tokens.rs`) and component styles
 //! (`components.rs`) and adds:
 //!
-//! - External scripts (`/static/theme-init.js`, `/static/copy.js`)
-//!   loaded with `defer`. The theme init script resolves the user's
-//!   theme choice from `localStorage` *as soon as the DOM is parsed*
-//!   and sets `data-theme` on `<html>` before the visible body is
-//!   painted, avoiding a flash of unthemed content (FOUT). Earlier
-//!   versions used inline `<script>` blocks for this; v0.48.1 moved
-//!   them to external files because CSP `script-src 'self'` blocks
-//!   inline JS.
+//! - External scripts (`/static/theme-init.js`, `/static/copy.js`,
+//!   `/static/confirm.js`) loaded with `defer`. The theme init script
+//!   resolves the user's theme choice from `localStorage` *as soon as
+//!   the DOM is parsed* and sets `data-theme` on `<html>` before the
+//!   visible body is painted, avoiding a flash of unthemed content
+//!   (FOUT). Earlier versions used inline `<script>` blocks for this;
+//!   v0.48.1 moved them to external files because CSP `script-src
+//!   'self'` blocks inline JS. `confirm.js` (RFC 155 F23) is the same
+//!   fix applied to an inline `onsubmit` event-handler attribute,
+//!   which the same rule also blocks -- a confirming form now carries
+//!   a `data-confirm` attribute instead.
 //! - The admin console's grouped sidebar (RFC 149 §1), with the
 //!   account menu and the version at its foot, for [`Chrome::Console`];
 //!   a slim top bar with the account menu alone, for [`Chrome::Account`].
@@ -246,6 +249,7 @@ pub fn Shell(
                 <style>{stylesheet}</style>
                 <script src="/static/theme-init.js"></script>
                 <script src="/static/copy.js" defer></script>
+                <script src="/static/confirm.js" defer></script>
             </head>
             <body>
                 <a href="#main-content" class="skip-link">

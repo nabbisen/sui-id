@@ -30,12 +30,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The setup wizard's done page sends the new administrator to set up two-factor authentication**, at
   `/me/security/overview`, not to the admin console directly — the console stays closed to a console account
   with no factor (RFC 155 D2), and the wizard's administrator never has it yet.
+- **The dashboard's no-second-factor warning now counts auditors too**, not just administrators: "N
+  administrator or auditor account(s) without two-factor authentication" (RFC 155 D8).
 
 ### Removed
 
 - **The setup wizard's default-language and password-breach-check steps**, and the first-run window that gated
   them. `/setup/lang` and `/setup/hibp` are now unconditional redirects to the console pages that own those
   settings.
+- **RFC 103 D6's own second-factor check on issuing a recovery link**, and its two refusal strings — the
+  console door now holds the same requirement for every administrator command (RFC 155 D2), before an
+  administrator command can run at all.
+
+### Fixed
+
+- **The "sign out this session" / "sign out all other sessions" confirmations, and the "disable authenticator
+  app" confirmation, now actually appear.** The server's Content-Security-Policy (`script-src 'self'`, no
+  `'unsafe-inline'`) blocks an inline `onsubmit` attribute the same way it blocks an inline `<script>` block.
+  Ever since the policy first shipped, these forms submitted at once, with no confirmation dialog shown in a
+  real browser.
 
 ## [0.99.0] — 2026-12-12
 

@@ -1420,10 +1420,15 @@ async fn d5_a_federated_console_account_is_refused_then_admitted_once_it_holds_a
         seed_federated_user_and_session_with_role(&state.db, provider_id, SUB, Role::Admin).await;
 
     let refused = get_me(&state, "/admin", session).await;
-    assert_ne!(
+    assert_eq!(
         refused.status,
-        StatusCode::OK,
+        StatusCode::SEE_OTHER,
         "no factor yet -- the console door refuses a federated admin just like a local one"
+    );
+    assert_eq!(
+        location_of(&refused),
+        "/me/security/overview",
+        "redirected to the account page"
     );
 
     state
