@@ -31,9 +31,9 @@ fn all_sources() -> Vec<(String, String)> {
                 }
                 walk(&path, root, out);
             } else if path.extension().is_some_and(|ext| ext == "rs")
-                && path.file_name().is_some_and(|n| {
-                    n != "tests.rs" && n != "no_inline_handlers.rs"
-                })
+                && path
+                    .file_name()
+                    .is_some_and(|n| n != "tests.rs" && n != "no_inline_handlers.rs")
             {
                 let name = path
                     .strip_prefix(root)

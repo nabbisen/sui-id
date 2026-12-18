@@ -764,7 +764,8 @@ async fn d4_passkey_half_sentence_and_row_continuation() {
     let body = get_me_security_passkeys(&state, &session).await;
     let confirm = passkey_delete_data_confirm(&body);
     assert!(
-        confirm.contains("admin console will then ask you to set up two-factor authentication again"),
+        confirm
+            .contains("admin console will then ask you to set up two-factor authentication again"),
         "D4's sentence must be in the passkey delete form's data-confirm attribute: {confirm}"
     );
 
@@ -812,7 +813,8 @@ async fn d4_passkey_half_sentence_and_row_continuation() {
     let body = get_me_security_passkeys(&state, &session).await;
     let confirm = passkey_delete_data_confirm(&body);
     assert!(
-        !confirm.contains("admin console will then ask you to set up two-factor authentication again"),
+        !confirm
+            .contains("admin console will then ask you to set up two-factor authentication again"),
         "with a second factor -- the notice must be gone: {confirm}"
     );
 
@@ -936,8 +938,12 @@ async fn d4_passkey_half_sentence_and_row_continuation() {
     // Sign in before the passkey exists -- the account would otherwise
     // already hold a factor at sign-in time and face a passkey
     // challenge instead of landing with a plain session cookie.
-    let user_session =
-        sign_in(&user_state, "plain-user-d4-passkey", "plain-user-password-2026!").await;
+    let user_session = sign_in(
+        &user_state,
+        "plain-user-d4-passkey",
+        "plain-user-password-2026!",
+    )
+    .await;
     let plain_cred = sui_id_store::models::UserWebauthnCredentialRow {
         id: WebauthnCredentialId::new(),
         user_id: plain_user_id,
@@ -953,7 +959,8 @@ async fn d4_passkey_half_sentence_and_row_continuation() {
     let body = get_me_security_passkeys(&user_state, &user_session).await;
     let confirm = passkey_delete_data_confirm(&body);
     assert!(
-        !confirm.contains("admin console will then ask you to set up two-factor authentication again"),
+        !confirm
+            .contains("admin console will then ask you to set up two-factor authentication again"),
         "the sentence shown to users: D4's sentence must never appear in a plain user's \
          passkey delete confirmation: {confirm}"
     );
