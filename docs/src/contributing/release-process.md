@@ -237,8 +237,10 @@ are accepted."*).
   left alone.
 - **Published text is not rewritten.** Its GitHub Release body already quotes it word for word. A wrong statement
   gets a dated correction under it.
-- **Older versions move, unchanged,** to `docs/changelog/`, and the *Older releases* table at the foot names each
-  file. `CHANGELOG.md` keeps the recent releases.
+- **Older versions move, unchanged,** to `docs/changelog/`, one file for each ten minor versions: `v0.40-v0.49.md`
+  holds `0.40.0` to `0.49.x`. The *Older releases* table at the foot names each file. `CHANGELOG.md` keeps
+  `[Unreleased]` and the current ten. The preparation of the first release of the next ten (`0.100.0`) moves the
+  previous ten out, together with their link references, into a new file.
 
 ## Pre-publish checklist
 

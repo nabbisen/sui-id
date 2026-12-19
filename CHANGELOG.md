@@ -1445,9 +1445,15 @@ never did, so review such users if you relied on it. And it updates
 
 | Version series | File |
 |---|---|
-| 0.31.0 to 0.89.0 | [docs/changelog/v0.31-v0.89.md](docs/changelog/v0.31-v0.89.md) |
-| 0.30.x | [docs/changelog/v0.30.md](docs/changelog/v0.30.md) |
-| 0.29.x and earlier | [docs/changelog/archive.md](docs/changelog/archive.md) |
+| 0.80 to 0.89 | [docs/changelog/v0.80-v0.89.md](docs/changelog/v0.80-v0.89.md) |
+| 0.70 to 0.79 | [docs/changelog/v0.70-v0.79.md](docs/changelog/v0.70-v0.79.md) |
+| 0.60 to 0.69 | [docs/changelog/v0.60-v0.69.md](docs/changelog/v0.60-v0.69.md) |
+| 0.50 to 0.59 | [docs/changelog/v0.50-v0.59.md](docs/changelog/v0.50-v0.59.md) |
+| 0.40 to 0.49 | [docs/changelog/v0.40-v0.49.md](docs/changelog/v0.40-v0.49.md) |
+| 0.30 to 0.39 | [docs/changelog/v0.30-v0.39.md](docs/changelog/v0.30-v0.39.md) |
+| 0.20 to 0.29 | [docs/changelog/v0.20-v0.29.md](docs/changelog/v0.20-v0.29.md) |
+| 0.10 to 0.19 | [docs/changelog/v0.10-v0.19.md](docs/changelog/v0.10-v0.19.md) |
+| 0.1 to 0.9 | [docs/changelog/v0.1-v0.9.md](docs/changelog/v0.1-v0.9.md) |
 
 [Unreleased]: https://github.com/nabbisen/sui-id/compare/0.99.0...HEAD
 [0.99.0]: https://github.com/nabbisen/sui-id/compare/0.98.1...0.99.0

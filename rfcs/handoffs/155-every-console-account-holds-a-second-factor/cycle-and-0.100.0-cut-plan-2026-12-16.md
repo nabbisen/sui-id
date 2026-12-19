@@ -17,6 +17,8 @@ by name (RFC 133 D1).
 
 **Done the same day:** §4, `CHANGELOG.md` (§7); §3, `ROADMAP.md` (§8).
 
+**Done 2026-12-20:** the `CHANGELOG.md` archive, one file for each ten minor versions (§9).
+
 ## §1: what is there (measured at `e8d8a199`)
 
 **`ROADMAP.md`: 1523 lines.**
@@ -201,3 +203,28 @@ reviews the result.**
   - G18 has a record for the history file;
   - G10b checks every link in both files;
   - G16's baseline moved the 90 attributions that went with the text.
+
+## §9: the `CHANGELOG.md` archive in tens, done 2026-12-20
+
+Raised by `@nabbisen`, 2026-12-20:
+
+> As to the archives of `CHANGELOG.md`, it may be easier to follow up if it is separated by unit; for example, 0.40
+> ... 0.49, 0.50 ... 0.59. If the division is difficult under the current circumstances, we will postpone it.
+
+It was not difficult. Every reader of `docs/changelog/` reads the whole directory: `check-published-versions.py` reads
+each `*.md` in it, and G18's record is the directory. Only the *Older releases* table and three G16 baseline lines named
+a file.
+
+- **Split.** The three archive files (`archive.md`, `v0.30.md` and `v0.31-v0.89.md`) became nine, `v0.1-v0.9.md` to
+  `v0.80-v0.89.md`. The 148 sections were cut only at version headings and moved byte for byte. A script compared
+  every section, in order, with the old files before they were deleted.
+- **Only the headers are new.** Each says where its sections came from. The notes on undated and repeated headings
+  stay with the versions they describe (`0.29.x`, `0.30.0`, `0.31.0` to `0.40.0`).
+- **The *Older releases* table** in `CHANGELOG.md` names the nine files.
+- **The rule** in `docs/src/contributing/release-process.md`: one file for each ten minor versions. `CHANGELOG.md` keeps
+  `[Unreleased]` and the current ten.
+- **G16:** the three attributions that moved keep their baseline lines, under the new paths.
+- **Old links:** a link to one of the three old paths on `main` no longer resolves. A link pinned to a tag or a commit
+  still does. No redirect file was left, so the directory holds only the nine.
+- **Next, at the `0.100.0` preparation:** `0.90.0` to `0.99.0` move to `docs/changelog/v0.90-v0.99.md` with their link
+  references, and the table gains a row. This is one of the preparation items in `ROADMAP.md`.
