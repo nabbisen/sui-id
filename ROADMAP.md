@@ -26,15 +26,16 @@ gate.
 | **[RFC 155](rfcs/accepted/155-every-console-account-holds-a-second-factor.md)**: every administrator and auditor holds a second factor | landed 2026-12-19 (`4a415301`, `a408c80e`), with option C (decided 2026-12-16); closes at the release | [handoff](rfcs/handoffs/155-every-console-account-holds-a-second-factor/README.md) |
 | **`CHANGELOG.md`** housekeeping | done 2026-12-16 | [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md) §7 |
 | **`ROADMAP.md`** housekeeping | done 2026-12-16: this file | [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md) §3 |
-| **The documentation audit** | dispatched 2026-12-16; after the authorize language repair lands and P1 is answered, by the implementation role, as one series | [dispatch](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-documentation-audit-series-2026-12-16.md) |
-| **The authorize language repair**: the consent and choose-account pages follow the person's language, as the sign-in page does (a condition of option C) | returned 2026-12-19 (`5610fe3f`); right, three small items before it lands; P1 (error pages ignore everyone's language) is open for scheduling | [option C](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-rfc-155-option-c-2026-12-16.md) §4 |
+| **The documentation audit** | dispatched 2026-12-16; after P1's fix, by the implementation role, as one series | [dispatch](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-documentation-audit-series-2026-12-16.md) |
+| **The authorize language repair**: the consent and choose-account pages follow the person's language, as the sign-in page does (a condition of option C) | returned 2026-12-19 (`5610fe3f`); right, three small items before it lands | [option C](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-rfc-155-option-c-2026-12-16.md) §4 |
+| **P1: error pages follow the person's language** (RFC 042 §2, never built; found at the authorize check) | added to `0.100.0` 2026-12-19; dispatched, after the authorize repair lands | [dispatch](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-error-page-language-2026-12-19.md) |
 | **Preparation items**: the mechanism-only *Security* entry for the SMTP session bound; the release check's next/session assertion; the nine unwired metrics; two code comments | at the preparation | [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md) §2 |
 
 **Whose turn it is:**
-- **The implementation role's:** the authorize repair's three items, then the documentation audit.
+- **The implementation role's:** the authorize repair's three items, then P1's fix, then the documentation audit.
 - **The architect's:** reviews as they arrive.
-- **Open decision:** whether P1 joins `0.100.0` ([check](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-authorize-locale-check-2026-12-19.md) §3).
-  The setup wizard's first-run steps were decided as C on 2026-12-16
+- **`@nabbisen`'s:** nothing open. P1 joined `0.100.0` on 2026-12-19
+  ([dispatch](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-error-page-language-2026-12-19.md)). The setup wizard's first-run steps were decided as C on 2026-12-16
   ([record](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-rfc-155-option-c-2026-12-16.md)).
 
 ## Next

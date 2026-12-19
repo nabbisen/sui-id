@@ -1,0 +1,291 @@
+diff --git a/crates/sui-id/src/http/error_locale.rs b/crates/sui-id/src/http/error_locale.rs
+new file mode 100644
+index 00000000..b463d236
+--- /dev/null
++++ b/crates/sui-id/src/http/error_locale.rs
+@@ -0,0 +1,33 @@
++//! RFC 042 §2: render an HTML error page in the person's own language.
++//!
++//! A handler that resolved no language returns an error page marked
++//! [`ErrorPageToLocalize`]. This layer, which still holds the request's
++//! language headers, resolves the language the way every page does and
++//! renders the page again. Responses without the mark pass untouched.
++
++use axum::body::Body;
++use axum::extract::{Request, State};
++use axum::http::{HeaderMap, header};
++use axum::middleware::Next;
++use axum::response::Response;
++
++use crate::AppState;
++use crate::errors::ErrorPageToLocalize;
++
++pub async fn middleware(State(app): State<AppState>, req: Request, next: Next) -> Response {
++    // Keep only what the language order reads: the cookies (session and
++    // language) and `Accept-Language`.
++    let mut headers = HeaderMap::new();
++    for name in [header::COOKIE, header::ACCEPT_LANGUAGE] {
++        for value in req.headers().get_all(&name) {
++            headers.append(name.clone(), value.clone());
++        }
++    }
++    let mut resp = next.run(req).await;
++    if let Some(mark) = resp.extensions_mut().remove::<ErrorPageToLocalize>() {
++        let lang = crate::handlers::resolve_request_locale(&app, &headers).await;
++        *resp.body_mut() = Body::from(sui_id_web::render_error(mark.status, &mark.request_id, lang));
++        resp.headers_mut().remove(header::CONTENT_LENGTH);
++    }
++    resp
++}
+diff --git a/crates/sui-id/src/http/errors.rs b/crates/sui-id/src/http/errors.rs
+index 71d7b347..8a7720bc 100644
+--- a/crates/sui-id/src/http/errors.rs
++++ b/crates/sui-id/src/http/errors.rs
+@@ -27,9 +27,19 @@ pub struct HttpError {
+     representation: ErrorRepresentation,
+     forced_status: Option<StatusCode>,
+     retry_after_secs: Option<i64>,
+-    /// Locale for HTML error page rendering (RFC 042).
+-    /// Defaults to Ja; set via `.with_lang(loc)` in handlers that resolve locale.
+-    pub lang: sui_id_i18n::Locale,
++    /// Locale for HTML error page rendering (RFC 042), when the handler
++    /// resolved one (`.with_lang`). `None` leaves it to the response edge:
++    /// [`crate::error_locale::middleware`] resolves it the same way a page
++    /// does.
++    lang: Option<sui_id_i18n::Locale>,
++}
++
++/// Marks an HTML error page rendered without a resolved language, so the
++/// response edge can render it again in the person's own (RFC 042 §2).
++#[derive(Debug, Clone)]
++pub struct ErrorPageToLocalize {
++    pub status: u16,
++    pub request_id: String,
+ }
+ 
+ #[derive(Debug, Clone, Copy)]
+@@ -61,7 +71,7 @@ impl HttpError {
+             representation: ErrorRepresentation::Json,
+             forced_status: None,
+             retry_after_secs: None,
+-            lang: sui_id_i18n::Locale::default(),
++            lang: None,
+         }
+     }
+ 
+@@ -72,7 +82,7 @@ impl HttpError {
+             representation: ErrorRepresentation::Html,
+             forced_status: None,
+             retry_after_secs: None,
+-            lang: sui_id_i18n::Locale::default(),
++            lang: None,
+         }
+     }
+ 
+@@ -89,7 +99,7 @@ impl HttpError {
+             representation: ErrorRepresentation::Html,
+             forced_status: Some(StatusCode::FORBIDDEN),
+             retry_after_secs: None,
+-            lang: sui_id_i18n::Locale::default(),
++            lang: None,
+         }
+     }
+ 
+@@ -114,7 +124,7 @@ impl HttpError {
+             representation: ErrorRepresentation::OAuth,
+             forced_status: None,
+             retry_after_secs: None,
+-            lang: sui_id_i18n::Locale::default(),
++            lang: None,
+         }
+     }
+ 
+@@ -133,7 +143,7 @@ impl HttpError {
+ 
+     /// Set the locale for HTML error page rendering (RFC 042).
+     pub fn with_lang(mut self, lang: sui_id_i18n::Locale) -> Self {
+-        self.lang = lang;
++        self.lang = Some(lang);
+         self
+     }
+ 
+@@ -294,8 +304,14 @@ fn html_error_response(e: HttpError, code: ApiErrorCode) -> Response {
+     // which derives the title from the status code internally. The
+     // local mapping is no longer needed.
+     let status_u16 = status.as_u16();
+-    let body = sui_id_web::render_error(status_u16, &e.request_id, e.lang);
++    let body = sui_id_web::render_error(status_u16, &e.request_id, e.lang.unwrap_or_default());
+     let mut resp = (status, Html(body)).into_response();
++    if e.lang.is_none() {
++        resp.extensions_mut().insert(ErrorPageToLocalize {
++            status: status_u16,
++            request_id: e.request_id.clone(),
++        });
++    }
+     if let Some(secs) = e.retry_after_secs
+         && let Ok(value) = axum::http::HeaderValue::from_str(&secs.to_string())
+     {
+diff --git a/crates/sui-id/src/http/handlers.rs b/crates/sui-id/src/http/handlers.rs
+index b70f7543..240447b2 100644
+--- a/crates/sui-id/src/http/handlers.rs
++++ b/crates/sui-id/src/http/handlers.rs
+@@ -465,11 +465,22 @@ where
+         state: &S,
+     ) -> Result<Self, Self::Rejection> {
+         let app: AppState = AppState::from_ref(state);
++        Ok(RequestLocale(resolve_request_locale(&app, &parts.headers).await))
++    }
++}
+ 
++/// The one language order every page and every error page follows:
++/// account preference, then the language cookie, then `Accept-Language`,
++/// then the server default. Never fails: on any error it falls back to
++/// [`sui_id_i18n::Locale::default`].
++pub async fn resolve_request_locale(
++    app: &AppState,
++    headers: &axum::http::HeaderMap,
++) -> sui_id_i18n::Locale {
+         // Pull the cookie jar manually so the extractor can be
+         // composed alongside other cookie-using extractors without
+         // moving the request body.
+-        let jar = axum_extra::extract::cookie::CookieJar::from_headers(&parts.headers);
++        let jar = axum_extra::extract::cookie::CookieJar::from_headers(headers);
+ 
+         // Tier 1: signed-in user's preference. Best-effort —
+         // we don't validate session expiry here (the locale path
+@@ -494,8 +505,7 @@ where
+         let cookie_lang = jar.get(LANG_COOKIE).map(|c| c.value().to_owned());
+ 
+         // Tier 3: Accept-Language header.
+-        let accept_language = parts
+-            .headers
++        let accept_language = headers
+             .get(axum::http::header::ACCEPT_LANGUAGE)
+             .and_then(|v| v.to_str().ok())
+             .map(str::to_owned);
+@@ -508,8 +518,7 @@ where
+         let locale = sui_id_core::i18n::resolve(&app.db, &inputs)
+             .await
+             .unwrap_or_default();
+-        Ok(RequestLocale(locale))
+-    }
++        locale
+ }
+ 
+ /// Enforce CSRF on a state-changing admin POST. Returns Err(403) when the
+diff --git a/crates/sui-id/src/http/router.rs b/crates/sui-id/src/http/router.rs
+index 4d4623d6..1658e19c 100644
+--- a/crates/sui-id/src/http/router.rs
++++ b/crates/sui-id/src/http/router.rs
+@@ -579,6 +579,12 @@ pub fn build_router(app: AppState) -> Router {
+ fn with_common_layers(router: Router<AppState>, app: AppState) -> Router {
+     let hsts_enabled = app.config.server.cookie_secure;
+     let router = router
++        // RFC 042 §2: an error page no handler gave a language to is
++        // rendered in the person's own, at the response edge.
++        .layer(axum::middleware::from_fn_with_state(
++            app.clone(),
++            crate::error_locale::middleware,
++        ))
+         .with_state(app.clone())
+         // Security-headers middleware applies to *every* response,
+         // including the OIDC public ones merged above. State-aware so
+diff --git a/crates/sui-id/src/lib.rs b/crates/sui-id/src/lib.rs
+index f9bada9d..3c09708c 100644
+--- a/crates/sui-id/src/lib.rs
++++ b/crates/sui-id/src/lib.rs
+@@ -33,6 +33,8 @@ pub mod discovery;
+ pub mod dynamic_registration_validation;
+ #[path = "runtime/egress.rs"]
+ pub mod egress;
++#[path = "http/error_locale.rs"]
++pub mod error_locale;
+ #[path = "http/errors.rs"]
+ pub mod errors;
+ #[path = "http/federation_attempt_terminalize.rs"]
+diff --git a/crates/sui-id/tests/e2e/error_page_locale.rs b/crates/sui-id/tests/e2e/error_page_locale.rs
+new file mode 100644
+index 00000000..4b54e3fc
+--- /dev/null
++++ b/crates/sui-id/tests/e2e/error_page_locale.rs
+@@ -0,0 +1,68 @@
++//! Prototype (RFC 042 §2): an HTML error page no handler gave a language
++//! to follows the person's own, the same order every page follows.
++
++use axum::body::Body;
++use axum::http::{Method, Request, StatusCode, header};
++use sui_id::{AppState, build_router};
++use tower::ServiceExt;
++
++use super::common::*;
++
++const BROKEN_APP_LINK: &str = "/oauth2/authorize?client_id=not-an-id&redirect_uri=https%3A%2F%2Frp.test%2Fcb\
++     &response_type=code&scope=openid&state=xyz&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256";
++
++async fn get(state: &AppState, session: Option<&str>, accept_language: Option<&str>) -> (StatusCode, String) {
++    let mut req = Request::builder().method(Method::GET).uri(BROKEN_APP_LINK);
++    if let Some(s) = session {
++        req = req.header(header::COOKIE, format!("sui_id_session={s}"));
++    }
++    if let Some(al) = accept_language {
++        req = req.header(header::ACCEPT_LANGUAGE, al);
++    }
++    let resp = build_router(state.clone())
++        .oneshot(req.body(Body::empty()).expect("req"))
++        .await
++        .expect("authorize");
++    let status = resp.status();
++    let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).to_string();
++    (status, body)
++}
++
++async fn server_default(state: &AppState) -> String {
++    sui_id_store::repos::server_settings::get(&state.db).await.expect("settings").default_lang
++}
++
++#[tokio::test]
++async fn error_page_follows_accept_language_over_the_servers_default() {
++    let state = test_app();
++    assert_eq!(server_default(&state).await, "ja", "precondition: a default other than en");
++    let (status, body) = get(&state, None, Some("en-US,en;q=0.9")).await;
++    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
++    assert!(body.contains("<html lang=\"en\""), "{}", &body[..200.min(body.len())]);
++}
++
++#[tokio::test]
++async fn error_page_follows_the_servers_default_when_nothing_else_is_known() {
++    let state = test_app();
++    let _session = complete_setup_and_login(&state).await;
++    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME).await.expect("admin").id;
++    sui_id_store::commands::change_default_lang(&state.db, admin, "en".into(), chrono::Utc::now())
++        .await
++        .expect("default en");
++    let (status, body) = get(&state, None, None).await;
++    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
++    assert!(body.contains("<html lang=\"en\""), "{}", &body[..200.min(body.len())]);
++}
++
++#[tokio::test]
++async fn error_page_follows_the_accounts_own_preference() {
++    let state = test_app();
++    let session = complete_setup_and_login(&state).await;
++    let alice = sui_id_store::repos::users::find_by_username(&state.db, USERNAME).await.expect("alice").id;
++    sui_id_store::repos::users::set_preferred_lang(&state.db, alice, Some("en"), chrono::Utc::now())
++        .await
++        .expect("pref en");
++    let (status, body) = get(&state, Some(&session), Some("ja")).await;
++    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
++    assert!(body.contains("<html lang=\"en\""), "{}", &body[..200.min(body.len())]);
++}
+diff --git a/crates/sui-id/tests/e2e/main.rs b/crates/sui-id/tests/e2e/main.rs
+index 9c867320..b8789060 100644
+--- a/crates/sui-id/tests/e2e/main.rs
++++ b/crates/sui-id/tests/e2e/main.rs
+@@ -30,6 +30,7 @@ mod webauthn_softauth;
+ mod acr_amr;
+ mod audit_csv_export;
+ mod auth_flow_integrity;
++mod error_page_locale;
+ mod backup;
+ mod backup_checks;
+ mod clients_edit;

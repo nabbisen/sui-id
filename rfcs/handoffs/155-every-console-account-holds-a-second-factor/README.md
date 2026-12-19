@@ -25,14 +25,15 @@
   30 ([landing record](0.100.0-rfc-155-landing-2026-12-19.md)). The RFC closes at the `0.100.0` release.
 - **The authorize language repair returned 2026-12-19** (`5610fe3f`, CI 30 of 30). [Checked](0.100.0-authorize-locale-check-2026-12-19.md):
   right; G1 to G3 before it lands. P1, error pages that ignore everyone's language, is open for scheduling.
+- **P1 joins `0.100.0`, 2026-12-19.** Asked whether to add it, `@nabbisen` answered: *"Yes."* The architect prototyped
+  the fix and [dispatched it](0.100.0-error-page-language-2026-12-19.md), to start after the authorize repair lands.
 
 **Whose turn it is:**
 - **The implementation role's**, on [the authorize check](0.100.0-authorize-locale-check-2026-12-19.md) §2: G1 to G3 on
   `fix/0.100.0-authorize-locale`, CI dispatched on the head, then the return. **They can start now.**
-  [The documentation audit](0.100.0-documentation-audit-series-2026-12-16.md) waits for this repair to land and for
-  the answer on P1.
-- **Open decision:** whether P1 joins `0.100.0` ([the check](0.100.0-authorize-locale-check-2026-12-19.md) §3).
-- **The architect's:** the G1 to G3 return; at the cut, the landing record's §3 items and RFC 155's closure assessment.
+  Then, once the repair lands, [P1's fix](0.100.0-error-page-language-2026-12-19.md); then
+  [the documentation audit](0.100.0-documentation-audit-series-2026-12-16.md).
+- **The architect's:** the G1 to G3 return, and its landing; at the cut, the landing record's §3 items and RFC 155's closure assessment.
 
 ## Documents
 
@@ -47,6 +48,7 @@
 | [`0.100.0-rfc-155-f1-f3-p1-h1-check-2026-12-16.md`](0.100.0-rfc-155-f1-f3-p1-h1-check-2026-12-16.md) | **Check of F1, F3, P1 and H1**: done; both refusal mutations fail; H1's HTTP mapping open |
 | [`0.100.0-rfc-155-commit1-interim-review-2026-12-16.md`](0.100.0-rfc-155-commit1-interim-review-2026-12-16.md) | **Interim check of commit 1**: holds; F1 (TOTP step chooser), F2 (the 63 no-factor callers), F3, P1 |
 | [`0.100.0-rfc-155-commit1-blocker-answer-2026-12-15.md`](0.100.0-rfc-155-commit1-blocker-answer-2026-12-15.md) | **The answer to the commit 1 blocker**: commit 1 verified without the check; refusals split by cause (H1) |
+| [`0.100.0-error-page-language-2026-12-19.md`](0.100.0-error-page-language-2026-12-19.md) | **P1's dispatch**: error pages follow the person's language, resolved once at the response edge; prototyped, with its [reference diff](0.100.0-error-page-language-prototype-2026-12-19.diff) |
 | [`0.100.0-authorize-locale-check-2026-12-19.md`](0.100.0-authorize-locale-check-2026-12-19.md) | **The authorize repair check**: right; G1 to G3 (test precondition, assertions, CHANGELOG wording); P1, error pages ignore everyone's language (RFC 042 §2 never built) |
 | [`0.100.0-rfc-155-landing-2026-12-19.md`](0.100.0-rfc-155-landing-2026-12-19.md) | **The landing**: the fix round holds; commits `4a415301` and `a408c80e` on `main`; items for the cut |
 | [`0.100.0-rfc-155-fix-round-check-2026-12-18.md`](0.100.0-rfc-155-fix-round-check-2026-12-18.md) | **The fix-round check**: most holds; F23, the CSP blocks every inline confirmation dialog (D4's included, measured in Chromium); F24 to F30 |
