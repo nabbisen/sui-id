@@ -20,19 +20,17 @@
   done, and both H1 mutations fail. H1's HTTP mapping is still open.
 - **H1's HTTP mapping built 2026-12-16**, uncommitted. [Checked](0.100.0-rfc-155-h1-http-check-2026-12-16.md): right;
   M1 (a JSON path still gives 500) and M2 (deterministic mapping tests) open.
+- **Landed 2026-12-19** on `main`, after the [series check](0.100.0-rfc-155-series-check-2026-12-17.md) and the
+  [fix-round check](0.100.0-rfc-155-fix-round-check-2026-12-18.md): commit 1 `4a415301`, commit 2 `a408c80e`, CI 30 of
+  30 ([landing record](0.100.0-rfc-155-landing-2026-12-19.md)). The RFC closes at the `0.100.0` release.
 
 **Whose turn it is:**
-- **The implementation role's**, on [the fix-round check](0.100.0-rfc-155-fix-round-check-2026-12-18.md) §5:
-  1. F23 to F30, in one fix round on `stage/0.100.0-rfc-155-on-main`;
-  2. CI dispatched on the head;
-  3. the return;
-  4. then the authorize language repair.
+- **The implementation role's**, on [the landing record](0.100.0-rfc-155-landing-2026-12-19.md) §4:
+  1. the authorize language repair, on `fix/0.100.0-authorize-locale` from `main`, as [option C](0.100.0-rfc-155-option-c-2026-12-16.md) §4 says;
+  2. then [the documentation audit](0.100.0-documentation-audit-series-2026-12-16.md).
 
   **They can start now.**
-- **The cut plan's housekeeping** ([plan](cycle-and-0.100.0-cut-plan-2026-12-16.md), accepted 2026-12-16):
-  `CHANGELOG.md` and `ROADMAP.md` are done. [The documentation audit](0.100.0-documentation-audit-series-2026-12-16.md) is dispatched to the implementation
-  role, to start **after RFC 155's series lands**.
-- **The architect's:** the series return's review.
+- **The architect's:** each return's review; at the cut, the landing record's §3 items and RFC 155's closure assessment.
 
 ## Documents
 
@@ -47,6 +45,7 @@
 | [`0.100.0-rfc-155-f1-f3-p1-h1-check-2026-12-16.md`](0.100.0-rfc-155-f1-f3-p1-h1-check-2026-12-16.md) | **Check of F1, F3, P1 and H1**: done; both refusal mutations fail; H1's HTTP mapping open |
 | [`0.100.0-rfc-155-commit1-interim-review-2026-12-16.md`](0.100.0-rfc-155-commit1-interim-review-2026-12-16.md) | **Interim check of commit 1**: holds; F1 (TOTP step chooser), F2 (the 63 no-factor callers), F3, P1 |
 | [`0.100.0-rfc-155-commit1-blocker-answer-2026-12-15.md`](0.100.0-rfc-155-commit1-blocker-answer-2026-12-15.md) | **The answer to the commit 1 blocker**: commit 1 verified without the check; refusals split by cause (H1) |
+| [`0.100.0-rfc-155-landing-2026-12-19.md`](0.100.0-rfc-155-landing-2026-12-19.md) | **The landing**: the fix round holds; commits `4a415301` and `a408c80e` on `main`; items for the cut |
 | [`0.100.0-rfc-155-fix-round-check-2026-12-18.md`](0.100.0-rfc-155-fix-round-check-2026-12-18.md) | **The fix-round check**: most holds; F23, the CSP blocks every inline confirmation dialog (D4's included, measured in Chromium); F24 to F30 |
 | [`0.100.0-rfc-155-series-check-2026-12-17.md`](0.100.0-rfc-155-series-check-2026-12-17.md) | **The series check**: not ready to land; the branch is rebased onto main; D4 unbuilt, nine §6 rows untested, the trybuild fixture fails on 1.95, F14 to F22 |
 | [`0.100.0-rfc-155-f11-check-2026-12-16.md`](0.100.0-rfc-155-f11-check-2026-12-16.md) | **The F11 check**: F11, F7 and the nits hold; F12, two test comments record mutations other than those run |
