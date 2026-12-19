@@ -13,6 +13,22 @@ use tower::ServiceExt;
 
 use super::common::*;
 
+/// G1 (the authorize-locale check, 2026-12-19): every test below
+/// expects the server default to differ from the language it asserts
+/// -- confirm that is still true, rather than silently passing on a
+/// migration whose default happens to match.
+async fn assert_server_default_is_ja(state: &AppState) {
+    let settings = sui_id_store::repos::server_settings::get(&state.db)
+        .await
+        .expect("server settings");
+    assert_eq!(
+        settings.default_lang, "ja",
+        "this test needs a server default that differs from the language it expects (en); \
+         it just got {:?}, which would make the assertion pass for the wrong reason",
+        settings.default_lang
+    );
+}
+
 fn authorize_url(client_id: &str, challenge: &str, extra: &str) -> String {
     format!(
         "/oauth2/authorize?client_id={client_id}&redirect_uri=https%3A%2F%2Frp.test%2Fcb\
@@ -21,8 +37,8 @@ fn authorize_url(client_id: &str, challenge: &str, extra: &str) -> String {
 }
 
 /// `GET /oauth2/authorize`, with an `Accept-Language` header when one
-/// is given. Returns the response body — the caller checks both the
-/// status and the `<html lang="…">` it carries.
+/// is given. Returns the response body — the caller checks the
+/// status, the page's own form, and the `<html lang="…">` it carries.
 async fn get_authorize(
     state: &AppState,
     url: &str,
@@ -50,6 +66,7 @@ async fn get_authorize(
 #[tokio::test]
 async fn select_account_page_follows_accept_language_over_the_servers_default() {
     let state = test_app();
+    assert_server_default_is_ja(&state).await;
     let session = complete_setup_and_login(&state).await;
     let (client_id, _secret) = create_client(&state, &session).await;
     let (_verifier, challenge) = pkce_pair();
@@ -59,7 +76,11 @@ async fn select_account_page_follows_accept_language_over_the_servers_default() 
 
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(
-        body.contains("lang=\"en\""),
+        body.contains(r#"action="/oauth2/select_account""#),
+        "expected the choose-account page: {body}"
+    );
+    assert!(
+        body.contains("<html lang=\"en\""),
         "server default is ja, but Accept-Language: en must still win: {}",
         &body[..200.min(body.len())]
     );
@@ -68,6 +89,7 @@ async fn select_account_page_follows_accept_language_over_the_servers_default() 
 #[tokio::test]
 async fn select_account_page_follows_the_accounts_own_preference() {
     let state = test_app();
+    assert_server_default_is_ja(&state).await;
     let session = complete_setup_and_login(&state).await;
     let alice = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await
@@ -91,7 +113,11 @@ async fn select_account_page_follows_the_accounts_own_preference() {
 
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(
-        body.contains("lang=\"en\""),
+        body.contains(r#"action="/oauth2/select_account""#),
+        "expected the choose-account page: {body}"
+    );
+    assert!(
+        body.contains("<html lang=\"en\""),
         "alice's own preference is en, whatever the browser sends: {}",
         &body[..200.min(body.len())]
     );
@@ -115,6 +141,7 @@ async fn client_asking_for_consent_every_time(state: &AppState, session: &str) -
 #[tokio::test]
 async fn consent_page_follows_accept_language_over_the_servers_default() {
     let state = test_app();
+    assert_server_default_is_ja(&state).await;
     let session = complete_setup_and_login(&state).await;
     let client_id = client_asking_for_consent_every_time(&state, &session).await;
     let (_verifier, challenge) = pkce_pair();
@@ -128,7 +155,11 @@ async fn consent_page_follows_accept_language_over_the_servers_default() {
         "expected the consent screen: {body}"
     );
     assert!(
-        body.contains("lang=\"en\""),
+        body.contains(r#"action="/oauth2/consent""#),
+        "expected the consent page: {body}"
+    );
+    assert!(
+        body.contains("<html lang=\"en\""),
         "server default is ja, but Accept-Language: en must still win: {}",
         &body[..200.min(body.len())]
     );
@@ -137,6 +168,7 @@ async fn consent_page_follows_accept_language_over_the_servers_default() {
 #[tokio::test]
 async fn consent_page_follows_the_accounts_own_preference() {
     let state = test_app();
+    assert_server_default_is_ja(&state).await;
     let session = complete_setup_and_login(&state).await;
     let alice = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await
@@ -162,7 +194,11 @@ async fn consent_page_follows_the_accounts_own_preference() {
         "expected the consent screen: {body}"
     );
     assert!(
-        body.contains("lang=\"en\""),
+        body.contains(r#"action="/oauth2/consent""#),
+        "expected the consent page: {body}"
+    );
+    assert!(
+        body.contains("<html lang=\"en\""),
         "alice's own preference is en, whatever the browser sends: {}",
         &body[..200.min(body.len())]
     );
