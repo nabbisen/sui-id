@@ -49,6 +49,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `'unsafe-inline'`) blocks an inline `onsubmit` attribute the same way it blocks an inline `<script>` block.
   Ever since the policy first shipped, these forms submitted at once, with no confirmation dialog shown in a
   real browser.
+- **The consent screen, and `prompt=select_account`'s choose-account screen, rendered in the server's default
+  language, ignoring the signed-in person's own.** Every other page follows the same order — account
+  preference, then a cookie, then `Accept-Language`, then the server default — but these two read
+  `server_settings.default_lang` directly instead: the consent screen since `0.39.0`, the choose-account
+  screen since `0.96.0`. A deployment whose administrators' own language differs from the server default saw
+  these two pages in the wrong one, in the middle of an otherwise correctly localized sign-in.
 
 ## [0.99.0] — 2026-12-12
 

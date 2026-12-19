@@ -30,6 +30,7 @@ mod webauthn_softauth;
 mod acr_amr;
 mod audit_csv_export;
 mod auth_flow_integrity;
+mod authorize_locale;
 mod backup;
 mod backup_checks;
 mod clients_edit;
