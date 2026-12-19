@@ -201,4 +201,14 @@ write_by_design_exempt = [
     # audit_log` in this file pass the check.
     "crates/sui-id-store/src/repos/audit.rs::append",
     "crates/sui-id-store/src/repos/audit.rs::append_within_tx",
+    # `user_totp::seed_enabled`: a TOTP secret, enabled directly, with no
+    # step-up proof and no command transaction -- by its own doc comment,
+    # "no administrator session exists at seed time to step up ... the
+    # web path must never reach this entry". Its one production caller
+    # is `sui-id/src/runtime/dev_mode.rs`'s `apply_seed` (RFC 155 D6/item
+    # 9: every dev-mode admin is seeded holding a factor), not a sealed
+    # command any row would name; its other callers are `#[cfg(test)]`
+    # fixtures under `crates/*/src/**/tests.rs`, already outside this
+    # check's own file scope.
+    "crates/sui-id-store/src/repos/user_totp.rs::seed_enabled",
 ]

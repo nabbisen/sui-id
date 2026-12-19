@@ -189,6 +189,17 @@ const RESOLVED_DROP_COLUMNS: &[ResolvedDropColumn] = &[
            the column is valid both before and after (stage 1 §3).",
     },
     ResolvedDropColumn {
+        migration: 64,
+        table: "server_settings",
+        column: "first_run_session_id",
+        opens_boundary: false,
+        note: "RFC 155's option C (`0.100.0`): `NULL` by default (migration \
+           63), and nothing but the now-deleted setup wizard's `/setup/lang` \
+           and `/setup/hibp` steps ever read or wrote it, so a seed that \
+           never names the column is valid both before and after \
+           (stage 1 §3), same shape as migration 43's `must_change`.",
+    },
+    ResolvedDropColumn {
         migration: 58,
         table: "signing_keys",
         column: "is_active",
@@ -665,7 +676,11 @@ fn derive_ranges_matches_the_accepted_stage1_table() {
         // matches none of the generator's three "ask a human" shapes,
         // so it opens no new boundary; same mechanical move 0060's
         // nullable `ADD COLUMN` already made.
-        vec![2, 3, 4, 13, 15, 21, 24, 35, 36, 37, 58, 63],
+        // RFC 155's option C (migration 0064): extends it again, to 64.
+        // Drops the same column 0063 added (`RESOLVED_DROP_COLUMNS`
+        // resolves it, same shape as migration 43's `must_change`) --
+        // opens no new boundary; same mechanical move.
+        vec![2, 3, 4, 13, 15, 21, 24, 35, 36, 37, 58, 64],
         "range ends changed -- full ranges: {ranges:#?}"
     );
 

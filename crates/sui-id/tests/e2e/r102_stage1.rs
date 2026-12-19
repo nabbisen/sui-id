@@ -8,6 +8,7 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use std::sync::Arc;
 use sui_id::{AppState, build_router};
+use sui_id_core::time::MockClock;
 use sui_id_shared::ids::{SessionId, UserId};
 use tower::ServiceExt;
 
@@ -355,12 +356,18 @@ async fn r102_b7_a_fresh_login_proof_satisfies_enrolment_immediately() {
 /// in `r102_stage7.rs` proves that side), at the three sites the dispatch
 /// names: signing out other sessions (`/me/security`), disabling a user
 /// (`users_set_disabled`, asserting the exact `step_up=fresh:password:<n>`
-/// note), and deleting an OAuth client (`clients_delete`). An admin with
-/// no second factor, stale, is redirected to the step-up page at each;
-/// submitting the password there completes the action.
+/// note), and deleting an OAuth client (`clients_delete`). An admin,
+/// stale, is redirected to the step-up page at each; submitting the
+/// password there completes the action (RFC 154 D1's widening to a
+/// password proof holds for a factor-bearing admin too, not only a
+/// no-factor one). RFC 155 D2/item 8: the first site is self-service
+/// and stays on the genuinely no-factor admin; the second and third are
+/// console pages the door would otherwise refuse outright, with no
+/// step-up page to redirect to at all, so the admin is given a factor
+/// before reaching them.
 #[tokio::test]
 async fn r102_b7_d1_end_to_end_at_three_sites() {
-    let state = test_app();
+    let mut state = test_app();
     let session = complete_setup_and_login_without_second_factor(&state).await;
     let admin_id = user_of(&state, &session).await;
 
@@ -398,6 +405,23 @@ async fn r102_b7_d1_end_to_end_at_three_sites() {
     .await;
     assert!(after.status.is_redirection(), "{}", after.status);
     assert!(is_revoked(&state, &other).await, "other session revoked");
+
+    // Sites 2 and 3 are console pages; the door refuses a no-factor
+    // admin before step-up staleness is ever checked. A real enrolment
+    // gives this admin a factor -- RFC 154 D1's password fallback no
+    // longer applies once it has one, so the step-ups below prove the
+    // factor instead, and the `fresh:password:` note a few lines down
+    // becomes `fresh:totp:`.
+    let (secret_b32, _codes) = enroll_mfa_for(&state, &session).await;
+    let secret = decode_b32(&secret_b32);
+    // Pinned from here on: site 2 and site 3 each need their own fresh
+    // TOTP code, and a real code is only valid within one 30-second
+    // step either side of `clock.now()` -- two codes drawn that close
+    // together in real time would collide (RFC 6238's own ±1-step
+    // window plus `last_used_step`'s replay guard leaves no code
+    // valid for both). Advancing a mock clock between them, rather
+    // than sleeping the test, gives each its own window on demand.
+    state.clock = Arc::new(MockClock::at(state.clock.now()));
 
     // Site 2: disabling a user (`users_set_disabled`).
     let bob = create_user_with_password(
@@ -440,13 +464,17 @@ async fn r102_b7_d1_end_to_end_at_three_sites() {
         0,
         "the stale attempt must not have disabled bob"
     );
+    let step = state.clock.now().timestamp() / 30 + 1;
+    let code = format!(
+        "{:06}",
+        sui_id_core::totp::code_for_step(&secret, step).await
+    );
     let stepped_up = post(
         &state,
         "/me/security/step-up",
         &session,
         &format!(
-            "password={}&return_to={}",
-            urlencode(PASSWORD),
+            "code={code}&return_to={}",
             urlencode(&format!("/admin/users/{bob}/disable-confirm"))
         ),
     )
@@ -466,9 +494,14 @@ async fn r102_b7_d1_end_to_end_at_three_sites() {
     )
     .await
     .expect("disable note");
-    assert!(note.contains("step_up=fresh:password:"), "{note}");
+    assert!(note.contains("step_up=fresh:totp:"), "{note}");
 
     // Site 3: deleting an OAuth client (`clients_delete`).
+    // A fresh 30-second step for site 3's own code, clear of site 2's
+    // (same reasoning as the pin above).
+    state.clock = Arc::new(MockClock::at(
+        state.clock.now() + chrono::Duration::seconds(31),
+    ));
     let (client_id, _secret) = create_client(&state, &session).await;
     make_step_up_stale(&state, &session).await;
     let challenged = post(
@@ -495,18 +528,27 @@ async fn r102_b7_d1_end_to_end_at_three_sites() {
         0,
         "the stale attempt must not have deleted the client"
     );
+    let step = state.clock.now().timestamp() / 30 + 1;
+    let code = format!(
+        "{:06}",
+        sui_id_core::totp::code_for_step(&secret, step).await
+    );
     let stepped_up = post(
         &state,
         "/me/security/step-up",
         &session,
         &format!(
-            "password={}&return_to={}",
-            urlencode(PASSWORD),
+            "code={code}&return_to={}",
             urlencode(&format!("/admin/clients/{client_id}/delete-confirm"))
         ),
     )
     .await;
-    assert!(stepped_up.status.is_redirection(), "{}", stepped_up.status);
+    assert!(
+        stepped_up.status.is_redirection(),
+        "{} {}",
+        stepped_up.status,
+        stepped_up.body
+    );
     let deleted = post(
         &state,
         &format!("/admin/clients/{client_id}/delete"),
@@ -538,6 +580,14 @@ async fn r102_b7_d1_end_to_end_at_three_sites() {
 async fn r102_b7_clients_set_disabled_walks_through_step_up() {
     let state = test_app();
     let session = complete_setup_and_login_without_second_factor(&state).await;
+    // RFC 155 D2/item 8: this console page would otherwise refuse the
+    // no-factor admin outright, before step-up staleness ever came up
+    // -- and once the admin holds a factor, RFC 154 D1's password
+    // fallback no longer applies either, so the real step-up below
+    // must prove the factor, not a password. A real enrolment (not a
+    // direct seed) leaves the secret this test needs for that.
+    let (secret_b32, _codes) = enroll_mfa_for(&state, &session).await;
+    let secret = decode_b32(&secret_b32);
     let (client_id, _secret) = create_client(&state, &session).await;
 
     make_step_up_stale(&state, &session).await;
@@ -566,15 +616,12 @@ async fn r102_b7_clients_set_disabled_walks_through_step_up() {
         "the stale attempt must not have disabled the client"
     );
 
+    let code = next_code(&secret).await;
     let stepped_up = post(
         &state,
         "/me/security/step-up",
         &session,
-        &format!(
-            "password={}&return_to={}",
-            urlencode(PASSWORD),
-            urlencode("/admin/clients")
-        ),
+        &format!("code={code}&return_to={}", urlencode("/admin/clients")),
     )
     .await;
     assert!(stepped_up.status.is_redirection(), "{}", stepped_up.status);

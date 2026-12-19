@@ -210,12 +210,21 @@ pub static STRINGS_EN: Strings = Strings {
     setup_admin_confirm_label: "Password (confirm)",
     setup_admin_submit: "Create administrator",
     setup_done_title: "Setup complete",
-    setup_done_lede: "The administrator account has been created and the initial signing key issued. You can now review system configuration in the admin console.",
+    setup_done_lede: "The administrator account has been created and the initial signing key issued.",
     setup_done_next_steps_title: "Next steps",
     setup_done_next_step_register_clients: "Register an OIDC client.",
-    setup_done_next_step_enable_mfa: "Enable two-factor authentication with a passkey or authenticator app.",
+    setup_done_next_step_two_factor: "The admin console needs two-factor authentication on your account. Set it up first, with an authenticator app or a passkey.",
     setup_done_next_step_review_settings: "Your dashboard lists what to set up next.",
-    setup_done_enter_admin: "Go to admin console",
+    setup_done_console_settings_note: |default_lang,
+                                       default_lang_path,
+                                       hibp_section,
+                                       hibp_section_path| {
+        format!(
+            "\"{default_lang}\" is under {default_lang_path}, and \"{hibp_section}\" is under \
+             {hibp_section_path}, once you've set up two-factor authentication."
+        )
+    },
+    setup_done_set_up_two_factor: "Set up two-factor authentication",
     setup_not_complete_title: "Setup is not complete",
     setup_not_complete_lede: "The administrator account has not been created yet. Please start setup from the beginning.",
     setup_password_mismatch: "The password and the confirmation do not match.",
@@ -223,27 +232,6 @@ pub static STRINGS_EN: Strings = Strings {
     setup_invalid_token: "The setup token is incorrect.",
     password_breach_blocked: "This password appears in a known breach. Please choose a different one.",
     setup_generic_failure: "Setup failed. Please review the form and try again.",
-
-    // RFC 012: Setup wizard — Language step
-    setup_step_lang: "Language",
-    setup_lang_title: "Display Language",
-    setup_lang_lede: "Choose the language for the admin panel and login screens. You can change this later in the settings.",
-    setup_lang_field_label: "Display language",
-    setup_lang_default_note: "You can change this later in the admin panel settings.",
-    setup_lang_submit: "Next",
-
-    // RFC 012: Setup wizard — HIBP step
-    setup_step_hibp: "Security",
-    setup_hibp_step_title: "Password Security Policy",
-    setup_hibp_step_lede: "Use Have I Been Pwned to detect known breached passwords. Only the first 5 characters of the SHA-1 hash are sent, so your privacy is preserved.",
-    setup_hibp_option_off: "Off",
-    setup_hibp_option_off_desc: "No breach checking.",
-    setup_hibp_option_warn: "Warn (recommended)",
-    setup_hibp_option_warn_desc: "Warn about breached passwords but still allow them.",
-    setup_hibp_option_block: "Block",
-    setup_hibp_option_block_desc: "Reject passwords found in known breach data.",
-    setup_hibp_step_default_note: "You can change this later in the admin panel settings.",
-    setup_hibp_step_submit: "Next",
 
     // Step-up auth
     step_up_title: "Re-authenticate",
@@ -716,7 +704,12 @@ pub static STRINGS_EN: Strings = Strings {
     dashboard_warn_smtp: "Forgot-password email is disabled. Configure SMTP in System → Email to enable it.",
     dashboard_warn_hibp: "Password breach checking is off. Turn it on from",
     dashboard_warn_cookie_insecure: "Cookie Secure flag is off. In production, set cookie_secure = true under [server] in the configuration file.",
-    dashboard_warn_admins_no_mfa: |n| format!("{n} admin account(s) without MFA."),
+    dashboard_warn_console_no_factor: |n| {
+        format!(
+            "{n} administrator or auditor account(s) without two-factor authentication. \
+             They can sign in, but cannot use the admin console until they set it up."
+        )
+    },
     dashboard_warn_old_signing_key: |age| {
         format!("Oldest signing key is {age} days old — rotation recommended.")
     },
@@ -760,7 +753,6 @@ pub static STRINGS_EN: Strings = Strings {
     users_label_username: "Username",
     users_label_display_name: "Display name (optional)",
     users_label_email: "Email address (optional)",
-    users_create_needs_second_factor: "You have no second factor set up. You can create this account, but issuing the recovery link that lets the new user choose a password needs one (a passkey or an authenticator app). Set one up on your security page first.",
     users_create_password_note: "No password is set here. After you create the account you will issue a recovery link, and the user chooses their own password when they open it.",
 
     // Admin: Clients (RFC 029)
@@ -901,6 +893,11 @@ pub static STRINGS_EN: Strings = Strings {
     confirm_role_change_impact_to_auditor: "Read-only access to every admin surface, including the audit log. Cannot change anything.",
     confirm_role_change_impact_to_user: "Self-service access only. Loses every admin surface, including the audit log.",
     confirm_role_change_button: "Change role",
+    confirm_role_change_target_no_factor: |username| {
+        format!(
+            "{username} has no two-factor authentication yet. They can use the admin console once they set it up."
+        )
+    },
     confirm_reset_mfa_title: "Reset two-factor authentication?",
     confirm_reset_mfa_impact: "The user's TOTP authenticator and all passkeys will be removed. They will need to re-enrol at next sign-in.",
     confirm_reset_mfa_reversibility: "The user can re-enrol after this action.",
@@ -1229,6 +1226,8 @@ pub static STRINGS_EN: Strings = Strings {
     me_tab_sessions: "Sessions",
     me_tab_language: "Language",
     me_overview_lede: "Your account, at a glance: two-step verification, passkeys, active sessions, and recent activity.",
+    me_overview_console_needs_factor: "The admin console needs two-factor authentication on your account. Set it up below with an authenticator app or a passkey.",
+    me_console_removal_warning: "The admin console will then ask you to set up two-factor authentication again.",
     me_overview_section_status: "Security status",
     me_overview_section_activity: "Recent activity",
     me_overview_activity_caption: |n| format!("Showing the newest {n}."),
@@ -1319,7 +1318,6 @@ pub static STRINGS_EN: Strings = Strings {
     recovery_refused_target_disabled: "This user is disabled. Enable the account first.",
     recovery_refused_target_deleted: "This user has been deleted.",
     recovery_refused_throttled: "You have issued the most recovery links allowed in one hour. Try again later.",
-    recovery_refused_needs_second_factor: "Issuing recovery links requires that you have a second factor (an authenticator app or a passkey). Set one up on your security page, then try again.",
 
     // RFC 096-B2 S5: federation-provider admin surface.
     federation_providers_title: "Federation providers",

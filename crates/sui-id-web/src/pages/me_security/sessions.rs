@@ -56,7 +56,7 @@ pub fn render_me_sessions(
                 view! {
                     <td>
                         <form method="post" action=revoke_action
-                              onsubmit=format!("return confirm('{confirm_js}')")>
+                              data-confirm=confirm_js>
                             <input type="hidden" name="_csrf" value=csrf_row/>
                             <button type="submit" class="secondary danger-text">{revoke_label}</button>
                         </form>
@@ -75,7 +75,7 @@ pub fn render_me_sessions(
 
         let revoke_all_confirm = t.me_security_sessions_revoke_all_others_confirm;
         view! {
-            <Shell title=t.me_security_sessions_section.to_string() nav=Chrome::for_person(shell.username, shell.role) lang=lang csrf_token=csrf_token.clone()>
+            <Shell title=t.me_security_sessions_section.to_string() nav=Chrome::for_person(shell.username, shell.role, shell.holds_second_factor) lang=lang csrf_token=csrf_token.clone()>
                 <header class="page-header">
                     <h1 class="page-header__title">{t.me_security_sessions_section}</h1>
                     <p class="page-header__lede">{t.me_security_sessions_lede}</p>
@@ -105,7 +105,7 @@ pub fn render_me_sessions(
                         }}
                         <div class="mt-3">
                             <form method="post" action="/me/security/sessions/revoke-all-others"
-                                  onsubmit=format!("return confirm('{revoke_all_confirm}')")>
+                                  data-confirm=revoke_all_confirm>
                                 <input type="hidden" name="_csrf" value=csrf2/>
                                 <button type="submit" class="secondary">
                                     {t.me_security_sessions_revoke_all_others}

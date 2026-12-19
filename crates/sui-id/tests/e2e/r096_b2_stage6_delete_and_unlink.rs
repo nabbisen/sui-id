@@ -49,9 +49,9 @@ fn disabled_row(issuer: &str, slug: &str, display_name: &str) -> FederationProvi
 
 // RFC 155 commit 1: every test in this file goes on to use this session
 // against `/admin/federation-providers*` and `/admin/users/*` routes, so
-// it now signs in through `complete_setup_and_login_with_factor` rather
-// than the plain helper, giving RFC 155's upcoming console-factor gate
-// (commit 2, not landed yet) something to find.
+// it now signs in through `complete_setup_and_login` below, which is
+// factor-bearing by default, giving RFC 155's upcoming console-factor
+// gate (commit 2, not landed yet) something to find.
 async fn log_in_as_admin_in_english(state: &AppState) -> (String, UserId) {
     let session = complete_setup_and_login(state).await;
     let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)

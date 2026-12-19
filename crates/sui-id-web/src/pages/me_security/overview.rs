@@ -273,7 +273,7 @@ pub fn render_me_overview(
             ),
         };
         view! {
-            <Shell title=t.me_tab_overview.to_string() nav=Chrome::for_person(shell.username, shell.role) lang=lang csrf_token=data.csrf_token.clone()>
+            <Shell title=t.me_tab_overview.to_string() nav=Chrome::for_person(shell.username, shell.role, shell.holds_second_factor) lang=lang csrf_token=data.csrf_token.clone()>
                 <header class="page-header">
                     <h1 class="page-header__title">{t.me_tab_overview}</h1>
                     <p class="page-header__lede">{t.me_overview_lede}</p>
@@ -285,6 +285,33 @@ pub fn render_me_overview(
                 <div class="stack mt-4">
                     <section class="card">
                         <h2 class="card__title">{t.me_overview_section_status}</h2>
+                        // RFC 155 D2/D8: "where the console link was" --
+                        // a console account (Admin or Auditor) with a
+                        // factor gets the real link; one without gets
+                        // D8's own line instead, naming the section
+                        // below where they set it up.
+                        {if shell.role.can_read_admin() {
+                            if shell.holds_second_factor {
+                                view! {
+                                    <p class="mt-2">
+                                        <a href="/admin" class="button secondary">
+                                            {t.me_security_admin_link}
+                                        </a>
+                                    </p>
+                                }.into_any()
+                            } else {
+                                view! {
+                                    <p class="muted mt-2">{t.me_overview_console_needs_factor}</p>
+                                    <p class="mt-2">
+                                        <a href="/me/security/mfa" class="button secondary">{t.me_tab_mfa}</a>
+                                        <a href="/me/security/passkeys" class="button secondary">{t.me_tab_passkey}</a>
+                                    </p>
+                                }.into_any()
+                            }
+                        } else {
+                            let _: () = view! { <></> };
+                            ().into_any()
+                        }}
                         <div class="table-wrap">
                             <table>
                                 <tbody>
@@ -356,7 +383,7 @@ pub fn render_me_email_change_form(
         };
         view! {
             <Shell title=t.me_email_change_form_title.to_string()
-                   nav=Chrome::for_person(data.shell.username.clone(), data.shell.role)
+                   nav=Chrome::for_person(data.shell.username.clone(), data.shell.role, data.shell.holds_second_factor)
                    lang=lang csrf_token=data.csrf_token.clone()>
                 <div class="auth-card max-w-card">
                     <h1>{t.me_email_change_form_title}</h1>
@@ -411,7 +438,7 @@ pub fn render_me_email_change_confirm(
         );
         view! {
             <Shell title=t.me_email_change_confirm_title.to_string()
-                   nav=Chrome::for_person(data.shell.username.clone(), data.shell.role)
+                   nav=Chrome::for_person(data.shell.username.clone(), data.shell.role, data.shell.holds_second_factor)
                    lang=lang csrf_token=data.csrf_token.clone()>
                 {screen}
             </Shell>

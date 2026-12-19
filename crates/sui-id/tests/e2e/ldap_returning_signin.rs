@@ -592,3 +592,84 @@ fn ldap_mfa_required_branch_calls_the_sealed_command_not_the_bare_upsert() {
         "the MFA-required directory branch must call the L08 sealed command"
     );
 }
+
+async fn get_as(state: &AppState, path: &str, session: &str) -> StatusCode {
+    get_as_resp(state, path, session).await.status()
+}
+
+async fn get_as_resp(state: &AppState, path: &str, session: &str) -> axum::http::Response<Body> {
+    build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(path)
+                .header(header::COOKIE, format!("sui_id_session={session}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("get")
+}
+
+fn location(resp: &axum::http::Response<Body>) -> Option<String> {
+    resp.headers()
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned)
+}
+
+/// RFC 155 series check (2026-12-17), F15's D5 row: a directory-sourced
+/// (LDAP) account promoted to `Admin` is a console account like any
+/// other -- D2's door doesn't exempt it, and D5 says it needs a sui-id
+/// factor of its own, not trust in the directory's own `amr`. Refused
+/// with none; admitted once it holds one, through the console door
+/// (D1/D2), not a fresh step-up (that's a separate gate this test
+/// doesn't exercise).
+#[tokio::test]
+async fn d5_a_directory_console_account_is_refused_then_admitted_once_it_holds_a_factor() {
+    let (state, _calls) = app_with(&[("bob", BOB_ID)]).await;
+    let session = login(&state, "bob", BOB_PW)
+        .await
+        .session
+        .expect("bob signs in");
+    let bob = user(&state, "bob").await;
+    assert_eq!(bob.source, sui_id_store::models::UserSource::Ldap);
+    exec(
+        &state,
+        format!(
+            "UPDATE users SET role = 'admin', is_admin = 1 WHERE id = '{}'",
+            bob.id
+        ),
+    )
+    .await;
+
+    let refused = get_as_resp(&state, "/admin", &session).await;
+    assert_eq!(
+        refused.status(),
+        StatusCode::SEE_OTHER,
+        "no factor yet -- the console door refuses a directory admin just like a local one"
+    );
+    assert_eq!(
+        location(&refused).as_deref(),
+        Some("/me/security/overview"),
+        "redirected to the account page"
+    );
+
+    exec(
+        &state,
+        format!(
+            "INSERT INTO user_webauthn_credentials \
+             (id, user_id, credential_id, passkey_enc, nickname, created_at) \
+             VALUES ('{}', '{}', X'0103', X'00', 'k2', '2026-01-01T00:00:00Z')",
+            uuid::Uuid::new_v4(),
+            bob.id
+        ),
+    )
+    .await;
+
+    assert_eq!(
+        get_as(&state, "/admin", &session).await,
+        StatusCode::OK,
+        "now holding a factor, the same session reaches the console"
+    );
+}

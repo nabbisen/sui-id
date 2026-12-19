@@ -94,6 +94,35 @@ origins-only config change as one case of its general field-by-field
 comparison, not as a dedicated corresponding test. The TOML has no `C24`
 row; this paragraph is its record.
 
+**Retired: `S12`, open the first-run window.** RFC 155's option C
+(`0.100.0`, 2026-12-16) removed the setup wizard's `/setup/lang` and
+`/setup/hibp` steps entirely, along with RFC 156 D1's first-run window
+that gated them: every console account must hold a second factor to
+use the admin console (RFC 155 D2/R2), and the administrator S10
+creates never has one yet, so no command a factor-less session could
+run belonged in the wizard any more. Both settings those steps used to
+ask for (server default language, HIBP check mode) now live only in the
+admin console, set after the administrator has enrolled a factor.
+`server_settings::open_first_run_window_within_tx` and
+`clear_first_run_session_id_within_tx`, `commands::
+open_first_run_window`, `InitialAdminCreated` (the `pub(crate)`-
+constructed proof S10 returned and S12 consumed), and the
+`first_run_session_id` column are all deleted, with no caller left
+anywhere in `crates/` (confirmed by a full-workspace grep before
+deleting them). Its row was `A`, event `settings.first_run.opened` (now
+in `docs/src/reference/audit-events.md`'s Retired events), mutation
+surface `server_settings::open_first_run_window_within_tx`. All three
+of its own tests are deleted, not moved --
+`s12_opens_the_window_appends_exactly_one_audit_row`,
+`s12_injected_failure_before_append_rolls_back_the_open`, and
+`s12_a_second_open_is_refused_and_writes_no_record` each exercised the
+now-deleted primitive directly, and there is no successor command for
+them to guard in its place. S02's own two first-run tests
+(`s02_first_run_authority_refuses_a_different_session_for_the_same_admin`,
+`s02_first_run_authority_refuses_once_the_session_has_signed_out`) are
+deleted for the same reason: `HibpModeAuthority::FirstRun` no longer
+exists. The TOML has no `S12` row; this paragraph is its record.
+
 ## Classes
 
 | Class | Meaning |

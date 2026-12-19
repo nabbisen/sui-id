@@ -858,46 +858,118 @@ pub async fn resolve_usernames(
     .await
 }
 
-/// RFC 073: Count admin users (role = 'admin' OR is_admin = 1, since the
-/// role column may not yet exist) who have NEITHER an enabled TOTP secret
-/// NOR any WebAuthn credential. A user with no MFA factor at all is the
-/// one we want to surface in the dashboard action items.
+/// RFC 073/155 D8: count every console account (administrator or
+/// auditor, not just administrators -- D1/D8 widened this) with no
+/// second factor, active and not deleted. Role is read the same way
+/// [`get_role_within_tx`] does (the `is_admin` fallback for a row with
+/// no `role` column value yet); the factor question goes only to
+/// [`holds_second_factor`] -- RFC 155 D7's one read form -- rather than
+/// a third copy of its SQL here.
 pub async fn count_admins_without_mfa(db: &Database) -> StoreResult<usize> {
-    db.with_read(move |conn| {
-        let n: i64 = conn
-            .prepare(
-                "SELECT COUNT(*) FROM users u \
-             WHERE u.is_admin = 1 \
-               AND u.is_disabled = 0 \
-               AND u.is_deleted = 0 \
-               AND NOT EXISTS (\
-                   SELECT 1 FROM user_totp t \
-                   WHERE t.user_id = u.id AND t.enabled = 1\
-               ) \
-               AND NOT EXISTS (\
-                   SELECT 1 FROM user_webauthn_credentials c \
-                   WHERE c.user_id = u.id\
-               )",
-            )?
-            .query_row([], |row| row.get(0))?;
-        Ok(n as usize)
-    })
-    .await
+    let candidates: Vec<UserId> = db
+        .with_read(move |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, role, is_admin FROM users \
+                 WHERE is_disabled = 0 AND is_deleted = 0",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                let id: String = row.get(0)?;
+                let role_str: Option<String> = row.get(1)?;
+                let is_admin: i64 = row.get(2)?;
+                Ok((id, role_str, is_admin))
+            })?;
+            let mut out = Vec::new();
+            for row in rows {
+                let (id, role_str, is_admin) = row?;
+                let role = role_str
+                    .as_deref()
+                    .and_then(crate::models::Role::from_db_str)
+                    .unwrap_or(if is_admin != 0 {
+                        crate::models::Role::Admin
+                    } else {
+                        crate::models::Role::User
+                    });
+                if role.can_read_admin()
+                    && let Ok(uid) = id.parse::<UserId>()
+                {
+                    out.push(uid);
+                }
+            }
+            Ok(out)
+        })
+        .await?;
+
+    let mut n = 0usize;
+    for uid in candidates {
+        if !holds_second_factor(db, uid).await? {
+            n += 1;
+        }
+    }
+    Ok(n)
 }
 
 /// RFC 073: True if the user has at least one MFA factor enrolled
-/// (enabled TOTP secret OR any WebAuthn credential).
+/// (enabled TOTP secret OR any WebAuthn credential). RFC 155 D7: a thin
+/// name over [`holds_second_factor`], kept for its existing callers
+/// (sign-in's own check predates this RFC's unification).
 pub async fn has_mfa(db: &Database, user_id: &UserId) -> StoreResult<bool> {
+    holds_second_factor(db, *user_id).await
+}
+
+/// RFC 155 D7: the one definition of "this account holds a second
+/// factor" -- an enabled TOTP secret, or any WebAuthn credential --
+/// read inside the caller's own transaction. Every other copy of this
+/// fact (sign-in's [`has_mfa`] above, the dashboard count, the step-up
+/// freshness check, the console door and commit checks) calls this or
+/// [`holds_second_factor`]; a source scan
+/// (`r155_*::no_factor_sql_outside_the_one_function`) fails if the raw
+/// `user_totp`/`user_webauthn_credentials` SQL appears anywhere else
+/// under `crates/*/src/`.
+/// RFC 155 D7's own OR-combination (an enabled TOTP secret, or any
+/// WebAuthn credential), as a pure function over the two facts rather
+/// than a query -- [`holds_second_factor_within_tx`] and
+/// [`holds_second_factor`] both read the two facts and return this,
+/// so this is the one definition, not a second copy of it; a
+/// removal-confirmation page (RFC 155 D4) calls it directly with the
+/// counts the state *after* a removal would have, which neither of
+/// those two can express since both read the *live* state.
+pub fn holds_a_factor(totp_enabled: bool, passkey_count: usize) -> bool {
+    totp_enabled || passkey_count > 0
+}
+
+pub fn holds_second_factor_within_tx(
+    conn: &rusqlite::Connection,
+    user_id: UserId,
+) -> StoreResult<bool> {
+    let (totp_enabled, passkey_count): (bool, i64) = conn.query_row(
+        "SELECT \
+            (SELECT COUNT(*) FROM user_totp WHERE user_id = ?1 AND enabled = 1) > 0, \
+            (SELECT COUNT(*) FROM user_webauthn_credentials WHERE user_id = ?1)",
+        [user_id.to_string()],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    Ok(holds_a_factor(totp_enabled, passkey_count as usize))
+}
+
+/// [`holds_second_factor_within_tx`]'s read-only sibling, for a caller (an
+/// HTTP extractor, a read-only page) that isn't already inside a
+/// [`Database::class_a`]/`with_tx` transaction. Its own copy of the query
+/// -- `ReadConn` has no path back to a raw `&Connection`
+/// ([`crate::read_conn`]'s own doc), so it cannot just call the
+/// `within_tx` form -- but it is still one of exactly the two places RFC
+/// 155 D7 allows this SQL; [`holds_second_factor_within_tx`] is the only
+/// other one.
+pub async fn holds_second_factor(db: &Database, user_id: UserId) -> StoreResult<bool> {
     let uid = user_id.to_string();
     db.with_read(move |conn| {
-        let n: i64 = conn
+        let (totp_enabled, passkey_count): (bool, i64) = conn
             .prepare(
                 "SELECT \
-                (SELECT COUNT(*) FROM user_totp WHERE user_id = ?1 AND enabled = 1) \
-              + (SELECT COUNT(*) FROM user_webauthn_credentials WHERE user_id = ?1)",
+                (SELECT COUNT(*) FROM user_totp WHERE user_id = ?1 AND enabled = 1) > 0, \
+                (SELECT COUNT(*) FROM user_webauthn_credentials WHERE user_id = ?1)",
             )?
-            .query_row(params![uid], |row| row.get(0))?;
-        Ok(n > 0)
+            .query_row(params![uid], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(holds_a_factor(totp_enabled, passkey_count as usize))
     })
     .await
 }

@@ -58,6 +58,7 @@
 | [`0.100.0-rfc-155-first-run-options-2026-12-16.md`](0.100.0-rfc-155-first-run-options-2026-12-16.md) | **The setup wizard's first-run steps**: A, B and C against both principles; re-examined, C recommended (§7); RFC 012 re-examined (§8) |
 | [`0.100.0-rfc-155-m1-m2-check-2026-12-16.md`](0.100.0-rfc-155-m1-m2-check-2026-12-16.md) | **The M1/M2 check**: both hold; F4, the test that failed once, is to be reproduced and classified |
 | [`0.100.0-rfc-155-stop-report-answer-2026-12-15.md`](0.100.0-rfc-155-stop-report-answer-2026-12-15.md) | **The answer to the stop report**: the fixture default flipped; self-service computed as actor = subject; the first-run question for the owner |
+| [`0.100.0-rfc-155-f2-caller-record-2026-12-17.md`](0.100.0-rfc-155-f2-caller-record-2026-12-17.md) | **F2's per-site table**: every `complete_setup_and_login_without_second_factor` caller, measured — 57 sites in 28 files, not the cited 63/29 |
 
 ## The decisions
 

@@ -1026,6 +1026,33 @@ pub(crate) async fn run_setup(
     } else {
         println!("Password taken from SUI_ID_ADMIN_PASSWORD.");
     }
+    // RFC 155 D2/D3: the same line, on the same page, the setup wizard's
+    // done page sends every reader to with its button (RFC 155's interim
+    // check, F5, F6) -- built from `Locale::En`'s own strings, so this
+    // stays in step with the done page and the console's own menu.
+    let t = sui_id_i18n::Locale::En.strings();
+    let overview_url = format!(
+        "{}/me/security/overview",
+        cfg.server.issuer.trim_end_matches('/')
+    );
+    println!();
+    println!("{}", t.setup_done_next_step_two_factor);
+    println!("{overview_url}");
+    // RFC 155's option C (`0.100.0`): the setup wizard no longer asks for
+    // the server default language or the HIBP check mode. No value is
+    // printed here because the done page's note says the same thing,
+    // with no value either -- not because this command runs before the
+    // console is reachable: a terminal on the host is not a public page.
+    println!();
+    println!(
+        "{}",
+        (t.setup_done_console_settings_note)(
+            t.settings_basic_default_lang,
+            &sui_id_web::layout::nav_path(sui_id_web::layout::NavItem::General, t),
+            t.settings_auth_hibp_section,
+            &sui_id_web::layout::nav_path(sui_id_web::layout::NavItem::SignInSettings, t),
+        )
+    );
     Ok(())
 }
 
@@ -1665,7 +1692,7 @@ pub(crate) async fn serve_dev(dev: DevArgs) -> Result<()> {
         let clock = sui_id_core::time::system_clock();
         dev_mode::apply_seed(&db, &clock, &setup_token, &seed).await?
     };
-    dev_mode::print_seed_summary(&seed, &outcome, &dev_bind);
+    dev_mode::print_seed_summary(&seed, &outcome, &dev_bind).await;
     let _ = outcome.admin_user_id;
 
     let _log_guard = crate::startup::init_tracing(&cfg.log);

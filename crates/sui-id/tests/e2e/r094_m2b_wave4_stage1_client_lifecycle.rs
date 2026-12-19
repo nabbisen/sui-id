@@ -49,7 +49,7 @@ async fn disable_client_through_the_admin_handler_revokes_tokens_and_is_audited(
     // backing row.
     refresh_step_up(&state, &session).await;
     let session_id: sui_id_shared::ids::SessionId = session.parse().expect("parse session id");
-    let actor = Actor::from_session(admin_id, Role::Admin, session_id)
+    let actor = Actor::from_session(admin_id, Role::Admin, session_id, true)
         .into_admin()
         .expect("admin actor");
     sui_id_core::admin::set_client_disabled(

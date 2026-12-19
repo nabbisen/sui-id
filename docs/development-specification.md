@@ -560,7 +560,8 @@ arm.
 ### 11.12 First-time setup
 
 - On first run, if uninitialised, the setup wizard launches
-  (welcome → admin → language → HIBP → done).
+  (welcome → admin → done; RFC 155's option C, `0.100.0`, shortened
+  this from the five-step welcome → admin → language → HIBP → done).
 - A one-time setup token is generated and **printed to stderr as a
   complete clickable URL** (v0.48.4):
   `Open the following URL: http://host:port/setup?token=…`. The
@@ -569,9 +570,13 @@ arm.
   where it is a hidden input.
 - The welcome page lets the operator pick the wizard's language
   explicitly.
-- The wizard creates the first admin, generates initial keys,
-  accepts basic configuration choices, and configures HIBP mode
-  (off / warn / block).
+- The wizard creates the first admin and generates initial keys. It
+  no longer asks for the server's default language or HIBP mode
+  (RFC 155's option C): every console account must hold a second
+  factor to use the admin console, and the wizard's administrator
+  never has one yet, so those two settings now live only in the
+  admin console (System → General; Sign-in → Sign-in settings), set
+  after a factor is enrolled.
 - Once complete, the system transitions to normal operation; the
   wizard endpoint is closed.
 

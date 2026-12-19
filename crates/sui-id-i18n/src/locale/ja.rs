@@ -209,12 +209,21 @@ pub static STRINGS_JA: Strings = Strings {
     setup_admin_confirm_label: "パスワード(確認)",
     setup_admin_submit: "管理者を作成",
     setup_done_title: "セットアップ完了",
-    setup_done_lede: "管理者アカウントの作成と初期署名キーの発行が完了しました。管理画面からシステムの設定を確認できます。",
+    setup_done_lede: "管理者アカウントの作成と初期署名キーの発行が完了しました。",
     setup_done_next_steps_title: "次のステップ",
     setup_done_next_step_register_clients: "OIDC クライアントを登録する。",
-    setup_done_next_step_enable_mfa: "パスキーや認証アプリで 2 段階認証を有効にする。",
+    setup_done_next_step_two_factor: "管理コンソールの利用にはアカウントの 2 段階認証が必要です。先に認証アプリやパスキーで設定してください。",
     setup_done_next_step_review_settings: "次に設定することは、ダッシュボードに一覧で表示されます。",
-    setup_done_enter_admin: "管理画面へ進む",
+    setup_done_console_settings_note: |default_lang,
+                                       default_lang_path,
+                                       hibp_section,
+                                       hibp_section_path| {
+        format!(
+            "「{default_lang}」は {default_lang_path}、「{hibp_section}」は {hibp_section_path} に\
+             あります。2 段階認証を設定した後に変更できます。"
+        )
+    },
+    setup_done_set_up_two_factor: "2 段階認証を設定する",
     setup_not_complete_title: "セットアップは完了していません",
     setup_not_complete_lede: "管理者アカウントの作成がまだ完了していません。セットアップを最初から始めてください。",
     setup_password_mismatch: "パスワードと確認用パスワードが一致しません。",
@@ -222,27 +231,6 @@ pub static STRINGS_JA: Strings = Strings {
     setup_invalid_token: "セットアップトークンが正しくありません。",
     password_breach_blocked: "このパスワードは過去のデータ漏洩で確認されています。別のものを選んでください。",
     setup_generic_failure: "セットアップに失敗しました。フォームを確認して再度お試しください。",
-
-    // RFC 012: Setup wizard — Language step
-    setup_step_lang: "言語",
-    setup_lang_title: "表示言語の設定",
-    setup_lang_lede: "管理画面とログイン画面に使用する言語を選択してください。あとから設定で変更できます。",
-    setup_lang_field_label: "表示言語",
-    setup_lang_default_note: "あとから管理画面の設定で変更できます。",
-    setup_lang_submit: "次へ",
-
-    // RFC 012: Setup wizard — HIBP step
-    setup_step_hibp: "セキュリティ",
-    setup_hibp_step_title: "パスワードセキュリティポリシー",
-    setup_hibp_step_lede: "Have I Been Pwned を使用して、既知の漏洩パスワードを検出できます。パスワードの先頭 5 文字のみを送信するため、プライバシーが守られます。",
-    setup_hibp_option_off: "無効",
-    setup_hibp_option_off_desc: "漏洩チェックを行いません。",
-    setup_hibp_option_warn: "警告（推奨）",
-    setup_hibp_option_warn_desc: "漏洩パスワードを警告しますが、設定は許可します。",
-    setup_hibp_option_block: "ブロック",
-    setup_hibp_option_block_desc: "既知の漏洩パスワードは拒否します。",
-    setup_hibp_step_default_note: "あとから管理画面の設定で変更できます。",
-    setup_hibp_step_submit: "次へ",
 
     // Step-up auth
     step_up_title: "再認証",
@@ -706,7 +694,11 @@ pub static STRINGS_JA: Strings = Strings {
     dashboard_warn_smtp: "パスワードリセットメールが無効です。システム → メール で SMTP を設定してください。",
     dashboard_warn_hibp: "パスワード漏洩チェックがオフです。次から変更できます：",
     dashboard_warn_cookie_insecure: "Cookie Secure フラグがオフです。本番環境では、設定ファイルの [server] で cookie_secure = true にしてください。",
-    dashboard_warn_admins_no_mfa: |n| format!("管理者{n}名にMFA未設定。"),
+    dashboard_warn_console_no_factor: |n| {
+        format!(
+            "2 段階認証が未設定の管理者または監査者が {n} 件あります。サインインはできますが、設定するまで管理コンソールは使えません。"
+        )
+    },
     dashboard_warn_old_signing_key: |age| {
         format!("最も古い署名鍵は{age}日経過 — ローテーション推奨。")
     },
@@ -750,7 +742,6 @@ pub static STRINGS_JA: Strings = Strings {
     users_label_username: "ユーザー名",
     users_label_display_name: "表示名（任意）",
     users_label_email: "メールアドレス（任意）",
-    users_create_needs_second_factor: "あなたには第二要素が設定されていません。アカウントは作成できますが、新しいユーザーがパスワードを決めるための復旧リンクの発行には、第二要素（パスキーまたは認証アプリ）が必要です。先にセキュリティ設定で設定してください。",
     users_create_password_note: "ここではパスワードを設定しません。アカウントを作成したあと、復旧リンクを発行します。ユーザー本人がそのリンクを開いて自分のパスワードを決めます。",
 
     // Admin: クライアント編集 (RFC 051)
@@ -890,6 +881,11 @@ pub static STRINGS_JA: Strings = Strings {
     confirm_role_change_impact_to_auditor: "すべての管理機能(監査ログを含む)への読み取り専用アクセスになります。何も変更できません。",
     confirm_role_change_impact_to_user: "セルフサービスのみのアクセスになります。監査ログを含め、すべての管理機能を失います。",
     confirm_role_change_button: "ロールを変更",
+    confirm_role_change_target_no_factor: |username| {
+        format!(
+            "{username} はまだ 2 段階認証を設定していません。設定すれば管理コンソールを使えるようになります。"
+        )
+    },
     confirm_reset_mfa_title: "2 段階認証をリセットしますか？",
     confirm_reset_mfa_impact: "ユーザーの TOTP 認証アプリとすべてのパスキーが削除されます。次回サインイン時に再登録が必要になります。",
     confirm_reset_mfa_reversibility: "この操作後、ユーザーは再登録できます。",
@@ -1211,6 +1207,8 @@ pub static STRINGS_JA: Strings = Strings {
     me_tab_sessions: "セッション",
     me_tab_language: "言語",
     me_overview_lede: "ご自身のアカウントの概要：2段階認証、パスキー、アクティブなセッション、最近のアクティビティ。",
+    me_overview_console_needs_factor: "管理コンソールの利用にはアカウントの 2 段階認証が必要です。下の認証アプリやパスキーで設定してください。",
+    me_console_removal_warning: "削除すると、管理コンソールの利用時に再度 2 段階認証の設定が必要になります。",
     me_overview_section_status: "セキュリティ状態",
     me_overview_section_activity: "最近のアクティビティ",
     me_overview_activity_caption: |n| format!("最新 {n} 件を表示中。"),
@@ -1301,7 +1299,6 @@ pub static STRINGS_JA: Strings = Strings {
     recovery_refused_target_disabled: "このユーザーは無効化されています。先にアカウントを有効化してください。",
     recovery_refused_target_deleted: "このユーザーは削除されています。",
     recovery_refused_throttled: "1 時間に発行できる復旧リンクの上限に達しました。しばらくしてからもう一度お試しください。",
-    recovery_refused_needs_second_factor: "復旧リンクを発行するには、あなた自身に第二要素（認証アプリまたはパスキー）が設定されている必要があります。セキュリティ設定で設定してから、もう一度お試しください。",
 
     // RFC 096-B2 S5: フェデレーションプロバイダー管理画面。
     federation_providers_title: "フェデレーションプロバイダー",

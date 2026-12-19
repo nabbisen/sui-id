@@ -1055,6 +1055,15 @@ Two non-obvious choices:
   so a CSRFed completion attempt cannot waste a legitimate
   user's pending challenge.
 
+**2026-12-18 — since `0.100.0`** ([RFC
+155](../rfcs/accepted/155-every-console-account-holds-a-second-factor.md)
+D2), every admin console action needs a second factor, checked at
+the console door before any of this runs. A console account always
+holds one by the time it reaches a step-up gate, so the
+first-factor fallback above (a password proof, or re-proving at an
+upstream provider) is now reached only by a plain user's own
+self-service actions, never by an administrator or auditor.
+
 ## 3.6 User-enumeration neutrality
 
 `/forgot-password`, the login endpoint, and the admin
@@ -1333,17 +1342,21 @@ A short FAQ. Source-level evidence is in
 
 > *Q: Is MFA mandatory?*
 >
-> No. A second factor is optional for every account; there
-> is no setting, per-user or otherwise, that requires one.
-> Step-up (5-minute freshness window) gates the most
-> dangerous admin operations whether or not a user has MFA
-> enrolled (3.5): one with a second factor proves it there;
-> one without steps up with a first-factor proof instead — a
-> password for a local or directory account (RFC 154 D1), or
-> re-proving itself at its upstream provider for a federated
-> one (RFC 154 stage 2, D4; §3.5's dated entry above).
-> Requiring a second factor of administrators is recommended
-> as the next RFC after 154 (RFC 154 §8).
+> For a plain user, no — a second factor is optional, and
+> there is no setting that requires one. For an administrator
+> or auditor account, yes, to use the admin console: the
+> console refuses every page and command for a console-role
+> account with no second factor, local, directory, or
+> federated alike (RFC 155 D1/D2/D5), redirecting it to set
+> one up on its own account page instead. Sign-in itself still
+> succeeds either way. Step-up (5-minute freshness window)
+> still gates the most dangerous admin operations the same as
+> before (3.5): since a console account now always holds a
+> second factor by the time it reaches one of those, the
+> first-factor step-up proof described there (a password, or
+> re-proving at an upstream provider) is now reached only by a
+> plain user's own self-service actions, never by an
+> administrator or auditor.
 
 > *Q: How does sui-id integrate with HSMs?*
 >

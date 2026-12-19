@@ -175,6 +175,23 @@ impl CoreError {
             Self::Protocol { .. } => ApiErrorCode::Protocol,
             Self::Store(sui_id_store::StoreError::NotFound) => ApiErrorCode::NotFound,
             Self::Store(sui_id_store::StoreError::Conflict) => ApiErrorCode::Conflict,
+            // RFC 155 D2/R2, H1 (the architect's F1/F3/P1/H1 check,
+            // 2026-12-16, §2): the response a user-role account gets at
+            // the console door today -- the same refusal, whether the
+            // door caught it before any command ran, or a command's own
+            // commit-layer check caught it because the role moved off
+            // `Admin` after the door already let the request through.
+            Self::Store(sui_id_store::StoreError::ConsoleRoleRequired) => ApiErrorCode::Forbidden,
+            // RFC 155 D2/R2, H1 (the architect's H1-HTTP check, 2026-12-16,
+            // §1 M1): `html_error_response`'s redirect to
+            // `/me/security/overview` only fires for an HTML error with no
+            // forced status -- every other representation (JSON today: the
+            // OIDC and registration handlers) falls through to `api_code()`,
+            // which had no arm of its own for this variant and so landed on
+            // the generic `Store(_) => Internal` below. A refused
+            // administrator must never be answered -- or logged -- as the
+            // server's own failure.
+            Self::Store(sui_id_store::StoreError::ConsoleFactorRequired) => ApiErrorCode::Forbidden,
             Self::Store(_) | Self::Password | Self::Jwt | Self::Internal | Self::ConfigError(_) => {
                 ApiErrorCode::Internal
             }

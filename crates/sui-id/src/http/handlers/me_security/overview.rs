@@ -214,10 +214,14 @@ async fn render_email_change_form_page(
     let user = sui_id_store::repos::users::get(&app.db, user_id)
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+    let holds_second_factor = sui_id_store::repos::users::holds_second_factor(&app.db, user_id)
+        .await
+        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
     let shell = MeShellData {
         username: user.username,
         role: user.role,
         active_tab: MeTab::Overview,
+        holds_second_factor,
     };
     let token = csrf::ensure_token(jar);
     let resp = axum::response::Html(sui_id_web::render_me_email_change_form(
@@ -299,10 +303,14 @@ pub async fn email_change_confirm_screen_post(
     let user = sui_id_store::repos::users::get(&app.db, ctx.user_id)
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+    let holds_second_factor = sui_id_store::repos::users::holds_second_factor(&app.db, ctx.user_id)
+        .await
+        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
     let shell = MeShellData {
         username: user.username.clone(),
         role: user.role,
         active_tab: MeTab::Overview,
+        holds_second_factor,
     };
     let token = csrf::ensure_token(&jar);
     let resp = axum::response::Html(sui_id_web::render_me_email_change_confirm(
@@ -500,11 +508,6 @@ async fn render_overview_with_flash(
     let email_verification = email_verification_display(&app.db, &user).await;
     let pending_email_change = pending_email_change_display(&app.db, user_id, app).await;
     let smtp_is_enabled = smtp_enabled(&app.db).await;
-    let shell = MeShellData {
-        username: user.username.clone(),
-        role: user.role,
-        active_tab: MeTab::Overview,
-    };
     let totp_enabled = user_totp::get(&app.db, user_id)
         .await
         .ok()
@@ -515,6 +518,15 @@ async fn render_overview_with_flash(
         sui_id_store::repos::user_webauthn_credentials::count_for_user(&app.db, user_id)
             .await
             .unwrap_or(0);
+    let holds_second_factor = sui_id_store::repos::users::holds_second_factor(&app.db, user_id)
+        .await
+        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+    let shell = MeShellData {
+        username: user.username.clone(),
+        role: user.role,
+        active_tab: MeTab::Overview,
+        holds_second_factor,
+    };
     let active_session_count = sessions::list_active_for_user(&app.db, user_id)
         .await
         .map(|v| v.len())

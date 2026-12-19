@@ -6,17 +6,59 @@ use sui_id_store::crypto::MasterKey;
 use sui_id_store::models::Role;
 
 fn admin_actor_for(user_id: UserId) -> crate::actor::AdminActor {
-    Actor::from_session(user_id, Role::Admin, SessionId::new())
+    Actor::from_session(user_id, Role::Admin, SessionId::new(), true)
         .into_admin()
         .expect("admin actor")
+}
+
+/// RFC 155 D2: `create_user`'s subject is always the new row, never the
+/// actor, so every success-path call here is checked -- `admin_actor_for`
+/// above types the actor as holding a factor, but `class_a_body` re-reads
+/// `user_totp` for a real row, which an arbitrary `UserId::new()` never
+/// has. A genuine admin row plus a seeded factor, for the two tests that
+/// reach the transaction; the refusal tests above never do.
+async fn real_admin_actor(db: &Database) -> crate::actor::AdminActor {
+    let user_id = UserId::new();
+    let now = chrono::Utc::now();
+    sui_id_store::repos::users::create(
+        db,
+        &sui_id_store::models::UserRow {
+            email_verified_address: None,
+            id: user_id,
+            username: format!("admin-{user_id}"),
+            display_name: None,
+            is_admin: true,
+            role: Role::Admin,
+            last_login_at: None,
+            is_disabled: false,
+            is_deleted: false,
+            user_uuid: uuid::Uuid::new_v4(),
+            created_at: now,
+            updated_at: now,
+            failed_login_count: 0,
+            locked_until: None,
+            source: sui_id_store::models::UserSource::Local,
+            external_stable_id: None,
+            email: None,
+            preferred_lang: None,
+            email_normalized: None,
+            email_verified_at: None,
+        },
+    )
+    .await
+    .expect("create admin user");
+    sui_id_store::repos::user_totp::seed_enabled(db, user_id, b"create-user-fixture-totp", now)
+        .await
+        .expect("seed a second factor");
+    admin_actor_for(user_id)
 }
 
 #[tokio::test]
 async fn create_user_allocates_fresh_user_id_not_actor_id() {
     let db = Database::open_in_memory(MasterKey::generate()).expect("db");
     let clock = system_clock();
-    let actor_id = UserId::new();
-    let actor = admin_actor_for(actor_id);
+    let actor = real_admin_actor(&db).await;
+    let actor_id = actor.user_id();
 
     let created = create_user(
         &db,
@@ -113,7 +155,7 @@ async fn create_user_refuses_a_non_mailbox_shaped_email() {
 async fn create_user_accepts_a_clean_email() {
     let db = Database::open_in_memory(MasterKey::generate()).expect("db");
     let clock = system_clock();
-    let actor = admin_actor_for(UserId::new());
+    let actor = real_admin_actor(&db).await;
 
     let created = create_user(
         &db,

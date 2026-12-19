@@ -48,6 +48,11 @@ async fn admin_actor_for(db: &Database) -> crate::actor::AdminActor {
     )
     .await
     .expect("create admin user");
+    // RFC 155 D2: the commit-time check reads the real `user_totp` row,
+    // not this actor's own `holds_second_factor` flag below.
+    sui_id_store::repos::user_totp::seed_enabled(db, user_id, b"pending-change-fixture-totp", now)
+        .await
+        .expect("seed a second factor");
     let session_id = SessionId::new();
     let row = sui_id_store::models::SessionRow {
         id: session_id,
@@ -57,7 +62,9 @@ async fn admin_actor_for(db: &Database) -> crate::actor::AdminActor {
         revoked_at: None,
         auth_methods: vec![sui_id_shared::AuthMethod::Pwd],
         last_step_up_at: Some(now),
-        last_step_up_method: Some("password".to_owned()),
+        // RFC 155 D2/RFC 154 D1: the password fallback no longer
+        // applies once the account holds a real factor (seeded above).
+        last_step_up_method: Some("totp".to_owned()),
         last_used_at: None,
         authenticated_at: now,
         authenticated_by: sui_id_store::models::SignInTimeSource::Credential,
@@ -65,7 +72,7 @@ async fn admin_actor_for(db: &Database) -> crate::actor::AdminActor {
     sui_id_store::commands::sign_in_with_password(db, row, None)
         .await
         .expect("seed stepped-up session");
-    Actor::from_session(user_id, Role::Admin, session_id)
+    Actor::from_session(user_id, Role::Admin, session_id, true)
         .into_admin()
         .expect("admin actor")
 }

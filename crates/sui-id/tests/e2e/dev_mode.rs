@@ -113,11 +113,29 @@ async fn dev_mode_flag_overrides_apply_to_seed() {
         .await
         .expect("apply");
 
-    // Login as admin with the overridden password should succeed.
-    let result = sui_id_core::session::login(&db, &clock, "admin", "hunter2-and-then-some", 0)
-        .await
-        .expect("admin login");
-    let _ = result;
+    // Login as admin with the overridden password should succeed --
+    // RFC 155 D6/item 9: the dev-mode admin always holds a seeded
+    // factor, so the password-only `login` wrapper (which assumes
+    // none) would read a correct password as `Unauthenticated`.
+    // `login_with_mfa` reports the password check on its own.
+    let login_outcome = sui_id_core::session::login_with_mfa(
+        &db,
+        &clock,
+        "admin",
+        "hunter2-and-then-some",
+        0,
+        sui_id_core::session::SessionAudience::Any,
+        None,
+    )
+    .await
+    .expect("admin login");
+    assert!(
+        matches!(
+            login_outcome,
+            sui_id_core::session::LoginOutcome::MfaRequired { .. }
+        ),
+        "the seeded admin holds a factor, so a correct password must ask for it"
+    );
 
     // The first client's effective secret is the override.
     assert_eq!(
@@ -167,10 +185,27 @@ client_secret = "api-secret-strong"
         .await
         .expect("apply");
 
-    // Admin login works.
-    let _ = sui_id_core::session::login(&db, &clock, "ops", "ops-pw-strong-enough", 0)
-        .await
-        .expect("admin login");
+    // Admin login works -- RFC 155 D6/item 9: this admin also holds a
+    // seeded factor, so `login_with_mfa` reports the password check,
+    // same reasoning as `dev_mode_flag_overrides_apply_to_seed` above.
+    let login_outcome = sui_id_core::session::login_with_mfa(
+        &db,
+        &clock,
+        "ops",
+        "ops-pw-strong-enough",
+        0,
+        sui_id_core::session::SessionAudience::Any,
+        None,
+    )
+    .await
+    .expect("admin login");
+    assert!(
+        matches!(
+            login_outcome,
+            sui_id_core::session::LoginOutcome::MfaRequired { .. }
+        ),
+        "the seeded admin holds a factor, so a correct password must ask for it"
+    );
 
     // u1 exists, alice and bob do NOT.
     let _u1 = sui_id_store::repos::users::find_by_username(&db, "u1")
@@ -262,4 +297,64 @@ async fn dev_mode_seed_stores_hibp_mode_off() {
         .await
         .expect("settings");
     assert_eq!(settings.hibp_mode, sui_id_store::models::HibpMode::Off);
+}
+
+/// RFC 155 series check (2026-12-17), F15's D6 row: the seeded factor is
+/// no good to an administrator stepping into a fresh dev instance for
+/// the first time unless the secret printed at startup -- taken from
+/// `seed_summary_lines` itself (RFC 155 F28), not from
+/// `DEV_ADMIN_TOTP_SECRET_B32` directly, so a summary that printed the
+/// wrong secret (or none) would fail this test instead of passing it
+/// unnoticed -- actually computes a code the real sign-in accepts,
+/// through the real HTTP login (not the pure `login_with_mfa` check
+/// the other tests here use), reaching the console afterward.
+#[tokio::test]
+async fn dev_mode_printed_secret_completes_sign_in_and_reaches_the_console() {
+    use super::common::{app_over_db, login_with_totp};
+    use axum::body::Body;
+    use axum::http::{Method, Request, StatusCode, header};
+    use sui_id::build_router;
+    use sui_id::dev_mode::{DevSeed, SeedOutcome, apply_seed, open_dev_db, seed_summary_lines};
+    use tower::ServiceExt;
+
+    let db = open_dev_db(None).expect("open in-memory dev db");
+    let setup_token = "test-dev-setup-token";
+    let seed = DevSeed::default();
+    let clock = sui_id_core::time::system_clock();
+    let outcome: SeedOutcome = apply_seed(&db, &clock, setup_token, &seed)
+        .await
+        .expect("apply_seed");
+
+    let printed_secret = seed_summary_lines(&seed, &outcome, "127.0.0.1:0")
+        .await
+        .iter()
+        .find_map(|line| line.strip_prefix("admin totp (base32)\t"))
+        .expect("the summary prints the admin totp (base32) line")
+        .to_owned();
+
+    let (state, _mailer) = app_over_db(db);
+    let session = login_with_totp(
+        &state,
+        &seed.admin.username,
+        &seed.admin.password,
+        &printed_secret,
+    )
+    .await;
+
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/admin")
+                .header(header::COOKIE, format!("sui_id_session={session}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("get /admin");
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "the seeded admin, having stepped up with the printed secret, reaches the console"
+    );
 }

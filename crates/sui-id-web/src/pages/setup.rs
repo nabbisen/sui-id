@@ -4,27 +4,19 @@ use leptos::prelude::*;
 
 mod admin;
 mod done;
-mod hibp;
-mod lang;
 mod welcome;
 
 pub use admin::*;
 pub use done::*;
-pub use hibp::*;
-pub use lang::*;
 pub use welcome::*;
 
 pub(super) fn setup_step_indicator(active: usize, lang: sui_id_i18n::Locale) -> impl IntoView {
-    // Five labelled dots showing which step the operator is on.
-    // Steps are: Welcome(0), Admin(1), Language(2), HIBP(3), Done(4).
+    // Three labelled dots showing which step the operator is on.
+    // Steps are: Welcome(0), Admin(1), Done(2). RFC 155's option C
+    // (`0.100.0`) removed the language and HIBP-mode steps that used
+    // to sit between Admin and Done.
     let t = lang.strings();
-    let labels = [
-        t.setup_step_welcome,
-        t.setup_step_admin,
-        t.setup_step_lang,
-        t.setup_step_hibp,
-        t.setup_step_done,
-    ];
+    let labels = [t.setup_step_welcome, t.setup_step_admin, t.setup_step_done];
     let dots: Vec<_> = labels
         .iter()
         .enumerate()

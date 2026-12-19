@@ -142,7 +142,7 @@ async fn admin_actor(state: &AppState, session_cookie: &str) -> (UserId, Session
     let user = sui_id_store::repos::users::get(&state.db, user_id)
         .await
         .expect("get admin user");
-    let admin = Actor::from_session(user_id, user.role, session_id)
+    let admin = Actor::from_session(user_id, user.role, session_id, true)
         .into_admin()
         .unwrap_or_else(|_| panic!("the setup-wizard user must be Role::Admin"));
     (user_id, session_id, admin)

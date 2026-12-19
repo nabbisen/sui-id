@@ -1,0 +1,21 @@
+error[E0599]: the associated function or constant `for_actor_on` exists for struct `AuthorizedCommandContext<U01>`, but its trait bounds were not satisfied
+  --> tests/compile_fail/for_actor_on_requires_self_service_command.rs:20:46
+   |
+20 |     let _ = AuthorizedCommandContext::<U01>::for_actor_on(UserId::new(), UserId::new(), None);
+   |                                              ^^^^^^^^^^^^ associated function or constant cannot be called on `AuthorizedCommandContext<U01>` due to unsatisfied trait bounds
+   |
+  ::: src/registry.rs
+   |
+   |         pub struct $command_ty;
+   |         ----------------------- doesn't satisfy `U01: SelfServiceCommand`
+   |
+note: if you're trying to build a new `AuthorizedCommandContext<U01>`, consider using `AuthorizedCommandContext::<C>::for_authorized_actor` which returns `AuthorizedCommandContext<_>`
+  --> src/registry.rs
+   |
+   | /     pub fn for_authorized_actor(
+   | |         actor: sui_id_shared::ids::UserId,
+   | |         request_id: Option<String>,
+   | |     ) -> Self {
+   | |_____________^
+   = note: the following trait bounds were not satisfied:
+           `U01: SelfServiceCommand`

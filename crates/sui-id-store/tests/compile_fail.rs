@@ -203,14 +203,25 @@ fn compile_fail_rusqlite_load_extension_feature_must_stay_off() {
     t.compile_fail("tests/compile_fail/rusqlite_load_extension_feature_must_stay_off.rs");
 }
 
-/// RFC 156 D1: no first-run window without a genuine first run.
-/// `InitialAdminCreated::new` is `pub(crate)` (E0624, "associated function
-/// is private" — a different wording than the bare E0603 the module-level
-/// `pub(crate)` functions above raise, since this one is an associated
-/// function on a `pub` type). Ungated: checked directly against the
-/// toolchain this fixture was added on.
+// `compile_fail_initial_admin_created_is_private` (RFC 156 D1) tested
+// `InitialAdminCreated::new`'s `pub(crate)` constructor. RFC 155's
+// option C (`0.100.0`) removed the type along with S12 and the
+// first-run window it proved -- deleted with it, not rewritten: there
+// is no successor type to guard.
+
+/// RFC 155 D2/Q2 (the stop-report answer, 2026-12-15, §3): see the
+/// fixture's own comment. The negative twin of
+/// `compile_fail_admin_command_forbidden_cannot_use_system_actor` above,
+/// for `for_actor_on`/`SelfServiceCommand` instead of
+/// `for_system_actor`/`SystemPrincipalPermitted`.
+///
+/// Gated the same way and for the same reason as
+/// `compile_fail_system_principal_forbidden_cannot_use_system_actor`
+/// above (`:50-64`): E0599's wording crosses the 1.95/1.96 boundary, and
+/// this fixture's pinned `.stderr` holds the 1.96 wording.
+#[rustversion::attr(before(1.96), ignore)]
 #[test]
-fn compile_fail_initial_admin_created_is_private() {
+fn compile_fail_for_actor_on_requires_self_service_command() {
     let t = trybuild::TestCases::new();
-    t.compile_fail("tests/compile_fail/initial_admin_created_is_private.rs");
+    t.compile_fail("tests/compile_fail/for_actor_on_requires_self_service_command.rs");
 }

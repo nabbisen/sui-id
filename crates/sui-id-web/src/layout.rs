@@ -3,14 +3,17 @@
 //! Composes the design tokens (`tokens.rs`) and component styles
 //! (`components.rs`) and adds:
 //!
-//! - External scripts (`/static/theme-init.js`, `/static/copy.js`)
-//!   loaded with `defer`. The theme init script resolves the user's
-//!   theme choice from `localStorage` *as soon as the DOM is parsed*
-//!   and sets `data-theme` on `<html>` before the visible body is
-//!   painted, avoiding a flash of unthemed content (FOUT). Earlier
-//!   versions used inline `<script>` blocks for this; v0.48.1 moved
-//!   them to external files because CSP `script-src 'self'` blocks
-//!   inline JS.
+//! - External scripts (`/static/theme-init.js`, `/static/copy.js`,
+//!   `/static/confirm.js`) loaded with `defer`. The theme init script
+//!   resolves the user's theme choice from `localStorage` *as soon as
+//!   the DOM is parsed* and sets `data-theme` on `<html>` before the
+//!   visible body is painted, avoiding a flash of unthemed content
+//!   (FOUT). Earlier versions used inline `<script>` blocks for this;
+//!   v0.48.1 moved them to external files because CSP `script-src
+//!   'self'` blocks inline JS. `confirm.js` (RFC 155 F23) is the same
+//!   fix applied to an inline `onsubmit` event-handler attribute,
+//!   which the same rule also blocks -- a confirming form now carries
+//!   a `data-confirm` attribute instead.
 //! - The admin console's grouped sidebar (RFC 149 §1), with the
 //!   account menu and the version at its foot, for [`Chrome::Console`];
 //!   a slim top bar with the account menu alone, for [`Chrome::Account`].
@@ -145,6 +148,14 @@ impl NavGroup {
     }
 }
 
+/// Where an item sits in the console's own menu, as a sentence can
+/// state it: `item.group()`'s label, then its own (RFC 155's F5-F10
+/// check, F11) -- so a sentence naming where to find a setting asks the
+/// menu, rather than copying its grouping by hand.
+pub fn nav_path(item: NavItem, t: &'static sui_id_i18n::Strings) -> String {
+    format!("{} \u{2192} {}", item.group().label(t), item.label(t))
+}
+
 /// RFC 144, *Refresh*: the navigation **is** the signed-in person's
 /// name, or there is no navigation — there is no state where a page
 /// shows navigation to someone the type system cannot name. Replaces
@@ -166,9 +177,11 @@ pub enum Chrome {
     /// chrome without naming its place in the navigation.
     Console { username: String, item: NavItem },
     /// The console's chrome on the person's own pages (`/me`, and the
-    /// forced MFA-setup and password-change pages) for someone who can
-    /// read the console: the same sidebar, with no item current, since
-    /// these pages belong to the account menu, not to a group.
+    /// password-change page) for someone who can read the console and
+    /// holds a second factor (RFC 155 D2): the same sidebar, with no
+    /// item current, since these pages belong to the account menu, not
+    /// to a group. There is no "forced MFA-setup" page; the setup
+    /// page's one caller is `me_security/mfa.rs`'s own tab.
     ConsolePersonal { username: String },
     /// RFC 144 N2c: a signed-in person outside the console (`role`
     /// cannot read the admin console) — the account menu alone, with no
@@ -180,11 +193,18 @@ pub enum Chrome {
 
 impl Chrome {
     /// Chosen by the same predicate the console's own gate uses
-    /// ([`sui_id_store::models::Role::can_read_admin`],
-    /// `CurrentAdminOrAuditor`'s check), so the navigation offered and
-    /// the access allowed cannot disagree.
-    pub fn for_person(username: String, role: sui_id_store::models::Role) -> Self {
-        if role.can_read_admin() {
+    /// ([`sui_id_store::models::Role::can_read_admin`] and, RFC 155 D2,
+    /// `holds_second_factor` -- `CurrentAdminOrAuditor`'s own checks),
+    /// so the navigation offered and the access allowed cannot
+    /// disagree. A console account with no factor gets
+    /// [`Self::Account`], the same as a plain user: nothing offered
+    /// that the door would then refuse.
+    pub fn for_person(
+        username: String,
+        role: sui_id_store::models::Role,
+        holds_second_factor: bool,
+    ) -> Self {
+        if role.can_read_admin() && holds_second_factor {
             Self::ConsolePersonal { username }
         } else {
             Self::Account { username }
@@ -229,6 +249,7 @@ pub fn Shell(
                 <style>{stylesheet}</style>
                 <script src="/static/theme-init.js"></script>
                 <script src="/static/copy.js" defer></script>
+                <script src="/static/confirm.js" defer></script>
             </head>
             <body>
                 <a href="#main-content" class="skip-link">

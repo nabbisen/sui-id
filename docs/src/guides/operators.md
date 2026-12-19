@@ -639,23 +639,31 @@ After `setup` exits with code 0, start the server normally with
    ```
 
 2. Open the `/setup` URL in a browser. The setup wizard runs in
-   five steps (RFC 012):
+   three steps (RFC 155's option C, `0.100.0`, shortened this from
+   RFC 012's original five):
 
    - **Step 1 — welcome**: a brief description and a "begin" button.
    - **Step 2 — admin form**: paste the setup token, choose a
      username, optionally an email and display name, and pick a
      password (12 characters or more) entered twice.
-   - **Step 3 — display language**: choose Japanese or English for
-     the admin panel and login screens (default: Japanese). You can
-     change this after setup in the admin settings.
-   - **Step 4 — password security policy**: choose an HIBP mode
-     (`off` / `warn` / `block`; default: `warn`). You can change this
-     later from *Sign-in settings*: raising it saves immediately;
-     lowering it asks for a confirmation and a fresh step-up first.
-   - **Step 5 — done**: confirmation that the admin account exists
+   - **Step 3 — done**: confirmation that the admin account exists
      and the first signing key has been generated. The wizard logs
-     you in automatically; the "管理画面へ進む" button lands you
-     on `/admin`.
+     you in automatically, but the admin console stays closed until
+     the account holds two-factor authentication (RFC 155 D2) — the
+     "2 段階認証を設定する" button lands you on `/me/security/overview`,
+     the same account page every factor-less console request is sent
+     to, to set it up.
+
+   The wizard no longer asks for the server's default language or
+   the password-breach check — every console account must hold
+   two-factor authentication to use the admin console, and the
+   wizard's administrator never has it yet, so neither setting
+   belongs in the wizard any more. The done page names both: *Server
+   default language* is under **System → General**, and *Password
+   breach check* is under **Sign-in → Sign-in settings**, once
+   you've set up two-factor authentication. Raising the password-
+   breach check's mode saves immediately; lowering it asks for a
+   confirmation and a fresh step-up first.
 
    The setup token only exists for the lifetime of this process —
    if you restart before finishing setup, you'll see a fresh token.

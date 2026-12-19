@@ -378,7 +378,7 @@ pub fn render_dashboard(
                                     <li>{(t.dashboard_warn_outbox_stuck)(outbox_stuck_count)}</li>
                                 })}
                                 {(admins_without_mfa > 0).then(|| view! {
-                                    <li>{(t.dashboard_warn_admins_no_mfa)(admins_without_mfa)}</li>
+                                    <li>{(t.dashboard_warn_console_no_factor)(admins_without_mfa)}</li>
                                 })}
                                 {old_key_warning.map(|age| view! {
                                     <li>{(t.dashboard_warn_old_signing_key)(age)}</li>

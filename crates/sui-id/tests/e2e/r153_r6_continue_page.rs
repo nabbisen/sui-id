@@ -158,8 +158,8 @@ async fn e1_login_post_to_an_oauth2_next_walks_to_the_client() {
     // RFC 155 D2: this test POSTs a raw username/password and expects
     // the continue page straight back -- no MFA-challenge handling, and
     // its own point is the continue-page redirect shape, not MFA.
-    let session = complete_setup_and_login_without_second_factor(&state).await;
-    let (client_id, _secret) = create_client(&state, &session).await;
+    let _session = complete_setup_and_login_without_second_factor(&state).await;
+    let (client_id, _secret) = create_client_no_admin(&state).await;
     let (_verifier, challenge) = pkce_pair();
     let next = authorize_url(&client_id, &challenge, "");
 
@@ -606,7 +606,7 @@ async fn e1_login_success_audit_row_is_identical_whichever_response_it_took() {
     // expecting `auth.login.success` straight back -- no MFA-challenge
     // handling, and the account's own factor state isn't this test's
     // point (the audit row's shape, independent of the response taken).
-    let session_a = complete_setup_and_login_without_second_factor(&state).await;
+    let _session_a = complete_setup_and_login_without_second_factor(&state).await;
     let user_id = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await
         .expect("user")
@@ -636,7 +636,7 @@ async fn e1_login_success_audit_row_is_identical_whichever_response_it_took() {
 
     // The same account, signing in again, but to an /oauth2/ next --
     // the continue page this time.
-    let (client_id, _secret) = create_client(&state, &session_a).await;
+    let (client_id, _secret) = create_client_no_admin(&state).await;
     let (_verifier, challenge) = pkce_pair();
     let next = authorize_url(&client_id, &challenge, "");
     let body = format!(

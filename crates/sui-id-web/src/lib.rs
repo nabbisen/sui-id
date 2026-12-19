@@ -15,6 +15,9 @@
 pub mod components;
 pub mod doc_links;
 pub mod layout;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod no_inline_handlers;
 pub mod pages;
 pub mod tokens;
 
@@ -164,8 +167,6 @@ pub use pages::{
     render_settings_security,
     render_setup_admin,
     render_setup_done,
-    render_setup_hibp,
-    render_setup_lang,
     render_setup_welcome,
     render_signing_keys,
     render_step_up,

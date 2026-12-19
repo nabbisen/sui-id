@@ -893,10 +893,13 @@ fn authenticated_post_routes_match_the_step_up_routes_contract() {
 ///
 /// `ungated` is not also asserted to omit `ctx.session_id`: several ungated
 /// handlers reference it for reasons unrelated to the command-re-check
-/// pattern -- `setup::lang_post`/`hibp_post` pass it to
-/// `require_first_run_window`, and `step_up::webauthn_finish` and
+/// pattern -- `step_up::webauthn_finish` and
 /// `federation::start_federated_step_up` use it to mark the session that is
-/// itself the step-up mechanism being driven. A blanket "neither" check
+/// itself the step-up mechanism being driven. (RFC 155's option C,
+/// `0.100.0`, removed `setup::lang_post`/`hibp_post`'s own former use of
+/// this pattern along with `require_first_run_window` -- the two handlers
+/// are plain, parameter-free redirects now, out of this contract's scope
+/// entirely.) A blanket "neither" check
 /// would fail on these, not on a real regression, so `command` is
 /// distinguished from `ungated` by its own positive assertion (`ctx.session_id`
 /// present) and, in the TOML, by being hand-limited to the two client routes.
@@ -1706,7 +1709,7 @@ async fn door_me_security_mfa_enroll_confirm() {
     make_step_up_stale(&state, &session).await;
     let before = audit_count(&state).await;
     let csrf = fetch_csrf(&state, &session).await;
-    let stale_code = a_code_no_window_accepts(&secret).await;
+    let stale_code = a_code_no_window_accepts(&state, &secret).await;
     let resp = post(
         &state,
         "/me/security/mfa/enroll/confirm",

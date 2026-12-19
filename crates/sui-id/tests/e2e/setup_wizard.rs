@@ -7,7 +7,7 @@
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
-use sui_id::{AppState, build_router};
+use sui_id::build_router;
 
 use super::common::*;
 use tower::ServiceExt;
@@ -120,10 +120,10 @@ async fn setup_admin_post_creates_admin_with_email_and_redirects_to_done() {
         .get(header::LOCATION)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    // RFC 012: admin step now redirects to /setup/lang (language picker)
-    // instead of /setup/done.
-    assert_eq!(location, "/setup/lang");
-    // Session cookie was set so subsequent wizard steps are authenticated.
+    // RFC 155's option C (`0.100.0`): the admin step now redirects
+    // straight to /setup/done -- the language and HIBP steps are gone.
+    assert_eq!(location, "/setup/done");
+    // Session cookie was set so the operator lands in the console already signed in.
     assert!(extract_set_cookie(resp.headers(), "sui_id_session").is_some());
 
     // The email was persisted on the user row.
@@ -223,7 +223,130 @@ async fn setup_done_renders_after_initialization() {
     let bytes = read_body(resp.into_body()).await;
     let body = String::from_utf8_lossy(&bytes);
     assert!(body.contains("セットアップ完了"));
-    assert!(body.contains(r#"href="/admin""#));
+    // RFC 155 D2/D3: the done page's button goes to `/me/security/overview`,
+    // the same page and the same line D2 sends every factor-less console
+    // request to, not the admin console -- the console refuses a console
+    // account with no factor, and the wizard's administrator never has
+    // one yet.
+    assert!(body.contains(r#"href="/me/security/overview""#));
+}
+
+/// Removes `<style>...</style>` and `<script>...</script>` blocks, so a
+/// plain substring check against the remaining text isn't tripped up by
+/// the page's own embedded CSS/JS (RFC 155's interim check, F9: a
+/// `!body.contains("block")` check once false-failed on a CSS comment
+/// reading "...the override block below...").
+fn strip_style_and_script(html: &str) -> String {
+    fn strip_blocks(input: &str, open: &str, close: &str) -> String {
+        let mut out = String::new();
+        let mut rest = input;
+        while let Some(start) = rest.find(open) {
+            out.push_str(&rest[..start]);
+            match rest[start..].find(close) {
+                Some(end) => rest = &rest[start + end + close.len()..],
+                None => return out,
+            }
+        }
+        out.push_str(rest);
+        out
+    }
+    strip_blocks(
+        &strip_blocks(html, "<style", "</style>"),
+        "<script",
+        "</script>",
+    )
+}
+
+/// RFC 155's option C (`0.100.0`), RFC 155 §6 "the done page shows no
+/// value": the done page names the two console settings the wizard no
+/// longer asks for, but never their value -- `/setup/done` needs no
+/// sign-in, and a value here would leak the HIBP mode to anyone. Set
+/// HIBP mode to a value distinct from the default (`warn`) before
+/// rendering, so a mutation that started showing it would be caught by
+/// name.
+///
+/// Mutation run by hand (RFC 155's interim check, F9): in `render_setup_
+/// done`, added `<li>{t.settings_auth_hibp_block_label}</li>` statically
+/// to the next-steps list (no change to `done_get` needed -- the label
+/// is static, not derived from the stored mode, which was enough to
+/// show up in `body`). This test failed at the "the done page must not
+/// show the HIBP mode's own label" assertion; reverted `render_setup_
+/// done` afterward.
+///
+/// Second mutation run by hand (F11): in `done.rs`, passed
+/// `t.nav_group_security` in place of `&nav_path(NavItem::General, t)`.
+/// This test failed at the "expected the console-settings note
+/// verbatim" assertion -- the full-note check, not the narrower
+/// `nav_path`-only one below it; reverted `done.rs` afterward.
+#[tokio::test]
+async fn setup_done_names_the_console_settings_but_shows_no_value() {
+    let state = test_app();
+    let _ = complete_setup_and_login(&state).await;
+    sui_id_store::repos::server_settings::update_hibp_mode(
+        &state.db,
+        sui_id_store::models::HibpMode::Block,
+        state.clock.now(),
+    )
+    .await
+    .expect("seed hibp mode");
+    let resp = build_router(state)
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/setup/done")
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("done");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = read_body(resp.into_body()).await;
+    let body = String::from_utf8_lossy(&bytes);
+    let text = strip_style_and_script(&body);
+    let t = sui_id_i18n::Locale::Ja.strings();
+    // The exact note the done page renders names both settings, by the
+    // console's own existing headings, with no value interpolated in --
+    // computed the same way `render_setup_done` does, so a mutation that
+    // started interpolating the stored HIBP mode into this call would
+    // produce a different string than what's actually on the page.
+    let language_path = sui_id_web::layout::nav_path(sui_id_web::layout::NavItem::General, t);
+    let hibp_path = sui_id_web::layout::nav_path(sui_id_web::layout::NavItem::SignInSettings, t);
+    let expected_note = (t.setup_done_console_settings_note)(
+        t.settings_basic_default_lang,
+        &language_path,
+        t.settings_auth_hibp_section,
+        &hibp_path,
+    );
+    assert!(
+        body.contains(&expected_note),
+        "expected the console-settings note verbatim, got: {}",
+        &body[..body.len().min(2000)]
+    );
+    // F11: the note names each setting's real menu path, asked from the
+    // menu itself (`NavItem::group()`), not a hand-copied group -- a
+    // path that would be wrong if the setting moved to another group.
+    assert!(
+        body.contains(&language_path),
+        "expected the note to name the language setting's real menu path"
+    );
+    assert!(
+        body.contains(&hibp_path),
+        "expected the note to name the breach-check setting's real menu path"
+    );
+    // Never the seeded mode's own console label or description, outside
+    // any `<style>`/`<script>` block.
+    assert!(
+        !text.contains(t.settings_auth_hibp_block_label),
+        "the done page must not show the HIBP mode's own label"
+    );
+    assert!(
+        !text.contains(t.settings_auth_hibp_block_desc),
+        "the done page must not show the HIBP mode's own description"
+    );
+    assert!(
+        !text.contains("block"),
+        "the done page's text (style/script stripped) must not name the mode"
+    );
 }
 
 #[tokio::test]
@@ -303,238 +426,18 @@ async fn admin_users_create_form_accepts_email() {
     assert_eq!(row.email.as_deref(), Some("bob@example.test"));
 }
 
-// ---------- RFC 012: Extended wizard (lang + HIBP steps) ----------
-
-/// Helper: drive the admin-creation step and return (session, redirect_location).
-async fn post_setup_admin(state: &AppState) -> String {
-    let body = format!(
-        "setup_token={SETUP_TOKEN}\
-         &username={USERNAME}\
-         &display_name=Alice\
-         &email=\
-         &password={PASSWORD}\
-         &confirm_password={PASSWORD}"
-    );
-    let resp = build_router(state.clone())
-        .oneshot(
-            Request::builder()
-                .method(Method::POST)
-                .uri("/setup/admin")
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from(body))
-                .expect("req"),
-        )
-        .await
-        .expect("POST /setup/admin");
-    assert!(
-        resp.status().is_redirection(),
-        "expected redirect after admin creation, got {}",
-        resp.status()
-    );
-    // Return the session cookie that auto-login produced.
-    extract_set_cookie(resp.headers(), "sui_id_session").expect("session cookie after setup/admin")
-}
-
-#[tokio::test]
-async fn setup_wizard_lang_step_renders() {
-    let state = test_app();
-    let session = post_setup_admin(&state).await;
-
-    let resp = build_router(state)
-        .oneshot(
-            Request::builder()
-                .method(Method::GET)
-                .uri("/setup/lang")
-                .header(header::COOKIE, format!("sui_id_session={session}"))
-                .body(Body::empty())
-                .expect("req"),
-        )
-        .await
-        .expect("GET /setup/lang");
-    assert_eq!(resp.status(), StatusCode::OK);
-    let bytes = read_body(resp.into_body()).await;
-    let body = String::from_utf8_lossy(&bytes);
-    assert!(body.contains(r#"name="lang""#), "lang radio button missing");
-    assert!(body.contains(r#"value="ja""#));
-    assert!(body.contains(r#"value="en""#));
-}
-
-/// Drive one wizard step as the administrator step 2 signed in (RFC 120 D5):
-/// GET the form for its CSRF pair, then POST it with the session.
-async fn wizard_step(
-    state: &AppState,
-    session: &str,
-    path: &str,
-    fields: &str,
-) -> axum::response::Response {
-    let resp = build_router(state.clone())
-        .oneshot(
-            Request::builder()
-                .method(Method::GET)
-                .uri(path)
-                .header(header::COOKIE, format!("sui_id_session={session}"))
-                .body(Body::empty())
-                .expect("req"),
-        )
-        .await
-        .expect("GET step form");
-    assert_eq!(resp.status(), StatusCode::OK, "GET {path}");
-    let csrf = extract_csrf_cookie(resp.headers()).expect("csrf cookie on the step form");
-    let body = if fields.is_empty() {
-        format!("_csrf={csrf}")
-    } else {
-        format!("{fields}&_csrf={csrf}")
-    };
-    build_router(state.clone())
-        .oneshot(
-            Request::builder()
-                .method(Method::POST)
-                .uri(path)
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .header(
-                    header::COOKIE,
-                    format!("sui_id_session={session}; sui_id_csrf={csrf}"),
-                )
-                .body(Body::from(body))
-                .expect("req"),
-        )
-        .await
-        .expect("POST step form")
-}
-
-fn redirect_target(resp: &axum::response::Response) -> String {
-    resp.headers()
-        .get(header::LOCATION)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .to_owned()
-}
-
-#[tokio::test]
-async fn setup_wizard_lang_step_saves_selection() {
-    let state = test_app();
-    let session = post_setup_admin(&state).await;
-
-    let resp = wizard_step(&state, &session, "/setup/lang", "lang=en").await;
-    assert!(
-        resp.status().is_redirection(),
-        "expected redirect to /setup/hibp, got {}",
-        resp.status()
-    );
-    assert_eq!(redirect_target(&resp), "/setup/hibp");
-
-    let settings = sui_id_store::repos::server_settings::get(&state.db)
-        .await
-        .expect("settings");
-    assert_eq!(settings.default_lang, "en");
-}
-
-#[tokio::test]
-async fn setup_wizard_lang_step_defaults_to_ja() {
-    let state = test_app();
-    let session = post_setup_admin(&state).await;
-
-    // POST without an explicit lang value (empty string) — should default to "ja"
-    let resp = wizard_step(&state, &session, "/setup/lang", "").await;
-    assert!(resp.status().is_redirection());
-    assert_eq!(redirect_target(&resp), "/setup/hibp");
-
-    let settings = sui_id_store::repos::server_settings::get(&state.db)
-        .await
-        .expect("settings");
-    assert_eq!(settings.default_lang, "ja", "should default to 'ja'");
-}
-
-#[tokio::test]
-async fn setup_wizard_hibp_step_renders() {
-    let state = test_app();
-    let session = post_setup_admin(&state).await;
-
-    let resp = build_router(state)
-        .oneshot(
-            Request::builder()
-                .method(Method::GET)
-                .uri("/setup/hibp")
-                .header(header::COOKIE, format!("sui_id_session={session}"))
-                .body(Body::empty())
-                .expect("req"),
-        )
-        .await
-        .expect("GET /setup/hibp");
-    assert_eq!(resp.status(), StatusCode::OK);
-    let bytes = read_body(resp.into_body()).await;
-    let body = String::from_utf8_lossy(&bytes);
-    assert!(
-        body.contains(r#"name="hibp_mode""#),
-        "hibp_mode radio button missing"
-    );
-    assert!(body.contains(r#"value="off""#));
-    assert!(body.contains(r#"value="warn""#));
-    assert!(body.contains(r#"value="block""#));
-}
-
-#[tokio::test]
-async fn setup_wizard_hibp_step_saves_block() {
-    let state = test_app();
-    let session = post_setup_admin(&state).await;
-
-    let resp = wizard_step(&state, &session, "/setup/hibp", "hibp_mode=block").await;
-    assert!(resp.status().is_redirection());
-    assert_eq!(redirect_target(&resp), "/setup/done");
-
-    let settings = sui_id_store::repos::server_settings::get(&state.db)
-        .await
-        .expect("settings");
-    assert_eq!(settings.hibp_mode, sui_id_store::models::HibpMode::Block);
-}
-
-#[tokio::test]
-async fn setup_wizard_hibp_step_defaults_to_warn() {
-    let state = test_app();
-    let session = post_setup_admin(&state).await;
-
-    // POST without a value — should default to "warn"
-    let resp = wizard_step(&state, &session, "/setup/hibp", "").await;
-    assert!(resp.status().is_redirection());
-    assert_eq!(redirect_target(&resp), "/setup/done");
-
-    let settings = sui_id_store::repos::server_settings::get(&state.db)
-        .await
-        .expect("settings");
-    assert_eq!(settings.hibp_mode, sui_id_store::models::HibpMode::Warn);
-}
-
-#[tokio::test]
-async fn setup_wizard_full_extended_flow_completes() {
-    // Drive the complete 5-step wizard: admin → lang → hibp → done.
-    let state = test_app();
-    let session = post_setup_admin(&state).await;
-
-    // Step 3: language
-    let resp = wizard_step(&state, &session, "/setup/lang", "lang=en").await;
-    assert!(resp.status().is_redirection());
-
-    // Step 4: HIBP
-    let resp = wizard_step(&state, &session, "/setup/hibp", "hibp_mode=off").await;
-    assert!(resp.status().is_redirection());
-
-    // Step 5: done renders
-    let resp = build_router(state.clone())
-        .oneshot(
-            Request::builder()
-                .method(Method::GET)
-                .uri("/setup/done")
-                .body(Body::empty())
-                .expect("req"),
-        )
-        .await
-        .expect("done page");
-    assert_eq!(resp.status(), StatusCode::OK);
-
-    // Verify final settings
-    let settings = sui_id_store::repos::server_settings::get(&state.db)
-        .await
-        .expect("settings");
-    assert_eq!(settings.default_lang, "en");
-    assert_eq!(settings.hibp_mode, sui_id_store::models::HibpMode::Off);
-}
+// RFC 155's option C (`0.100.0`) removed the extended wizard (RFC 012's
+// language and HIBP-mode steps) entirely, along with RFC 156 D1's
+// first-run window that gated them. `post_setup_admin`,
+// `setup_wizard_lang_step_renders`, `wizard_step`, `redirect_target`,
+// `setup_wizard_lang_step_saves_selection`,
+// `setup_wizard_lang_step_defaults_to_ja`, `setup_wizard_hibp_step_renders`,
+// `setup_wizard_hibp_step_saves_block`, `setup_wizard_hibp_step_defaults_to_warn`,
+// and `setup_wizard_full_extended_flow_completes` are deleted with them --
+// `/setup/lang` and `/setup/hibp` no longer render a form or save
+// anything to delete for; `crates/sui-id/tests/e2e/r120.rs`'s
+// `setup_lang_and_hibp_always_redirect_and_write_nothing` and
+// `setup_lang_and_hibp_redirect_before_initialization_too` cover what
+// replaced this section: both paths are now unconditional redirects to
+// the console pages that own these settings, with no extractor and no
+// write.

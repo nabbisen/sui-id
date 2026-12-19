@@ -495,6 +495,11 @@ async fn r103_s4_a_lapse_between_the_gate_and_the_commit_redirects_to_step_up_an
 
 #[tokio::test]
 async fn r103_s4_an_administrator_with_no_second_factor_is_told_so_not_bounced() {
+    // RFC 155 D2/item 8: this used to reach `administrator_has_second_
+    // factor`'s own 403 page inside the handler. The door
+    // (`CurrentAdminOrAuditor`/`CurrentAdmin`) now refuses the no-factor
+    // administrator before either handler runs at all, with the same
+    // redirect every other console refusal gives.
     let state = test_app();
     let session = complete_setup_and_login_without_second_factor(&state).await;
     let id = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
@@ -502,24 +507,32 @@ async fn r103_s4_an_administrator_with_no_second_factor_is_told_so_not_bounced()
         .expect("admin")
         .id;
     let a = Admin { state, id, session };
-    let bob = target_user(&a, "bob").await;
+    // `target_user` creates its target through the real, audited U01 --
+    // which this admin, holding no second factor, can no longer commit
+    // at all (the class-A check refuses it with `ConsoleFactorRequired`,
+    // same as every other command a no-factor console account tries).
+    // The target's own existence is not this test's point, so it is
+    // seeded directly instead.
+    let bob = UserId::new();
+    exec(
+        &a.state,
+        format!(
+            "INSERT INTO users (id, username, is_admin, role, is_disabled, is_deleted, \
+             user_uuid, failed_login_count, source, created_at, updated_at) \
+             VALUES ('{bob}', 'bob', 0, 'user', 0, 0, '{}', 0, 'local', \
+             '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            uuid::Uuid::new_v4()
+        ),
+    )
+    .await;
 
     let confirm = get_as(&a, &format!("/admin/users/{bob}/recovery-link-confirm")).await;
-    assert_eq!(confirm.status, StatusCode::FORBIDDEN);
-    assert!(shows(&confirm.body, |t| t.recovery_refused_needs_second_factor));
-    assert!(
-        !confirm.body.contains(r#"name="_confirmed""#),
-        "no confirm form"
-    );
+    assert_eq!(confirm.status, StatusCode::SEE_OTHER);
+    assert_eq!(confirm.location.as_deref(), Some("/me/security/overview"));
 
     let r = issue(&a, bob).await;
-    assert_eq!(
-        r.status,
-        StatusCode::FORBIDDEN,
-        "not a redirect to a step-up page that cannot succeed"
-    );
-    assert!(r.location.is_none());
-    assert!(shows(&r.body, |t| t.recovery_refused_needs_second_factor));
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert_eq!(r.location.as_deref(), Some("/me/security/overview"));
     assert_eq!(token_rows(&a.state).await, 0);
     assert_eq!(events(&a.state, "user.recovery_link.issued").await, 0);
 }

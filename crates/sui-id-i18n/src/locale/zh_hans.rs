@@ -212,12 +212,21 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     setup_admin_confirm_label: "确认密码",
     setup_admin_submit: "创建管理员",
     setup_done_title: "设置完成",
-    setup_done_lede: "管理员账户已创建，初始签名密钥已生成，您现在可以在管理控制台中查看系统配置。",
+    setup_done_lede: "管理员账户已创建，初始签名密钥已生成。",
     setup_done_next_steps_title: "后续步骤",
     setup_done_next_step_register_clients: "注册 OIDC 客户端。",
-    setup_done_next_step_enable_mfa: "使用通行密钥或认证器应用启用双重认证。",
+    setup_done_next_step_two_factor: "管理控制台需要您账户的双重认证。请先使用认证器应用或通行密钥设置。",
     setup_done_next_step_review_settings: "接下来需要设置的内容会列在仪表板上。",
-    setup_done_enter_admin: "进入管理控制台",
+    setup_done_console_settings_note: |default_lang,
+                                       default_lang_path,
+                                       hibp_section,
+                                       hibp_section_path| {
+        format!(
+            "“{default_lang}”在 {default_lang_path}，“{hibp_section}”在 {hibp_section_path}。\
+             设置双重认证后即可更改。"
+        )
+    },
+    setup_done_set_up_two_factor: "设置双重认证",
     setup_not_complete_title: "设置未完成",
     setup_not_complete_lede: "管理员账户尚未创建，请从头开始设置。",
     setup_password_mismatch: "密码与确认密码不一致。",
@@ -225,27 +234,6 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     setup_invalid_token: "初始令牌不正确。",
     password_breach_blocked: "此密码出现在已知数据泄露中，请选择其他密码。",
     setup_generic_failure: "设置失败，请检查表单并重试。",
-
-    // RFC 012: Setup wizard — Language step
-    setup_step_lang: "语言",
-    setup_lang_title: "显示语言",
-    setup_lang_lede: "选择管理面板和登录页面的语言，可在设置中随时更改。",
-    setup_lang_field_label: "显示语言",
-    setup_lang_default_note: "可在管理面板设置中随时更改。",
-    setup_lang_submit: "下一步",
-
-    // RFC 012: Setup wizard — HIBP step
-    setup_step_hibp: "安全",
-    setup_hibp_step_title: "密码安全策略",
-    setup_hibp_step_lede: "使用 Have I Been Pwned 检测已知泄露的密码，仅发送 SHA-1 哈希的前 5 个字符，隐私得到保护。",
-    setup_hibp_option_off: "关闭",
-    setup_hibp_option_off_desc: "不进行泄露检查。",
-    setup_hibp_option_warn: "警告（推荐）",
-    setup_hibp_option_warn_desc: "对泄露密码发出警告，但仍允许使用。",
-    setup_hibp_option_block: "阻止",
-    setup_hibp_option_block_desc: "拒绝出现在已知泄露数据中的密码。",
-    setup_hibp_step_default_note: "可在管理面板设置中随时更改。",
-    setup_hibp_step_submit: "下一步",
 
     // Step-up auth
     step_up_title: "重新验证身份",
@@ -695,7 +683,11 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     dashboard_warn_smtp: "密码重置邮件已禁用，请在 系统 → 邮件 中配置 SMTP。",
     dashboard_warn_hibp: "密码泄露检查已关闭。可在以下位置开启：",
     dashboard_warn_cookie_insecure: "Cookie Secure 标志已关闭。生产环境请在配置文件的 [server] 中设置 cookie_secure = true。",
-    dashboard_warn_admins_no_mfa: |n| format!("{n}个管理员账户未启用MFA。"),
+    dashboard_warn_console_no_factor: |n| {
+        format!(
+            "有 {n} 个管理员或审计员账户未设置双重认证。他们可以登录，但在设置之前无法使用管理控制台。"
+        )
+    },
     dashboard_warn_old_signing_key: |age| format!("最早的签名密钥已存在{age}天 — 建议轮换。"),
     dashboard_warn_outbox_stuck: |n| format!("{n}封邮件已排队超过一小时。"),
     dashboard_range_24h: "过去 24 小时",
@@ -737,7 +729,6 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     users_label_username: "用户名",
     users_label_display_name: "显示名（可选）",
     users_label_email: "邮箱地址（可选）",
-    users_create_needs_second_factor: "您尚未设置第二因素。您可以创建此账户，但签发让新用户自行设置密码的恢复链接需要第二因素（通行密钥或验证器应用）。请先在安全设置页面中设置。",
     users_create_password_note: "此处不设置密码。创建账户后，您将签发一个恢复链接，用户打开该链接时自行设置密码。",
 
     // Admin: 客户端管理 (RFC 029)
@@ -873,6 +864,9 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     confirm_role_change_impact_to_auditor: "对所有管理功能(包括审计日志)仅有只读访问权限,无法更改任何内容。",
     confirm_role_change_impact_to_user: "仅有自助服务访问权限,将失去包括审计日志在内的所有管理功能。",
     confirm_role_change_button: "更改角色",
+    confirm_role_change_target_no_factor: |username| {
+        format!("{username} 尚未设置双重认证。设置后即可使用管理控制台。")
+    },
     confirm_reset_mfa_title: "重置双重认证？",
     confirm_reset_mfa_impact: "该用户的 TOTP 认证器和所有通行密钥将被删除，下次登录时需要重新注册。",
     confirm_reset_mfa_reversibility: "操作后用户可重新注册。",
@@ -1185,6 +1179,8 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     me_tab_sessions: "会话",
     me_tab_language: "语言",
     me_overview_lede: "你的账户概览：两步验证、通行密钥、活动会话以及最近的活动记录。",
+    me_overview_console_needs_factor: "管理控制台需要您账户的双重认证。请在下方使用认证器应用或通行密钥设置。",
+    me_console_removal_warning: "删除后，再次使用管理控制台时将需要重新设置双重认证。",
     me_overview_section_status: "安全状态",
     me_overview_section_activity: "最近活动",
     me_overview_activity_caption: |n| format!("显示最新 {n} 条。"),
@@ -1271,7 +1267,6 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     recovery_refused_target_disabled: "此用户已被停用。请先启用该账号。",
     recovery_refused_target_deleted: "此用户已被删除。",
     recovery_refused_throttled: "您在一小时内签发的恢复链接已达上限。请稍后再试。",
-    recovery_refused_needs_second_factor: "签发恢复链接要求您自己已设置第二因素（验证器应用或通行密钥）。请先在安全页面设置，然后重试。",
 
     // RFC 096-B2 S5：联合身份提供方管理页面。
     federation_providers_title: "联合身份提供方",

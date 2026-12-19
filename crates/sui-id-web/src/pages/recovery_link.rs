@@ -81,8 +81,10 @@ pub fn render_recovery_link_issued(
     })
 }
 
-/// Why no link was issued. The handler maps `RecoveryRefusal` and the
-/// no-second-factor case onto this; each has its own message.
+/// Why no link was issued. The handler maps `RecoveryRefusal` onto
+/// this; each has its own message. RFC 155 D2/item 8: the
+/// no-second-factor case is gone -- the door already refused an
+/// administrator with none before any of this could run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecoveryRefusedKind {
     ReasonRequired,
@@ -97,8 +99,6 @@ pub enum RecoveryRefusedKind {
     TargetDisabled,
     TargetDeleted,
     Throttled,
-    /// D6: the issuing administrator holds no second factor.
-    NeedsSecondFactor,
 }
 
 pub struct RecoveryLinkRefusedData {
@@ -129,7 +129,6 @@ pub fn render_recovery_link_refused(
             RecoveryRefusedKind::TargetDisabled => t.recovery_refused_target_disabled,
             RecoveryRefusedKind::TargetDeleted => t.recovery_refused_target_deleted,
             RecoveryRefusedKind::Throttled => t.recovery_refused_throttled,
-            RecoveryRefusedKind::NeedsSecondFactor => t.recovery_refused_needs_second_factor,
         };
         let back = format!("/admin/users/{}", data.user_id);
         let admin_username = data.admin_username.clone();

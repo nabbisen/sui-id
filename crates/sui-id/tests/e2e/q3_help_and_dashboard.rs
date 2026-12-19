@@ -278,29 +278,25 @@ async fn every_console_and_account_page_has_a_nonempty_lede() {
 // ---------- test 5 & 6: the first-run path's steps, folding, and the
 // SMTP-prompt de-duplication ----------
 
-// RFC 155 commit 1: deliberately still the plain, no-factor
-// `complete_setup_and_login` below, not `complete_setup_and_login_with_factor`
-// -- this test's own first half depends on the admin starting with *no*
-// MFA enrolled yet ("Fresh admin: steps 1-3 open, step 1 not done"), then
-// enrolling one mid-test to see the step fold to "done". Pre-enrolling a
-// factor would falsify that starting state. RFC 155 commit 2 (not done
-// yet) will need its own, separate fix here -- this test's "fresh, no
-// factor" admin will no longer be able to reach `/admin` at all once the
-// console gate lands, which conflicts with testing the dashboard's own
-// first-run-path copy. Flagged for the architect/commit 2, not fixed here.
+// RFC 155 D2/commit 2: the door now refuses `/admin` to any console
+// account with no second factor, so "step 1 (MFA), not done yet" can
+// no longer be observed there -- reaching this page at all already
+// proves it. `gs_admin_mfa` (`admin/dashboard.rs:130`) reads the
+// viewer's own live state, so this is not a code bug, just a checklist
+// line that can now only ever render "Done"; left as a flagged,
+// non-blocking cleanup for a later series. This test now starts the
+// admin with a real factor and asserts steps 2-3 are the ones that
+// open and fold.
 #[tokio::test]
 async fn the_first_run_path_opens_with_recommended_and_optional_steps_and_folds() {
     let state = test_app();
-    // RFC 155 D2: this test's whole point is a fresh admin with steps
-    // 1-3 still open, then completing step 1 (MFA) itself below -- the
-    // factor-bearing default would start step 1 already done.
-    let session = complete_setup_and_login_without_second_factor(&state).await;
+    let session = complete_setup_and_login(&state).await;
     let ja = sui_id_i18n::Locale::Ja.strings();
 
-    // Fresh admin: steps 1-3 open (no "Done" badge on any of them,
-    // since none is done yet), step 4 always "Recommended", step 5
-    // "Optional" (never "Done" for a brand-new instance). The standalone
-    // SMTP action item is suppressed — the path already names step 2.
+    // Fresh admin: step 1 (MFA) already "Done" (the door requires it),
+    // steps 2-3 open, step 4 always "Recommended", step 5 "Optional"
+    // (never "Done" for a brand-new instance). The standalone SMTP
+    // action item is suppressed — the path already names step 2.
     let html = html_of(get(&state, "/admin", &session).await).await;
     let body = body_only(&html);
     assert!(
@@ -325,8 +321,6 @@ async fn the_first_run_path_opens_with_recommended_and_optional_steps_and_folds(
         "the standalone SMTP item must be suppressed while the path's own step 2 says so"
     );
 
-    // Step 1 (MFA): done.
-    let (_secret, _codes) = enroll_mfa_for(&state, &session).await;
     // Step 2 (SMTP): done.
     enable_smtp(&state).await;
     // Step 3 (first app): done.

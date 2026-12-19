@@ -61,7 +61,7 @@ const EXPECTED_WITHOUT_ACTOR: &[(&str, &str, &str)] = &[
     ("GET", "/.well-known/openid-configuration", "OIDC discovery"),
     ("GET", "/.well-known/jwks.json", "public signing keys"),
     ("GET", "/static/{*path}", "embedded static assets"),
-    // ---- first-run setup; the admin POST is gated by the setup token
+    // ---- setup wizard; the admin POST is gated by the setup token
     ("GET", "/setup", "welcome; redirects once initialized"),
     ("GET", "/setup/admin", "form; redirects once initialized"),
     (
@@ -70,6 +70,29 @@ const EXPECTED_WITHOUT_ACTOR: &[(&str, &str, &str)] = &[
         "gated by the setup token, and refused once initialized",
     ),
     ("GET", "/setup/done", "informational only"),
+    // RFC 155's option C (`0.100.0`): these two steps are retired --
+    // unconditional redirects to the console pages that now own these
+    // settings, with no extractor and no write.
+    (
+        "GET",
+        "/setup/lang",
+        "retired; redirects to the console's own basic-settings page",
+    ),
+    (
+        "POST",
+        "/setup/lang",
+        "retired; redirects to the console's own basic-settings page",
+    ),
+    (
+        "GET",
+        "/setup/hibp",
+        "retired; redirects to the console's own authentication-settings page",
+    ),
+    (
+        "POST",
+        "/setup/hibp",
+        "retired; redirects to the console's own authentication-settings page",
+    ),
     // ---- OAuth / OIDC protocol endpoints: they authenticate a client, a
     // bearer token or the user's own session inline, not through an extractor
     (

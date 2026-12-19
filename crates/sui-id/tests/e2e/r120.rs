@@ -20,7 +20,7 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use sui_id::{AppState, build_router};
 use sui_id_shared::AuthMethod;
-use sui_id_store::models::{ConsentPolicy, HibpMode};
+use sui_id_store::models::ConsentPolicy;
 use tower::ServiceExt;
 
 use super::common::*;
@@ -510,7 +510,29 @@ async fn consent_denial_encodes_what_it_appends() {
     assert!(!dest.contains("a&b=c"), "{dest}");
 }
 
-// ---------- setup wizard steps: D5 ----------
+// ---------- setup wizard steps: retired (RFC 155's option C, `0.100.0`) ----------
+//
+// D5 used to read "a route that changes server-wide security posture
+// requires an administrator, CSRF and a rate limit, and audits the
+// change" -- true of `/setup/lang` and `/setup/hibp` themselves, under
+// RFC 156 D1's first-run window. Option C removed both steps and the
+// window entirely: every console account must hold a second factor to
+// use the admin console, and the wizard's administrator never has one
+// yet, so no command a factor-less session could run belongs in the
+// wizard any more. These two paths are now unconditional, unauthenticated
+// redirects that write nothing -- the tests below assert exactly that,
+// replacing the whole D5 block above (deleted, not kept alongside it:
+// `setup_steps_refuse_a_caller_with_no_session_once_initialized`,
+// `setup_steps_refuse_a_user_who_is_not_an_administrator`,
+// `setup_steps_require_csrf_from_an_administrator`,
+// `setup_steps_by_an_administrator_apply_and_audit_the_old_and_new_value`,
+// `setup_steps_once_the_window_closes_setup_hibp_moves_to_settings`,
+// `setup_steps_are_rate_limited`, `setup_step_forms_carry_the_csrf_pair`,
+// and `setup_step_forms_are_not_shown_to_a_caller_with_no_session` all
+// exercised the first-run window or the forms it gated, neither of
+// which exists any more; `setup_steps_do_nothing_before_initialization`
+// is subsumed by the no-session case below, which no longer depends on
+// initialization state at all).
 
 async fn settings(state: &AppState) -> sui_id_store::models::ServerSettingsRow {
     sui_id_store::repos::server_settings::get(&state.db)
@@ -540,41 +562,6 @@ async fn settings_audit(state: &AppState) -> Vec<(String, Option<String>, Option
         .expect("read audit")
 }
 
-const STEPS: [(&str, &str, &str); 2] = [
-    ("/setup/hibp", "hibp_mode", "off"),
-    ("/setup/lang", "lang", "en"),
-];
-
-async fn post_step(
-    state: &AppState,
-    path: &str,
-    field: &str,
-    value: &str,
-    session: Option<&str>,
-    csrf: Option<&str>,
-) -> axum::response::Response {
-    let mut cookies = Vec::new();
-    if let Some(s) = session {
-        cookies.push(format!("sui_id_session={s}"));
-    }
-    let mut body = format!("{field}={value}");
-    if let Some(c) = csrf {
-        cookies.push(format!("sui_id_csrf={c}"));
-        body.push_str(&format!("&_csrf={c}"));
-    }
-    let mut req = Request::builder()
-        .method(Method::POST)
-        .uri(path)
-        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
-    if !cookies.is_empty() {
-        req = req.header(header::COOKIE, cookies.join("; "));
-    }
-    build_router(state.clone())
-        .oneshot(req.body(Body::from(body)).expect("req"))
-        .await
-        .expect("step post")
-}
-
 fn unchanged(
     before: &sui_id_store::models::ServerSettingsRow,
     after: &sui_id_store::models::ServerSettingsRow,
@@ -582,294 +569,117 @@ fn unchanged(
     before.default_lang == after.default_lang && before.hibp_mode == after.hibp_mode
 }
 
-#[tokio::test]
-async fn setup_steps_refuse_a_caller_with_no_session_once_initialized() {
-    // fails before
-    let state = test_app();
-    let _ = complete_setup_and_login(&state).await;
-    let before = settings(&state).await;
-    // RFC 156 D1: admin creation itself opens the first-run window and
-    // audits that (`settings.first_run.opened`) -- the baseline this
-    // test's own loop must leave untouched, not an empty log.
-    let before_audit = settings_audit(&state).await;
-    for (path, field, value) in STEPS {
-        let resp = post_step(&state, path, field, value, None, None).await;
-        assert!(
-            resp.status().is_redirection() && location(&resp) == "/admin/login",
-            "{path}: {} {}",
-            resp.status(),
-            location(&resp)
-        );
-        // With a CSRF pair too: the pair proves nothing about who is asking.
-        let resp = post_step(&state, path, field, value, None, Some("t")).await;
-        assert!(
-            resp.status().is_redirection() && location(&resp) == "/admin/login",
-            "{path}: {} {}",
-            resp.status(),
-            location(&resp)
-        );
+/// The two retired steps and the console page each now redirects to,
+/// unconditionally, for both methods.
+const RETIRED_STEPS: [(&str, &str); 2] = [
+    ("/setup/lang", "/admin/settings/basic"),
+    ("/setup/hibp", "/admin/settings/authentication"),
+];
+
+async fn hit(
+    state: &AppState,
+    method: Method,
+    path: &str,
+    session: Option<&str>,
+    csrf: Option<&str>,
+) -> axum::response::Response {
+    let mut cookies = Vec::new();
+    if let Some(s) = session {
+        cookies.push(format!("sui_id_session={s}"));
     }
-    assert!(unchanged(&before, &settings(&state).await));
-    assert_eq!(settings_audit(&state).await, before_audit);
+    let mut body = String::new();
+    if let Some(c) = csrf {
+        cookies.push(format!("sui_id_csrf={c}"));
+        body = format!("_csrf={c}");
+    }
+    let mut req = Request::builder().method(method).uri(path);
+    if !cookies.is_empty() {
+        req = req.header(header::COOKIE, cookies.join("; "));
+    }
+    if !body.is_empty() {
+        req = req.header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+    }
+    build_router(state.clone())
+        .oneshot(req.body(Body::from(body)).expect("req"))
+        .await
+        .expect("retired step request")
 }
 
+/// RFC 155's option C, RFC 155 §6 "no first-run write": GET and POST,
+/// with no session at all, with a signed-in administrator who has no
+/// factor (the wizard's own just-created session), and with a factor-
+/// bearing administrator's session plus a real CSRF pair -- every
+/// combination redirects to the console page with `?setup_moved=1` and
+/// writes and audits nothing. Mutation: making either handler call
+/// `change_default_lang`/`change_hibp_mode` turns `unchanged` false and
+/// this test catches it (verified by hand: temporarily restoring the
+/// write in `lang_post`/`hibp_post` fails this test's `assert!(unchanged(..))`).
 #[tokio::test]
-async fn setup_steps_refuse_a_user_who_is_not_an_administrator() {
-    // fails before
+async fn setup_lang_and_hibp_always_redirect_and_write_nothing() {
+    let no_session = test_app();
+    let before = settings(&no_session).await;
+    let before_audit = settings_audit(&no_session).await;
+    for (path, console) in RETIRED_STEPS {
+        for method in [Method::GET, Method::POST] {
+            let resp = hit(&no_session, method.clone(), path, None, None).await;
+            assert!(
+                resp.status().is_redirection(),
+                "{method} {path} (no session): {}",
+                resp.status()
+            );
+            assert_eq!(
+                location(&resp),
+                format!("{console}?setup_moved=1"),
+                "{method} {path} (no session)"
+            );
+        }
+    }
+    assert!(unchanged(&before, &settings(&no_session).await));
+    assert_eq!(settings_audit(&no_session).await, before_audit);
+
     let w = world().await;
     let before = settings(&w.state).await;
     let before_audit = settings_audit(&w.state).await;
-    for (path, field, value) in STEPS {
-        let resp = post_step(
-            &w.state,
-            path,
-            field,
-            value,
-            Some(&w.bob_session),
-            Some("t"),
-        )
-        .await;
-        assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{path}");
+    let csrf = fetch_csrf(&w.state, &w.alice_session).await;
+    for (path, console) in RETIRED_STEPS {
+        for method in [Method::GET, Method::POST] {
+            let resp = hit(
+                &w.state,
+                method.clone(),
+                path,
+                Some(&w.alice_session),
+                Some(&csrf),
+            )
+            .await;
+            assert!(
+                resp.status().is_redirection(),
+                "{method} {path} (administrator session): {}",
+                resp.status()
+            );
+            assert_eq!(
+                location(&resp),
+                format!("{console}?setup_moved=1"),
+                "{method} {path} (administrator session)"
+            );
+        }
     }
     assert!(unchanged(&before, &settings(&w.state).await));
     assert_eq!(settings_audit(&w.state).await, before_audit);
 }
 
+/// Same redirect, before the system is even initialized -- these two
+/// paths require nothing at all, not even an administrator to exist yet.
 #[tokio::test]
-async fn setup_steps_require_csrf_from_an_administrator() {
-    // fails before
-    //
-    // RFC 155 D2: the factor-bearing default signs the wizard's own
-    // session out and returns a different, re-logged-in one -- but
-    // RFC 156 D1's first-run window is bound to the exact session that
-    // opened it, so these steps need that original session, not the
-    // factor-bearing default's.
+async fn setup_lang_and_hibp_redirect_before_initialization_too() {
     let state = test_app();
-    let session = complete_setup_and_login_without_second_factor(&state).await;
     let before = settings(&state).await;
-    let before_audit = settings_audit(&state).await;
-    for (path, field, value) in STEPS {
-        let resp = post_step(&state, path, field, value, Some(&session), None).await;
-        assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{path}");
-    }
-    assert!(unchanged(&before, &settings(&state).await));
-    assert_eq!(settings_audit(&state).await, before_audit);
-}
-
-#[tokio::test]
-async fn setup_steps_by_an_administrator_apply_and_audit_the_old_and_new_value() {
-    // fails before (no audit row)
-    //
-    // RFC 155 D2: same reason as `setup_steps_require_csrf_from_an_
-    // administrator` above -- the first-run window is bound to the
-    // session the wizard itself opened it on.
-    let state = test_app();
-    let session = complete_setup_and_login_without_second_factor(&state).await;
-    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
-        .await
-        .unwrap()
-        .id
-        .to_string();
-    let before = settings(&state).await;
-    assert_eq!(before.hibp_mode, HibpMode::Warn);
-    assert_eq!(before.default_lang, "ja");
-    let csrf = fetch_csrf(&state, &session).await;
-
-    // RFC 156 D1: both steps are only reachable inside the first-run
-    // window the admin's own creation opened, and `/setup/hibp`'s
-    // success closes it — so the wizard's own order (lang, then hibp)
-    // is the only one that still works; the reverse order is covered by
-    // `setup_steps_once_the_window_closes_setup_hibp_moves_to_settings`
-    // below.
-    let resp = post_step(
-        &state,
-        "/setup/lang",
-        "lang",
-        "en",
-        Some(&session),
-        Some(&csrf),
-    )
-    .await;
-    assert!(resp.status().is_redirection(), "{}", resp.status());
-    assert_eq!(location(&resp), "/setup/hibp");
-    let resp = post_step(
-        &state,
-        "/setup/hibp",
-        "hibp_mode",
-        "off",
-        Some(&session),
-        Some(&csrf),
-    )
-    .await;
-    assert!(resp.status().is_redirection(), "{}", resp.status());
-    assert_eq!(location(&resp), "/setup/done");
-
-    let after = settings(&state).await;
-    assert_eq!(after.hibp_mode, HibpMode::Off);
-    assert_eq!(after.default_lang, "en");
-
-    let audit = settings_audit(&state).await;
-    let hibp = audit
-        .iter()
-        .find(|(a, _, _)| a == "settings.hibp_mode.changed")
-        .expect("hibp change is audited");
-    assert_eq!(hibp.1.as_deref(), Some(admin.as_str()));
-    assert_eq!(
-        hibp.2.as_deref(),
-        Some("old=warn new=off step_up=not_applicable:first_run")
-    );
-    let lang = audit
-        .iter()
-        .find(|(a, _, _)| a == "settings.default_language.changed")
-        .expect("language change is audited");
-    assert_eq!(lang.1.as_deref(), Some(admin.as_str()));
-    assert_eq!(lang.2.as_deref(), Some("old=ja new=en"));
-}
-
-/// RFC 156 D1: `/setup/hibp`'s own success closes the first-run window,
-/// so a second visit — even the wizard's own redirect target, `/setup/
-/// done`, has nothing past it to loop back to — moves to the admin
-/// settings page instead of reapplying. Complements the test above,
-/// which only ever visits `/setup/hibp` once.
-#[tokio::test]
-async fn setup_steps_once_the_window_closes_setup_hibp_moves_to_settings() {
-    // RFC 155 D2: same reason as `setup_steps_require_csrf_from_an_
-    // administrator` above -- the first-run window is bound to the
-    // session the wizard itself opened it on, and this test's own
-    // point is that the *first* post closes it (via S02's own commit),
-    // not that it starts closed.
-    let state = test_app();
-    let session = complete_setup_and_login_without_second_factor(&state).await;
-    let csrf = fetch_csrf(&state, &session).await;
-
-    let resp = post_step(
-        &state,
-        "/setup/hibp",
-        "hibp_mode",
-        "off",
-        Some(&session),
-        Some(&csrf),
-    )
-    .await;
-    assert!(resp.status().is_redirection(), "{}", resp.status());
-    assert_eq!(location(&resp), "/setup/done");
-    let before = settings(&state).await;
-    let before_audit = settings_audit(&state).await;
-
-    let resp = post_step(
-        &state,
-        "/setup/hibp",
-        "hibp_mode",
-        "block",
-        Some(&session),
-        Some(&csrf),
-    )
-    .await;
-    assert!(resp.status().is_redirection(), "{}", resp.status());
-    assert_eq!(
-        location(&resp),
-        "/admin/settings/authentication?setup_moved=1"
-    );
-    assert!(unchanged(&before, &settings(&state).await));
-    assert_eq!(settings_audit(&state).await, before_audit);
-}
-
-#[tokio::test]
-async fn setup_steps_are_rate_limited() {
-    // fails before
-    //
-    // RFC 156 D1: `/setup/hibp` only covers one path here — its own
-    // success closes the first-run window, so a repeat visit never
-    // reaches the rate limiter at all; it is redirected to the admin
-    // settings page first (`setup_steps_once_the_window_closes_setup_
-    // hibp_moves_to_settings`). `/setup/lang` never closes the window,
-    // so it is the one path that can still be hit repeatedly and must
-    // still trip the limiter.
-    for (path, field, value) in [("/setup/lang", "lang", "en")] {
-        let state = test_app();
-        // RFC 155 D2: same reason as the other `r120` tests above --
-        // the first-run window is bound to the session the wizard
-        // itself opened it on.
-        let session = complete_setup_and_login_without_second_factor(&state).await;
-        let csrf = fetch_csrf(&state, &session).await;
-        let mut limited = false;
-        for _ in 0..40 {
-            let resp = post_step(&state, path, field, value, Some(&session), Some(&csrf)).await;
-            if resp.status() == StatusCode::TOO_MANY_REQUESTS {
-                limited = true;
-                break;
-            }
+    for (path, console) in RETIRED_STEPS {
+        for method in [Method::GET, Method::POST] {
+            let resp = hit(&state, method.clone(), path, None, None).await;
+            assert!(resp.status().is_redirection(), "{method} {path}");
+            assert_eq!(location(&resp), format!("{console}?setup_moved=1"));
         }
-        assert!(limited, "{path}: forty answers in a row were all accepted");
-    }
-}
-
-#[tokio::test]
-async fn setup_steps_do_nothing_before_initialization() {
-    let state = test_app();
-    let before = settings(&state).await;
-    for (path, field, value) in STEPS {
-        let resp = post_step(&state, path, field, value, None, None).await;
-        assert!(
-            !location(&resp).starts_with("/setup/"),
-            "{path}: {} {}",
-            resp.status(),
-            location(&resp)
-        );
     }
     assert!(unchanged(&before, &settings(&state).await));
     assert!(settings_audit(&state).await.is_empty());
-}
-
-#[tokio::test]
-async fn setup_step_forms_carry_the_csrf_pair() {
-    // fails before
-    //
-    // RFC 155 D2: same reason as the other `r120` tests above -- the
-    // first-run window is bound to the session the wizard itself
-    // opened it on.
-    let state = test_app();
-    let session = complete_setup_and_login_without_second_factor(&state).await;
-    for path in ["/setup/lang", "/setup/hibp"] {
-        let resp = build_router(state.clone())
-            .oneshot(
-                Request::builder()
-                    .method(Method::GET)
-                    .uri(path)
-                    .header(header::COOKIE, format!("sui_id_session={session}"))
-                    .body(Body::empty())
-                    .expect("req"),
-            )
-            .await
-            .expect("step form");
-        assert_eq!(resp.status(), StatusCode::OK, "{path}");
-        let cookie = extract_csrf_cookie(resp.headers()).expect("csrf cookie");
-        let html = String::from_utf8_lossy(&read_body(resp.into_body()).await).to_string();
-        assert_eq!(extract_csrf_token(&html), cookie, "{path}");
-    }
-}
-
-#[tokio::test]
-async fn setup_step_forms_are_not_shown_to_a_caller_with_no_session() {
-    // fails before
-    let state = test_app();
-    let _ = complete_setup_and_login(&state).await;
-    for path in ["/setup/lang", "/setup/hibp"] {
-        let resp = build_router(state.clone())
-            .oneshot(
-                Request::builder()
-                    .method(Method::GET)
-                    .uri(path)
-                    .body(Body::empty())
-                    .expect("req"),
-            )
-            .await
-            .expect("step form");
-        assert!(
-            resp.status().is_redirection() && location(&resp) == "/admin/login",
-            "{path}: {} {}",
-            resp.status(),
-            location(&resp)
-        );
-    }
 }

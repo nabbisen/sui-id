@@ -448,12 +448,27 @@ async fn rename_and_release_without_fresh_step_up_redirect_and_write_nothing() {
     // point (two lines below) is that the session *predates* the
     // enrolment, so its `last_step_up_at` is `None`; the factor-bearing
     // default would already leave a fresh `totp` proof on the session,
-    // which could never go stale the way this test needs.
+    // which could never go stale the way this test needs. A factor is
+    // given directly a few lines down, once the admin's id is known, so
+    // the console door itself does not also refuse every command below
+    // -- that write never touches the session, so `last_step_up_at`
+    // stays `None` either way.
     let session = complete_setup_and_login_without_second_factor(&state).await;
     let session_id = sui_id_shared::ids::SessionId::from_str(&session).expect("parse session id");
     let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await
         .expect("admin");
+    // RFC 155 D2/item 8: every command below (including the two just
+    // ahead, building fixture data) is a class-A command with this
+    // admin as the actor, so without a factor none would even commit
+    // -- and once it has one, RFC 154 D1's "no factor, a fresh login
+    // counts" fallback stops applying, so `change_username` below also
+    // needs a real step-up proof, not just the login. Both the factor
+    // and the step-up are given directly, then taken away again right
+    // after: the step-up gate this test is actually about (below)
+    // depends on the admin having had *neither* up to that point.
+    give_second_factor_directly(&state, admin.id).await;
+    refresh_step_up(&state, &session).await;
     let target = make_target(&state, admin.id, "r150-r2-stepup", "stepup-password-1").await;
 
     // Retire a name to exercise the release-confirm route too.
@@ -468,6 +483,26 @@ async fn rename_and_release_without_fresh_step_up_redirect_and_write_nothing() {
     )
     .await
     .expect("retire r150-r2-retiree");
+    state
+        .db
+        .with_conn({
+            let admin_id = admin.id;
+            let session = session.clone();
+            move |c| {
+                c.execute(
+                    "DELETE FROM user_totp WHERE user_id = ?1",
+                    [admin_id.to_string()],
+                )?;
+                c.execute(
+                    "UPDATE sessions SET last_step_up_at = NULL, last_step_up_method = NULL \
+                     WHERE id = ?1",
+                    [session],
+                )?;
+                Ok(())
+            }
+        })
+        .await
+        .expect("remove the temporary factor and step-up");
 
     // Enrol MFA on the admin, same as `step_up_totp.rs`'s own gate
     // test -- the session predates the enrolment, so its

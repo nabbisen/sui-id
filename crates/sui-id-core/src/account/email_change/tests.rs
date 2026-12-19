@@ -71,6 +71,74 @@ async fn seed_local_user(db: &Database, username: &str, email: Option<&str>) -> 
     id
 }
 
+/// RFC 155 D2: `request_change` on someone else's address is checked --
+/// the acting admin must be a real `Role::Admin` row holding a real
+/// second factor, not merely `seed_local_user`'s plain user.
+async fn seed_admin_user(db: &Database, username: &str, email: Option<&str>) -> UserId {
+    let id = UserId::new();
+    let now = Utc::now();
+    users::create(
+        db,
+        &UserRow {
+            email_verified_address: None,
+            id,
+            username: username.to_string(),
+            display_name: None,
+            is_admin: true,
+            role: Role::Admin,
+            last_login_at: None,
+            is_disabled: false,
+            is_deleted: false,
+            user_uuid: uuid::Uuid::new_v4(),
+            created_at: now,
+            updated_at: now,
+            failed_login_count: 0,
+            locked_until: None,
+            source: UserSource::Local,
+            external_stable_id: None,
+            email: email.map(String::from),
+            preferred_lang: None,
+            email_normalized: email.map(sui_id_shared::normalize_email),
+            email_verified_at: None,
+        },
+    )
+    .await
+    .expect("create admin user");
+    sui_id_store::repos::user_totp::seed_enabled(db, id, b"email-change-fixture-totp", now)
+        .await
+        .expect("seed a second factor");
+    id
+}
+
+/// RFC 155 D2/RFC 154 D1: once an account holds a real factor,
+/// `session_step_up_evidence_within_tx`'s password fallback no longer
+/// applies -- `seed_stepped_up_session`'s `"password"` method would be
+/// refused with `StepUpRequired` for `seed_admin_user`'s accounts.
+async fn seed_stepped_up_session_with_factor(
+    db: &Database,
+    user_id: UserId,
+) -> sui_id_shared::ids::SessionId {
+    let id = sui_id_shared::ids::SessionId::new();
+    let now = Utc::now();
+    let row = sui_id_store::models::SessionRow {
+        id,
+        user_id,
+        expires_at: now + chrono::Duration::hours(1),
+        created_at: now,
+        revoked_at: None,
+        auth_methods: vec![sui_id_shared::AuthMethod::Pwd],
+        last_step_up_at: Some(now),
+        last_step_up_method: Some("totp".to_owned()),
+        last_used_at: None,
+        authenticated_at: now,
+        authenticated_by: sui_id_store::models::SignInTimeSource::Credential,
+    };
+    sui_id_store::commands::sign_in_with_password(db, row, None)
+        .await
+        .expect("seed stepped-up session");
+    id
+}
+
 async fn seed_directory_user(db: &Database, email: &str) -> UserId {
     users::upsert_ldap_shadow(
         db,
@@ -489,11 +557,11 @@ async fn request_change_an_in_use_address_reports_mail_failed_on_a_real_failure(
 async fn request_change_by_an_admin_sends_the_admin_worded_notice() {
     let db = fresh_db();
     enable_smtp(&db).await;
-    let admin_id = seed_local_user(&db, "admin", Some("admin@test.invalid")).await;
+    let admin_id = seed_admin_user(&db, "admin", Some("admin@test.invalid")).await;
     let user_id = seed_local_user(&db, "alice", Some("alice@test.invalid")).await;
     let clock = system_clock();
     let mailer = InMemoryMailSender::new();
-    let session = seed_stepped_up_session(&db, admin_id).await;
+    let session = seed_stepped_up_session_with_factor(&db, admin_id).await;
 
     let outcome = request_change(
         &db,

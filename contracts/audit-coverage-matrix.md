@@ -481,18 +481,25 @@ section used to describe; and `settings.idle_timeout.changed`,
 `settings.max_sessions.changed` and `settings.metrics_token.rotated`
 were named in `contracts/write-commands.toml` since M2a and never
 emitted by anything before this stage. One sealed command per setting
-now serves every caller (the admin settings page and, for S01/S02, the
-setup wizard too).
+now serves every caller (the admin settings page and, before RFC 155's
+option C, the setup wizard too for S01/S02).
 
 | Event name | Operation | Actor | Target | Note fields | Class |
 |---|---|---|---|---|---|
-| `settings.default_language.changed` | The server default language was changed, from the admin settings page or the setup wizard (command `S01`) | admin user id | — | `old`, `new` (both required) | A |
-| `settings.hibp_mode.changed` | The breach-password (HIBP) check mode was changed, from the setup wizard or Sign-in settings (command `S02`; no defect closed — already atomic before sealing; RFC 149 Q3b widened the second caller) | admin user id | — | `old`, `new` (both required); `step_up` (required) | A |
+| `settings.default_language.changed` | The server default language was changed, from the admin settings page (command `S01`) | admin user id | — | `old`, `new` (both required) | A |
+| `settings.hibp_mode.changed` | The breach-password (HIBP) check mode was changed, from Sign-in settings (command `S02`; no defect closed — already atomic before sealing; RFC 149 Q3b widened the caller) | admin user id | — | `old`, `new` (both required); `step_up` (required) | A |
 | `settings.idle_timeout.changed` | The idle-session-timeout value was changed, from the admin settings page (command `S03`). `0.99.0` stage 1: a weakening (a longer timeout, or turning it off) now requires a fresh step-up, re-checked in the same transaction | admin user id | — | `old`, `new` (both required); `step_up` (required) | A |
 | `settings.max_sessions.changed` | The concurrent-session cap was changed, from the admin settings page (command `S04`). `0.99.0` stage 1: a weakening (a higher cap, or turning it off) now requires a fresh step-up, re-checked in the same transaction | admin user id | — | `old`, `new` (both required); `step_up` (required) | A |
 | `settings.metrics_token.rotated` | The `/metrics` endpoint's bearer token was rotated, from the CLI only (command `S05`) | — (no authenticated actor; CLI, master-key authority) | — | none — neither the new nor the old hash may be recorded | A |
 | `settings.password_min_len.changed` | The minimum new-password character count was changed, from the *Authentication* settings tab (command `S11`, RFC 151). `0.99.0` stage 1: a weakening (a lower minimum) now requires a fresh step-up, re-checked in the same transaction | admin user id | — | `old`, `new` (both required); `step_up` (required) | A |
-| `settings.first_run.opened` | The first-run window opened, immediately after the web setup wizard creates the initial admin (command `S12`, RFC 156 D1) | admin user id (the just-created admin) | — | none | A |
+
+*Retired 2026-12-16 (RFC 155's option C, `0.100.0`): `settings.
+first_run.opened` (command `S12`) is no longer written. The setup
+wizard's language and HIBP-mode steps, and the first-run window that
+gated them (RFC 156 D1), are removed entirely — every console account
+must hold a second factor to use the admin console, and the wizard's
+administrator never has one yet. See*
+docs/src/reference/audit-events.md*'s Retired events.*
 
 ### Self-service settings (`auth.smtp_config.*`)
 

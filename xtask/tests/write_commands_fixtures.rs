@@ -76,6 +76,7 @@ files = ["crates/store/src/repos/things.rs"]
 test_id = "none -- fixture, not meant to resolve"
 event = ["thing.done", "thing.failed"]
 descriptor = ["A01_DONE", "A01_FAILED"]
+self_service = false
 "#;
 
 const PLANNED_P01: &str = r#"[[command]]
@@ -115,6 +116,7 @@ files = ["crates/store/src/repos/things.rs"]
 test_id = "none -- fixture, not meant to resolve"
 event = ["other.done"]
 descriptor = ["B02_DONE"]
+self_service = false
 "#;
 
 fn rows(blocks: &[&str]) -> String {
@@ -317,14 +319,48 @@ fn a_sealed_row_without_its_derived_fields_is_caught() {
     let inventory = f.inventory();
     let lines: Vec<&str> = inventory
         .lines()
-        .filter(|l| !l.starts_with("event =") && !l.starts_with("descriptor ="))
+        .filter(|l| {
+            !l.starts_with("event =")
+                && !l.starts_with("descriptor =")
+                && !l.starts_with("self_service =")
+        })
         .collect();
     f.write("contracts/write-commands.toml", &(lines.join("\n") + "\n"));
     f.assert_red(&[
         "(C) row A01",
         "`event` is missing",
         "`descriptor` is missing",
+        "`self_service` is missing",
     ]);
+}
+
+#[test]
+fn a_wrong_self_service_value_is_caught() {
+    let f = Fixture::new();
+    let text = f
+        .inventory()
+        .replace("self_service = false", "self_service = true");
+    f.write("contracts/write-commands.toml", &text);
+    f.assert_red(&["(C) row A01", "`self_service` is true"]);
+}
+
+#[test]
+fn a_command_declared_self_service_without_a_matching_row_is_caught() {
+    let f = Fixture::new();
+    let commands_rs = COMMANDS_RS.replace(
+        "system_principal: forbidden;",
+        "system_principal: forbidden;\n        actor: self_service;",
+    );
+    f.write("crates/store/src/commands.rs", &commands_rs);
+    f.assert_red(&["(C) row A01", "`self_service` is false; the code says true"]);
+
+    let out = f.run_gate(&["--fix"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(
+        f.inventory().contains("self_service = true"),
+        "--fix must derive `self_service` from the code's own declaration:\n{}",
+        f.inventory()
+    );
 }
 
 #[test]
