@@ -126,6 +126,7 @@ pub struct AuthorizeQuery {
 /// `redirect_uri` is already confirmed valid at this point.
 pub async fn authorize(
     state_ext: AppStateExt,
+    crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
     Query(q): Query<AuthorizeQuery>,
     headers: HeaderMap,
 ) -> Result<Response, HttpError> {
@@ -440,11 +441,6 @@ pub async fn authorize(
                 .await
                 .map_err(|e| HttpError::html(CoreError::from(e)))?;
             let account_name = user.display_name.clone().unwrap_or(user.username.clone());
-            let lang = sui_id_store::repos::server_settings::get(&app.db)
-                .await
-                .ok()
-                .and_then(|s| sui_id_i18n::Locale::parse(&s.default_lang))
-                .unwrap_or_default();
             let secure = app.config.server.cookie_secure;
             let cookie_value = crate::select_account_state::seal_cookie(
                 app.db.key(),
@@ -523,12 +519,6 @@ pub async fn authorize(
     }
 
     if needs_consent {
-        let lang = sui_id_store::repos::server_settings::get(&app.db)
-            .await
-            .ok()
-            .and_then(|s| sui_id_i18n::Locale::parse(&s.default_lang))
-            .unwrap_or_default();
-
         // The parameters the answer needs travel in a signed cookie bound to
         // this session. It carries no user and no authentication methods: both
         // come from the session that answers (RFC 120 D1-D3).
