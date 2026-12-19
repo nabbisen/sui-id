@@ -23,14 +23,16 @@
 - **Landed 2026-12-19** on `main`, after the [series check](0.100.0-rfc-155-series-check-2026-12-17.md) and the
   [fix-round check](0.100.0-rfc-155-fix-round-check-2026-12-18.md): commit 1 `4a415301`, commit 2 `a408c80e`, CI 30 of
   30 ([landing record](0.100.0-rfc-155-landing-2026-12-19.md)). The RFC closes at the `0.100.0` release.
+- **The authorize language repair returned 2026-12-19** (`5610fe3f`, CI 30 of 30). [Checked](0.100.0-authorize-locale-check-2026-12-19.md):
+  right; G1 to G3 before it lands. P1, error pages that ignore everyone's language, is open for scheduling.
 
 **Whose turn it is:**
-- **The implementation role's**, on [the landing record](0.100.0-rfc-155-landing-2026-12-19.md) §4:
-  1. the authorize language repair, on `fix/0.100.0-authorize-locale` from `main`, as [option C](0.100.0-rfc-155-option-c-2026-12-16.md) §4 says;
-  2. then [the documentation audit](0.100.0-documentation-audit-series-2026-12-16.md).
-
-  **They can start now.**
-- **The architect's:** each return's review; at the cut, the landing record's §3 items and RFC 155's closure assessment.
+- **The implementation role's**, on [the authorize check](0.100.0-authorize-locale-check-2026-12-19.md) §2: G1 to G3 on
+  `fix/0.100.0-authorize-locale`, CI dispatched on the head, then the return. **They can start now.**
+  [The documentation audit](0.100.0-documentation-audit-series-2026-12-16.md) waits for this repair to land and for
+  the answer on P1.
+- **Open decision:** whether P1 joins `0.100.0` ([the check](0.100.0-authorize-locale-check-2026-12-19.md) §3).
+- **The architect's:** the G1 to G3 return; at the cut, the landing record's §3 items and RFC 155's closure assessment.
 
 ## Documents
 
@@ -45,6 +47,7 @@
 | [`0.100.0-rfc-155-f1-f3-p1-h1-check-2026-12-16.md`](0.100.0-rfc-155-f1-f3-p1-h1-check-2026-12-16.md) | **Check of F1, F3, P1 and H1**: done; both refusal mutations fail; H1's HTTP mapping open |
 | [`0.100.0-rfc-155-commit1-interim-review-2026-12-16.md`](0.100.0-rfc-155-commit1-interim-review-2026-12-16.md) | **Interim check of commit 1**: holds; F1 (TOTP step chooser), F2 (the 63 no-factor callers), F3, P1 |
 | [`0.100.0-rfc-155-commit1-blocker-answer-2026-12-15.md`](0.100.0-rfc-155-commit1-blocker-answer-2026-12-15.md) | **The answer to the commit 1 blocker**: commit 1 verified without the check; refusals split by cause (H1) |
+| [`0.100.0-authorize-locale-check-2026-12-19.md`](0.100.0-authorize-locale-check-2026-12-19.md) | **The authorize repair check**: right; G1 to G3 (test precondition, assertions, CHANGELOG wording); P1, error pages ignore everyone's language (RFC 042 §2 never built) |
 | [`0.100.0-rfc-155-landing-2026-12-19.md`](0.100.0-rfc-155-landing-2026-12-19.md) | **The landing**: the fix round holds; commits `4a415301` and `a408c80e` on `main`; items for the cut |
 | [`0.100.0-rfc-155-fix-round-check-2026-12-18.md`](0.100.0-rfc-155-fix-round-check-2026-12-18.md) | **The fix-round check**: most holds; F23, the CSP blocks every inline confirmation dialog (D4's included, measured in Chromium); F24 to F30 |
 | [`0.100.0-rfc-155-series-check-2026-12-17.md`](0.100.0-rfc-155-series-check-2026-12-17.md) | **The series check**: not ready to land; the branch is rebased onto main; D4 unbuilt, nine §6 rows untested, the trybuild fixture fails on 1.95, F14 to F22 |
