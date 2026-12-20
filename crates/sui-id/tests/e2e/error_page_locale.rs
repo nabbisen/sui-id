@@ -3,9 +3,9 @@
 //! every page follows, not the hard-coded `Ja` default.
 //!
 //! Part of the integration test binary; helpers come from
-//! [`super::common`]. The unit-level tests for the mark itself
-//! (`ErrorPageToLocalize`) live beside `errors.rs`, and for the layer
-//! itself beside `error_locale.rs`.
+//! [`super::common`]. The unit tests for the mark itself
+//! (`ErrorPageToLocalize`) live beside `errors.rs`. The layer's own test,
+//! on a one-route router, is the last test below.
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
