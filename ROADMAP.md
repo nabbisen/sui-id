@@ -24,16 +24,16 @@ gate.
 | Item | State | Record |
 |---|---|---|
 | **[RFC 155](rfcs/accepted/155-every-console-account-holds-a-second-factor.md)**: every administrator and auditor holds a second factor | landed 2026-12-19 (`4a415301`, `a408c80e`), with option C (decided 2026-12-16); closes at the release | [handoff](rfcs/handoffs/155-every-console-account-holds-a-second-factor/README.md) |
-| **`CHANGELOG.md`** housekeeping | done 2026-12-16 | [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md) §7 |
+| **`CHANGELOG.md`** housekeeping | done 2026-12-16; the archive in tens, 2026-12-20 | [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md) §7, §9 |
 | **`ROADMAP.md`** housekeeping | done 2026-12-16: this file | [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md) §3 |
 | **The documentation audit** | dispatched 2026-12-16; after P1's fix, by the implementation role, as one series | [dispatch](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-documentation-audit-series-2026-12-16.md) |
 | **The authorize language repair**: the consent and choose-account pages follow the person's language, as the sign-in page does (a condition of option C) | landed 2026-12-20 (`c1c61079`) | [option C](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-rfc-155-option-c-2026-12-16.md) §4 |
-| **P1: error pages follow the person's language** (RFC 042 §2, never built; found at the authorize check) | added to `0.100.0` 2026-12-19; dispatched; next, by the implementation role; can start now | [dispatch](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-error-page-language-2026-12-19.md) |
+| **P1: error pages follow the person's language** (RFC 042 §2, never built; found at the authorize check) | added to `0.100.0` 2026-12-19; returned 2026-12-20 and checked: right, two text corrections (G1, G2) before it lands | [check](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-error-page-language-check-2026-12-20.md) |
 | **Preparation items**: the mechanism-only *Security* entry for the SMTP session bound; the release check's next/session assertion; the nine unwired metrics; two code comments; `0.90.0` to `0.99.0` move to `docs/changelog/v0.90-v0.99.md` | at the preparation | [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md) §2, §9 |
 
 **Whose turn it is:**
-- **The implementation role's:** P1's fix, then the documentation audit.
-- **The architect's:** reviews as they arrive.
+- **The implementation role's:** P1's G1 and G2, then the documentation audit.
+- **The architect's:** P1's landing, then reviews as they arrive.
 - **`@nabbisen`'s:** nothing open. P1 joined `0.100.0` on 2026-12-19
   ([dispatch](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-error-page-language-2026-12-19.md)). The setup wizard's first-run steps were decided as C on 2026-12-16
   ([record](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-rfc-155-option-c-2026-12-16.md)).

@@ -28,13 +28,15 @@
 - **P1 joins `0.100.0`, 2026-12-19.** Asked whether to add it, `@nabbisen` answered: *"Yes."* The architect prototyped
   the fix and [dispatched it](0.100.0-error-page-language-2026-12-19.md), to start after the authorize repair lands.
 - **The authorize repair landed 2026-12-20** (`c1c61079`), after G1 to G3 were [checked](0.100.0-authorize-locale-landing-2026-12-20.md).
+- **P1's fix returned 2026-12-20** (`346782c3`, CI 30 of 30). [Checked](0.100.0-error-page-language-check-2026-12-20.md):
+  right; G1 and G2, two text corrections, before it lands.
 
 **Whose turn it is:**
-- **The implementation role's**, on [P1's fix](0.100.0-error-page-language-2026-12-19.md), on
-  `fix/0.100.0-error-page-language` from `main`. **They can start now.** Then
-  [the documentation audit](0.100.0-documentation-audit-series-2026-12-16.md).
-- **The architect's:** P1's return; at the cut, the [series landing record](0.100.0-rfc-155-landing-2026-12-19.md)'s §3
-  items, RFC 042's amendment line, and RFC 155's closure assessment.
+- **The implementation role's:** [G1 and G2](0.100.0-error-page-language-check-2026-12-20.md) on
+  `fix/0.100.0-error-page-language`. **They can start now.** Then
+  [the documentation audit](0.100.0-documentation-audit-series-2026-12-16.md), from `main` after P1 lands.
+- **The architect's:** P1's landing, with RFC 042's amendment line; at the cut, the
+  [series landing record](0.100.0-rfc-155-landing-2026-12-19.md)'s §3 items and RFC 155's closure assessment.
 
 ## Documents
 
@@ -50,6 +52,7 @@
 | [`0.100.0-rfc-155-commit1-interim-review-2026-12-16.md`](0.100.0-rfc-155-commit1-interim-review-2026-12-16.md) | **Interim check of commit 1**: holds; F1 (TOTP step chooser), F2 (the 63 no-factor callers), F3, P1 |
 | [`0.100.0-rfc-155-commit1-blocker-answer-2026-12-15.md`](0.100.0-rfc-155-commit1-blocker-answer-2026-12-15.md) | **The answer to the commit 1 blocker**: commit 1 verified without the check; refusals split by cause (H1) |
 | [`0.100.0-authorize-locale-landing-2026-12-20.md`](0.100.0-authorize-locale-landing-2026-12-20.md) | **The authorize repair's landing**: G1 to G3 hold; `c1c61079` on `main` |
+| [`0.100.0-error-page-language-check-2026-12-20.md`](0.100.0-error-page-language-check-2026-12-20.md) | **P1's check**: right; the code is the prototype, M1 reproduced; G1 (a test header), G2 (the CHANGELOG says every error page; most is measured) |
 | [`0.100.0-error-page-language-2026-12-19.md`](0.100.0-error-page-language-2026-12-19.md) | **P1's dispatch**: error pages follow the person's language, resolved once at the response edge; prototyped, with its [reference diff](0.100.0-error-page-language-prototype-2026-12-19.diff) |
 | [`0.100.0-authorize-locale-check-2026-12-19.md`](0.100.0-authorize-locale-check-2026-12-19.md) | **The authorize repair check**: right; G1 to G3 (test precondition, assertions, CHANGELOG wording); P1, error pages ignore everyone's language (RFC 042 §2 never built) |
 | [`0.100.0-rfc-155-landing-2026-12-19.md`](0.100.0-rfc-155-landing-2026-12-19.md) | **The landing**: the fix round holds; commits `4a415301` and `a408c80e` on `main`; items for the cut |
