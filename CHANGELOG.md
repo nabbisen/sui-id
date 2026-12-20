@@ -55,6 +55,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   this browser, then the browser's preferred languages, then the server default. The consent page had this
   since `0.39.0`, and the choose-account page since `0.96.0`. Anyone whose language differs from the server
   default saw these two pages in the wrong language, partway through a sign-in that was otherwise in theirs.
+- **An error page was shown in Japanese, whatever the person's own language and whatever the server's
+  default.** It now follows the same order every other page follows: the account's own language, then a
+  language chosen earlier in this browser, then the browser's preferred languages, then the server default.
+  Since `0.40.0`.
 
 ## [0.99.0] — 2026-12-12
 

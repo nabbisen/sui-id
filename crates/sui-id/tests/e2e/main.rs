@@ -39,6 +39,7 @@ mod dashboard;
 mod dev_mode;
 mod email_forgot;
 mod email_pwd_change;
+mod error_page_locale;
 mod federation_fail_closed;
 mod held_finding_r_gc;
 mod hibp;

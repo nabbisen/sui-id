@@ -109,6 +109,12 @@ server default — are `Locale::ALL` in `crates/sui-id-i18n`; a locale can be
 served from `Accept-Language` without being selectable, which is Simplified
 Chinese's state today.
 
+An HTML error page follows the same chain too, even one no handler resolved
+a language for: `resolve_request_locale()` in
+`crates/sui-id/src/http/handlers.rs` is the one function both the
+`RequestLocale` extractor (ordinary pages) and `crate::error_locale::middleware`
+(the response edge, RFC 042 §2) call, so the two can never drift apart.
+
 ## Security invariants
 
 - `unsafe_code = "forbid"` is enforced workspace-wide.
