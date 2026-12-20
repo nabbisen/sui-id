@@ -23,10 +23,10 @@ pub async fn mfa_get(
     let lang = req_locale;
     let user = sui_id_store::repos::users::get(&app.db, user_id)
         .await
-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
     let holds_second_factor = sui_id_store::repos::users::holds_second_factor(&app.db, user_id)
         .await
-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
     let shell = MeShellData {
         username: user.username,
         role: user.role,

@@ -579,8 +579,8 @@ pub fn build_router(app: AppState) -> Router {
 fn with_common_layers(router: Router<AppState>, app: AppState) -> Router {
     let hsts_enabled = app.config.server.cookie_secure;
     let router = router
-        // RFC 042 §2: an error page no handler gave a language to is
-        // rendered in the person's own, at the response edge.
+        // RFC 042 §2: every HTML error page is rendered in the person's
+        // own language, at the response edge.
         .layer(axum::middleware::from_fn_with_state(
             app.clone(),
             crate::error_locale::middleware,

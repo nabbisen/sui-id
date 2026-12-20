@@ -121,14 +121,14 @@ pub async fn email_verification_request(
         Some(&ip_str),
     )
     .await
-    .map_err(|e| HttpError::html(e).with_lang(lang))?;
+    .map_err(HttpError::html)?;
 
     let t = lang.strings();
     let flash = match outcome {
         sui_id_core::email_verification::VerificationRequestOutcome::Sent => {
             let user = sui_id_store::repos::users::get(&app.db, user_id)
                 .await
-                .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+                .map_err(|e| HttpError::html(CoreError::from(e)))?;
             let addr = user.email.as_deref().unwrap_or("");
             sui_id_web::Flash {
                 kind: sui_id_web::FlashKind::Info,
@@ -174,7 +174,7 @@ pub async fn email_verification_request(
             // SMTP off, but the same rule still applies to it.
             let user = sui_id_store::repos::users::get(&app.db, user_id)
                 .await
-                .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+                .map_err(|e| HttpError::html(CoreError::from(e)))?;
             let text = if user.role == sui_id_store::models::Role::Admin {
                 t.me_overview_email_not_verified_smtp_off_admin
             } else {
@@ -188,7 +188,7 @@ pub async fn email_verification_request(
         sui_id_core::email_verification::VerificationRequestOutcome::RefusedOutstanding => {
             let user = sui_id_store::repos::users::get(&app.db, user_id)
                 .await
-                .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+                .map_err(|e| HttpError::html(CoreError::from(e)))?;
             let addr = user.email.as_deref().unwrap_or("");
             sui_id_web::Flash {
                 kind: sui_id_web::FlashKind::Info,
@@ -213,10 +213,10 @@ async fn render_email_change_form_page(
 ) -> Result<Response, HttpError> {
     let user = sui_id_store::repos::users::get(&app.db, user_id)
         .await
-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
     let holds_second_factor = sui_id_store::repos::users::holds_second_factor(&app.db, user_id)
         .await
-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
     let shell = MeShellData {
         username: user.username,
         role: user.role,
@@ -302,10 +302,10 @@ pub async fn email_change_confirm_screen_post(
     }
     let user = sui_id_store::repos::users::get(&app.db, ctx.user_id)
         .await
-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
     let holds_second_factor = sui_id_store::repos::users::holds_second_factor(&app.db, ctx.user_id)
         .await
-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
     let shell = MeShellData {
         username: user.username.clone(),
         role: user.role,
@@ -413,7 +413,7 @@ pub async fn email_change_post(
             // setting rather than telling them to ask themselves.
             let user = sui_id_store::repos::users::get(&app.db, ctx.user_id)
                 .await
-                .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+                .map_err(|e| HttpError::html(CoreError::from(e)))?;
             Some(if user.role == sui_id_store::models::Role::Admin {
                 t.me_email_change_refused_smtp_off_admin
             } else {
@@ -482,7 +482,7 @@ pub async fn email_change_cancel_post(
         app.clock.now(),
     )
     .await
-    .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+    .map_err(|e| HttpError::html(CoreError::from(e)))?;
 
     let t = lang.strings();
     let flash = cancelled.map(|_| sui_id_web::Flash {
@@ -504,7 +504,7 @@ async fn render_overview_with_flash(
 ) -> Result<Response, HttpError> {
     let user = sui_id_store::repos::users::get(&app.db, user_id)
         .await
-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
     let email_verification = email_verification_display(&app.db, &user).await;
     let pending_email_change = pending_email_change_display(&app.db, user_id, app).await;
     let smtp_is_enabled = smtp_enabled(&app.db).await;
@@ -520,7 +520,7 @@ async fn render_overview_with_flash(
             .unwrap_or(0);
     let holds_second_factor = sui_id_store::repos::users::holds_second_factor(&app.db, user_id)
         .await
-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
     let shell = MeShellData {
         username: user.username.clone(),
         role: user.role,

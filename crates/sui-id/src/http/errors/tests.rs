@@ -53,28 +53,22 @@ fn console_role_required_is_forbidden_html_and_json() {
     assert_eq!(json.status(), StatusCode::FORBIDDEN);
 }
 
-/// RFC 042 §2 (P1, the authorize-locale check, 2026-12-19), dispatch §3
-/// item 4: an HTML error page the handler gave no language to is marked
-/// for the response edge to resolve and render again.
+/// RFC 042 §2: every HTML error page is marked for the response edge to
+/// render again in the person's own language. There is no other way to set
+/// an error page's language, so no handler can choose a different one.
 #[test]
-fn html_error_with_no_lang_is_marked_for_localization() {
+fn every_html_error_is_marked_for_localization() {
     let resp = HttpError::html(CoreError::NotFound).into_response();
     assert!(
         resp.extensions().get::<ErrorPageToLocalize>().is_some(),
-        "an HTML error page with no `.with_lang` must carry the mark"
+        "an HTML error page must carry the mark"
     );
-}
-
-/// Item 4, second half: a handler that already resolved a language is not
-/// marked -- it is not rendered twice.
-#[test]
-fn html_error_with_lang_is_not_marked_for_localization() {
-    let resp = HttpError::html(CoreError::NotFound)
-        .with_lang(sui_id_i18n::Locale::En)
-        .into_response();
+    let forbidden = HttpError::html_403_auditor().into_response();
     assert!(
-        resp.extensions().get::<ErrorPageToLocalize>().is_none(),
-        "a handler that already resolved a language must not be re-rendered"
+        forbidden
+            .extensions()
+            .get::<ErrorPageToLocalize>()
+            .is_some()
     );
 }
 

@@ -1,6 +1,6 @@
 //! RFC 042 §2 (P1, the authorize-locale check, 2026-12-19): an HTML error
-//! page that no handler gave a language to must follow the same order
-//! every page follows, not the hard-coded `Ja` default.
+//! page must follow the same order every page follows, not the hard-coded
+//! `Ja` default.
 //!
 //! Part of the integration test binary; helpers come from
 //! [`super::common`]. The unit tests for the mark itself
@@ -122,6 +122,67 @@ async fn error_page_follows_the_accounts_own_preference() {
     let (status, body) = get_error_page(&state, Some(&session), Some("ja")).await;
 
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body.contains("<html lang=\"en\""),
+        "alice's own preference is en, whatever the browser sends: {}",
+        &body[..200.min(body.len())]
+    );
+}
+
+/// G3 and G4's dispatch §2: a former `.with_lang` site -- the "unsupported
+/// locale" refusal in `language_post` -- now gets its language from the
+/// response edge, the same as every other error page.
+#[tokio::test]
+async fn former_with_lang_site_still_follows_the_account_preference() {
+    let state = test_app();
+    assert_server_default_is_ja(&state).await;
+    let session = complete_setup_and_login(&state).await;
+    let alice = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("alice")
+        .id;
+    sui_id_store::repos::users::set_preferred_lang(
+        &state.db,
+        alice,
+        Some("en"),
+        chrono::Utc::now(),
+    )
+    .await
+    .expect("set alice's preference to en");
+
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/me/security/overview")
+                .header(header::COOKIE, format!("sui_id_session={session}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("profile GET");
+    let csrf = extract_csrf_cookie(resp.headers()).expect("csrf");
+
+    let body = format!("_csrf={csrf}&locale=xx");
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/me/security/language")
+                .header(
+                    header::COOKIE,
+                    format!("sui_id_session={session}; sui_id_csrf={csrf}"),
+                )
+                .header(header::ACCEPT_LANGUAGE, "ja")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(body))
+                .expect("req"),
+        )
+        .await
+        .expect("post");
+
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).to_string();
     assert!(
         body.contains("<html lang=\"en\""),
         "alice's own preference is en, whatever the browser sends: {}",

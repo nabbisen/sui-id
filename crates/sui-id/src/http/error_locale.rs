@@ -1,9 +1,9 @@
 //! RFC 042 §2: render an HTML error page in the person's own language.
 //!
-//! A handler that resolved no language returns an error page marked
-//! [`ErrorPageToLocalize`]. This layer, which still holds the request's
-//! language headers, resolves the language the way every page does and
-//! renders the page again. Responses without the mark pass untouched.
+//! Every HTML error page is marked [`ErrorPageToLocalize`]. This layer,
+//! which still holds the request's language headers, resolves the
+//! language the way every page does and renders the page again. JSON
+//! and OAuth-wire responses carry no mark and pass through untouched.
 
 use axum::body::Body;
 use axum::extract::{Request, State};
