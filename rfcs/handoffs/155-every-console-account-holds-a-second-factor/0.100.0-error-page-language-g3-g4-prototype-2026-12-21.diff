@@ -1,0 +1,492 @@
+diff --git a/crates/sui-id/src/http/continue_or_redirect.rs b/crates/sui-id/src/http/continue_or_redirect.rs
+index acbca4c9..2739c78c 100644
+--- a/crates/sui-id/src/http/continue_or_redirect.rs
++++ b/crates/sui-id/src/http/continue_or_redirect.rs
+@@ -47,9 +47,7 @@ pub fn continue_or_redirect(dest: &str, client_name: Option<&str>, lang: Locale)
+     // per `response/redirect.rs`'s own `IntoResponse`), answer with
+     // the existing HTML error page instead of reproducing that.
+     let Ok(refresh) = HeaderValue::from_str(&format!("0;url={dest}")) else {
+-        return HttpError::html(CoreError::Internal)
+-            .with_lang(lang)
+-            .into_response();
++        return HttpError::html(CoreError::Internal).into_response();
+     };
+     let body = sui_id_web::render_continue_page(dest, client_name, lang);
+     let mut resp = Html(body).into_response();
+diff --git a/crates/sui-id/src/http/errors.rs b/crates/sui-id/src/http/errors.rs
+index 8a7720bc..ce1d4673 100644
+--- a/crates/sui-id/src/http/errors.rs
++++ b/crates/sui-id/src/http/errors.rs
+@@ -27,19 +27,16 @@ pub struct HttpError {
+     representation: ErrorRepresentation,
+     forced_status: Option<StatusCode>,
+     retry_after_secs: Option<i64>,
+-    /// Locale for HTML error page rendering (RFC 042), when the handler
+-    /// resolved one (`.with_lang`). `None` leaves it to the response edge:
+-    /// [`crate::error_locale::middleware`] resolves it the same way a page
+-    /// does.
+-    lang: Option<sui_id_i18n::Locale>,
+ }
+ 
+-/// Marks an HTML error page rendered without a resolved language, so the
+-/// response edge can render it again in the person's own (RFC 042 §2).
++/// Marks every HTML error page, so the response edge renders it again in
++/// the person's own language (RFC 042 §2). Crate-internal: only
++/// `html_error_response` inserts it, and only [`crate::error_locale`]
++/// reads it.
+ #[derive(Debug, Clone)]
+-pub struct ErrorPageToLocalize {
+-    pub status: u16,
+-    pub request_id: String,
++pub(crate) struct ErrorPageToLocalize {
++    pub(crate) status: u16,
++    pub(crate) request_id: String,
+ }
+ 
+ #[derive(Debug, Clone, Copy)]
+@@ -71,7 +68,6 @@ impl HttpError {
+             representation: ErrorRepresentation::Json,
+             forced_status: None,
+             retry_after_secs: None,
+-            lang: None,
+         }
+     }
+ 
+@@ -82,7 +78,6 @@ impl HttpError {
+             representation: ErrorRepresentation::Html,
+             forced_status: None,
+             retry_after_secs: None,
+-            lang: None,
+         }
+     }
+ 
+@@ -99,7 +94,6 @@ impl HttpError {
+             representation: ErrorRepresentation::Html,
+             forced_status: Some(StatusCode::FORBIDDEN),
+             retry_after_secs: None,
+-            lang: None,
+         }
+     }
+ 
+@@ -124,7 +118,6 @@ impl HttpError {
+             representation: ErrorRepresentation::OAuth,
+             forced_status: None,
+             retry_after_secs: None,
+-            lang: None,
+         }
+     }
+ 
+@@ -141,12 +134,6 @@ impl HttpError {
+         &self.request_id
+     }
+ 
+-    /// Set the locale for HTML error page rendering (RFC 042).
+-    pub fn with_lang(mut self, lang: sui_id_i18n::Locale) -> Self {
+-        self.lang = Some(lang);
+-        self
+-    }
+-
+     pub fn inner(&self) -> &CoreError {
+         &self.inner
+     }
+@@ -304,14 +291,15 @@ fn html_error_response(e: HttpError, code: ApiErrorCode) -> Response {
+     // which derives the title from the status code internally. The
+     // local mapping is no longer needed.
+     let status_u16 = status.as_u16();
+-    let body = sui_id_web::render_error(status_u16, &e.request_id, e.lang.unwrap_or_default());
++    // Rendered in the default language here; the response edge
++    // ([`crate::error_locale::middleware`]) renders it again in the
++    // person's own, which only the request can tell.
++    let body = sui_id_web::render_error(status_u16, &e.request_id, Default::default());
+     let mut resp = (status, Html(body)).into_response();
+-    if e.lang.is_none() {
+-        resp.extensions_mut().insert(ErrorPageToLocalize {
+-            status: status_u16,
+-            request_id: e.request_id.clone(),
+-        });
+-    }
++    resp.extensions_mut().insert(ErrorPageToLocalize {
++        status: status_u16,
++        request_id: e.request_id.clone(),
++    });
+     if let Some(secs) = e.retry_after_secs
+         && let Ok(value) = axum::http::HeaderValue::from_str(&secs.to_string())
+     {
+diff --git a/crates/sui-id/src/http/errors/tests.rs b/crates/sui-id/src/http/errors/tests.rs
+index 1aac8883..a1b14a7a 100644
+--- a/crates/sui-id/src/http/errors/tests.rs
++++ b/crates/sui-id/src/http/errors/tests.rs
+@@ -53,28 +53,22 @@ fn console_role_required_is_forbidden_html_and_json() {
+     assert_eq!(json.status(), StatusCode::FORBIDDEN);
+ }
+ 
+-/// RFC 042 §2 (P1, the authorize-locale check, 2026-12-19), dispatch §3
+-/// item 4: an HTML error page the handler gave no language to is marked
+-/// for the response edge to resolve and render again.
++/// RFC 042 §2: every HTML error page is marked for the response edge to
++/// render again in the person's own language. There is no other way to set
++/// an error page's language, so no handler can choose a different one.
+ #[test]
+-fn html_error_with_no_lang_is_marked_for_localization() {
++fn every_html_error_is_marked_for_localization() {
+     let resp = HttpError::html(CoreError::NotFound).into_response();
+     assert!(
+         resp.extensions().get::<ErrorPageToLocalize>().is_some(),
+-        "an HTML error page with no `.with_lang` must carry the mark"
++        "an HTML error page must carry the mark"
+     );
+-}
+-
+-/// Item 4, second half: a handler that already resolved a language is not
+-/// marked -- it is not rendered twice.
+-#[test]
+-fn html_error_with_lang_is_not_marked_for_localization() {
+-    let resp = HttpError::html(CoreError::NotFound)
+-        .with_lang(sui_id_i18n::Locale::En)
+-        .into_response();
++    let forbidden = HttpError::html_403_auditor().into_response();
+     assert!(
+-        resp.extensions().get::<ErrorPageToLocalize>().is_none(),
+-        "a handler that already resolved a language must not be re-rendered"
++        forbidden
++            .extensions()
++            .get::<ErrorPageToLocalize>()
++            .is_some()
+     );
+ }
+ 
+diff --git a/crates/sui-id/src/http/handlers/confirm_email_change.rs b/crates/sui-id/src/http/handlers/confirm_email_change.rs
+index 0878942e..a01d61c7 100644
+--- a/crates/sui-id/src/http/handlers/confirm_email_change.rs
++++ b/crates/sui-id/src/http/handlers/confirm_email_change.rs
+@@ -44,10 +44,10 @@ pub async fn confirm_email_change_get(
+     };
+     let live = email_change_requests::find_live_for_user(&app.db, user_id, app.clock.now())
+         .await
+-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
++        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+     let user = users::get(&app.db, user_id)
+         .await
+-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
++        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+     let live_pair = live.map(|row| (user.email.clone().unwrap_or_default(), row.new_address));
+     let csrf_tok = crate::csrf::ensure_token(&jar);
+     let html = sui_id_web::render_confirm_email_change_signed_in(
+@@ -100,7 +100,7 @@ pub async fn confirm_email_change_post(
+     let token_hash = sui_id_core::email_change::hash_token(form.token.expose_secret());
+     let row = email_change_requests::find_by_hash(&app.db, &token_hash)
+         .await
+-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
++        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+     let Some(row) = row else {
+         return result(ConfirmEmailChangeOutcome::InvalidOrExpired, None);
+     };
+@@ -123,7 +123,7 @@ pub async fn confirm_email_change_post(
+             if let Some(previous) = row.previous_address.clone() {
+                 let user = users::get(&app.db, user_id)
+                     .await
+-                    .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
++                    .map_err(|e| HttpError::html(CoreError::from(e)))?;
+                 let _ = sui_id_core::email_change::send_changed_notice(
+                     &app.db,
+                     &app.clock,
+diff --git a/crates/sui-id/src/http/handlers/me_security/language.rs b/crates/sui-id/src/http/handlers/me_security/language.rs
+index ee1790b4..d362c6f1 100644
+--- a/crates/sui-id/src/http/handlers/me_security/language.rs
++++ b/crates/sui-id/src/http/handlers/me_security/language.rs
+@@ -22,10 +22,10 @@ pub async fn language_get(
+     let lang = req_locale;
+     let user = sui_id_store::repos::users::get(&app.db, user_id)
+         .await
+-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
++        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+     let holds_second_factor = sui_id_store::repos::users::holds_second_factor(&app.db, user_id)
+         .await
+-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
++        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+     let shell = MeShellData {
+         username: user.username.clone(),
+         role: user.role,
+@@ -54,22 +54,19 @@ pub async fn language_post(
+     state_ext: AppStateExt,
+     CurrentUser(user_id): CurrentUser,
+     jar: CookieJar,
+-    crate::handlers::RequestLocale(req_locale): crate::handlers::RequestLocale,
+     Form(form): Form<LanguageForm>,
+ ) -> Result<Response, HttpError> {
+     let State(app) = state_ext;
+     enforce_csrf(&jar, Some(&form.csrf))?;
+-    let lang = req_locale;
+     let new_lang = if form.locale.trim().is_empty() {
+         None
+     } else {
+         match sui_id_i18n::Locale::parse(form.locale.trim()) {
+             Some(loc) => Some(loc.tag().to_string()),
+             None => {
+-                return Err(
+-                    HttpError::html(CoreError::BadRequest("unsupported locale".into()))
+-                        .with_lang(lang),
+-                );
++                return Err(HttpError::html(CoreError::BadRequest(
++                    "unsupported locale".into(),
++                )));
+             }
+         }
+     };
+@@ -80,6 +77,6 @@ pub async fn language_post(
+         app.clock.now(),
+     )
+     .await
+-    .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
++    .map_err(|e| HttpError::html(CoreError::from(e)))?;
+     Ok(Redirect::to("/me/security/language?saved=1").into_response())
+ }
+diff --git a/crates/sui-id/src/http/handlers/me_security/mfa.rs b/crates/sui-id/src/http/handlers/me_security/mfa.rs
+index be1487fc..cb86ae53 100644
+--- a/crates/sui-id/src/http/handlers/me_security/mfa.rs
++++ b/crates/sui-id/src/http/handlers/me_security/mfa.rs
+@@ -23,10 +23,10 @@ pub async fn mfa_get(
+     let lang = req_locale;
+     let user = sui_id_store::repos::users::get(&app.db, user_id)
+         .await
+-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
++        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+     let holds_second_factor = sui_id_store::repos::users::holds_second_factor(&app.db, user_id)
+         .await
+-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
++        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+     let shell = MeShellData {
+         username: user.username,
+         role: user.role,
+diff --git a/crates/sui-id/src/http/handlers/me_security/overview.rs b/crates/sui-id/src/http/handlers/me_security/overview.rs
+index ea15dd52..01f001be 100644
+--- a/crates/sui-id/src/http/handlers/me_security/overview.rs
++++ b/crates/sui-id/src/http/handlers/me_security/overview.rs
+@@ -121,14 +121,14 @@ pub async fn email_verification_request(
+         Some(&ip_str),
+     )
+     .await
+-    .map_err(|e| HttpError::html(e).with_lang(lang))?;
++    .map_err(HttpError::html)?;
+ 
+     let t = lang.strings();
+     let flash = match outcome {
+         sui_id_core::email_verification::VerificationRequestOutcome::Sent => {
+             let user = sui_id_store::repos::users::get(&app.db, user_id)
+                 .await
+-                .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
++                .map_err(|e| HttpError::html(CoreError::from(e)))?;
+             let addr = user.email.as_deref().unwrap_or("");
+             sui_id_web::Flash {
+                 kind: sui_id_web::FlashKind::Info,
+@@ -174,7 +174,7 @@ pub async fn email_verification_request(
+             // SMTP off, but the same rule still applies to it.
+             let user = sui_id_store::repos::users::get(&app.db, user_id)
+                 .await
+-                .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
++                .map_err(|e| HttpError::html(CoreError::from(e)))?;
+             let text = if user.role == sui_id_store::models::Role::Admin {
+                 t.me_overview_email_not_verified_smtp_off_admin
+             } else {
+@@ -188,7 +188,7 @@ pub async fn email_verification_request(
+         sui_id_core::email_verification::VerificationRequestOutcome::RefusedOutstanding => {
+             let user = sui_id_store::repos::users::get(&app.db, user_id)
+                 .await
+-                .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
++                .map_err(|e| HttpError::html(CoreError::from(e)))?;
+             let addr = user.email.as_deref().unwrap_or("");
+             sui_id_web::Flash {
+                 kind: sui_id_web::FlashKind::Info,
+@@ -213,10 +213,10 @@ async fn render_email_change_form_page(
+ ) -> Result<Response, HttpError> {
+     let user = sui_id_store::repos::users::get(&app.db, user_id)
+         .await
+-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
++        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+     let holds_second_factor = sui_id_store::repos::users::holds_second_factor(&app.db, user_id)
+         .await
+-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
++        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+     let shell = MeShellData {
+         username: user.username,
+         role: user.role,
+@@ -302,10 +302,10 @@ pub async fn email_change_confirm_screen_post(
+     }
+     let user = sui_id_store::repos::users::get(&app.db, ctx.user_id)
+         .await
+-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
++        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+     let holds_second_factor = sui_id_store::repos::users::holds_second_factor(&app.db, ctx.user_id)
+         .await
+-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
++        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+     let shell = MeShellData {
+         username: user.username.clone(),
+         role: user.role,
+@@ -413,7 +413,7 @@ pub async fn email_change_post(
+             // setting rather than telling them to ask themselves.
+             let user = sui_id_store::repos::users::get(&app.db, ctx.user_id)
+                 .await
+-                .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
++                .map_err(|e| HttpError::html(CoreError::from(e)))?;
+             Some(if user.role == sui_id_store::models::Role::Admin {
+                 t.me_email_change_refused_smtp_off_admin
+             } else {
+@@ -482,7 +482,7 @@ pub async fn email_change_cancel_post(
+         app.clock.now(),
+     )
+     .await
+-    .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
++    .map_err(|e| HttpError::html(CoreError::from(e)))?;
+ 
+     let t = lang.strings();
+     let flash = cancelled.map(|_| sui_id_web::Flash {
+@@ -504,7 +504,7 @@ async fn render_overview_with_flash(
+ ) -> Result<Response, HttpError> {
+     let user = sui_id_store::repos::users::get(&app.db, user_id)
+         .await
+-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
++        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+     let email_verification = email_verification_display(&app.db, &user).await;
+     let pending_email_change = pending_email_change_display(&app.db, user_id, app).await;
+     let smtp_is_enabled = smtp_enabled(&app.db).await;
+@@ -520,7 +520,7 @@ async fn render_overview_with_flash(
+             .unwrap_or(0);
+     let holds_second_factor = sui_id_store::repos::users::holds_second_factor(&app.db, user_id)
+         .await
+-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
++        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+     let shell = MeShellData {
+         username: user.username.clone(),
+         role: user.role,
+diff --git a/crates/sui-id/src/http/handlers/me_security/passkey.rs b/crates/sui-id/src/http/handlers/me_security/passkey.rs
+index f5d0fce4..44abdfbb 100644
+--- a/crates/sui-id/src/http/handlers/me_security/passkey.rs
++++ b/crates/sui-id/src/http/handlers/me_security/passkey.rs
+@@ -68,10 +68,10 @@ pub async fn passkeys_get(
+     let lang = req_locale;
+     let user = sui_id_store::repos::users::get(&app.db, user_id)
+         .await
+-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
++        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+     let holds_second_factor = sui_id_store::repos::users::holds_second_factor(&app.db, user_id)
+         .await
+-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
++        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+     let totp_enabled = sui_id_store::repos::user_totp::get(&app.db, user_id)
+         .await
+         .ok()
+@@ -86,7 +86,7 @@ pub async fn passkeys_get(
+     };
+     let passkeys = sui_id_store::repos::user_webauthn_credentials::list_for_user(&app.db, user_id)
+         .await
+-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
++        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+     let descriptors = passkeys
+         .into_iter()
+         .map(|p| sui_id_web::PasskeyDescriptor {
+diff --git a/crates/sui-id/src/http/handlers/me_security/sessions.rs b/crates/sui-id/src/http/handlers/me_security/sessions.rs
+index a9ce6a71..92ae993c 100644
+--- a/crates/sui-id/src/http/handlers/me_security/sessions.rs
++++ b/crates/sui-id/src/http/handlers/me_security/sessions.rs
+@@ -161,10 +161,10 @@ pub async fn sessions_tab_get(
+     let lang = req_locale;
+     let user = sui_id_store::repos::users::get(&app.db, user_id)
+         .await
+-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
++        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+     let holds_second_factor = sui_id_store::repos::users::holds_second_factor(&app.db, user_id)
+         .await
+-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
++        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+     let shell = MeShellData {
+         username: user.username,
+         role: user.role,
+@@ -180,7 +180,7 @@ pub async fn sessions_tab_get(
+ 
+     let session_rows = sessions::list_active_for_user(&app.db, user_id)
+         .await
+-        .map_err(|e| HttpError::html(e.into()).with_lang(lang))?;
++        .map_err(|e| HttpError::html(e.into()))?;
+ 
+     let sessions_view: Vec<sui_id_web::MeSessionDescriptor> = session_rows
+         .into_iter()
+diff --git a/crates/sui-id/src/http/handlers/verify_email.rs b/crates/sui-id/src/http/handlers/verify_email.rs
+index bba4f683..26c4f483 100644
+--- a/crates/sui-id/src/http/handlers/verify_email.rs
++++ b/crates/sui-id/src/http/handlers/verify_email.rs
+@@ -47,7 +47,7 @@ pub async fn verify_email_get(
+     };
+     let user = users::get(&app.db, user_id)
+         .await
+-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
++        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+     let display =
+         crate::handlers::me_security::overview::email_verification_display(&app.db, &user).await;
+     let current_address = user.email.unwrap_or_default();
+@@ -99,7 +99,7 @@ pub async fn verify_email_post(
+     let token_hash = sui_id_core::email_verification::hash_token(form.token.expose_secret());
+     let row = email_verification_tokens::find_by_hash(&app.db, &token_hash)
+         .await
+-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
++        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+     let Some(row) = row else {
+         return result(VerifyEmailOutcome::InvalidOrExpired);
+     };
+@@ -118,11 +118,11 @@ pub async fn verify_email_post(
+     // presentable again, even though this request didn't consume it.
+     let user = users::get(&app.db, user_id)
+         .await
+-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
++        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+     if Some(&row.address_normalized) != user.email_normalized.as_ref() {
+         email_verification_tokens::revoke(&app.db, row.id, now)
+             .await
+-            .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
++            .map_err(|e| HttpError::html(CoreError::from(e)))?;
+         return result(VerifyEmailOutcome::AddressChanged);
+     }
+ 
+diff --git a/crates/sui-id/src/http/router.rs b/crates/sui-id/src/http/router.rs
+index 1658e19c..9b88d731 100644
+--- a/crates/sui-id/src/http/router.rs
++++ b/crates/sui-id/src/http/router.rs
+@@ -579,8 +579,8 @@ pub fn build_router(app: AppState) -> Router {
+ fn with_common_layers(router: Router<AppState>, app: AppState) -> Router {
+     let hsts_enabled = app.config.server.cookie_secure;
+     let router = router
+-        // RFC 042 §2: an error page no handler gave a language to is
+-        // rendered in the person's own, at the response edge.
++        // RFC 042 §2: every HTML error page is rendered in the person's
++        // own language, at the response edge.
+         .layer(axum::middleware::from_fn_with_state(
+             app.clone(),
+             crate::error_locale::middleware,
+diff --git a/crates/sui-id/tests/e2e/error_page_locale.rs b/crates/sui-id/tests/e2e/error_page_locale.rs
+index 033523e8..32ced463 100644
+--- a/crates/sui-id/tests/e2e/error_page_locale.rs
++++ b/crates/sui-id/tests/e2e/error_page_locale.rs
+@@ -1,6 +1,6 @@
+ //! RFC 042 §2 (P1, the authorize-locale check, 2026-12-19): an HTML error
+-//! page that no handler gave a language to must follow the same order
+-//! every page follows, not the hard-coded `Ja` default.
++//! page must follow the same order every page follows, not the hard-coded
++//! `Ja` default.
+ //!
+ //! Part of the integration test binary; helpers come from
+ //! [`super::common`]. The unit tests for the mark itself
+diff --git a/docs/src/contributing/architecture.md b/docs/src/contributing/architecture.md
+index 6c6f9ed5..ad413b95 100644
+--- a/docs/src/contributing/architecture.md
++++ b/docs/src/contributing/architecture.md
+@@ -109,8 +109,8 @@ server default — are `Locale::ALL` in `crates/sui-id-i18n`; a locale can be
+ served from `Accept-Language` without being selectable, which is Simplified
+ Chinese's state today.
+ 
+-An HTML error page follows the same chain too, even one no handler resolved
+-a language for: `resolve_request_locale()` in
++Every HTML error page follows the same chain. A handler does not choose an
++error page's language: `resolve_request_locale()` in
+ `crates/sui-id/src/http/handlers.rs` is the one function both the
+ `RequestLocale` extractor (ordinary pages) and `crate::error_locale::middleware`
+ (the response edge, RFC 042 §2) call, so the two can never drift apart.

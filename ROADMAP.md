@@ -28,13 +28,13 @@ gate.
 | **`ROADMAP.md`** housekeeping | done 2026-12-16: this file | [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md) §3 |
 | **The documentation audit** | dispatched 2026-12-16; after P1's fix, by the implementation role, as one series | [dispatch](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-documentation-audit-series-2026-12-16.md) |
 | **The authorize language repair**: the consent and choose-account pages follow the person's language, as the sign-in page does (a condition of option C) | landed 2026-12-20 (`c1c61079`) | [option C](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-rfc-155-option-c-2026-12-16.md) §4 |
-| **P1: error pages follow the person's language** (RFC 042 §2, never built; found at the authorize check) | added to `0.100.0` 2026-12-19; G1 and G2 checked 2026-12-21; landing held for an open decision: whether the account's own language counts on an error page (RFC 042 §2 leaves it out) | [check](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-error-page-language-g1-g2-check-2026-12-21.md) |
+| **P1: error pages follow the person's language** (RFC 042 §2, never built; found at the authorize check) | added to `0.100.0` 2026-12-19; B authorized 2026-12-21 (the full order, RFC 042 §2 amended); verified against the philosophy: G3 and G4 prototyped, open whether they go in before the landing | [verification](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-error-page-language-philosophy-check-2026-12-21.md) |
 | **Preparation items**: the mechanism-only *Security* entry for the SMTP session bound; the release check's next/session assertion; the nine unwired metrics; two code comments; `0.90.0` to `0.99.0` move to `docs/changelog/v0.90-v0.99.md` | at the preparation | [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md) §2, §9 |
 
 **Whose turn it is:**
 - **The implementation role's:** the documentation audit, which can start now.
 - **The architect's:** P1's landing after the decision, then reviews as they arrive.
-- **Open decision on P1:** A, B or C ([check](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-error-page-language-g1-g2-check-2026-12-21.md) §2).
+- **Open on P1:** whether G3 and G4 go in before the landing ([verification](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-error-page-language-philosophy-check-2026-12-21.md) §5).
 - **Decided:** P1 joined `0.100.0` on 2026-12-19
   ([dispatch](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-error-page-language-2026-12-19.md)). The setup wizard's first-run steps were decided as C on 2026-12-16
   ([record](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-rfc-155-option-c-2026-12-16.md)).
