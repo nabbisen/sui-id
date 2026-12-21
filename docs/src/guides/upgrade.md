@@ -744,10 +744,6 @@ add them continue to work without change:
 - Migration 0023 adds the `email_outbox` table for async mail delivery.
   The outbox worker starts automatically; no configuration change is needed.
 
-For now, sui-id is pre-release: take a backup, replace the binary, and
-restart. If a release ever requires a destructive migration, the
-`CHANGELOG.md` entry will say so explicitly.
-
 ### v0.29.10 — pre-flight required for boolean CHECK constraints
 
 Migration 0022 adds `CHECK (col IN (0, 1))` constraints to five tables
