@@ -47,9 +47,7 @@ pub fn continue_or_redirect(dest: &str, client_name: Option<&str>, lang: Locale)
     // per `response/redirect.rs`'s own `IntoResponse`), answer with
     // the existing HTML error page instead of reproducing that.
     let Ok(refresh) = HeaderValue::from_str(&format!("0;url={dest}")) else {
-        return HttpError::html(CoreError::Internal)
-            .with_lang(lang)
-            .into_response();
+        return HttpError::html(CoreError::Internal).into_response();
     };
     let body = sui_id_web::render_continue_page(dest, client_name, lang);
     let mut resp = Html(body).into_response();

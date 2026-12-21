@@ -465,51 +465,62 @@ where
         state: &S,
     ) -> Result<Self, Self::Rejection> {
         let app: AppState = AppState::from_ref(state);
-
-        // Pull the cookie jar manually so the extractor can be
-        // composed alongside other cookie-using extractors without
-        // moving the request body.
-        let jar = axum_extra::extract::cookie::CookieJar::from_headers(&parts.headers);
-
-        // Tier 1: signed-in user's preference. Best-effort —
-        // we don't validate session expiry here (the locale path
-        // is read-only and a stale session-id pointing at a real
-        // user is fine). Auth gating happens in dedicated
-        // extractors elsewhere.
-        let user_id = {
-            let sid_opt = jar
-                .get(crate::handlers::SESSION_COOKIE)
-                .and_then(|c| c.value().parse().ok());
-            if let Some(sid) = sid_opt {
-                sui_id_store::repos::sessions::get(&app.db, sid)
-                    .await
-                    .ok()
-                    .map(|row| row.user_id)
-            } else {
-                None
-            }
-        };
-
-        // Tier 2: cookie.
-        let cookie_lang = jar.get(LANG_COOKIE).map(|c| c.value().to_owned());
-
-        // Tier 3: Accept-Language header.
-        let accept_language = parts
-            .headers
-            .get(axum::http::header::ACCEPT_LANGUAGE)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned);
-
-        let inputs = sui_id_core::i18n::LocaleInputs {
-            user_id,
-            cookie: cookie_lang.as_deref(),
-            accept_language: accept_language.as_deref(),
-        };
-        let locale = sui_id_core::i18n::resolve(&app.db, &inputs)
-            .await
-            .unwrap_or_default();
-        Ok(RequestLocale(locale))
+        Ok(RequestLocale(
+            resolve_request_locale(&app, &parts.headers).await,
+        ))
     }
+}
+
+/// The one language order every page and every error page follows:
+/// account preference, then the language cookie, then `Accept-Language`,
+/// then the server default. Never fails: on any error it falls back to
+/// [`sui_id_i18n::Locale::default`].
+pub async fn resolve_request_locale(
+    app: &AppState,
+    headers: &axum::http::HeaderMap,
+) -> sui_id_i18n::Locale {
+    // Pull the cookie jar manually so this can be called both from the
+    // extractor (composed alongside other cookie-using extractors
+    // without moving the request body) and from the response-edge layer
+    // (which only ever holds headers).
+    let jar = axum_extra::extract::cookie::CookieJar::from_headers(headers);
+
+    // Tier 1: signed-in user's preference. Best-effort —
+    // we don't validate session expiry here (the locale path
+    // is read-only and a stale session-id pointing at a real
+    // user is fine). Auth gating happens in dedicated
+    // extractors elsewhere.
+    let user_id = {
+        let sid_opt = jar
+            .get(crate::handlers::SESSION_COOKIE)
+            .and_then(|c| c.value().parse().ok());
+        if let Some(sid) = sid_opt {
+            sui_id_store::repos::sessions::get(&app.db, sid)
+                .await
+                .ok()
+                .map(|row| row.user_id)
+        } else {
+            None
+        }
+    };
+
+    // Tier 2: cookie.
+    let cookie_lang = jar.get(LANG_COOKIE).map(|c| c.value().to_owned());
+
+    // Tier 3: Accept-Language header.
+    let accept_language = headers
+        .get(axum::http::header::ACCEPT_LANGUAGE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+
+    let inputs = sui_id_core::i18n::LocaleInputs {
+        user_id,
+        cookie: cookie_lang.as_deref(),
+        accept_language: accept_language.as_deref(),
+    };
+    sui_id_core::i18n::resolve(&app.db, &inputs)
+        .await
+        .unwrap_or_default()
 }
 
 /// Enforce CSRF on a state-changing admin POST. Returns Err(403) when the

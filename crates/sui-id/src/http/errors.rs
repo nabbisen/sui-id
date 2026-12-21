@@ -27,9 +27,16 @@ pub struct HttpError {
     representation: ErrorRepresentation,
     forced_status: Option<StatusCode>,
     retry_after_secs: Option<i64>,
-    /// Locale for HTML error page rendering (RFC 042).
-    /// Defaults to Ja; set via `.with_lang(loc)` in handlers that resolve locale.
-    pub lang: sui_id_i18n::Locale,
+}
+
+/// Marks every HTML error page, so the response edge renders it again in
+/// the person's own language (RFC 042 §2). Crate-internal: only
+/// `html_error_response` inserts it, and only [`crate::error_locale`]
+/// reads it.
+#[derive(Debug, Clone)]
+pub(crate) struct ErrorPageToLocalize {
+    pub(crate) status: u16,
+    pub(crate) request_id: String,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -61,7 +68,6 @@ impl HttpError {
             representation: ErrorRepresentation::Json,
             forced_status: None,
             retry_after_secs: None,
-            lang: sui_id_i18n::Locale::default(),
         }
     }
 
@@ -72,7 +78,6 @@ impl HttpError {
             representation: ErrorRepresentation::Html,
             forced_status: None,
             retry_after_secs: None,
-            lang: sui_id_i18n::Locale::default(),
         }
     }
 
@@ -89,7 +94,6 @@ impl HttpError {
             representation: ErrorRepresentation::Html,
             forced_status: Some(StatusCode::FORBIDDEN),
             retry_after_secs: None,
-            lang: sui_id_i18n::Locale::default(),
         }
     }
 
@@ -114,7 +118,6 @@ impl HttpError {
             representation: ErrorRepresentation::OAuth,
             forced_status: None,
             retry_after_secs: None,
-            lang: sui_id_i18n::Locale::default(),
         }
     }
 
@@ -129,12 +132,6 @@ impl HttpError {
 
     pub fn request_id(&self) -> &str {
         &self.request_id
-    }
-
-    /// Set the locale for HTML error page rendering (RFC 042).
-    pub fn with_lang(mut self, lang: sui_id_i18n::Locale) -> Self {
-        self.lang = lang;
-        self
     }
 
     pub fn inner(&self) -> &CoreError {
@@ -294,8 +291,15 @@ fn html_error_response(e: HttpError, code: ApiErrorCode) -> Response {
     // which derives the title from the status code internally. The
     // local mapping is no longer needed.
     let status_u16 = status.as_u16();
-    let body = sui_id_web::render_error(status_u16, &e.request_id, e.lang);
+    // Rendered in the default language here; the response edge
+    // ([`crate::error_locale::middleware`]) renders it again in the
+    // person's own, which only the request can tell.
+    let body = sui_id_web::render_error(status_u16, &e.request_id, Default::default());
     let mut resp = (status, Html(body)).into_response();
+    resp.extensions_mut().insert(ErrorPageToLocalize {
+        status: status_u16,
+        request_id: e.request_id.clone(),
+    });
     if let Some(secs) = e.retry_after_secs
         && let Ok(value) = axum::http::HeaderValue::from_str(&secs.to_string())
     {

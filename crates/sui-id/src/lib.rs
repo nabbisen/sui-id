@@ -33,6 +33,8 @@ pub mod discovery;
 pub mod dynamic_registration_validation;
 #[path = "runtime/egress.rs"]
 pub mod egress;
+#[path = "http/error_locale.rs"]
+pub mod error_locale;
 #[path = "http/errors.rs"]
 pub mod errors;
 #[path = "http/federation_attempt_terminalize.rs"]

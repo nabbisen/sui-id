@@ -47,7 +47,7 @@ pub async fn verify_email_get(
     };
     let user = users::get(&app.db, user_id)
         .await
-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
     let display =
         crate::handlers::me_security::overview::email_verification_display(&app.db, &user).await;
     let current_address = user.email.unwrap_or_default();
@@ -99,7 +99,7 @@ pub async fn verify_email_post(
     let token_hash = sui_id_core::email_verification::hash_token(form.token.expose_secret());
     let row = email_verification_tokens::find_by_hash(&app.db, &token_hash)
         .await
-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
     let Some(row) = row else {
         return result(VerifyEmailOutcome::InvalidOrExpired);
     };
@@ -118,11 +118,11 @@ pub async fn verify_email_post(
     // presentable again, even though this request didn't consume it.
     let user = users::get(&app.db, user_id)
         .await
-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
     if Some(&row.address_normalized) != user.email_normalized.as_ref() {
         email_verification_tokens::revoke(&app.db, row.id, now)
             .await
-            .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+            .map_err(|e| HttpError::html(CoreError::from(e)))?;
         return result(VerifyEmailOutcome::AddressChanged);
     }
 

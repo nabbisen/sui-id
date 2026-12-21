@@ -161,10 +161,10 @@ pub async fn sessions_tab_get(
     let lang = req_locale;
     let user = sui_id_store::repos::users::get(&app.db, user_id)
         .await
-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
     let holds_second_factor = sui_id_store::repos::users::holds_second_factor(&app.db, user_id)
         .await
-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
     let shell = MeShellData {
         username: user.username,
         role: user.role,
@@ -180,7 +180,7 @@ pub async fn sessions_tab_get(
 
     let session_rows = sessions::list_active_for_user(&app.db, user_id)
         .await
-        .map_err(|e| HttpError::html(e.into()).with_lang(lang))?;
+        .map_err(|e| HttpError::html(e.into()))?;
 
     let sessions_view: Vec<sui_id_web::MeSessionDescriptor> = session_rows
         .into_iter()

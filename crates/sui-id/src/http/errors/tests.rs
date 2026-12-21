@@ -52,3 +52,33 @@ fn console_role_required_is_forbidden_html_and_json() {
     .into_response();
     assert_eq!(json.status(), StatusCode::FORBIDDEN);
 }
+
+/// RFC 042 §2: every HTML error page is marked for the response edge to
+/// render again in the person's own language. There is no other way to set
+/// an error page's language, so no handler can choose a different one.
+#[test]
+fn every_html_error_is_marked_for_localization() {
+    let resp = HttpError::html(CoreError::NotFound).into_response();
+    assert!(
+        resp.extensions().get::<ErrorPageToLocalize>().is_some(),
+        "an HTML error page must carry the mark"
+    );
+    let forbidden = HttpError::html_403_auditor().into_response();
+    assert!(
+        forbidden
+            .extensions()
+            .get::<ErrorPageToLocalize>()
+            .is_some()
+    );
+}
+
+/// Item 5: JSON and OAuth-wire errors are never marked -- only the HTML
+/// representation renders a page at all.
+#[test]
+fn json_and_oauth_errors_are_never_marked_for_localization() {
+    let json = HttpError::api(CoreError::NotFound).into_response();
+    assert!(json.extensions().get::<ErrorPageToLocalize>().is_none());
+
+    let oauth = HttpError::oauth(CoreError::Unauthenticated).into_response();
+    assert!(oauth.extensions().get::<ErrorPageToLocalize>().is_none());
+}

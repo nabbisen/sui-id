@@ -44,10 +44,10 @@ pub async fn confirm_email_change_get(
     };
     let live = email_change_requests::find_live_for_user(&app.db, user_id, app.clock.now())
         .await
-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
     let user = users::get(&app.db, user_id)
         .await
-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
     let live_pair = live.map(|row| (user.email.clone().unwrap_or_default(), row.new_address));
     let csrf_tok = crate::csrf::ensure_token(&jar);
     let html = sui_id_web::render_confirm_email_change_signed_in(
@@ -100,7 +100,7 @@ pub async fn confirm_email_change_post(
     let token_hash = sui_id_core::email_change::hash_token(form.token.expose_secret());
     let row = email_change_requests::find_by_hash(&app.db, &token_hash)
         .await
-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
     let Some(row) = row else {
         return result(ConfirmEmailChangeOutcome::InvalidOrExpired, None);
     };
@@ -123,7 +123,7 @@ pub async fn confirm_email_change_post(
             if let Some(previous) = row.previous_address.clone() {
                 let user = users::get(&app.db, user_id)
                     .await
-                    .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+                    .map_err(|e| HttpError::html(CoreError::from(e)))?;
                 let _ = sui_id_core::email_change::send_changed_notice(
                     &app.db,
                     &app.clock,

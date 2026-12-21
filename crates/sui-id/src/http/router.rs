@@ -579,6 +579,12 @@ pub fn build_router(app: AppState) -> Router {
 fn with_common_layers(router: Router<AppState>, app: AppState) -> Router {
     let hsts_enabled = app.config.server.cookie_secure;
     let router = router
+        // RFC 042 §2: every HTML error page is rendered in the person's
+        // own language, at the response edge.
+        .layer(axum::middleware::from_fn_with_state(
+            app.clone(),
+            crate::error_locale::middleware,
+        ))
         .with_state(app.clone())
         // Security-headers middleware applies to *every* response,
         // including the OIDC public ones merged above. State-aware so

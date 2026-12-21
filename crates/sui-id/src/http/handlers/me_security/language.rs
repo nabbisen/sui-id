@@ -22,10 +22,10 @@ pub async fn language_get(
     let lang = req_locale;
     let user = sui_id_store::repos::users::get(&app.db, user_id)
         .await
-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
     let holds_second_factor = sui_id_store::repos::users::holds_second_factor(&app.db, user_id)
         .await
-        .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
     let shell = MeShellData {
         username: user.username.clone(),
         role: user.role,
@@ -54,22 +54,19 @@ pub async fn language_post(
     state_ext: AppStateExt,
     CurrentUser(user_id): CurrentUser,
     jar: CookieJar,
-    crate::handlers::RequestLocale(req_locale): crate::handlers::RequestLocale,
     Form(form): Form<LanguageForm>,
 ) -> Result<Response, HttpError> {
     let State(app) = state_ext;
     enforce_csrf(&jar, Some(&form.csrf))?;
-    let lang = req_locale;
     let new_lang = if form.locale.trim().is_empty() {
         None
     } else {
         match sui_id_i18n::Locale::parse(form.locale.trim()) {
             Some(loc) => Some(loc.tag().to_string()),
             None => {
-                return Err(
-                    HttpError::html(CoreError::BadRequest("unsupported locale".into()))
-                        .with_lang(lang),
-                );
+                return Err(HttpError::html(CoreError::BadRequest(
+                    "unsupported locale".into(),
+                )));
             }
         }
     };
@@ -80,6 +77,6 @@ pub async fn language_post(
         app.clock.now(),
     )
     .await
-    .map_err(|e| HttpError::html(CoreError::from(e)).with_lang(lang))?;
+    .map_err(|e| HttpError::html(CoreError::from(e)))?;
     Ok(Redirect::to("/me/security/language?saved=1").into_response())
 }
