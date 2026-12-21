@@ -1,3 +1,5 @@
+# Signing key rotation
+
 ## Signing key rotation
 
 sui-id signs JWTs with one Ed25519 key, the *signer*. The bootstrap

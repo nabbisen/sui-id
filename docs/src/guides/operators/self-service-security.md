@@ -1,3 +1,5 @@
+# Self-service security
+
 ## Self-service security (`/me/security`)
 
 Every signed-in user — admin or not — has access to a self-service

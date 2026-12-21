@@ -1,3 +1,5 @@
+# Auditing dependencies for known vulnerabilities
+
 ## Auditing dependencies for known vulnerabilities
 
 sui-id pins its dependency tree via `Cargo.lock`. New advisories

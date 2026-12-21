@@ -1,3 +1,5 @@
+# Prometheus metrics
+
 ## Prometheus metrics
 
 Enable the metrics endpoint in `[server]`:

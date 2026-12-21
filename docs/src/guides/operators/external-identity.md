@@ -1,3 +1,5 @@
+# External user sources and federated sign-in
+
 ## External user sources — LDAP / Active Directory
 
 Configure one or more `[[user_sources]]` blocks in `sui-id.toml` to authenticate

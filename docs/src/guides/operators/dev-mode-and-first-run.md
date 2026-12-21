@@ -1,3 +1,5 @@
+# Dev mode and first run
+
 ## Dev mode for local testing
 
 If you're building a relying party (RP) and just want a working

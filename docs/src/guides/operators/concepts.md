@@ -1,3 +1,5 @@
+# Roles and the single-realm model
+
 ## Roles
 
 sui-id has three human roles:

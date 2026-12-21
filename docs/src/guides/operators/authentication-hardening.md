@@ -1,3 +1,5 @@
+# Two-factor authentication, WebAuthn and account lockout
+
 ## Two-factor authentication
 
 sui-id supports two second factors: TOTP (RFC 6238 authenticator

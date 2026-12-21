@@ -1,3 +1,5 @@
+# Backup and restore
+
 ## Backup and restore
 
 A working backup contains three things: a SQLite snapshot of the

@@ -1,3 +1,5 @@
+# Email features
+
 ## Email features
 
 Since v0.22.0, sui-id can send a small set of transactional

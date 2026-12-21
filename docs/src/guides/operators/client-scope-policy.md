@@ -1,3 +1,5 @@
+# Per-client scope policy
+
 ## Per-client scope policy
 
 Every client registered on or after v0.6.0 declares an

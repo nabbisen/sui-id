@@ -1,3 +1,5 @@
+# Reverse proxying, security headers and CORS
+
 ## Reverse proxying
 
 sui-id binds plain HTTP and is intended to sit behind a reverse proxy that

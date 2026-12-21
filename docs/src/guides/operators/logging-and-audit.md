@@ -1,3 +1,5 @@
+# Logging and audit log integrity
+
 ## Logging
 
 sui-id uses [`tracing`](https://docs.rs/tracing). Pick `format = "json"` if

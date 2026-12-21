@@ -1,3 +1,5 @@
+# The master key
+
 ## The master key
 
 The master key is a 32-byte secret used to encrypt sensitive columns. sui-id

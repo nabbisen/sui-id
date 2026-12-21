@@ -1,3 +1,5 @@
+# Installing and configuring
+
 ## Installing
 
 sui-id is one binary. Build it from source:

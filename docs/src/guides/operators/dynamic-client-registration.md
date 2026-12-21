@@ -1,3 +1,5 @@
+# Dynamic client registration
+
 ## Dynamic client registration (RFC 7591)
 
 Third-party applications can self-register via `POST /oauth2/register` using
