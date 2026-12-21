@@ -630,41 +630,44 @@ pub async fn disable_user(
     target: UserId,
     reason: Option<String>,
     now: chrono::DateTime<chrono::Utc>,
-) -> StoreResult<crate::registry::Audited<()>> {
+) -> StoreResult<crate::registry::Audited<i64>> {
     let context = AuthorizedCommandContext::<U02>::for_authorized_actor(admin, None);
-    db.class_a(context, move |tx: &mut ClassATx<'_, U02>| {
-        let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, admin, now)?;
-        crate::repos::users::set_disabled_within_tx(tx.tx(), target, true)?;
-        crate::repos::sessions::revoke_all_for_user_within_tx(tx.tx(), target, now)?;
-        let refresh_tokens_revoked =
-            crate::repos::refresh_tokens::revoke_all_for_user_within_tx(tx.tx(), target, now)?;
-        crate::repos::auth_codes::invalidate_all_for_user_within_tx(tx.tx(), target)?;
-        // RFC 103 D3: a disabled user's recovery links stop working.
-        crate::repos::password_reset_tokens::revoke_outstanding_for_user_within_tx(
-            tx.tx(),
-            target,
-            None,
-            now,
-        )?;
-        // RFC 006: an administrator's action revoked these tokens.
-        if refresh_tokens_revoked > 0
-            && let Some(m) = crate::global_metrics()
-        {
-            m.token_revoked(
-                crate::metrics::revoke_reason::ADMIN,
+    let outcome: StoreResult<crate::registry::Audited<i64>> = db
+        .class_a(context, move |tx: &mut ClassATx<'_, U02>| {
+            let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, admin, now)?;
+            crate::repos::users::set_disabled_within_tx(tx.tx(), target, true)?;
+            crate::repos::sessions::revoke_all_for_user_within_tx(tx.tx(), target, now)?;
+            let refresh_tokens_revoked =
+                crate::repos::refresh_tokens::revoke_all_for_user_within_tx(tx.tx(), target, now)?;
+            crate::repos::auth_codes::invalidate_all_for_user_within_tx(tx.tx(), target)?;
+            // RFC 103 D3: a disabled user's recovery links stop working.
+            crate::repos::password_reset_tokens::revoke_outstanding_for_user_within_tx(
+                tx.tx(),
+                target,
+                None,
+                now,
+            )?;
+            Ok((
                 refresh_tokens_revoked as i64,
-            );
-        }
-        Ok((
-            (),
-            U02Event::Disabled {
-                user_id: target,
-                reason,
-                step_up,
-            },
-        ))
-    })
-    .await
+                U02Event::Disabled {
+                    user_id: target,
+                    reason,
+                    step_up,
+                },
+            ))
+        })
+        .await;
+    let audited = outcome?;
+    // RFC 006: an administrator's action revoked these tokens -- counted
+    // only once the transaction above has actually committed (a rollback
+    // must not have already moved the counter).
+    let refresh_tokens_revoked = *audited.value();
+    if refresh_tokens_revoked > 0
+        && let Some(m) = crate::global_metrics()
+    {
+        m.token_revoked(crate::metrics::revoke_reason::ADMIN, refresh_tokens_revoked);
+    }
+    Ok(audited)
 }
 
 // ── U03 — enable user ────────────────────────────────────────────────
@@ -796,41 +799,43 @@ pub async fn delete_user(
     target: UserId,
     reason: Option<String>,
     now: chrono::DateTime<chrono::Utc>,
-) -> StoreResult<crate::registry::Audited<()>> {
+) -> StoreResult<crate::registry::Audited<i64>> {
     let context = AuthorizedCommandContext::<U04>::for_authorized_actor(admin, None);
-    db.class_a(context, move |tx: &mut ClassATx<'_, U04>| {
-        let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, admin, now)?;
-        crate::repos::users::soft_delete_within_tx(tx.tx(), target)?;
-        crate::repos::sessions::revoke_all_for_user_within_tx(tx.tx(), target, now)?;
-        let refresh_tokens_revoked =
-            crate::repos::refresh_tokens::revoke_all_for_user_within_tx(tx.tx(), target, now)?;
-        crate::repos::auth_codes::invalidate_all_for_user_within_tx(tx.tx(), target)?;
-        // RFC 103 D3: a deleted user's recovery links stop working.
-        crate::repos::password_reset_tokens::revoke_outstanding_for_user_within_tx(
-            tx.tx(),
-            target,
-            None,
-            now,
-        )?;
-        // RFC 006: an administrator's action revoked these tokens.
-        if refresh_tokens_revoked > 0
-            && let Some(m) = crate::global_metrics()
-        {
-            m.token_revoked(
-                crate::metrics::revoke_reason::ADMIN,
+    let outcome: StoreResult<crate::registry::Audited<i64>> = db
+        .class_a(context, move |tx: &mut ClassATx<'_, U04>| {
+            let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, admin, now)?;
+            crate::repos::users::soft_delete_within_tx(tx.tx(), target)?;
+            crate::repos::sessions::revoke_all_for_user_within_tx(tx.tx(), target, now)?;
+            let refresh_tokens_revoked =
+                crate::repos::refresh_tokens::revoke_all_for_user_within_tx(tx.tx(), target, now)?;
+            crate::repos::auth_codes::invalidate_all_for_user_within_tx(tx.tx(), target)?;
+            // RFC 103 D3: a deleted user's recovery links stop working.
+            crate::repos::password_reset_tokens::revoke_outstanding_for_user_within_tx(
+                tx.tx(),
+                target,
+                None,
+                now,
+            )?;
+            Ok((
                 refresh_tokens_revoked as i64,
-            );
-        }
-        Ok((
-            (),
-            U04Event::Deleted {
-                user_id: target,
-                reason,
-                step_up,
-            },
-        ))
-    })
-    .await
+                U04Event::Deleted {
+                    user_id: target,
+                    reason,
+                    step_up,
+                },
+            ))
+        })
+        .await;
+    let audited = outcome?;
+    // RFC 006: an administrator's action revoked these tokens -- counted
+    // only once the transaction above has actually committed.
+    let refresh_tokens_revoked = *audited.value();
+    if refresh_tokens_revoked > 0
+        && let Some(m) = crate::global_metrics()
+    {
+        m.token_revoked(crate::metrics::revoke_reason::ADMIN, refresh_tokens_revoked);
+    }
+    Ok(audited)
 }
 
 // ── U05 — admin role change ──────────────────────────────────────────
@@ -1359,49 +1364,71 @@ pub async fn change_password_self(
     revoke_others: bool,
 ) -> StoreResult<crate::registry::Audited<(usize, usize)>> {
     let context = AuthorizedCommandContext::<U09>::for_actor_on(user_id, user_id, None);
-    db.class_a(context, move |tx: &mut ClassATx<'_, U09>| {
-        crate::repos::credentials::upsert_within_tx(tx.tx(), &credential)?;
-        let now = chrono::Utc::now();
-        // RFC 118 D1, D3: the password lockout does not outlive the credential
-        // change that made it moot; the second-factor lock is not touched.
-        let lockout = crate::repos::users::clear_password_lockout_within_tx(tx.tx(), user_id, now)?;
-        // RFC 103 D3: a password change invalidates outstanding reset links,
-        // whether or not the other sessions are being swept.
-        crate::repos::password_reset_tokens::revoke_outstanding_for_user_within_tx(
-            tx.tx(),
-            user_id,
-            None,
-            now,
-        )?;
-        let (sessions_revoked, refresh_tokens_revoked) = if revoke_others {
-            let sessions_revoked = match keep_current_session {
-                Some(keep) => crate::repos::sessions::revoke_all_for_user_except_within_tx(
-                    tx.tx(),
-                    user_id,
-                    keep,
-                    now,
-                )?,
-                None => {
-                    crate::repos::sessions::revoke_all_for_user_within_tx(tx.tx(), user_id, now)?
-                }
-            };
-            let refresh_tokens_revoked =
-                crate::repos::refresh_tokens::revoke_all_for_user_within_tx(tx.tx(), user_id, now)?;
-            (sessions_revoked, refresh_tokens_revoked)
-        } else {
-            (0, 0)
-        };
-        Ok((
-            (sessions_revoked, refresh_tokens_revoked),
-            U09Event::Changed {
+    let outcome: StoreResult<crate::registry::Audited<(usize, usize)>> = db
+        .class_a(context, move |tx: &mut ClassATx<'_, U09>| {
+            crate::repos::credentials::upsert_within_tx(tx.tx(), &credential)?;
+            let now = chrono::Utc::now();
+            // RFC 118 D1, D3: the password lockout does not outlive the credential
+            // change that made it moot; the second-factor lock is not touched.
+            let lockout =
+                crate::repos::users::clear_password_lockout_within_tx(tx.tx(), user_id, now)?;
+            // RFC 103 D3: a password change invalidates outstanding reset links,
+            // whether or not the other sessions are being swept.
+            crate::repos::password_reset_tokens::revoke_outstanding_for_user_within_tx(
+                tx.tx(),
                 user_id,
-                sessions_revoked,
-                refresh_tokens_revoked,
-                lockout_cleared: lockout.attribute(),
-            },
-        ))
-    })
-    .await
+                None,
+                now,
+            )?;
+            let (sessions_revoked, refresh_tokens_revoked) = if revoke_others {
+                let sessions_revoked = match keep_current_session {
+                    Some(keep) => crate::repos::sessions::revoke_all_for_user_except_within_tx(
+                        tx.tx(),
+                        user_id,
+                        keep,
+                        now,
+                    )?,
+                    None => crate::repos::sessions::revoke_all_for_user_within_tx(
+                        tx.tx(),
+                        user_id,
+                        now,
+                    )?,
+                };
+                let refresh_tokens_revoked =
+                    crate::repos::refresh_tokens::revoke_all_for_user_within_tx(
+                        tx.tx(),
+                        user_id,
+                        now,
+                    )?;
+                (sessions_revoked, refresh_tokens_revoked)
+            } else {
+                (0, 0)
+            };
+            Ok((
+                (sessions_revoked, refresh_tokens_revoked),
+                U09Event::Changed {
+                    user_id,
+                    sessions_revoked,
+                    refresh_tokens_revoked,
+                    lockout_cleared: lockout.attribute(),
+                },
+            ))
+        })
+        .await;
+    let audited = outcome?;
+    // RFC 006: the person chose to sign out their other sessions, so
+    // this is a self-service logout -- counted only once the
+    // transaction above has actually committed.
+    let (_sessions_revoked, refresh_tokens_revoked) = *audited.value();
+    if refresh_tokens_revoked > 0
+        && let Some(m) = crate::global_metrics()
+    {
+        m.token_revoked(
+            crate::metrics::revoke_reason::LOGOUT,
+            refresh_tokens_revoked as i64,
+        );
+    }
+    Ok(audited)
 }
 
 // ── U10 — forgot-password completion ─────────────────────────────────
@@ -3321,58 +3348,63 @@ pub async fn rotate_refresh_token(
     prepared: crate::repos::refresh_tokens::PreparedRefreshToken,
 ) -> StoreResult<crate::registry::Audited<T04Outcome>> {
     let context = AuthorizedCommandContext::<T04>::for_system_actor(None);
-    db.class_a(context, move |tx: &mut ClassATx<'_, T04>| {
-        let rotation = crate::repos::refresh_tokens::begin_rotation_within_tx(
-            tx.tx(),
-            &presented_hash,
-            &expected_client,
-            now,
-        )?;
-        match rotation {
-            crate::repos::refresh_tokens::RotationLookup::RotatedHere(row) => {
-                crate::repos::refresh_tokens::insert_prepared_within_tx(tx.tx(), &prepared)?;
-                let event = T04Event::Rotated {
-                    user_id: row.user_id,
-                    family_id: row.family_id,
-                };
-                Ok((
-                    T04Outcome::Rotated {
-                        successor: prepared.row,
-                        raw_token: prepared.raw_token,
-                    },
-                    event,
-                ))
-            }
-            crate::repos::refresh_tokens::RotationLookup::ReuseDetected {
-                row,
-                family_revoked,
-            } => {
-                // `prepared` is dropped here, unused — its raw token
-                // zeroizes via `Drop`, not returned to any caller.
-                let family_revoked = family_revoked as i64;
-                // RFC 006: a refresh-token replay revoked the whole family.
-                if family_revoked > 0
-                    && let Some(m) = crate::global_metrics()
-                {
-                    m.token_revoked(
-                        crate::metrics::revoke_reason::THEFT_DETECTED,
-                        family_revoked,
-                    );
+    let audited = db
+        .class_a(context, move |tx: &mut ClassATx<'_, T04>| {
+            let rotation = crate::repos::refresh_tokens::begin_rotation_within_tx(
+                tx.tx(),
+                &presented_hash,
+                &expected_client,
+                now,
+            )?;
+            match rotation {
+                crate::repos::refresh_tokens::RotationLookup::RotatedHere(row) => {
+                    crate::repos::refresh_tokens::insert_prepared_within_tx(tx.tx(), &prepared)?;
+                    let event = T04Event::Rotated {
+                        user_id: row.user_id,
+                        family_id: row.family_id,
+                    };
+                    Ok((
+                        T04Outcome::Rotated {
+                            successor: prepared.row,
+                            raw_token: prepared.raw_token,
+                        },
+                        event,
+                    ))
                 }
-                let event = T04Event::TheftDetected {
-                    user_id: row.user_id,
-                    family_id: row.family_id,
+                crate::repos::refresh_tokens::RotationLookup::ReuseDetected {
+                    row,
                     family_revoked,
-                };
-                Ok((T04Outcome::TheftDetected { family_revoked }, event))
+                } => {
+                    // `prepared` is dropped here, unused — its raw token
+                    // zeroizes via `Drop`, not returned to any caller.
+                    let family_revoked = family_revoked as i64;
+                    let event = T04Event::TheftDetected {
+                        user_id: row.user_id,
+                        family_id: row.family_id,
+                        family_revoked,
+                    };
+                    Ok((T04Outcome::TheftDetected { family_revoked }, event))
+                }
+                crate::repos::refresh_tokens::RotationLookup::Expired(_)
+                | crate::repos::refresh_tokens::RotationLookup::Unknown => {
+                    Err(crate::StoreError::NotFound)
+                }
             }
-            crate::repos::refresh_tokens::RotationLookup::Expired(_)
-            | crate::repos::refresh_tokens::RotationLookup::Unknown => {
-                Err(crate::StoreError::NotFound)
-            }
-        }
-    })
-    .await
+        })
+        .await?;
+    // RFC 006: a refresh-token replay revoked the whole family -- counted
+    // only once the transaction above has actually committed (the
+    // revocation happened, even though this command reports a replay).
+    if let T04Outcome::TheftDetected { family_revoked } = audited.value()
+        && *family_revoked > 0
+        && let Some(m) = crate::global_metrics()
+    {
+        m.token_revoked(
+            crate::metrics::revoke_reason::THEFT_DETECTED,
+            *family_revoked,
+        );
+    }
+    Ok(audited)
 }
 
 // ── T09 — initial root-family refresh-token issuance (Protocol) ────────
@@ -4561,6 +4593,20 @@ pub async fn complete_federated_mfa(
         })
         .await?;
 
+    // RFC 006: a federated sign-in promoted by a passkey assertion, or
+    // one that consumed a recovery code -- counted only once the
+    // transaction above has actually committed (the `.await?` above
+    // already resolved, so it has).
+    if let F03Outcome::Promoted { method, .. } = &outcome
+        && let Some(m) = crate::global_metrics()
+    {
+        match *method {
+            "webauthn" => m.signin_passkey(),
+            "recovery_code" => m.mfa_recovery_consumed(),
+            _ => {}
+        }
+    }
+
     emit_f03_event(db, &outcome, now).await;
     Ok(outcome)
 }
@@ -4970,6 +5016,7 @@ pub async fn complete_second_factor(
 ) -> StoreResult<crate::registry::Audited<crate::models::SessionRow>> {
     let user_id = session.user_id;
     let is_webauthn = matches!(proof, SecondFactorProof::Webauthn);
+    let is_recovery_code = matches!(proof, SecondFactorProof::RecoveryCode { .. });
     let context = AuthorizedCommandContext::<L02>::for_actor_on(user_id, user_id, None);
     let outcome: StoreResult<crate::registry::Audited<crate::models::SessionRow>> = db
         .class_a(context, move |tx: &mut ClassATx<'_, L02>| {
@@ -5017,9 +5064,17 @@ pub async fn complete_second_factor(
         })
         .await;
     let result = outcome?;
-    // RFC 006: a sign-in completed by a passkey assertion.
-    if is_webauthn && let Some(m) = crate::global_metrics() {
-        m.signin_passkey();
+    // RFC 006: both counted only once the transaction above has
+    // actually committed.
+    if let Some(m) = crate::global_metrics() {
+        if is_webauthn {
+            // a sign-in completed by a passkey assertion.
+            m.signin_passkey();
+        }
+        if is_recovery_code {
+            // a recovery code was consumed to complete this sign-in.
+            m.mfa_recovery_consumed();
+        }
     }
     Ok(result)
 }
@@ -5578,21 +5633,25 @@ pub async fn confirm_totp_enrollment(
     now: chrono::DateTime<chrono::Utc>,
 ) -> StoreResult<crate::registry::Audited<()>> {
     let context = AuthorizedCommandContext::<U12>::for_actor_on(user_id, user_id, None);
-    db.class_a(context, move |tx: &mut ClassATx<'_, U12>| {
-        let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, user_id, now)?;
-        crate::repos::user_totp::confirm_with_recovery_within_tx(
-            tx.tx(),
-            user_id,
-            &sealed_recovery_codes,
-            last_used_step,
-        )?;
-        // RFC 006: a TOTP factor was enrolled.
-        if let Some(m) = crate::global_metrics() {
-            m.mfa_enrolled(crate::metrics::mfa_kind::TOTP);
-        }
-        Ok(((), U12Event::Added { user_id, step_up }))
-    })
-    .await
+    let outcome: StoreResult<crate::registry::Audited<()>> = db
+        .class_a(context, move |tx: &mut ClassATx<'_, U12>| {
+            let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, user_id, now)?;
+            crate::repos::user_totp::confirm_with_recovery_within_tx(
+                tx.tx(),
+                user_id,
+                &sealed_recovery_codes,
+                last_used_step,
+            )?;
+            Ok(((), U12Event::Added { user_id, step_up }))
+        })
+        .await;
+    let audited = outcome?;
+    // RFC 006: a TOTP factor was enrolled -- counted only once the
+    // transaction above has actually committed.
+    if let Some(m) = crate::global_metrics() {
+        m.mfa_enrolled(crate::metrics::mfa_kind::TOTP);
+    }
+    Ok(audited)
 }
 
 crate::declare_write_command! {
@@ -5688,16 +5747,20 @@ pub async fn register_passkey(
 ) -> StoreResult<crate::registry::Audited<()>> {
     let user_id = row.user_id;
     let context = AuthorizedCommandContext::<U15>::for_actor_on(user_id, user_id, None);
-    db.class_a(context, move |tx: &mut ClassATx<'_, U15>| {
-        let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, user_id, now)?;
-        crate::repos::user_webauthn_credentials::create_within_tx(tx.tx(), &row)?;
-        // RFC 006: a passkey factor was enrolled.
-        if let Some(m) = crate::global_metrics() {
-            m.mfa_enrolled(crate::metrics::mfa_kind::WEBAUTHN);
-        }
-        Ok(((), U15Event::Added { user_id, step_up }))
-    })
-    .await
+    let outcome: StoreResult<crate::registry::Audited<()>> = db
+        .class_a(context, move |tx: &mut ClassATx<'_, U15>| {
+            let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, user_id, now)?;
+            crate::repos::user_webauthn_credentials::create_within_tx(tx.tx(), &row)?;
+            Ok(((), U15Event::Added { user_id, step_up }))
+        })
+        .await;
+    let audited = outcome?;
+    // RFC 006: a passkey factor was enrolled -- counted only once the
+    // transaction above has actually committed.
+    if let Some(m) = crate::global_metrics() {
+        m.mfa_enrolled(crate::metrics::mfa_kind::WEBAUTHN);
+    }
+    Ok(audited)
 }
 
 // ── U13, U16 — removing a second factor (cycle I stage 2) ───────────────
@@ -8119,33 +8182,39 @@ pub async fn disable_client(
     target: ClientId,
     reason: Option<String>,
     now: DateTime<Utc>,
-) -> StoreResult<crate::registry::Audited<()>> {
+) -> StoreResult<crate::registry::Audited<i64>> {
     let context = AuthorizedCommandContext::<C05>::for_authorized_actor(admin, None);
-    db.class_a(context, move |tx: &mut ClassATx<'_, C05>| {
-        let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, admin, now)?;
-        crate::repos::clients::set_disabled_within_tx(tx.tx(), target, true, now)?;
-        let refresh_tokens_revoked =
-            crate::repos::refresh_tokens::revoke_all_for_client_within_tx(tx.tx(), target, now)?;
-        // RFC 006: an administrator's action revoked these tokens.
-        if refresh_tokens_revoked > 0
-            && let Some(m) = crate::global_metrics()
-        {
-            m.token_revoked(
-                crate::metrics::revoke_reason::ADMIN,
+    let outcome: StoreResult<crate::registry::Audited<i64>> = db
+        .class_a(context, move |tx: &mut ClassATx<'_, C05>| {
+            let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, admin, now)?;
+            crate::repos::clients::set_disabled_within_tx(tx.tx(), target, true, now)?;
+            let refresh_tokens_revoked =
+                crate::repos::refresh_tokens::revoke_all_for_client_within_tx(
+                    tx.tx(),
+                    target,
+                    now,
+                )?;
+            Ok((
                 refresh_tokens_revoked as i64,
-            );
-        }
-        Ok((
-            (),
-            C05Event::Disabled {
-                client_id: target,
-                reason,
-                refresh_tokens_revoked,
-                step_up,
-            },
-        ))
-    })
-    .await
+                C05Event::Disabled {
+                    client_id: target,
+                    reason,
+                    refresh_tokens_revoked,
+                    step_up,
+                },
+            ))
+        })
+        .await;
+    let audited = outcome?;
+    // RFC 006: an administrator's action revoked these tokens -- counted
+    // only once the transaction above has actually committed.
+    let refresh_tokens_revoked = *audited.value();
+    if refresh_tokens_revoked > 0
+        && let Some(m) = crate::global_metrics()
+    {
+        m.token_revoked(crate::metrics::revoke_reason::ADMIN, refresh_tokens_revoked);
+    }
+    Ok(audited)
 }
 
 // ── C21 — enable client ──────────────────────────────────────────────────
@@ -8303,33 +8372,39 @@ pub async fn delete_client(
     target: ClientId,
     reason: Option<String>,
     now: DateTime<Utc>,
-) -> StoreResult<crate::registry::Audited<()>> {
+) -> StoreResult<crate::registry::Audited<i64>> {
     let context = AuthorizedCommandContext::<C06>::for_authorized_actor(admin, None);
-    db.class_a(context, move |tx: &mut ClassATx<'_, C06>| {
-        let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, admin, now)?;
-        crate::repos::clients::soft_delete_within_tx(tx.tx(), target, now)?;
-        let refresh_tokens_revoked =
-            crate::repos::refresh_tokens::revoke_all_for_client_within_tx(tx.tx(), target, now)?;
-        // RFC 006: an administrator's action revoked these tokens.
-        if refresh_tokens_revoked > 0
-            && let Some(m) = crate::global_metrics()
-        {
-            m.token_revoked(
-                crate::metrics::revoke_reason::ADMIN,
+    let outcome: StoreResult<crate::registry::Audited<i64>> = db
+        .class_a(context, move |tx: &mut ClassATx<'_, C06>| {
+            let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, admin, now)?;
+            crate::repos::clients::soft_delete_within_tx(tx.tx(), target, now)?;
+            let refresh_tokens_revoked =
+                crate::repos::refresh_tokens::revoke_all_for_client_within_tx(
+                    tx.tx(),
+                    target,
+                    now,
+                )?;
+            Ok((
                 refresh_tokens_revoked as i64,
-            );
-        }
-        Ok((
-            (),
-            C06Event::Deleted {
-                client_id: target,
-                reason,
-                refresh_tokens_revoked,
-                step_up,
-            },
-        ))
-    })
-    .await
+                C06Event::Deleted {
+                    client_id: target,
+                    reason,
+                    refresh_tokens_revoked,
+                    step_up,
+                },
+            ))
+        })
+        .await;
+    let audited = outcome?;
+    // RFC 006: an administrator's action revoked these tokens -- counted
+    // only once the transaction above has actually committed.
+    let refresh_tokens_revoked = *audited.value();
+    if refresh_tokens_revoked > 0
+        && let Some(m) = crate::global_metrics()
+    {
+        m.token_revoked(crate::metrics::revoke_reason::ADMIN, refresh_tokens_revoked);
+    }
+    Ok(audited)
 }
 
 // ── C03 — the client-update form (C03, C04, C09) ─────────────────────────

@@ -1139,17 +1139,17 @@ async fn f02_restart_through_the_same_provider_still_consumes_a_live_ceremony() 
 // primitives a real promotion path would have already produced, the
 // same shape `complete_second_factor`'s own tests use for L02.
 
-struct F03Fixture {
-    provider_id: FederationProviderId,
-    user_id: UserId,
-    pending_id: FederationMfaPendingId,
+pub(super) struct F03Fixture {
+    pub(super) provider_id: FederationProviderId,
+    pub(super) user_id: UserId,
+    pub(super) pending_id: FederationMfaPendingId,
 }
 
 /// Provider, user, link, a claimed attempt, a real F02-created pending
 /// row, and a confirmed TOTP enrolment with recovery codes
 /// `["hash-a","hash-b"]` -- `tag` keeps every seeded identifier distinct
 /// across tests sharing one `fresh_db()`.
-async fn f03_fixture(db: &Database, tag: u8) -> F03Fixture {
+pub(super) async fn f03_fixture(db: &Database, tag: u8) -> F03Fixture {
     let provider_id = seed_provider(db).await;
     let user = a_federated_user(&format!("f03-{tag}"), None);
     let user_id = user.id;
@@ -1746,7 +1746,7 @@ async fn f03_two_concurrent_submissions_at_count_four_yield_exactly_one_winner()
 /// is the *plaintext* it seals before writing `passkey_enc` -- the
 /// fixture's own `UserWebauthnCredentialRow.passkey_enc` field is
 /// never what ends up on disk, so the real value has to be read back.
-async fn seed_webauthn_credential(
+pub(super) async fn seed_webauthn_credential(
     db: &Database,
     user_id: UserId,
     tag: u8,

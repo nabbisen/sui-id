@@ -147,9 +147,11 @@ pub async fn set_user_disabled(
             clock.now(),
         )
         .await
+        .map(|_| ())
     } else {
         sui_id_store::commands::enable_user(db, actor_id, actor.session_id(), target, clock.now())
             .await
+            .map(|_| ())
     };
     result.map_err(|e| match e {
         sui_id_store::StoreError::NotFound => CoreError::NotFound,

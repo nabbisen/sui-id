@@ -39,6 +39,38 @@ async fn scrape(state: &AppState, session: &str) -> String {
     String::from_utf8(bytes.to_vec()).expect("utf8")
 }
 
+/// Rotates the metrics bearer token to a known value and scrapes with it
+/// -- used whenever a test must not touch any session's own cookie (a
+/// cookie-authenticated scrape would itself count as "using" that
+/// session, via the same lazy touch every other admin page gives it).
+async fn scrape_with_bearer(state: &AppState) -> String {
+    let hash = {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(b"scrape-token")
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    };
+    sui_id_store::commands::rotate_metrics_token(&state.db, Some(hash), chrono::Utc::now())
+        .await
+        .expect("set metrics token");
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri("/metrics")
+        .header(header::AUTHORIZATION, "Bearer scrape-token")
+        .body(Body::empty())
+        .expect("req");
+    let resp = build_router(state.clone())
+        .oneshot(req)
+        .await
+        .expect("metrics response");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    String::from_utf8(bytes.to_vec()).expect("utf8")
+}
+
 /// Parses `name value` out of a Prometheus text-format gauge line that
 /// carries no labels (exactly one sample per family).
 fn gauge_value(body: &str, name: &str) -> f64 {
@@ -83,36 +115,59 @@ async fn active_sessions_gauge_tracks_a_session_being_revoked() {
     // scrape (RFC 006 P1 == every other admin page's session check) --
     // scrape with the bearer path instead, same token convention
     // `metrics_boundary.rs` uses.
-    let hash = {
-        use sha2::{Digest, Sha256};
-        Sha256::digest(b"scrape-token")
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>()
-    };
-    sui_id_store::commands::rotate_metrics_token(&state.db, Some(hash), chrono::Utc::now())
-        .await
-        .expect("set metrics token");
-    let req = Request::builder()
-        .method(Method::GET)
-        .uri("/metrics")
-        .header(header::AUTHORIZATION, "Bearer scrape-token")
-        .body(Body::empty())
-        .expect("req");
-    let resp = build_router(state.clone())
-        .oneshot(req)
-        .await
-        .expect("metrics response");
-    assert_eq!(resp.status(), StatusCode::OK);
-    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
-        .await
-        .expect("body");
-    let after = String::from_utf8(bytes.to_vec()).expect("utf8");
+    let after = scrape_with_bearer(&state).await;
 
     assert_eq!(
         gauge_value(&after, "sui_id_active_sessions"),
         0.0,
         "the gauge must drop to 0 once the only session is revoked"
+    );
+}
+
+#[tokio::test]
+async fn active_sessions_gauge_respects_the_idle_window() {
+    let mut state = test_app();
+    enable_metrics(&mut state);
+    let session = complete_setup_and_login(&state).await;
+    let sid: sui_id_shared::ids::SessionId = session.parse().expect("session id");
+
+    // Back-date the session's own last use, well past any idle timeout
+    // below -- scraping with the bearer token (never this session's own
+    // cookie) so nothing touches it afterward and undoes this.
+    state
+        .db
+        .with_conn(move |c| {
+            Ok(c.execute(
+                "UPDATE sessions SET last_used_at = ?1 WHERE id = ?2",
+                rusqlite::params![
+                    chrono::Utc::now() - chrono::TimeDelta::hours(2),
+                    sid.to_string()
+                ],
+            )?)
+        })
+        .await
+        .expect("back-date last_used_at");
+
+    let off = scrape_with_bearer(&state).await;
+    assert_eq!(
+        gauge_value(&off, "sui_id_active_sessions"),
+        1.0,
+        "idle timeout off (0): a stale-but-unexpired, unrevoked session still counts"
+    );
+
+    sui_id_store::repos::server_settings::update_idle_session_timeout(
+        &state.db,
+        300,
+        chrono::Utc::now(),
+    )
+    .await
+    .expect("set idle timeout");
+
+    let on = scrape_with_bearer(&state).await;
+    assert_eq!(
+        gauge_value(&on, "sui_id_active_sessions"),
+        0.0,
+        "idle timeout on (300s): a session idle for two hours must not count"
     );
 }
 

@@ -338,3 +338,205 @@ async fn record_counts_forgot_password_requested() {
         "one accepted request must count exactly one"
     );
 }
+
+// ── G4: one test per remaining uncovered call site, so removing any one
+//    of them leaves the suite green (not a near-duplicate of u02's) ─────
+
+#[tokio::test]
+async fn u04_delete_user_with_a_refresh_token_counts_token_revoked_admin() {
+    let _guard = LOCK.lock().await;
+    ensure_global_metrics();
+    let db = fresh_db();
+    let t = Utc::now();
+    let (admin, session) = an_admin_session_stepped_up_at(&db, t).await;
+    let (user_id, _client_id, _family, _hash) = seed_family(&db).await;
+    let before = token_revoked_count(crate::metrics::revoke_reason::ADMIN);
+
+    delete_user(
+        &db,
+        admin,
+        session,
+        user_id,
+        None,
+        t + TimeDelta::seconds(7),
+    )
+    .await
+    .expect("delete");
+
+    assert_eq!(
+        token_revoked_count(crate::metrics::revoke_reason::ADMIN),
+        before + 1,
+        "deleting a user with one outstanding refresh token must revoke exactly one, as admin"
+    );
+}
+
+#[tokio::test]
+async fn c05_disable_client_with_a_refresh_token_counts_token_revoked_admin() {
+    let _guard = LOCK.lock().await;
+    ensure_global_metrics();
+    let db = fresh_db();
+    let t = Utc::now();
+    let (admin, session) = an_admin_session_stepped_up_at(&db, t).await;
+    let client_id = super::client_lifecycle::seed_client_with_tokens(&db, 1, false).await;
+    let before = token_revoked_count(crate::metrics::revoke_reason::ADMIN);
+
+    disable_client(
+        &db,
+        admin,
+        session,
+        client_id,
+        None,
+        t + TimeDelta::seconds(7),
+    )
+    .await
+    .expect("disable");
+
+    assert_eq!(
+        token_revoked_count(crate::metrics::revoke_reason::ADMIN),
+        before + 1,
+        "disabling a client with one outstanding refresh token must revoke exactly one, as admin"
+    );
+}
+
+#[tokio::test]
+async fn c06_delete_client_with_a_refresh_token_counts_token_revoked_admin() {
+    let _guard = LOCK.lock().await;
+    ensure_global_metrics();
+    let db = fresh_db();
+    let t = Utc::now();
+    let (admin, session) = an_admin_session_stepped_up_at(&db, t).await;
+    let client_id = super::client_lifecycle::seed_client_with_tokens(&db, 1, false).await;
+    let before = token_revoked_count(crate::metrics::revoke_reason::ADMIN);
+
+    delete_client(
+        &db,
+        admin,
+        session,
+        client_id,
+        None,
+        t + TimeDelta::seconds(7),
+    )
+    .await
+    .expect("delete");
+
+    assert_eq!(
+        token_revoked_count(crate::metrics::revoke_reason::ADMIN),
+        before + 1,
+        "deleting a client with one outstanding refresh token must revoke exactly one, as admin"
+    );
+}
+
+#[tokio::test]
+async fn u09_sign_out_others_with_a_refresh_token_counts_token_revoked_logout() {
+    let _guard = LOCK.lock().await;
+    ensure_global_metrics();
+    let db = fresh_db();
+    let (user_id, _client_id, _family, _hash) = seed_family(&db).await;
+    repos::credentials::upsert(
+        &db,
+        &crate::models::CredentialRow {
+            user_id,
+            password_hash: "old-hash-placeholder".into(),
+            updated_at: Utc::now(),
+        },
+    )
+    .await
+    .expect("seed credential");
+    let before = token_revoked_count(crate::metrics::revoke_reason::LOGOUT);
+
+    let new_credential = crate::models::CredentialRow {
+        user_id,
+        password_hash: "new-hash-placeholder".into(),
+        updated_at: Utc::now(),
+    };
+    change_password_self(&db, user_id, new_credential, None, true)
+        .await
+        .expect("change password with sweep");
+
+    assert_eq!(
+        token_revoked_count(crate::metrics::revoke_reason::LOGOUT),
+        before + 1,
+        "a self-service password change sweeping one refresh token must count exactly one, as logout"
+    );
+}
+
+// ── F03 — federated MFA promotion: signin_passkey, mfa_recovery_consumed ─
+
+#[tokio::test]
+async fn f03_webauthn_promotion_counts_signin_passkey() {
+    let _guard = LOCK.lock().await;
+    ensure_global_metrics();
+    let db = fresh_db();
+    let f = super::federation::f03_fixture(&db, 201).await;
+    let (credential_id, expected_sealed) =
+        super::federation::seed_webauthn_credential(&db, f.user_id, 201).await;
+    let now = Utc::now();
+    let ceremony_id = begin_federation_webauthn_ceremony(
+        &db,
+        f.pending_id,
+        b"sealed-state".to_vec(),
+        "idp.example".into(),
+        "https://idp.example".into(),
+        now,
+    )
+    .await
+    .expect("begin ceremony");
+    let before = signin_passkey_count();
+
+    complete_federated_mfa(
+        &db,
+        f.pending_id,
+        Some(F03Proof::Webauthn {
+            ceremony_id,
+            credential_id,
+            expected_sealed,
+            new_sealed: vec![0xBB, 201],
+        }),
+        now,
+        None,
+    )
+    .await
+    .expect("promotion succeeds");
+
+    assert_eq!(
+        signin_passkey_count(),
+        before + 1,
+        "a federated sign-in promoted by a passkey assertion must count exactly one"
+    );
+}
+
+#[tokio::test]
+async fn f03_recovery_promotion_counts_mfa_recovery_consumed() {
+    let _guard = LOCK.lock().await;
+    ensure_global_metrics();
+    let db = fresh_db();
+    let f = super::federation::f03_fixture(&db, 202).await;
+    let now = Utc::now();
+    let expected_sealed = repos::user_totp::get(&db, f.user_id)
+        .await
+        .unwrap()
+        .unwrap()
+        .recovery_codes_enc
+        .expect("recovery codes sealed");
+    let new_sealed = repos::user_totp::seal_recovery_codes(&db, br#"["hash-b"]"#).unwrap();
+    let before = mfa_recovery_consumed_count();
+
+    complete_federated_mfa(
+        &db,
+        f.pending_id,
+        Some(F03Proof::Recovery {
+            expected_sealed,
+            new_sealed,
+        }),
+        now,
+        None,
+    )
+    .await
+    .expect("promotion succeeds");
+
+    assert_eq!(
+        mfa_recovery_consumed_count(),
+        before + 1,
+        "a federated sign-in that consumed a recovery code must count exactly one"
+    );
+}

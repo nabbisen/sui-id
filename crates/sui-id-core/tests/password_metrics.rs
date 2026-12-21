@@ -7,7 +7,7 @@
 //! process, so `LOCK` plus an exact sample-count delta is enough.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use sui_id_core::password::{hash_password, verify_password};
+use sui_id_core::password::{DUMMY_PHC, hash_password, verify_password};
 use sui_id_store::metrics::Metrics;
 
 static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -62,5 +62,21 @@ async fn a_wrong_password_still_observes_one_argon2_sample() {
         argon2_sample_count(),
         before + 1,
         "a mismatch must still observe exactly one sample -- it's the same choke point"
+    );
+}
+
+#[tokio::test]
+async fn the_dummy_verify_for_an_unknown_or_locked_account_still_observes_one_sample() {
+    let _guard = LOCK.lock().await;
+    ensure_global_metrics();
+
+    let before = argon2_sample_count();
+    let err = verify_password("whatever an attacker tries", DUMMY_PHC).await;
+
+    assert!(err.is_err(), "sanity: DUMMY_PHC never matches");
+    assert_eq!(
+        argon2_sample_count(),
+        before + 1,
+        "the constant-time dummy path for an unknown or locked account is the same choke point"
     );
 }
