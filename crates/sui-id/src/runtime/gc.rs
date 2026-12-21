@@ -46,7 +46,13 @@ pub async fn run_once(state: &AppState) {
         Err(e) => tracing::warn!(error = %e, "gc: sessions purge failed"),
     }
     match refresh_tokens::purge_expired(db).await {
-        Ok(n) if n > 0 => tracing::info!(deleted = n, "gc: removed expired refresh tokens"),
+        Ok(n) if n > 0 => {
+            tracing::info!(deleted = n, "gc: removed expired refresh tokens");
+            // RFC 006: the rows the cleanup task purges.
+            if let Some(m) = state.metric() {
+                m.token_revoked(sui_id_store::metrics::revoke_reason::EXPIRED_GC, n as i64);
+            }
+        }
         Ok(_) => {}
         Err(e) => tracing::warn!(error = %e, "gc: refresh_tokens purge failed"),
     }

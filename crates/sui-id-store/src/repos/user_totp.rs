@@ -231,6 +231,10 @@ pub fn swap_recovery_codes_within_tx(
     if n == 0 {
         return Err(StoreError::NotFound);
     }
+    // RFC 006: one recovery code was consumed, local or federated sign-in.
+    if let Some(m) = crate::global_metrics() {
+        m.mfa_recovery_consumed();
+    }
     Ok(())
 }
 

@@ -469,15 +469,41 @@ pub fn oldest_active_for_user_within_tx(
     Ok(rows)
 }
 
-/// Count all non-revoked, non-expired sessions across all users.
-/// Used by the admin dashboard to display the active-session stat card.
-pub async fn count_active_total(db: &Database) -> StoreResult<usize> {
+/// Count sessions that are neither revoked, hard-expired, nor past the
+/// idle-timeout window — RFC 006's own definition of `sui_id_active_sessions`
+/// (`revoked_at IS NULL` and `last_used_at` within the idle window), also
+/// used by the admin dashboard's active-session stat card.
+/// `idle_timeout_secs <= 0` means the idle timeout is off (same condition
+/// `sui_id_core::session::resolve` itself checks), so only `expires_at`
+/// bounds a session then.
+///
+/// Fixes a bug found while wiring the metrics gauge: this query referenced
+/// a `revoked` column that was never in the `sessions` table (only
+/// `revoked_at`) and compared the TEXT `expires_at` column against
+/// `unixepoch('now')`, an integer — so every call errored, and the
+/// dashboard's stat card (which discards the error with `unwrap_or(0)`)
+/// has been silently showing 0 since this function was written.
+pub async fn count_active_total(
+    db: &Database,
+    now: DateTime<Utc>,
+    idle_timeout_secs: i64,
+) -> StoreResult<usize> {
     db.with_read(move |conn| {
-        let n: i64 = conn
-            .prepare(
-                "SELECT COUNT(*) FROM sessions              WHERE revoked = 0 AND expires_at > unixepoch('now')",
+        let n: i64 = if idle_timeout_secs > 0 {
+            let cutoff = now - chrono::Duration::seconds(idle_timeout_secs);
+            conn.prepare(
+                "SELECT COUNT(*) FROM sessions \
+                 WHERE revoked_at IS NULL AND expires_at > ?1 \
+                 AND COALESCE(last_used_at, created_at) > ?2",
             )?
-            .query_row([], |row| row.get(0))?;
+            .query_row(params![now, cutoff], |row| row.get(0))?
+        } else {
+            conn.prepare(
+                "SELECT COUNT(*) FROM sessions WHERE revoked_at IS NULL AND expires_at > ?1",
+            )?
+            .query_row(params![now], |row| row.get(0))?
+        };
         Ok(n as usize)
-    }).await
+    })
+    .await
 }

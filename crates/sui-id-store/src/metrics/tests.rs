@@ -74,10 +74,10 @@ fn published_catalog_label_set_is_bounded() {
     m.token_issued(token_kind::ACCESS);
     m.token_issued(token_kind::REFRESH);
     m.token_issued(token_kind::ID);
-    m.token_revoked(revoke_reason::LOGOUT);
-    m.token_revoked(revoke_reason::ADMIN);
-    m.token_revoked(revoke_reason::THEFT_DETECTED);
-    m.token_revoked(revoke_reason::EXPIRED_GC);
+    m.token_revoked(revoke_reason::LOGOUT, 1);
+    m.token_revoked(revoke_reason::ADMIN, 1);
+    m.token_revoked(revoke_reason::THEFT_DETECTED, 1);
+    m.token_revoked(revoke_reason::EXPIRED_GC, 1);
     m.mfa_enrolled(mfa_kind::TOTP);
     m.mfa_enrolled(mfa_kind::WEBAUTHN);
     m.mfa_recovery_consumed();
@@ -146,7 +146,7 @@ fn published_label_names_match_the_catalog_exactly() {
     m.signin(signin_result::SUCCESS);
     m.signin_passkey();
     m.token_issued(token_kind::ACCESS);
-    m.token_revoked(revoke_reason::LOGOUT);
+    m.token_revoked(revoke_reason::LOGOUT, 1);
     m.mfa_enrolled(mfa_kind::TOTP);
     m.mfa_recovery_consumed();
     m.forgot_password_requested();

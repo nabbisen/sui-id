@@ -346,6 +346,7 @@ mod key_rotation;
 mod lockout;
 mod login;
 mod master_key;
+mod metrics;
 mod mfa;
 mod passwords;
 mod pending_settings;

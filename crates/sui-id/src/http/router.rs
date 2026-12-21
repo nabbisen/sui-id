@@ -607,9 +607,21 @@ fn with_common_layers(router: Router<AppState>, app: AppState) -> Router {
     // Security invariant: TraceLayer operates at the span level; it
     // does not log request/response bodies, cookies, or Authorization
     // headers. No secret value reaches any log sink through this layer.
-    if app.config.log.access_log {
+    let router = if app.config.log.access_log {
         router.layer(TraceLayer::new_for_http())
     } else {
         router
-    }
+    };
+
+    // RFC 006 A2: the outermost layer of all, so the status it reads
+    // back from `next.run` is exactly what the client receives — every
+    // other layer above (error-locale, security-headers, TraceLayer)
+    // has already finished rewriting the response by the time it gets
+    // here. `MatchedPath` is still readable from the request
+    // extensions at this depth (axum sets it as part of `Router::layer`
+    // itself, not only inside the matched route's own handler).
+    router.layer(axum::middleware::from_fn_with_state(
+        app,
+        crate::http_metrics::middleware,
+    ))
 }

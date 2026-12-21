@@ -81,9 +81,17 @@ pub async fn dashboard(
         buckets,
     };
 
-    let session_count = sui_id_store::repos::sessions::count_active_total(&app.db)
+    let idle_timeout_secs = sui_id_store::repos::server_settings::get(&app.db)
         .await
+        .map(|s| s.idle_session_timeout_secs)
         .unwrap_or(0);
+    let session_count = sui_id_store::repos::sessions::count_active_total(
+        &app.db,
+        app.clock.now(),
+        idle_timeout_secs,
+    )
+    .await
+    .unwrap_or(0);
     // HibpMode: Off = show warning; anything else = configured
     let hibp_is_off = sui_id_store::repos::server_settings::get(&app.db)
         .await

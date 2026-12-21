@@ -51,6 +51,8 @@ pub mod federation_provider_admin;
 pub mod gc;
 #[path = "http/handlers.rs"]
 pub mod handlers;
+#[path = "http/http_metrics.rs"]
+pub mod http_metrics;
 #[path = "http/id_token.rs"]
 pub mod id_token;
 #[path = "http/identity_capability.rs"]

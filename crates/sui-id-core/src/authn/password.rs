@@ -107,9 +107,17 @@ pub async fn verify_password(password: &str, stored_phc: &str) -> CoreResult<()>
 
 fn verify_password_sync(password: &str, stored_phc: &str) -> CoreResult<()> {
     let parsed = PasswordHash::new(stored_phc).map_err(|_| CoreError::Password)?;
-    argon2()
+    let started = std::time::Instant::now();
+    let result = argon2()
         .verify_password(password.as_bytes(), &parsed)
-        .map_err(|_| CoreError::InvalidCredentials)
+        .map_err(|_| CoreError::InvalidCredentials);
+    // RFC 006: every verification, including the constant-time dummy
+    // path against DUMMY_PHC for an unknown or locked account — this
+    // is the one choke point both go through.
+    if let Some(m) = sui_id_store::global_metrics() {
+        m.observe_argon2(started.elapsed().as_secs_f64());
+    }
+    result
 }
 
 /// Reasonable minimum-length policy. Intentionally lenient on character
