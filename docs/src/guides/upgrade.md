@@ -178,9 +178,8 @@ address is the directory's, never something sui-id verifies.
 rather than a key file:** `backup create` now requires `--encrypt` in
 that case, and `backup restore` checks the key that will be in effect
 against the restored database's own sentinel before writing anything,
-refusing on a mismatch. See the [CLI
-reference](../reference/cli.md#backup-restore) and the [operator's
-guide](operators.md#backing-up-and-restoring-when-the-key-lives-in-sui_id_master_key).
+refusing on a mismatch. See the [CLI reference](../reference/cli.md#backup-restore)
+and the [operator's guide](operators/master-key.md#backing-up-and-restoring-when-the-key-lives-in-sui_id_master_key).
 
 **You, or an administrator, can now change the email address on an
 account.** From **Account → Security**, request a new address; a
@@ -222,7 +221,7 @@ short-lived, so nothing is lost that any caller could still act on.
 The federation provider's client secret is handled differently:
 rotation never touches it at all; restart the server after rotating,
 and it re-seals itself from its configured environment variable. See
-the [operator's guide](operators.md#rotating-the-master-key).
+the [operator's guide](operators/master-key.md#rotating-the-master-key).
 
 **If a sign-in, consent, or account-selection form ever appeared to
 go nowhere, in a browser that applies `form-action` to the redirects
@@ -234,7 +233,7 @@ client application's own address. Nothing to configure: the exits
 affected now answer with a brief "Continuing to {application}" page
 that moves on by itself, with a visible link for a browser that does
 not; `form-action 'self'` itself is unchanged. See the [operator's
-guide](operators.md#security-headers).
+guide](operators/http-hardening.md#security-headers).
 
 ### v0.96.x
 
@@ -561,9 +560,8 @@ runs no migration, so no pre-migration snapshot is taken.
 key*](operators.md#rotating-the-master-key).
 
 **Rotation is now durable against a power loss, except between its two
-renames** — see the operator guide's [*Recovering a rotation that
-stopped
-partway*](operators.md#recovering-a-rotation-that-stopped-partway-corrected-three-times-2026-11-03-this-section-used-to-end-there-is-no-half-rotated-state-to-recover-from-which-is-not-true-of-a-failure-after-the-re-seal-commits-2026-11-04-it-still-described-the-key-loss-window-that-0871-had-already-closed-2026-11-14-it-said-the-new-key-was-written-to-disk-when-until-that-date-nothing-had-actually-synced-it-there-and-it-did-not-yet-say-the-re-seal-itself-is-made-durable-before-the-key-files-move),
+renames** — see the operator guide's [*Recovering an interrupted
+rotation*](operators/master-key.md#recovering-an-interrupted-rotation),
 which says what to do and what not to do.
 
 **`sui-id-store`'s public API loses `users::set_last_login`, and
@@ -595,7 +593,7 @@ restoring that snapshot, exactly as "Rollback" below describes.
 against the stricter rules startup now enforces — see the [configuration
 reference](../reference/configuration.md#federation_providers-rfc-004)
 and the [operator guide's "Configure a
-provider"](operators.md#federated-sign-in-upstream-oidc). A
+provider"](operators/external-identity.md#federated-sign-in-upstream-oidc). A
 block that fails one of them stops sui-id from starting; the refusal
 names the provider and the field. **Run the new binary's `sui-id upgrade preview --config sui-id.toml`
 first** (General procedure, step 4): it loads the configuration with these
@@ -606,7 +604,7 @@ that would refuse to start is reported now, by provider and field.
 the admin UI (`/admin/federation-providers`), then press **Check and
 enable**. If it is refused, the message on the page names the next
 step — see the operator guide's ["What a refusal
-means"](operators.md#federated-sign-in-upstream-oidc) for the
+means"](operators/external-identity.md#federated-sign-in-upstream-oidc) for the
 complete list.
 
 **What else changed for an operator**, each covered in the operator
@@ -745,6 +743,164 @@ add them continue to work without change:
 
 - Migration 0023 adds the `email_outbox` table for async mail delivery.
   The outbox worker starts automatically; no configuration change is needed.
+
+For now, sui-id is pre-release: take a backup, replace the binary, and
+restart. If a release ever requires a destructive migration, the
+`CHANGELOG.md` entry will say so explicitly.
+
+### v0.29.10 — pre-flight required for boolean CHECK constraints
+
+Migration 0022 adds `CHECK (col IN (0, 1))` constraints to five tables
+(`users`, `credentials`, `clients`, `signing_keys`, `user_totp`) and the
+`clients.confidential ↔ secret_hash` consistency CHECK.
+
+Unlike migration 0021 (which was safe with no pre-flight requirement),
+**migration 0022 will abort if any existing row has a boolean value outside
+{0, 1}**. This is deliberate: rather than silently converting a bad value
+(which could re-enable a disabled user), the migration fails so the operator
+can review and correct the data manually.
+
+Run the pre-flight script before upgrading:
+
+```bash
+sqlite3 /path/to/sui-id.db < docs/operators/preflight-0022.sql
+```
+
+All queries must return zero or empty results before upgrading.
+
+**Safe evacuation approach.** Migration 0022 uses a new `FK_DISABLE_REQUIRED`
+marker recognised by the migration runner. The runner sets
+`PRAGMA foreign_keys = OFF` *before* starting the transaction, so the
+`DROP TABLE` steps do not trigger `ON DELETE CASCADE` on child tables. After
+`COMMIT`, the runner re-enables FK enforcement and runs
+`PRAGMA foreign_key_check` to confirm integrity. This is the fix for the
+v0.29.7 data-loss scenario.
+
+**Additional improvements in migration 0022:**
+
+- `users.user_uuid CHECK (length(user_uuid) = 36)` — prevents empty-string
+  `user_uuid` at the DB layer. Migration 0022 backfills any remaining empty
+  values automatically before the table rebuild.
+- Non-partial `UNIQUE INDEX idx_users_user_uuid` — since all values are now
+  guaranteed to be 36 chars, the `WHERE user_uuid <> ''` partial condition
+  is no longer needed.
+- `signing_keys.is_active CHECK (is_active IN (0, 1))` — completes the
+  enforcement that the partial-unique index from migration 0021 began.
+- `user_totp` rebuilt with STRICT mode preserved from migration 0003.
+
+---
+
+### v0.29.8 — bugfix for v0.29.7 data-loss on upgrade
+
+**If you deployed v0.29.7, do not run its migration 0021 against a production
+database.** Migration 0021 in that release deletes all credentials, sessions,
+refresh tokens, and MFA registrations for existing users (see root-cause analysis
+in CHANGELOG). Instead:
+
+1. Roll back to v0.29.6 (restore from backup if you already applied 0021)
+2. Upgrade directly to v0.29.8
+
+v0.29.8 ships a corrected migration 0021. It is safe to apply to any database
+at schema version 0020 (v0.29.6). No pre-flight checks are required beyond the
+standard backup recommendation.
+
+The migration adds:
+- `idx_signing_keys_single_active` partial unique index (at most one active signing key)
+- `consents` table redesign with proper FK constraints
+- `idx_sessions_user_active_alive` index on sessions
+
+Boolean CHECK constraints (`is_admin IN (0,1)`, etc.) and the `clients` confidential/
+secret_hash consistency CHECK are **deferred** to a future release. They were removed
+from this migration to fix the data-loss bug. The pre-flight SQL in
+`docs/operators/preflight-0021.sql` remains useful for diagnostics but is no longer
+a required step before upgrading.
+
+---
+
+### v0.29.7 — RETRACTED (data-loss bug)
+
+> **Do not upgrade to v0.29.7.** See v0.29.8 for the fix.
+
+Migration 0021 in v0.29.7 used `PRAGMA foreign_keys = OFF` inside a transaction.
+SQLite treats this PRAGMA as a no-op in transaction context, so `DROP TABLE users`
+triggered `ON DELETE CASCADE` on all child tables. The following tables were wiped:
+
+- `credentials` (users could no longer log in)
+- `sessions`
+- `refresh_tokens`
+- `user_totp` (MFA registrations lost)
+- potentially `user_webauthn_credentials`, `password_reset_tokens`, and others
+
+The pre-flight section below (for v0.29.7) is retained for reference but is no
+longer relevant if you upgrade directly to v0.29.8.
+
+---
+
+### ~~v0.29.7~~ — pre-flight checks required for schema hardening (retracted)
+
+Migration `0021` rebuilds five tables (`users`, `credentials`, `clients`,
+`signing_keys`, `user_totp`) and adds CHECK constraints. If any existing
+row violates a constraint (unusual boolean values, inconsistent
+`confidential` / `secret_hash`, or multiple active signing keys), the
+migration will **fail** and sui-id will refuse to start until the data is
+repaired.
+
+Run the pre-flight script before upgrading:
+
+```bash
+sqlite3 /path/to/sui-id.db < docs/operators/preflight-0021.sql
+```
+
+All queries must return empty or zero results. See the script at
+`docs/operators/preflight-0021.sql` for repair instructions.
+
+The `consents` table is dropped and rebuilt (no production data should
+exist there yet; it has no consumers until RFC 008 lands).
+
+The signing key rotation order is also reversed in this release: the
+existing active key is retired *before* the new one is inserted (both
+in one transaction). This is invisible to callers but means any manual
+direct-SQL rotation done against a pre-0.29.7 instance may need to be
+revised if you bypassed the admin UI.
+
+---
+
+### v0.29.6 — pre-flight check required if duplicate emails exist
+
+Migration `0020` adds a `UNIQUE INDEX` on `email_normalized`
+(the lower-cased, trimmed form of each user's email). If any two
+users share the same normalised email address (e.g. one registered as
+`alice@example.com` and another as `Alice@EXAMPLE.COM`), the migration
+will **fail with a `UNIQUE constraint failed` error** and sui-id will
+refuse to start.
+
+Run the following SQL against your database **before** upgrading to
+check for duplicates:
+
+```sql
+-- Returns one row per normalised-email collision.
+-- An empty result means you are safe to upgrade.
+SELECT lower(trim(email)) AS email_normalized,
+       count(*)            AS n,
+       group_concat(id)    AS user_ids
+FROM   users
+WHERE  email IS NOT NULL
+  AND  email <> ''
+GROUP  BY lower(trim(email))
+HAVING count(*) > 1;
+```
+
+If the query returns rows, resolve the conflicts before upgrading. The
+typical resolution is to delete or merge the duplicate accounts through
+the admin panel while on the current version.
+
+All other changes in 0.29.6 (migration `0019`: `auth_codes` FK
+constraints and `refresh_tokens.token_hash`) are safe to apply without
+any pre-flight check. The `auth_codes` table is rebuilt by the
+migration; any rows outstanding at upgrade time are at most 60 seconds
+old and can safely be discarded (users will be asked to log in again
+for in-flight OIDC flows).
+
 
 ## The pre-migration snapshot
 

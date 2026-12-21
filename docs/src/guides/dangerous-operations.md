@@ -119,7 +119,7 @@ own message and nothing changes:
 
 - **yourself** — change your password on your security page, or use forgot-password;
 - **another administrator** — administrators are recovered only from the host,
-  with [`sui-id admin issue-recovery-link`](operators.md#issuing-a-recovery-link-from-the-host);
+  with [`sui-id admin issue-recovery-link`](operators/authentication-hardening.md#issuing-a-recovery-link-from-the-host);
 - a **directory or federated** account, whose password is not managed here;
 - a **disabled** or **deleted** user.
 
@@ -197,7 +197,7 @@ why:
    operations, and the self-service
    actions, do not carry the field; to see whether a step-up preceded one,
    look for an `auth.step_up.success` row by the same actor just before it.
-   See [Reading `step_up=`](operators.md#reading-step_up) for the queries.
+   See [Reading `step_up=`](operators/logging-and-audit.md#reading-step_up) for the queries.
 
 ## When a confirm screen is bypassed
 
