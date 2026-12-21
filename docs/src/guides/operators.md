@@ -17,7 +17,7 @@ This reference is split by task:
 - [Logging and audit log integrity](operators/logging-and-audit.md)
 - [Systemd unit](operators/systemd-unit.md)
 - [Signing key rotation](operators/signing-key-rotation.md)
-- [Multi-factor authentication, WebAuthn and account lockout](operators/authentication-hardening.md)
+- [Two-factor authentication, WebAuthn and account lockout](operators/authentication-hardening.md)
 - [Self-service security (`/me/security`)](operators/self-service-security.md)
 - [Per-client scope policy](operators/client-scope-policy.md)
 - [External user sources and federated sign-in](operators/external-identity.md)

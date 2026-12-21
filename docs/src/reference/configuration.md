@@ -95,8 +95,8 @@ password-complexity parameters) will be added here.
 | `max_lockout` | string | no | `"24h"` | `"15min"`, `"1h"`, `"4h"`, `"12h"`, `"24h"`, `"48h"` | Cap on the automatic account-lockout duration after repeated failed sign-ins. Uses a progressive-backoff curve; `max_lockout` is the ceiling. Admins can unlock manually at any time with `sui-id admin user unlock`. The restricted value set prevents locking real users out over weekends or holidays. The maximum is `"48h"`. |
 
 > **Session policy** (idle timeout, concurrent session cap) is configured
-> in the admin UI under **Security → Sessions and lockout**, not in this
-> file. The TOML governs sign-in policy; the admin UI governs session
+> in the admin console under **Security → Sessions and lockout**, not in this
+> file. The TOML governs sign-in policy; the admin console governs session
 > policy.
 
 ---
@@ -246,15 +246,15 @@ providers for federated sign-in (the "Sign in with X" flow).
 | `client_id` | string | **yes** | — | OAuth 2.0 client ID registered at the upstream. |
 | `client_secret_env` | string | no | `""` | Name of the environment variable holding the client secret. Omit or set empty for public clients (no secret). Never put the secret inline. |
 | `scopes` | string | no | `"openid email"` | Space-separated scopes to request from the upstream. |
-| `provision_mode` | string | no | `"link_only"` | `"link_only"` — an upstream identity with no existing link is refused, shown the login page's generic "account link required" message; **this release has no self-service linking**, so an administrator must create the `federation_link` row directly before that user's first sign-in can succeed (a later design may restore self-service, with fresh local authentication, local MFA, CSRF, a single-use durable intent, and explicit approval — no date is set). `"provision_on_first_login"` — a password-less local account is created, **enabled**, on first sign-in, for anyone the upstream vouches for with a verified email (`email_verified = true`). **With a public provider such as Google, that is open sign-up: anyone with an account there gets an account here**, and sui-id cannot limit it to one email domain. Choose it when that is what you want, or when the upstream's accounts are all yours (for example a single-tenant Microsoft Entra issuer) — see the [operator guide](../guides/operators/external-identity.md#federated-sign-in-upstream-oidc). |
-| `enabled` | bool | no | `false` | **No longer has any effect** (RFC 096-B2). Enabling a provider is an administrator's own action, at **Federation providers** in the admin UI (`/admin/federation-providers`); the key is still accepted, and a block that sets it true logs one warning per boot saying so. |
+| `provision_mode` | string | no | `"link_only"` | `"link_only"` — an upstream identity with no existing link is refused, shown the login page's generic "account link required" message; **this release has no self-service linking**, so an administrator must create the `federation_link` row directly before that user's first sign-in can succeed (a later design may restore self-service, with fresh local authentication, a local second factor, CSRF, a single-use durable intent, and explicit approval — no date is set). `"provision_on_first_login"` — a password-less local account is created, **enabled**, on first sign-in, for anyone the upstream vouches for with a verified email (`email_verified = true`). **With a public provider such as Google, that is open sign-up: anyone with an account there gets an account here**, and sui-id cannot limit it to one email domain. Choose it when that is what you want, or when the upstream's accounts are all yours (for example a single-tenant Microsoft Entra issuer) — see the [operator guide](../guides/operators/external-identity.md#federated-sign-in-upstream-oidc). |
+| `enabled` | bool | no | `false` | **No longer has any effect** (RFC 096-B2). Enabling a provider is an administrator's own action, at **Federation providers** in the admin console (`/admin/federation-providers`); the key is still accepted, and a block that sets it true logs one warning per boot saying so. |
 | `allowed_origins` | array of strings | no | `[]` | Canonical HTTPS origins (scheme, host, and port) this provider's discovery document may name for `authorization_endpoint`, `token_endpoint`, `userinfo_endpoint` and `jwks_uri`. Empty means the issuer's own origin alone. If you set this, list every origin you want allowed, and **include the issuer's own origin**. Write each origin exactly in canonical form: lowercase host, no path or trailing `/`, and no `:443` (`https://accounts.google.com`, not `https://Accounts.google.com/`). At most 8 entries, no duplicates. Startup refuses any other value. |
 | `id_token_algs` | array of strings | no | `["RS256"]` | The ID-token signature algorithms this provider is trusted to use: one to four of `RS256`, `PS256`, `ES256` and `EdDSA`. `none` and the `HS*` family are refused at startup. Recorded when the provider is first created; see below. |
 
 > **Security note.** Every provider is created disabled, and stays
 > disabled, regardless of what this file's `enabled` key says — RFC
 > 096-B2 makes enabling a provider an administrator's own action, at
-> **Federation providers** in the admin UI (`/admin/federation-providers`).
+> **Federation providers** in the admin console (`/admin/federation-providers`).
 > **A user created by `provision_on_first_login` is enabled at once**: anyone
 > the upstream vouches for is signed in on their first visit. (Until
 > 0.90.0 this note said such a user was created disabled. That was never
@@ -282,7 +282,7 @@ providers for federated sign-in (the "Sign in with X" flow).
 > algorithms or origins in another order is not a change. (The secret is compared by its plaintext, in constant
 > time, after decrypting the stored value — never logged either way.)
 > Check and re-enable it the same way as after an upgrade: **Federation
-> providers** in the admin UI (`/admin/federation-providers`), then
+> providers** in the admin console (`/admin/federation-providers`), then
 > **Check and enable**.
 >
 > Removing a provider's `[[federation_providers]]` block entirely also
@@ -293,7 +293,7 @@ providers for federated sign-in (the "Sign in with X" flow).
 > `enabled` is never read into the stored provider at all, at creation or
 > on any later boot — RFC 096-B2 made enabling a provider an
 > administrator's own action, at **Federation providers** in the admin
-> UI (`/admin/federation-providers`). A block that still sets it logs one
+> console (`/admin/federation-providers`). A block that still sets it logs one
 > warning per boot saying the key no longer enables anything.
 
 ```toml
@@ -351,9 +351,9 @@ sui-id admin metrics-token rotate --config sui-id.toml
 ```
 
 Present the token as `Authorization: Bearer <token>` or as a session cookie
-(for browser access via the admin panel) -- but a browser only holds that
+(for browser access via the admin console) -- but a browser only holds that
 cookie for the console's own host. On a private `metrics_listen_addr`,
-there is no admin panel to sign in through, so use the bearer token there,
+there is no admin console to sign in through, so use the bearer token there,
 for example `curl -H "Authorization: Bearer <token>"
 http://127.0.0.1:9091/metrics`.
 

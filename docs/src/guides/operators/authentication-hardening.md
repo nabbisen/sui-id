@@ -1,9 +1,9 @@
-## Multi-factor authentication
+## Two-factor authentication
 
 sui-id supports two second factors: TOTP (RFC 6238 authenticator
 app) and WebAuthn (passkeys / hardware authenticators). Either, both,
 or neither can be active per user. They are user-driven from the
-Profile page, not operator-driven from the user list.
+Account security page, not operator-driven from the user list.
 
 - **TOTP** is set up by scanning a QR code or pasting a Base32
   secret. On confirmation the user gets eight single-use recovery

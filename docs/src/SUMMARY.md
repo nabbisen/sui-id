@@ -26,7 +26,7 @@
   - [Logging and audit log integrity](./guides/operators/logging-and-audit.md)
   - [Systemd unit](./guides/operators/systemd-unit.md)
   - [Signing key rotation](./guides/operators/signing-key-rotation.md)
-  - [Multi-factor authentication, WebAuthn and account lockout](./guides/operators/authentication-hardening.md)
+  - [Two-factor authentication, WebAuthn and account lockout](./guides/operators/authentication-hardening.md)
   - [Self-service security](./guides/operators/self-service-security.md)
   - [Per-client scope policy](./guides/operators/client-scope-policy.md)
   - [External user sources and federated sign-in](./guides/operators/external-identity.md)
