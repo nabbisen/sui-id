@@ -496,7 +496,7 @@ history.
 
 ### 11.8 Mail
 
-- SMTP settings configurable in admin UI; credentials are
+- SMTP settings configurable in admin console; credentials are
   encrypted at rest.
 - `/forgot-password`: token is 32-byte CSPRNG → URL-safe base64,
   stored hashed, 30-minute TTL, single-use, max 3 active per user.
@@ -620,7 +620,7 @@ arm.
 ### 12.1 State-driven entry
 
 - Uninitialised → wizard.
-- Initialised → admin UI or login.
+- Initialised → admin console or login.
 
 ### 12.2 Safety requirements
 

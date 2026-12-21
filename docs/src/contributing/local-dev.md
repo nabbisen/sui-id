@@ -24,10 +24,10 @@ The workspace builds all six crates:
 ## Run in dev mode
 
 ```bash
-cargo run -- --dev
+cargo run -- dev
 ```
 
-Opens at `http://127.0.0.1:8801`. The admin panel is accessible immediately
+Opens at `http://127.0.0.1:8801`. The admin console is accessible immediately
 with the dev seed credentials printed at startup.
 
 ## Tests
