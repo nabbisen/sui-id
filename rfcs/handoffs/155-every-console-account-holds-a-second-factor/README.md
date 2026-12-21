@@ -50,11 +50,12 @@
 - **They returned 2026-12-21** (`59ead26a`). [Checked](0.100.0-before-the-preparation-check-2026-12-21.md): B holds, and most of A and C; G1 to G5 before they land
   (count after the commit; U09 and F03's passkey path; the guide names what is not counted). The return also found the
   dashboard's active-session count reading 0 since `0.36.0`, and fixed it.
+- **They landed 2026-12-21** (`a7265f27`), after G1 to G5 were [checked](0.100.0-before-the-preparation-landing-2026-12-21.md).
 
 **Whose turn it is:**
-- **The implementation role's:** [G1 to G5](0.100.0-before-the-preparation-check-2026-12-21.md), on `fix/0.100.0-before-the-preparation`. **They can start now.**
-- **The architect's:** their check and the landing; then the preparation dispatch; at the cut, the
+- **The architect's:** the `0.100.0` preparation dispatch; at the cut, the
   [series landing record](0.100.0-rfc-155-landing-2026-12-19.md)'s §3 items and RFC 155's closure assessment.
+- **The implementation role's:** nothing until that dispatch.
 
 ## Documents
 
@@ -75,6 +76,7 @@
 | [`0.100.0-documentation-audit-landing-2026-12-21.md`](0.100.0-documentation-audit-landing-2026-12-21.md) | **The documentation audit's landing**: G8 measured; what the landing adds to the reviewed tree |
 | [`0.100.0-before-the-preparation-2026-12-21.md`](0.100.0-before-the-preparation-2026-12-21.md) | **The code items before the preparation**: nine metrics (RFC 006), one comment, the release check's session |
 | [`0.100.0-before-the-preparation-check-2026-12-21.md`](0.100.0-before-the-preparation-check-2026-12-21.md) | **Their check**: G1 to G5; the dashboard's session count, a *Fixed* entry at the preparation |
+| [`0.100.0-before-the-preparation-landing-2026-12-21.md`](0.100.0-before-the-preparation-landing-2026-12-21.md) | **Their landing**: G1 to G5 measured; the CHANGELOG items for the preparation |
 | [`0.100.0-error-page-language-landing-2026-12-21.md`](0.100.0-error-page-language-landing-2026-12-21.md) | **P1's landing**: G3 and G4 hold; `f19c1448` on `main`; RFC 042 amended |
 | [`0.100.0-error-page-language-g3-g4-2026-12-21.md`](0.100.0-error-page-language-g3-g4-2026-12-21.md) | **G3 and G4's dispatch**: remove `.with_lang`; the mark crate-internal; one new e2e test at a former `.with_lang` site |
 | [`0.100.0-error-page-language-philosophy-check-2026-12-21.md`](0.100.0-error-page-language-philosophy-check-2026-12-21.md) | **B against the philosophy**: holds for people; G3 (one way to set an error page's language) and G4 (the mark crate-internal), with a [reference diff](0.100.0-error-page-language-g3-g4-prototype-2026-12-21.diff) |
