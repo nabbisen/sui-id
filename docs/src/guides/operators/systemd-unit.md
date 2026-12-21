@@ -1,7 +1,5 @@
 # Systemd unit
 
-## Systemd unit
-
 See the deployment guide's [*systemd unit*](../deployment.md#6-systemd-unit)
 for the unit file itself, kept in one place so this page and that one can't
 drift apart the way they once did: its `ReadWritePaths` match the three

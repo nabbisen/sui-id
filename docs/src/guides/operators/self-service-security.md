@@ -113,11 +113,11 @@ audit event naming the old and new values.
 ### Audit trail
 
 The bulk-revoke action emits an `auth.sessions.revoked` audit event
-(`trigger=self_service`) recording how many sessions were swept.
-Single-row
-revokes do not emit a dedicated event today; the `revoked_at`
-column on the row is itself the durable record. If you need
-finer-grained accounting, ship the `sessions` table to your SIEM
+(`trigger=self_service`) recording how many sessions were swept. A
+single-row revoke emits its own
+[`auth.session.revoked`](../../reference/audit-events.md#authentication-events)
+event, also `trigger=self_service`. If you need finer-grained
+accounting beyond these, ship the `sessions` table to your SIEM
 periodically alongside the audit log.
 
 ### What `/me/security` deliberately does **not** do
