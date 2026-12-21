@@ -251,6 +251,7 @@ rfcs/done/006-metrics.md	71bcda199dd7a9e7b4d32577425dd85cea7613eb17d006d2782f375
 rfcs/done/006-metrics.md	deca24718bfe0e0e869e69bbc850d2c1ad5c9ccb19ad62ea5bfb0e49c168ef1d	1	No version designation without owner direction and soak.
 rfcs/done/008-third-party-posture.md	71bcda199dd7a9e7b4d32577425dd85cea7613eb17d006d2782f3750fd63e515	1	Requires explicit owner direction before scheduling.
 rfcs/done/008-third-party-posture.md	deca24718bfe0e0e869e69bbc850d2c1ad5c9ccb19ad62ea5bfb0e49c168ef1d	1	No version designation without owner direction and soak.
+rfcs/done/042-error-pages-i18n.md	b80cd01a06bfa4c5c41091e56861df38b21518700dea00c694dfec3cb1590fdf	1	On @nabbisen 's approval: "Authorized." ([record](../handoffs/155-every-console-account-holds-a-second-factor/0.100.0-error-page-language-g1
 rfcs/done/086-formal-model-checking-pilot.md	bd72be3e864f5fe8ac58d0d45e0ab12596adf0dbd92a036711b64375db304818	1	The three reports plus a summary land in docs/ and the recommendation is decided by the project owner — adoption itself would be a new RFC.
 rfcs/done/093-build-toolchain-release-gates.md	05635454cb189c67fc80c1852e68f507d834bd9723807cdb2390af83b03a9b91	1	Status. Implemented Closure reviewed on. 2026-08-27 Closure approved by. @nabbisen (accountable owner).
 rfcs/done/093-build-toolchain-release-gates.md	10024bd5dac0dbaafdb0c92980c5f11bd2d24834ac0e68271710ed6ae24c54d2	1	Independent design review. codex-independent-architecture-security-reviewer (OpenAI Codex), [Accept with notes](../handoffs/093-build-toolch

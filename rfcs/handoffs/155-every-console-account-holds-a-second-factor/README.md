@@ -38,13 +38,14 @@
   it holds for the people who see the pages. For the developers who write handlers it is not clean: G3 (`.with_lang`
   is a second way to set the language, and gives the same result) and G4 (the mark is public). Both prototyped.
 - **G3 and G4 fold into P1 before it lands**, 2026-12-21 (`@nabbisen`: *"Accepted."*). [Dispatched](0.100.0-error-page-language-g3-g4-2026-12-21.md).
+- **P1 landed 2026-12-21** (`f19c1448`), after G3 and G4 were [checked](0.100.0-error-page-language-landing-2026-12-21.md);
+  RFC 042 amended.
 
 **Whose turn it is:**
-- **The implementation role's:** [G3 and G4](0.100.0-error-page-language-g3-g4-2026-12-21.md) on
-  `fix/0.100.0-error-page-language`. **They can start now**, pausing the
-  [documentation audit](0.100.0-documentation-audit-series-2026-12-16.md), which resumes after the return.
-- **The architect's:** the check and P1's landing, with RFC 042's amendment line; at the cut, the
-  [series landing record](0.100.0-rfc-155-landing-2026-12-19.md)'s §3 items and RFC 155's closure assessment.
+- **The implementation role's:** [the documentation audit](0.100.0-documentation-audit-series-2026-12-16.md),
+  resuming now, from `main`.
+- **The architect's:** the audit's review; at the cut, the [series landing record](0.100.0-rfc-155-landing-2026-12-19.md)'s
+  §3 items and RFC 155's closure assessment.
 
 ## Documents
 
@@ -60,6 +61,7 @@
 | [`0.100.0-rfc-155-commit1-interim-review-2026-12-16.md`](0.100.0-rfc-155-commit1-interim-review-2026-12-16.md) | **Interim check of commit 1**: holds; F1 (TOTP step chooser), F2 (the 63 no-factor callers), F3, P1 |
 | [`0.100.0-rfc-155-commit1-blocker-answer-2026-12-15.md`](0.100.0-rfc-155-commit1-blocker-answer-2026-12-15.md) | **The answer to the commit 1 blocker**: commit 1 verified without the check; refusals split by cause (H1) |
 | [`0.100.0-authorize-locale-landing-2026-12-20.md`](0.100.0-authorize-locale-landing-2026-12-20.md) | **The authorize repair's landing**: G1 to G3 hold; `c1c61079` on `main` |
+| [`0.100.0-error-page-language-landing-2026-12-21.md`](0.100.0-error-page-language-landing-2026-12-21.md) | **P1's landing**: G3 and G4 hold; `f19c1448` on `main`; RFC 042 amended |
 | [`0.100.0-error-page-language-g3-g4-2026-12-21.md`](0.100.0-error-page-language-g3-g4-2026-12-21.md) | **G3 and G4's dispatch**: remove `.with_lang`; the mark crate-internal; one new e2e test at a former `.with_lang` site |
 | [`0.100.0-error-page-language-philosophy-check-2026-12-21.md`](0.100.0-error-page-language-philosophy-check-2026-12-21.md) | **B against the philosophy**: holds for people; G3 (one way to set an error page's language) and G4 (the mark crate-internal), with a [reference diff](0.100.0-error-page-language-g3-g4-prototype-2026-12-21.diff) |
 | [`0.100.0-error-page-language-g1-g2-check-2026-12-21.md`](0.100.0-error-page-language-g1-g2-check-2026-12-21.md) | **G1 and G2's check**: they hold; the landing is held: RFC 042 §2 leaves the account's language out of error pages (A, B or C); §4, reconsidered, recommends B and withdraws A |

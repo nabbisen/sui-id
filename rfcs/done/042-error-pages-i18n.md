@@ -6,6 +6,17 @@
 **Touches.** `crates/sui-id-web/src/pages.rs` (render_error), the
 error response builder in `crates/sui-id/src/errors.rs`, rate-limiter
 middleware response path, new i18n keys.
+**Amended on.** 2026-12-21 — **§2 was never built, and is replaced by the full language order.** An HTML error
+page now follows the order every page follows: the account's own language, then the `sui_id_lang` cookie, then
+`Accept-Language`, then the server default. It is resolved by `resolve_request_locale` in a layer at the response
+edge (`crates/sui-id/src/http/error_locale.rs`), for `0.100.0` (`f19c1448`). `0.40.0` built `.with_lang` on a few
+handlers instead, and the rest rendered in Japanese; `.with_lang` is now removed. §2 left out the account's own
+language because its sketch was a synchronous helper inside `into_response`, with no database. It also cited a
+`state.config.default_lang()` that did not exist. At `0.40.0`, every page already read the account's language from the session
+cookie. The e2e file named in the *Test plan* was never written; the tests are `tests/e2e/error_page_locale.rs`.
+On `@nabbisen`'s approval: *"Authorized."*
+([record](../handoffs/155-every-console-account-holds-a-second-factor/0.100.0-error-page-language-g1-g2-check-2026-12-21.md)
+§4).
 
 ---
 
