@@ -367,7 +367,7 @@ systemctl restart sui-id
 journalctl -u sui-id --since "1 minute ago" | grep -A2 "begin setup"
 ```
 
-## 8. Enable MFA on the admin account
+## 8. Enable two-factor authentication on the admin account
 
 You just created the only account that can administrate this
 installation. Lock it down:
@@ -491,7 +491,7 @@ FROM audit_log
 WHERE action = 'auth.login.failure'
 ORDER BY seq DESC LIMIT 50;
 
--- MFA resets — you want this clean. Every row here is an admin
+-- Two-factor authentication resets — you want this clean. Every row here is an admin
 -- forcibly removing a user's second factor.
 SELECT at, actor, target, note
 FROM audit_log

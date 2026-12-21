@@ -23,8 +23,8 @@ Every dangerous action is gated by:
    All nine POST handlers require a `_confirmed=1` field and reject a
    request without it with HTTP 400. The Disable / Enable button on the
    client list does not send that field, so disabling or enabling a
-   client from the admin panel currently fails with HTTP 400. The admin
-   panel has no control for client secret rotation.
+   client from the admin console currently fails with HTTP 400. The admin
+   console has no control for client secret rotation.
 2. **Step-up.** Immediately before the action runs, the server checks
    that the operator has completed a fresh re-authentication (within
    the last 5 minutes, a fixed constant). Stale sessions are redirected to

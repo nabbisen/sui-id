@@ -25,7 +25,7 @@ The endpoint `GET /metrics` accepts either an admin session cookie or
 hashed; if you lose it, rotate a new one.
 
 **What is exposed:** counters for sign-in attempts, passkey sign-ins, token
-issuance and revocation, MFA enrolment, recovery-code use, forgot-password
+issuance and revocation, two-factor authentication enrolment, recovery-code use, forgot-password
 requests, audit appends, and email outbox enqueues and failures; gauges for
 active sessions and active and retired signing keys; histograms for HTTP
 latency and Argon2id verification time. The catalogue is fixed in

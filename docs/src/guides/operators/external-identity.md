@@ -13,11 +13,11 @@ local-only accounts.
 **Operational notes:**
 
 - Users who first sign in via LDAP get a *shadow row* in the `users` table for
-  sessions, MFA factors, and audit linkage. No local password is stored.
+  sessions, second factors, and audit linkage. No local password is stored.
 - An admin cannot reset the password of an LDAP-source user — the reset must
   happen in the upstream directory.
 - Disable an LDAP user in the directory to prevent new sessions. Their existing
-  sessions continue until they expire; use the admin panel to revoke them early.
+  sessions continue until they expire; use the admin console to revoke them early.
 - Service account must be read-only (search + bind). Write-back is not supported.
 
 ---
@@ -41,7 +41,7 @@ that fails one refuses to start, naming the provider and the field.
   link comes to exist is an administrator creating the `federation_link` row
   directly, or switching this provider to `provision_on_first_login`. A
   later design may restore self-service linking, with fresh local
-  authentication, local MFA, CSRF, a single-use durable intent, and explicit
+  authentication, a local second factor, CSRF, a single-use durable intent, and explicit
   approval — no date is set for that.
 - `provision_on_first_login` — a local account is created automatically on the
   user's first successful federated sign-in (requires `email_verified = true`
@@ -69,7 +69,7 @@ So: if you would not let every account at that upstream sign up, use
 
 Every provider is created disabled. The config file's `enabled` key has no
 effect (a block that sets it true logs one warning per boot saying so) —
-enabling happens only at **Federation providers** in the admin UI
+enabling happens only at **Federation providers** in the admin console
 (`/admin/federation-providers`), next.
 
 ### 2. Check and enable
@@ -93,7 +93,7 @@ time you act on it.
 
 ### 3. What a refusal means
 
-Every refusal names what to do next, as the admin UI itself shows it:
+Every refusal names what to do next, as the admin console itself shows it:
 
 | Refusal | What it means |
 |---|---|
@@ -127,7 +127,7 @@ Reordering `scopes`, `id_token_algs` or `allowed_origins` is not a change
 
 ### 5. Disable, remove from configuration, or delete
 
-- **Disable** (the enabled provider's own row, admin UI) stops federated
+- **Disable** (the enabled provider's own row, admin console) stops federated
   sign-in through it immediately — sign-ins in progress end, and linked
   users keep their links. Use this for a temporary pause; re-enabling
   needs a fresh check (step 2) either way.
@@ -135,9 +135,9 @@ Reordering `scopes`, `id_token_algs` or `allowed_origins` is not a change
   then restart: sui-id disables the provider automatically, on the same
   boot, keeping its existing federation links. Use this to take a
   provider out of service from the configuration file alone, without the
-  admin UI. It is also the required first step before deleting it.
-- **Delete** (admin UI) permanently removes the provider row and cascades
-  its federation links, and through them their pending MFA continuations
+  admin console. It is also the required first step before deleting it.
+- **Delete** (admin console) permanently removes the provider row and cascades
+  its federation links, and through them their pending two-factor authentication continuations
   — linked users themselves are kept. Delete requires the provider to be
   both disabled and unconfigured (no matching block). So remove its block
   and restart first, which also disables it; delete second. Disabling
@@ -168,8 +168,9 @@ which carry a step-up record (every administrator action above).
 
 - The upstream access token is used only to fetch user claims and is then
   discarded — it is never persisted.
-- Local MFA (TOTP / passkey) is always enforced after a federated sign-in. The
-  upstream's own MFA assertion is never accepted as a substitute.
+- Local two-factor authentication (TOTP / passkey) is always enforced after a
+  federated sign-in. The upstream's own multi-factor claim is never accepted
+  as a substitute.
 - Email collision protection: if a federated identity asserts an email that
   already belongs to a local user with no link to this provider, the sign-in
   is denied and an audit event `auth.federation.takeover_blocked` is emitted.

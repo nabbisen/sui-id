@@ -227,7 +227,7 @@ secrets, TOTP recovery codes, WebAuthn passkeys, the SMTP
 configuration password, the email outbox's recipient address and
 payload, a pending settings change's payload, a federation provider's
 client secret, a federation login attempt's PKCE verifier, a
-federation MFA challenge's continuation state, and a federation
+federation two-factor authentication challenge's continuation state, and a federation
 WebAuthn ceremony's state. The `password_reset_tokens` table holds
 SHA-256 hashes (not encrypted) and is unaffected. Encrypted backup
 tarballs are not re-keyed by this command — they have their own

@@ -70,7 +70,7 @@ not expect them to be renamed without a deprecation cycle):
 |---|---|
 | `auth.login.success` | A sign-in that needs no second factor succeeded (a local password, or a directory password); session issued. Note: `evicted` (older sessions revoked to stay within the concurrent-session cap), and for a directory sign-in `source` and `stable_id`. |
 | `auth.login.failure` | Password did not match, the user is unknown, or the account is disabled or locked. A known user's wrong password is counted toward a lockout. |
-| `auth.login.password_ok_mfa_required` | Password accepted; user redirected to MFA challenge. |
+| `auth.login.password_ok_mfa_required` | Password accepted; user redirected to the two-factor authentication challenge. |
 | `auth.mfa.success` | A second factor completed the sign-in (TOTP, recovery code or passkey); session issued. Note: `method`, `evicted`. |
 | `auth.mfa.failure` | TOTP code, recovery code or passkey assertion rejected at sign-in; `count` is the user's consecutive failures. |
 | `auth.mfa.lockout` | Fifth consecutive wrong second factor; the account was locked. **Alert on this.** |
@@ -173,7 +173,7 @@ its free text first, so read a historical note from the end, and treat a
 `LIKE '%step_up=…%'` match on an old row as possibly a false positive.
 
 The other dangerous actions (client disable, delete and secret rotation,
-signing-key deletion, and the self-service MFA, passkey and session actions)
+signing-key deletion, and the self-service two-factor authentication, passkey and session actions)
 still write their row after the action, without a `step_up=` field. See
 [Dangerous operations](../dangerous-operations.md). What sui-id claims about all
 of this is in the [threat model](https://github.com/nabbisen/sui-id/blob/main/docs/threat-model.md).
@@ -309,7 +309,7 @@ for these messages:
 
 A burst of these with the same cause (for example a constraint error from the
 audit log, or a full disk) is the outage. Check the audit chain first: the
-startup check described above reports a broken chain, and the admin panel shows
+startup check described above reports a broken chain, and the admin console shows
 its status. Ordinary wrong passwords are *not* logged at error level, so these
 lines are a reliable signal.
 

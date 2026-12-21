@@ -2,7 +2,7 @@
 
 sui-id signs JWTs with one Ed25519 key, the *signer*. The bootstrap
 key is created during setup; you can rotate it later from the admin
-UI at `/admin/signing-keys`.
+console at `/admin/signing-keys`.
 
 Which key signs is never stored — it is derived, every time, from
 each key's own age (RFC 152 D5):

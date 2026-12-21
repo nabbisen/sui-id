@@ -31,7 +31,7 @@ program's defended posture, not policy you should tune.
 
 | Header | Value | What it does |
 |---|---|---|
-| `Content-Security-Policy` | `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'` | Restricts what the admin UI can load; `frame-ancestors 'none'` denies framing of every endpoint, including `/oauth2/authorize`. |
+| `Content-Security-Policy` | `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'` | Restricts what the admin console can load; `frame-ancestors 'none'` denies framing of every endpoint, including `/oauth2/authorize`. |
 | `X-Frame-Options` | `DENY` | Belt-and-braces alongside `frame-ancestors` for older browsers. |
 | `X-Content-Type-Options` | `nosniff` | Stops MIME-sniffing. |
 | `Referrer-Policy` | `strict-origin-when-cross-origin` | Outbound navigation leaks only the origin, never the path/query. |

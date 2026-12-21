@@ -29,7 +29,7 @@
    of the database first (RFC 142 stage 5) — see "The pre-migration
    snapshot" below. Check stderr for any migration errors.
 
-6. **Verify** — open the admin panel and confirm the version shown in
+6. **Verify** — open the admin console and confirm the version shown in
    System → About this server.
 
 ## Migration behaviour
@@ -46,7 +46,7 @@ this project has ever shipped is brought forward to that release and
 checked to still hold its data, unchanged.
 
 What that covers is the records the database keeps for you: accounts and
-their MFA enrolments, credentials, clients, signing keys, scope
+their two-factor authentication enrolments, credentials, clients, signing keys, scope
 definitions, server and SMTP settings, consents, federation providers
 and links, and revoked tokens. Short-lived state — an authorization code
 or a WebAuthn ceremony in flight — is not covered, and some upgrades
@@ -601,7 +601,7 @@ rules without starting the server or writing to the database, so a block
 that would refuse to start is reported now, by provider and field.
 
 **After upgrading**, for each provider: open **Federation providers** in
-the admin UI (`/admin/federation-providers`), then press **Check and
+the admin console (`/admin/federation-providers`), then press **Check and
 enable**. If it is refused, the message on the page names the next
 step — see the operator guide's ["What a refusal
 means"](operators/external-identity.md#federated-sign-in-upstream-oidc) for the
@@ -685,7 +685,7 @@ default — **no authentication behaviour changes in this release.**
 Dynamic registration now stores what it already validated; an
 administrator-created client, and every client row that predates this
 migration, is left with all three unrecorded (not a guessed default) and
-is marked "Auth method unrecorded" wherever the admin UI already shows a
+is marked "Auth method unrecorded" wherever the admin console already shows a
 client's provenance. The migration logs how many existing rows it left
 that way — check your startup log once after upgrading.
 
@@ -729,7 +729,7 @@ add them continue to work without change:
 - Dangerous operations (user disable/delete, MFA reset, client delete,
   signing key delete) now require navigating to a confirmation screen
   rather than accepting a browser `confirm()` dialog.
-- The admin panel now shows operator action prompts when SMTP is
+- The admin console now shows operator action prompts when SMTP is
   unconfigured, HIBP is off, or `cookie_secure` is false.
 - A `--dev` banner is displayed on every page when running in dev mode.
 
@@ -861,7 +861,7 @@ The signing key rotation order is also reversed in this release: the
 existing active key is retired *before* the new one is inserted (both
 in one transaction). This is invisible to callers but means any manual
 direct-SQL rotation done against a pre-0.29.7 instance may need to be
-revised if you bypassed the admin UI.
+revised if you bypassed the admin console.
 
 ---
 
@@ -892,7 +892,7 @@ HAVING count(*) > 1;
 
 If the query returns rows, resolve the conflicts before upgrading. The
 typical resolution is to delete or merge the duplicate accounts through
-the admin panel while on the current version.
+the admin console while on the current version.
 
 All other changes in 0.29.6 (migration `0019`: `auth_codes` FK
 constraints and `refresh_tokens.token_hash`) are safe to apply without

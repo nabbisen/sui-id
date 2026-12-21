@@ -9,7 +9,7 @@ sui-id admin registration-token issue --config sui-id.toml \
 ```
 
 Dynamically-registered clients start **disabled**. An administrator must enable
-them in the admin panel before they can obtain tokens. This is intentional —
+them in the admin console before they can obtain tokens. This is intentional —
 operators review third-party registrations before granting access.
 
 See the [OIDC API reference](../../reference/oidc-api.md#dynamic-client-registration-rfc-7591)

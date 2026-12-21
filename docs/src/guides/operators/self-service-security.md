@@ -129,10 +129,10 @@ periodically alongside the audit log.
 
 ### Things `/me/security/password` deliberately does **not** do
 
-- Require re-MFA. Step-up authentication shipped in RFCs 058–060 and
+- Require a second factor again. Step-up authentication shipped in RFCs 058–060 and
   gates irreversible and system-wide actions; password change is
-  deliberately exempt from it. The session is already MFA-elevated if
-  the account requires MFA at sign-in.
+  deliberately exempt from it. The session is already elevated by a second
+  factor if the account requires two-factor authentication at sign-in.
 - Block re-using the same password. The check would be cheap to add
   (verify-against-old-hash before upsert), but a reuse policy belongs
   with password history, which sui-id does not keep.
