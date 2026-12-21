@@ -350,8 +350,7 @@ async fn directory_sign_in(
     {
         return refused("account locked").await;
     }
-    // Federation provisioning also writes `source = ldap` shadow rows; a
-    // federated user has no directory password to check.
+    // A federated user has no directory password to check.
     if !sui_id_store::repos::federation_link::list_for_user(&app.db, user.id)
         .await?
         .is_empty()
