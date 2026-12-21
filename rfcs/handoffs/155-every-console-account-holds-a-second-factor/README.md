@@ -43,12 +43,13 @@
 - **The documentation audit returned 2026-12-21** (six commits, `4577d509`). [Checked](0.100.0-documentation-audit-check-2026-12-21.md):
   most holds; G1 to G7 before it lands (G10b fails on the branch; retired audit events on five pages).
 - **G1 to G7 returned 2026-12-21** (`bfceaf77`). [Checked](0.100.0-documentation-audit-g1-g7-check-2026-12-21.md): they hold; G8, four sentences, before the landing.
+- **The documentation audit landed 2026-12-21** (`73557daf`), after G8 was [checked](0.100.0-documentation-audit-landing-2026-12-21.md); RFC 076's and RFC 100's
+  record links repaired.
 
 **Whose turn it is:**
-- **The implementation role's:** [G8a to G8d](0.100.0-documentation-audit-g1-g7-check-2026-12-21.md) on `docs/0.100.0-audit`.
-  **They can start now.**
-- **The architect's:** the audit's landing; at the cut, the [series landing record](0.100.0-rfc-155-landing-2026-12-19.md)'s
-  §3 items and RFC 155's closure assessment.
+- **The architect's:** the `0.100.0` preparation dispatch; at the cut, the
+  [series landing record](0.100.0-rfc-155-landing-2026-12-19.md)'s §3 items and RFC 155's closure assessment.
+- **The implementation role's:** nothing until that dispatch.
 
 ## Documents
 
@@ -66,6 +67,7 @@
 | [`0.100.0-authorize-locale-landing-2026-12-20.md`](0.100.0-authorize-locale-landing-2026-12-20.md) | **The authorize repair's landing**: G1 to G3 hold; `c1c61079` on `main` |
 | [`0.100.0-documentation-audit-check-2026-12-21.md`](0.100.0-documentation-audit-check-2026-12-21.md) | **The documentation audit's check**: the split is a move; G1 (the link checker), G2 to G7 |
 | [`0.100.0-documentation-audit-g1-g7-check-2026-12-21.md`](0.100.0-documentation-audit-g1-g7-check-2026-12-21.md) | **G1 to G7's check**: they hold; G8 (four sentences); the RFC 076 record link repaired at the landing |
+| [`0.100.0-documentation-audit-landing-2026-12-21.md`](0.100.0-documentation-audit-landing-2026-12-21.md) | **The documentation audit's landing**: G8 measured; what the landing adds to the reviewed tree |
 | [`0.100.0-error-page-language-landing-2026-12-21.md`](0.100.0-error-page-language-landing-2026-12-21.md) | **P1's landing**: G3 and G4 hold; `f19c1448` on `main`; RFC 042 amended |
 | [`0.100.0-error-page-language-g3-g4-2026-12-21.md`](0.100.0-error-page-language-g3-g4-2026-12-21.md) | **G3 and G4's dispatch**: remove `.with_lang`; the mark crate-internal; one new e2e test at a former `.with_lang` site |
 | [`0.100.0-error-page-language-philosophy-check-2026-12-21.md`](0.100.0-error-page-language-philosophy-check-2026-12-21.md) | **B against the philosophy**: holds for people; G3 (one way to set an error page's language) and G4 (the mark crate-internal), with a [reference diff](0.100.0-error-page-language-g3-g4-prototype-2026-12-21.diff) |

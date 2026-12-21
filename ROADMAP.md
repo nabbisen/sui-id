@@ -26,14 +26,14 @@ gate.
 | **[RFC 155](rfcs/accepted/155-every-console-account-holds-a-second-factor.md)**: every administrator and auditor holds a second factor | landed 2026-12-19 (`4a415301`, `a408c80e`), with option C (decided 2026-12-16); closes at the release | [handoff](rfcs/handoffs/155-every-console-account-holds-a-second-factor/README.md) |
 | **`CHANGELOG.md`** housekeeping | done 2026-12-16; the archive in tens, 2026-12-20 | [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md) §7, §9 |
 | **`ROADMAP.md`** housekeeping | done 2026-12-16: this file | [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md) §3 |
-| **The documentation audit** | G1 to G7 returned and checked 2026-12-21: they hold; G8, four sentences, before it lands | [check](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-documentation-audit-g1-g7-check-2026-12-21.md) |
+| **The documentation audit** | landed 2026-12-21 (`73557daf`): the operator's guide by task; pages true to the code | [landing](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-documentation-audit-landing-2026-12-21.md) |
 | **The authorize language repair**: the consent and choose-account pages follow the person's language, as the sign-in page does (a condition of option C) | landed 2026-12-20 (`c1c61079`) | [option C](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-rfc-155-option-c-2026-12-16.md) §4 |
 | **P1: error pages follow the person's language** (RFC 042 §2, never built; found at the authorize check) | landed 2026-12-21 (`f19c1448`), with the full order (B) and one way to set it (G3, G4); RFC 042 amended | [landing](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-error-page-language-landing-2026-12-21.md) |
 | **Preparation items**: the mechanism-only *Security* entry for the SMTP session bound; the release check's next/session assertion; the nine unwired metrics; two code comments; `0.90.0` to `0.99.0` move to `docs/changelog/v0.90-v0.99.md` | at the preparation | [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md) §2, §9 |
 
 **Whose turn it is:**
-- **The implementation role's:** the documentation audit's G8.
-- **The architect's:** reviews as they arrive.
+- **The architect's:** the preparation dispatch.
+- **The implementation role's:** nothing until that dispatch.
 - **Decided:** P1 joined `0.100.0` on 2026-12-19
   ([dispatch](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-error-page-language-2026-12-19.md)). The setup wizard's first-run steps were decided as C on 2026-12-16
   ([record](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-rfc-155-option-c-2026-12-16.md)).
