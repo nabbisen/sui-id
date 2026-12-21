@@ -172,7 +172,7 @@ sui-id admin user unlock --username alice
 
 ### `sui-id admin user reset-mfa` {#admin-user-reset-mfa}
 
-Remove a user's second factors
+Remove a user's MFA factors
 
 ```text
 sui-id admin user reset-mfa --username <USERNAME> --reason <REASON>
