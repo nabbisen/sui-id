@@ -1,6 +1,6 @@
 # Dangerous operations
 
-> **Scope.** This guide covers the nine operations sui-id classifies
+> **Scope.** This guide covers the eleven operations sui-id classifies
 > as **dangerous** — actions that meaningfully reduce the security or
 > availability of a user, client, or signing key, or that hand someone
 > the means to take over an account. Each one goes
@@ -57,7 +57,7 @@ Every dangerous action is gated by:
 
 ## Operation catalogue
 
-The table below lists the ten actions and what each gate does in
+The table below lists the eleven actions and what each gate does in
 practice.
 
 | Action | HTTP route | Reversible? | Audit action | What gets revoked along with the primary effect |
@@ -119,7 +119,7 @@ own message and nothing changes:
 
 - **yourself** — change your password on your security page, or use forgot-password;
 - **another administrator** — administrators are recovered only from the host,
-  with [`sui-id admin issue-recovery-link`](operators/authentication-hardening.md#issuing-a-recovery-link-from-the-host);
+  with [`sui-id admin user recovery-link`](operators/authentication-hardening.md#issuing-a-recovery-link-from-the-host);
 - a **directory or federated** account, whose password is not managed here;
 - a **disabled** or **deleted** user.
 
@@ -145,19 +145,19 @@ which joins that completion to this issuance's `user.recovery_link.issued` row.
 ## Self-service dangerous actions
 
 Three actions on `/me/security/*` reduce the user's own account
-security. They follow the same step-up contract but write
-`note: "self"` to the audit log so you can distinguish "user did this
-themselves" from "an admin did it":
+security. They follow the same step-up contract, and the audit action
+name itself tells the self-service path apart from the admin-initiated
+one — there is no separate "self" note:
 
-| Action | HTTP route | Audit action | Audit note |
-|--------|-----------|--------------|------------|
-| **Disable own MFA** | `POST /me/security/mfa/disable` | `mfa.disable` | `"self"` |
-| **Delete own passkey** | `POST /me/security/passkeys/{id}/delete` | `webauthn.credential.delete` | `"self"` |
-| **Revoke other sessions** | `POST /me/security/sessions/revoke-all-others` | `auth.sessions.bulk_revoke_self` | `revoked N other session(s)` |
+| Action | HTTP route | Audit action | Distinguishing attribute |
+|--------|-----------|--------------|--------------------------|
+| **Disable own TOTP** | `POST /me/security/mfa/disable` | `auth.mfa.factor_removed` | `method=totp` |
+| **Delete own passkey** | `POST /me/security/passkeys/{id}/delete` | `auth.mfa.factor_removed` | `method=webauthn` |
+| **Revoke other sessions** | `POST /me/security/sessions/revoke-all-others` | `auth.sessions.revoked` | `trigger=self_service`, plus `count` |
 
-These actions don't prompt for a reason — that would be friction on
-your own account — but the note field still distinguishes the path
-clearly in the audit log.
+Each also records `step_up`: these commands re-check step-up freshness
+in the same transaction before acting. They don't prompt for a reason —
+that would be friction on your own account.
 
 ## Triaging an unexpected dangerous-action row
 
@@ -187,8 +187,8 @@ why:
    reset MFA, rotate signing key and issue recovery link, the action's own
    row says what authorized it in a `step_up=` field: `fresh:<method>:
    <seconds>` (the operator stepped up that many seconds earlier, `<method>`
-   including `password`/`federated`), or, for `sui-id admin reset-mfa` run
-   from the host, `not_applicable:system_principal` (no session, no actor).
+   including `password`/`federated`), or, for `sui-id admin user reset-mfa`
+   run from the host, `not_applicable:system_principal` (no session, no actor).
    A row written before RFC 154 may instead read `not_required:
    no_second_factor` — that value no longer occurs for any administrator.
    A row whose value starts `fresh:password:` or `fresh:federated:` is an

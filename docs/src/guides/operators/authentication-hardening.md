@@ -37,11 +37,12 @@ code does not count as a fresh step-up, so the user is asked to step up before
 a dangerous action.
 
 The audit log records every relevant event: `auth.mfa.factor_added`,
-`mfa.disable`, `webauthn.credential.delete`, `auth.step_up.success`, `auth.step_up.failure`,
+`auth.mfa.factor_removed`, `auth.step_up.success`, `auth.step_up.failure`,
 `auth.step_up.session_revoked`, `auth.mfa.success`, `auth.mfa.failure`,
 `auth.login.password_ok_mfa_required`, `auth.federation.mfa_required` (the
 federated-sign-in equivalent of the previous event — no password is presented
-on that path).
+on that path). See the [audit event reference](../../reference/audit-events.md#self-service-two-factor-authentication-and-passkey-events)
+for what each records.
 
 ### Admin-initiated MFA reset
 

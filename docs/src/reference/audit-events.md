@@ -14,18 +14,22 @@ event name only (`crates/sui-id-web/src/pages/audit.rs`); the
 (`crates/sui-id-i18n/src/strings.rs`) are, by that file's own comment,
 "defined for future localisation... not yet used by any renderer."
 
+**A note field named `evicted`**, wherever it appears below, counts
+older sessions revoked at sign-in to stay within the concurrent-session
+cap — never the session this sign-in itself just created.
+
 ## Authentication events
 
 | Event name | Label | Description |
 |---|---|---|
 | `auth.login.success` | Login | A sign-in that needs no second factor succeeded: a local password, or a user-source (LDAP) password. Note fields: `evicted`; for a user-source sign-in also `source` and `stable_id`. A user with a second factor completes with `auth.mfa.success` instead. |
 | `auth.login.failure` | Login failed | The password did not match (counted toward a lockout; note field `count`), or the attempt was refused before any credential check: unknown username, disabled or deleted account, locked account (the note says which). |
-| `auth.lockout` | Account locked | A wrong-password attempt just crossed the progressive-lockout failure threshold. |
+| `auth.lockout` | Account locked | A wrong-password attempt triggered or extended the progressive lockout: it fires on the third consecutive failure and on every one after that while locked, each time with a longer window (`locked_for_secs`), not only the first crossing. |
 | `auth.login.password_ok_mfa_required` | Two-factor authentication required | Password was correct but the two-factor authentication challenge is pending. |
 | `auth.mfa.success` | Two-factor authentication verified | A second factor completed the sign-in: a TOTP code, a recovery code or a passkey assertion. Note fields: `method` (`totp`, `recovery_code`, `webauthn`) and `evicted`. |
 | `auth.mfa.failure` | Two-factor authentication failed | TOTP code, recovery code or passkey assertion failed verification at sign-in; the note carries the consecutive `count` for the user. |
 | `auth.mfa.lockout` | Two-factor authentication lockout | The fifth consecutive wrong second factor: pending sign-ins removed and the account locked. |
-| `auth.password.changed_self` | Password changed | User changed their own password via `/me/security/password`. When the change cleared a non-zero password failure count or a live password lock, the note also carries `lockout_cleared=` with the count it cleared; it is absent otherwise. |
+| `auth.password.changed_self` | Password changed | User changed their own password via `/me/security/password`. Note fields `sessions_revoked` and `refresh_tokens_revoked` count what the "revoke other sessions" checkbox on that form swept — both zero when it was left unchecked. When the change cleared a non-zero password failure count or a live password lock, the note also carries `lockout_cleared=` with the count it cleared; it is absent otherwise. |
 | `auth.password.reset_requested` | Password reset requested | User submitted the forgot-password form. |
 | `auth.password.reset_email_sent` | Reset email sent | A password-reset email was queued successfully. |
 | `auth.password.reset_email_failed` | Reset email failed | The password-reset email could not be delivered. |
@@ -80,8 +84,8 @@ event at all (see the threat model).
   earlier. Written by `client.create` and `client.update` (an administrator's
   console save) among others.
 - `not_applicable:system_principal`: the caller took no session at all --
-  `sui-id admin reset-mfa` (`mfa.admin_reset`), `sui-id admin
-  issue-recovery-link` (`user.recovery_link.issued`), or dev mode's own
+  `sui-id admin user reset-mfa` (`mfa.admin_reset`), `sui-id admin user
+  recovery-link` (`user.recovery_link.issued`), or dev mode's own
   startup seeding of a client (`client.create`, RFC 156 fix round F5).
 - `not_required:strengthening`: a change that only strengthens a security
   setting, never weakens it, needs no proof. Written by
@@ -111,9 +115,9 @@ so confirming identity never costs the admin that work (RFC 156 D5).
 | `user.disable` | User disabled | Administrator disabled a user account. All active sessions and refresh tokens are immediately revoked. |
 | `user.enable` | User enabled | Administrator re-enabled a previously disabled user account. |
 | `user.delete` | User deleted | Administrator deleted a user account. |
-| `mfa.admin_reset` | Two-factor authentication reset (admin) | An administrator (web), or the operator with `sui-id admin reset-mfa` (no actor, `via=cli`), reset a user's second factors (TOTP and all passkeys removed). |
-| `user.recovery_link.issued` | Recovery link issued | An administrator (web), or the operator with `sui-id admin issue-recovery-link` (no actor, `via=cli`), issued a single-use account-recovery link for a user. The note records the `reason`, `via`, `expires_at`, how many of the user's earlier links this one `invalidated`, `provisioning=1` when the link was issued for a just-created account and counted against the provisioning ceiling rather than the ordinary five an hour (absent otherwise), and `step_up`. The link itself is never recorded. |
-| `admin.user.unlock` | Account unlocked | Administrator cleared a user's progressive lockout. |
+| `mfa.admin_reset` | Two-factor authentication reset (admin) | An administrator (web), or the operator with `sui-id admin user reset-mfa` (no actor, `via=cli`), reset a user's second factors. Note fields `totp` (`removed` or `absent`), `passkeys` (count removed), the operator's `reason` when given, and, on the web path, `step_up` saying how the administrator was authorized. |
+| `user.recovery_link.issued` | Recovery link issued | An administrator (web), or the operator with `sui-id admin user recovery-link` (no actor, `via=cli`), issued a single-use account-recovery link for a user. The note records the `reason`, `via`, `expires_at`, how many of the user's earlier links this one `invalidated`, `provisioning=1` when the link was issued for a just-created account and counted against the provisioning ceiling rather than the ordinary five an hour (absent otherwise), and `step_up`. The link itself is never recorded. |
+| `admin.user.unlock` | Account unlocked | The operator cleared a user's progressive lockout with `sui-id admin user unlock` (no actor; there is no web path for this). |
 | `user.role_change` | — | Administrator changed a user's role (admin, auditor or user). Requires a fresh step-up, re-checked in the same transaction as the mutation and this row. The note records the old and new role, and `step_up`. |
 | `user.display_name_change` | — | Administrator changed a user's display name. Refused, inside the same transaction, for a directory (LDAP) user — their name is refreshed from the directory on every sign-in. The note records the old and new display name, each omitted when absent. |
 | `user.language_change` | — | Administrator changed a user's preferred language. The note records the old and new language, each omitted when absent. |
@@ -311,8 +315,8 @@ a silent drop — is the same either way.
 | Event name | Label | Description |
 |---|---|---|
 | `client.dynamic_register` | Dynamic client registered | A third-party application self-registered via `POST /oauth2/register` using a valid initial-access token. The client starts disabled; an administrator must enable it before it can obtain tokens. |
-| `client.registration_token.created` | — | The operator issued a client-registration (initial-access) token via `sui-id admin issue-registration-token`. No actor (CLI-only, the operator's authority is possession of the master key and filesystem access). |
-| `client.registration_token.revoked` | — | The operator revoked a client-registration (initial-access) token via `sui-id admin revoke-registration-token`, so it can no longer be redeemed. No actor (CLI-only, the operator's authority is possession of the master key and filesystem access). |
+| `client.registration_token.created` | — | The operator issued a client-registration (initial-access) token via `sui-id admin registration-token issue`. No actor (CLI-only, the operator's authority is possession of the master key and filesystem access). |
+| `client.registration_token.revoked` | — | The operator revoked a client-registration (initial-access) token via `sui-id admin registration-token revoke`, so it can no longer be redeemed. No actor (CLI-only, the operator's authority is possession of the master key and filesystem access). |
 
 ## External user-source events (RFC 005)
 
@@ -354,7 +358,7 @@ transaction as the change it records.
 | `settings.default_language.changed` | — | An administrator set the server default language, from the admin settings page. Attributes: `old`, `new`. Written with the change, in one transaction. |
 | `settings.idle_timeout.changed` | — | An administrator set the idle-session-timeout value from the admin settings page (`0` turns it off: idle sessions are no longer signed out, and a session then lasts until its fixed lifetime of `SESSION_LIFETIME_HOURS` hours). A strengthening (a shorter timeout, or turning it on from off) saves immediately and records `step_up=not_required:strengthening`; a weakening (a longer timeout, or turning it off) requires a fresh step-up, re-checked in the same transaction, and records `step_up=fresh:<method>:<seconds>` from the confirmation screen. Attributes: `old`, `new` (seconds) and `step_up`. Unlike before `0.99.0` stage 1, an unchanged value writes and records nothing. |
 | `settings.max_sessions.changed` | — | An administrator set the concurrent-session cap from the admin settings page (`0` turns the cap off: one account may keep more sessions open at once). A strengthening (a lower cap, or turning it on from off) saves immediately and records `step_up=not_required:strengthening`; a weakening (a higher cap, or turning it off) requires a fresh step-up, re-checked in the same transaction, and records `step_up=fresh:<method>:<seconds>` from the confirmation screen. Attributes: `old`, `new` and `step_up`. Unlike before `0.99.0` stage 1, an unchanged value writes and records nothing. |
-| `settings.metrics_token.rotated` | — | The `/metrics` endpoint's bearer token was rotated via the CLI (`sui-id admin rotate-metrics-token`). No attributes — neither the new nor the old token hash is recorded. Written with the change, in one transaction. |
+| `settings.metrics_token.rotated` | — | The `/metrics` endpoint's bearer token was rotated via the CLI (`sui-id admin metrics-token rotate`). No attributes — neither the new nor the old token hash is recorded. Written with the change, in one transaction. |
 | `settings.password_min_len.changed` | — | An administrator set the minimum new-password character count, from *Sign-in settings* (existing passwords are not affected). A strengthening (a higher minimum) saves immediately and records `step_up=not_required:strengthening`; a weakening (a lower minimum, down to the floor) requires a fresh step-up, re-checked in the same transaction, and records `step_up=fresh:<method>:<seconds>` from the confirmation screen. Attributes: `old`, `new` and `step_up`. Refused outside 12-128 before the transaction opens. Unlike before `0.99.0` stage 1, an unchanged value writes and records nothing. |
 
 ## Pending settings change events (RFC 090)

@@ -63,33 +63,19 @@ A small number of events are *security-relevant*. The `audit_log`
 table is their record: none of them is written to the application log,
 so query the table rather than filtering log output.
 
-Canonical event names (these are the `action` values you query on; do
-not expect them to be renamed without a deprecation cycle):
+Every canonical event name, what it means, and its note fields are in the
+[audit event reference](../../reference/audit-events.md) — this page
+doesn't keep its own copy, so it can't drift from it the way an earlier
+version of this section once did. Alert on these in particular:
 
-| Event | Meaning |
-|---|---|
-| `auth.login.success` | A sign-in that needs no second factor succeeded (a local password, or a directory password); session issued. Note: `evicted` (older sessions revoked to stay within the concurrent-session cap), and for a directory sign-in `source` and `stable_id`. |
-| `auth.login.failure` | Password did not match, the user is unknown, or the account is disabled or locked. A known user's wrong password is counted toward a lockout. |
-| `auth.login.password_ok_mfa_required` | Password accepted; user redirected to the two-factor authentication challenge. |
-| `auth.mfa.success` | A second factor completed the sign-in (TOTP, recovery code or passkey); session issued. Note: `method`, `evicted`. |
-| `auth.mfa.failure` | TOTP code, recovery code or passkey assertion rejected at sign-in; `count` is the user's consecutive failures. |
-| `auth.mfa.lockout` | Fifth consecutive wrong second factor; the account was locked. **Alert on this.** |
-| `auth.lockout` | A failed sign-in that just triggered or extended an account lockout. **Alert on bursts of this.** |
-| `auth.refresh.rotated` | A refresh token was successfully rotated (the normal, routine case). |
-| `auth.refresh.theft_detected` | A revoked refresh token was replayed at the token endpoint. The whole rotation family was revoked. **Alert on this.** |
-| `auth.sessions.bulk_revoke_self` | A user used "Sign out everywhere else" on `/me/security`. Note records how many sessions were swept. |
-| `auth.password.changed_self` | A user changed their own password via `/me/security/password`. Note records how many sessions and refresh tokens were swept (zero if the user unchecked the box). |
-| `mfa.admin_reset` | Every MFA factor was forcibly removed for a user: by an administrator on the web (actor set, `step_up=` says how they were authorized), or by the operator with `sui-id admin reset-mfa` (no actor, note `via=cli`). **Alert on this.** |
-| `user.recovery_link.issued` | An administrator (web), or the operator (`via=cli`, no actor), issued an account-recovery link for a user. The note carries the reason, when the link expires, how many earlier links it invalidated, and `step_up=…`. Issuing a link invalidates the user's outstanding ones. **Alert on this.** |
-| `admin.user.unlock` | An admin cleared an account lockout via `sui-id admin unlock-user`. |
-| `auth.mfa.factor_added` | A user added a second factor (`method`: `totp`, `recovery_codes` or `webauthn`). |
-| `webauthn.credential.delete` | A user deleted one of their passkeys. |
-| `auth.step_up.success` | A step-up re-authentication succeeded on a signed-in session. Note: `method` (`totp` or `webauthn`) and `gate` (the page the step-up was for). |
-| `auth.step_up.failure` | A step-up failed on a signed-in session (wrong code, failed passkey assertion, or — any gated action for an account with no second factor, not only adding a first one — a wrong password). Note: `count`, the run of consecutive failures on that session. |
-| `auth.step_up.session_revoked` | Five consecutive step-up failures on one session; the session was revoked. **Alert on this.** |
-| `user.disable`, `user.enable`, `user.delete`, `signing_key.rotate` | An administrator disabled, re-enabled or deleted a user, or rotated the signing key. The note ends with `step_up=…`; see [Reading `step_up=`](#reading-step_up). |
+- [`auth.mfa.lockout`](../../reference/audit-events.md#authentication-events) — fifth consecutive wrong second factor; the account was locked.
+- [`auth.lockout`](../../reference/audit-events.md#authentication-events) — bursts of these mean an account is under a password-guessing attempt.
+- [`auth.refresh.theft_detected`](../../reference/audit-events.md#authentication-events) — a revoked refresh token was replayed; the whole rotation family was revoked.
+- [`mfa.admin_reset`](../../reference/audit-events.md#user-management-events) — every one of a user's second factors was forcibly removed.
+- [`user.recovery_link.issued`](../../reference/audit-events.md#user-management-events) — an account-recovery link was issued.
+- [`auth.step_up.session_revoked`](../../reference/audit-events.md#self-service-two-factor-authentication-and-passkey-events) — five consecutive step-up failures on one session; the session was revoked.
 
-To query them:
+To query one of them:
 
 ```sql
 -- Every admin-initiated MFA reset, newest first.
@@ -109,7 +95,7 @@ The value is one of:
 | Value | Meaning |
 |---|---|
 | `fresh:<method>:<seconds>` | The administrator re-authenticated with `<method>` (`totp`, `webauthn`, `password` — RFC 154 D1, a not-federated administrator with no second factor, satisfied by the sign-in itself within the window — or `federated` — RFC 154 stage 2 D4, a federated administrator with no second factor, satisfied by a confirmed fresh upstream sign-in) `<seconds>` seconds before the action committed. A step-up made before the method was tracked reads `fresh:unknown:<seconds>`. |
-| `not_applicable:system_principal` | The operator ran `sui-id admin reset-mfa` or `sui-id admin issue-recovery-link` from the host. There is no session and no administrator; the row has no actor and `via=cli`. Only those two commands record this value. |
+| `not_applicable:system_principal` | The operator ran `sui-id admin user reset-mfa` or `sui-id admin user recovery-link` from the host. There is no session and no administrator; the row has no actor and `via=cli`. Only those two commands record this value. |
 
 **Before RFC 154**, an administrator with no second factor recorded
 `not_required:no_second_factor` here and passed the gate with no challenge
