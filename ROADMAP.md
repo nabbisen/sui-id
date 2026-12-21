@@ -32,8 +32,8 @@ gate.
 | **Preparation items**: the mechanism-only *Security* entry for the SMTP session bound; the release check's next/session assertion; the nine unwired metrics; two code comments; `0.90.0` to `0.99.0` move to `docs/changelog/v0.90-v0.99.md` | the metrics, the comment and the release check [landed](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-before-the-preparation-landing-2026-12-21.md) 2026-12-21 (`a7265f27`); the rest at the preparation | [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md) §2, §9 |
 
 **Whose turn it is:**
-- **The architect's:** the preparation dispatch.
-- **The implementation role's:** nothing until that dispatch.
+- **The implementation role's:** [the console's doc links](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-console-doc-links-2026-12-21.md); `main` is red until it lands.
+- **The architect's:** its landing; then the preparation dispatch.
 - **Decided:** P1 joined `0.100.0` on 2026-12-19
   ([dispatch](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-error-page-language-2026-12-19.md)). The setup wizard's first-run steps were decided as C on 2026-12-16
   ([record](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-rfc-155-option-c-2026-12-16.md)).
