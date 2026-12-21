@@ -5,7 +5,18 @@ dot-separated lowercase event name. These names are safe to use in
 log-search queries and SIEM rules — they will not change between releases.
 
 The audit log is append-only and protected by a SHA-256 hash chain.
-Use **Admin panel → Audit log** to filter by event prefix or export to CSV.
+Use **Admin console → Audit log** to filter by event prefix or export to CSV.
+
+**"Label" below is this reference's own plain-language gloss, not UI
+text.** The admin console's audit page and the CSV export both show the raw
+event name only (`crates/sui-id-web/src/pages/audit.rs`); the
+`audit_event_*` strings a label might suggest exist
+(`crates/sui-id-i18n/src/strings.rs`) are, by that file's own comment,
+"defined for future localisation... not yet used by any renderer."
+
+**A note field named `evicted`**, wherever it appears below, counts
+older sessions revoked at sign-in to stay within the concurrent-session
+cap — never the session this sign-in itself just created.
 
 ## Authentication events
 
@@ -13,12 +24,12 @@ Use **Admin panel → Audit log** to filter by event prefix or export to CSV.
 |---|---|---|
 | `auth.login.success` | Login | A sign-in that needs no second factor succeeded: a local password, or a user-source (LDAP) password. Note fields: `evicted`; for a user-source sign-in also `source` and `stable_id`. A user with a second factor completes with `auth.mfa.success` instead. |
 | `auth.login.failure` | Login failed | The password did not match (counted toward a lockout; note field `count`), or the attempt was refused before any credential check: unknown username, disabled or deleted account, locked account (the note says which). |
-| `auth.lockout` | Account locked | A wrong-password attempt just crossed the progressive-lockout failure threshold. |
-| `auth.login.password_ok_mfa_required` | MFA required | Password was correct but MFA challenge is pending. |
-| `auth.mfa.success` | MFA verified | A second factor completed the sign-in: a TOTP code, a recovery code or a passkey assertion. Note fields: `method` (`totp`, `recovery_code`, `webauthn`) and `evicted`. |
-| `auth.mfa.failure` | MFA failed | TOTP code, recovery code or passkey assertion failed verification at sign-in; the note carries the consecutive `count` for the user. |
-| `auth.mfa.lockout` | MFA lockout | The fifth consecutive wrong second factor: pending sign-ins removed and the account locked. |
-| `auth.password.changed_self` | Password changed | User changed their own password via `/me/security/password`. When the change cleared a non-zero password failure count or a live password lock, the note also carries `lockout_cleared=` with the count it cleared; it is absent otherwise. |
+| `auth.lockout` | Account locked | A wrong-password attempt set a new progressive lockout: the third consecutive failure, or the first wrong password after an earlier lock has expired (the counter carries on from where it was, so the new window, `locked_for_secs`, is longer). A sign-in attempt while already locked is refused before the password is even checked and does not fire this event or touch the counter — it writes `auth.login.failure` with reason "account locked" instead. |
+| `auth.login.password_ok_mfa_required` | Two-factor authentication required | Password was correct but the two-factor authentication challenge is pending. |
+| `auth.mfa.success` | Two-factor authentication verified | A second factor completed the sign-in: a TOTP code, a recovery code or a passkey assertion. Note fields: `method` (`totp`, `recovery_code`, `webauthn`) and `evicted`. |
+| `auth.mfa.failure` | Two-factor authentication failed | TOTP code, recovery code or passkey assertion failed verification at sign-in; the note carries the consecutive `count` for the user. |
+| `auth.mfa.lockout` | Two-factor authentication lockout | The fifth consecutive wrong second factor: pending sign-ins removed and the account locked. |
+| `auth.password.changed_self` | Password changed | User changed their own password via `/me/security/password`. Note fields `sessions_revoked` and `refresh_tokens_revoked` count what the "revoke other sessions" checkbox on that form swept — both zero when it was left unchecked. When the change cleared a non-zero password failure count or a live password lock, the note also carries `lockout_cleared=` with the count it cleared; it is absent otherwise. |
 | `auth.password.reset_requested` | Password reset requested | User submitted the forgot-password form. |
 | `auth.password.reset_email_sent` | Reset email sent | A password-reset email was queued successfully. |
 | `auth.password.reset_email_failed` | Reset email failed | The password-reset email could not be delivered. |
@@ -61,7 +72,7 @@ the action: `user.disable`, `user.enable`, `user.delete`, `user.role_change`,
 `settings.hibp_mode.changed`, `settings.idle_timeout.changed`,
 `settings.max_sessions.changed` and `settings.password_min_len.changed`
 (`0.99.0` stage 1 §3.1/§3.3). Every gated command records it; the two
-enrolment starts (MFA, passkey) and the two confirmation-screen-only
+enrolment starts (two-factor authentication, passkey) and the two confirmation-screen-only
 renders (an email change, for a user and for an administrator) write no
 event at all (see the threat model).
 
@@ -73,8 +84,8 @@ event at all (see the threat model).
   earlier. Written by `client.create` and `client.update` (an administrator's
   console save) among others.
 - `not_applicable:system_principal`: the caller took no session at all --
-  `sui-id admin reset-mfa` (`mfa.admin_reset`), `sui-id admin
-  issue-recovery-link` (`user.recovery_link.issued`), or dev mode's own
+  `sui-id admin user reset-mfa` (`mfa.admin_reset`), `sui-id admin user
+  recovery-link` (`user.recovery_link.issued`), or dev mode's own
   startup seeding of a client (`client.create`, RFC 156 fix round F5).
 - `not_required:strengthening`: a change that only strengthens a security
   setting, never weakens it, needs no proof. Written by
@@ -104,9 +115,9 @@ so confirming identity never costs the admin that work (RFC 156 D5).
 | `user.disable` | User disabled | Administrator disabled a user account. All active sessions and refresh tokens are immediately revoked. |
 | `user.enable` | User enabled | Administrator re-enabled a previously disabled user account. |
 | `user.delete` | User deleted | Administrator deleted a user account. |
-| `mfa.admin_reset` | MFA reset (admin) | An administrator (web), or the operator with `sui-id admin reset-mfa` (no actor, `via=cli`), reset a user's MFA factors (TOTP and all passkeys removed). |
-| `user.recovery_link.issued` | Recovery link issued | An administrator (web), or the operator with `sui-id admin issue-recovery-link` (no actor, `via=cli`), issued a single-use account-recovery link for a user. The note records the `reason`, `via`, `expires_at`, how many of the user's earlier links this one `invalidated`, `provisioning=1` when the link was issued for a just-created account and counted against the provisioning ceiling rather than the ordinary five an hour (absent otherwise), and `step_up`. The link itself is never recorded. |
-| `admin.user.unlock` | Account unlocked | Administrator cleared a user's progressive lockout. |
+| `mfa.admin_reset` | Two-factor authentication reset (admin) | An administrator (web), or the operator with `sui-id admin user reset-mfa` (no actor, `via=cli`), reset a user's second factors. Note fields `totp` (`removed` or `absent`), `passkeys` (count removed), the operator's `reason` when given, and `step_up` on both paths: how the administrator was authorized on the web, or `not_applicable:system_principal` from the CLI. |
+| `user.recovery_link.issued` | Recovery link issued | An administrator (web), or the operator with `sui-id admin user recovery-link` (no actor, `via=cli`), issued a single-use account-recovery link for a user. The note records the `reason`, `via`, `expires_at`, how many of the user's earlier links this one `invalidated`, `provisioning=1` when the link was issued for a just-created account and counted against the provisioning ceiling rather than the ordinary five an hour (absent otherwise), and `step_up`. The link itself is never recorded. |
+| `admin.user.unlock` | Account unlocked | The operator cleared a user's progressive lockout with `sui-id admin user unlock` (no actor; there is no web path for this). |
 | `user.role_change` | — | Administrator changed a user's role (admin, auditor or user). Requires a fresh step-up, re-checked in the same transaction as the mutation and this row. The note records the old and new role, and `step_up`. |
 | `user.display_name_change` | — | Administrator changed a user's display name. Refused, inside the same transaction, for a directory (LDAP) user — their name is refreshed from the directory on every sign-in. The note records the old and new display name, each omitted when absent. |
 | `user.language_change` | — | Administrator changed a user's preferred language. The note records the old and new language, each omitted when absent. |
@@ -142,7 +153,7 @@ so confirming identity never costs the admin that work (RFC 156 D5).
 | Event name | Label | Description |
 |---|---|---|
 | `admin.master_key.resealed` | Master key re-seal | Every column-encrypted value was re-sealed under the new key, inside one transaction (command `K08`, RFC 100 `0.94.0` P1; `K07` before it, RFC 094 cycle J stage 4). Note fields: the per-table row counts (`signing_keys`, `refresh_tokens`, `user_totp_secrets`, `user_totp_recovery_codes`, `user_webauthn_credentials`, `smtp_config`, `email_outbox_rows`), and `rotation_id` (absent only on an event a retired `K07` wrote, before RFC 100). Since v0.87.2; see `admin.master_key.rotated` below for the pair. |
-| `admin.master_key.rotated` | Master key rotation completed | The whole rotation protocol completed: the database was re-sealed, the new key is active, and the old key is in custody per the operator's disposition (RFC 100 `0.94.0`, command `K05`). This is a Class-A record — the protocol does not report completion until it is actually true, crash-safe across any interruption along the way. Note field: `rotation_id`, naming the completed rotation. **Before `0.94.0`** this was a best-effort report that a filesystem rename had happened, not a completion guarantee, and before v0.87.2 it was the only event for the whole rotation, with a re-sealed row count in its own note instead — a log spanning either upgrade will hold more than one shape of this event, by design, not because anything was skipped. See [`docs/src/guides/operators.md`](../guides/operators.md#rotating-the-master-key) for the current protocol. |
+| `admin.master_key.rotated` | Master key rotation completed | The whole rotation protocol completed: the database was re-sealed, the new key is active, and the old key is in custody per the operator's disposition (RFC 100 `0.94.0`, command `K05`). This is a Class-A record — the protocol does not report completion until it is actually true, crash-safe across any interruption along the way. Note field: `rotation_id`, naming the completed rotation. **Before `0.94.0`** this was a best-effort report that a filesystem rename had happened, not a completion guarantee, and before v0.87.2 it was the only event for the whole rotation, with a re-sealed row count in its own note instead — a log spanning either upgrade will hold more than one shape of this event, by design, not because anything was skipped. See [`docs/src/guides/operators/master-key.md`](../guides/operators/master-key.md#rotating-the-master-key) for the current protocol. |
 | `admin.master_key.backup_removed` | Pre-rotation backup removed | `sui-id admin master-key backup remove` unlinked a kept pre-rotation backup, once verified (RFC 100 `0.94.0` P3, command `K09`). Note fields: `rotation_id` (the rotation whose backup this retires), `verification_reference` (how it was confirmed safe to remove), and `os_user` (`uid[:name]`, read from the process and `/etc/passwd` — never authenticated by sui-id). |
 | `admin.master_key.backup_renewed` | Pre-rotation backup renewed | `sui-id admin master-key backup renew` moved a retained backup's review date forward (RFC 100 `0.94.0` P3, command `K10`). Note fields: `rotation_id`, `review_at` (the new review date, RFC 3339), and `custody_reference` (who is accountable for reviewing it by then). |
 | `auth.tokens.ended_at_upgrade` | Pre-upgrade tokens ended | Migration `0056`'s own startup step revoked every refresh token with no recorded sign-in time, and deleted every authorization code, used or not, once for the whole upgrade (RFC 152 D2, command `T10`). No actor. Note fields: `refresh_tokens_revoked`, `codes_deleted`. |
@@ -188,7 +199,7 @@ that nothing *clumsy* happened (a careless `UPDATE` or `DELETE`, a partial
 restore, corruption, a backup stitched from two points in time), not proof
 that nothing happened. This is tamper-evidence within sui-id's own trust
 boundary; it is not external notarization, and there is no anchor outside
-that boundary today. See [Audit log integrity](../guides/operators.md#audit-log-integrity)
+that boundary today. See [Audit log integrity](../guides/operators/logging-and-audit.md#audit-log-integrity)
 in the operators guide for the full explanation.
 
 ## The note format
@@ -278,9 +289,9 @@ a silent drop — is the same either way.
 | `federation.provider.policy_updated` | Federation provider trust policy replaced | A configured trust-policy field (issuer, client ID, client secret, scopes, ID-token algorithms, allowed origins, or provision mode) differs from the stored, decoded value at startup; the complete policy was replaced and the provider disabled until an administrator checks and re-enables it. No actor. Note fields: `old_config_version`, `new_config_version`, `old_activation_generation`, `new_activation_generation`, `changed_fields` (sorted, comma-separated field names — never the values themselves), `invalidated_login_attempts`, `invalidated_mfa_pending`, `invalidated_ceremonies`. |
 | `federation.provider.removed_from_configuration` | Federation provider removed from configuration | A stored provider's `[[federation_providers]]` block was absent from this boot's configuration, and the provider was enabled; it was disabled and its pending flows invalidated, keeping its federation links. No actor. Note fields: `old_activation_generation`, `new_activation_generation`, `invalidated_login_attempts`, `invalidated_mfa_pending`, `invalidated_ceremonies`. |
 | `federation.provider.display_name_changed` | Federation provider display name changed | A configured `display_name` that differs from the stored one was written over it at startup — applies without disabling the provider, since it is not trust policy. No actor, no note fields. |
-| `federation.provider.enabled` | Federation provider enabled | An administrator enabled a disabled provider after a fresh check against the upstream (discovery and signing keys re-validated, consumed inside a `BEGIN IMMEDIATE` transaction), from **Federation providers** in the admin UI. Note fields: `config_version`, `old_activation_generation`, `new_activation_generation`, `metadata_fingerprint`, `jwks_fingerprint` (both hex; never the trust-policy digest or the check's own timestamp), and `step_up` (see the user management events above). |
+| `federation.provider.enabled` | Federation provider enabled | An administrator enabled a disabled provider after a fresh check against the upstream (discovery and signing keys re-validated, consumed inside a `BEGIN IMMEDIATE` transaction), from **Federation providers** in the admin console. Note fields: `config_version`, `old_activation_generation`, `new_activation_generation`, `metadata_fingerprint`, `jwks_fingerprint` (both hex; never the trust-policy digest or the check's own timestamp), and `step_up` (see the user management events above). |
 | `federation.provider.disabled` | Federation provider disabled | An administrator disabled a currently enabled provider, from the same page: its activation generation was incremented, its stored check evidence cleared, and its pending flows invalidated — the provider's review status is left exactly as it was, since disabling it is not itself a policy judgment. Note fields: `old_activation_generation`, `new_activation_generation`, `invalidated_login_attempts`, `invalidated_mfa_pending`, `invalidated_ceremonies`, and `step_up`. |
-| `federation.provider.deleted` | Federation provider deleted | An administrator deleted a provider that was disabled and named by no `[[federation_providers]]` block (deleting one still named by a block is refused, since startup would recreate it on the next restart). Deletes the row and cascades its federation links, and through them their MFA continuations and ceremonies; linked users themselves are kept. Note fields: `old_activation_generation`, `new_activation_generation` (checked-incremented; never persisted, since the row is gone), `deleted_links` (the exact number of users whose federated sign-in through this provider ended), `invalidated_login_attempts`, `invalidated_mfa_pending`, `invalidated_ceremonies`, and `step_up`. Never the issuer, client ID, slug, or any other trust-policy value. |
+| `federation.provider.deleted` | Federation provider deleted | An administrator deleted a provider that was disabled and named by no `[[federation_providers]]` block (deleting one still named by a block is refused, since startup would recreate it on the next restart). Deletes the row and cascades its federation links, and through them their two-factor authentication continuations and ceremonies; linked users themselves are kept. Note fields: `old_activation_generation`, `new_activation_generation` (checked-incremented; never persisted, since the row is gone), `deleted_links` (the exact number of users whose federated sign-in through this provider ended), `invalidated_login_attempts`, `invalidated_mfa_pending`, `invalidated_ceremonies`, and `step_up`. Never the issuer, client ID, slug, or any other trust-policy value. |
 | `federation.link.deleted` | Federation link deleted (unlinked) | An administrator unlinked one user from one federation provider, from that user's own admin page. The target is the **user**, not the provider. Does not end any session already open through that provider — sessions do not record how they were opened. Note fields: `provider_id`, `invalidated_continuations` (the number of `federation_mfa_pending` rows removed by the cascade, every status), and `step_up`. |
 
 ## Federation events (RFC 004)
@@ -289,11 +300,11 @@ a silent drop — is the same either way.
 |---|---|---|
 | `auth.federation.signin.success` | Federated sign-in | User authenticated via an upstream OIDC provider and a local session was issued. Note fields: `provider` (the provider slug), `evicted`. |
 | `auth.federation.provisioned` | Federated user provisioned | A new local user was created and linked on an upstream identity's first successful sign-in under `provision_on_first_login` — the user, the link, the `[Fed]` session and cap eviction all committed in one transaction. Note fields: `provider_id`, `mode` (always `provision_on_first_login`). |
-| `auth.federation.mfa_required` | Federated sign-in needs MFA | An existing, already-linked federated user whose local account requires a second factor stopped here pending that factor. Replaces `auth.login.password_ok_mfa_required` on this path: no password was presented, and a provisioned user may have none at all. Note field: `provider_id`. |
-| `auth.federation.mfa_rejected` | Federated MFA proof rejected | A wrong, malformed, or unsupported proof against a still-pending federated MFA continuation. Counted toward the 5-attempt limit. Note field: `reason` (`totp`, `recovery`, `webauthn`, `malformed`, or `method_mismatch`). |
-| `auth.federation.mfa_exhausted` | Federated MFA attempts exhausted | The fifth wrong proof against a federated MFA continuation; it is now terminal and must be restarted from sign-in. Note field: `reason` (same set as `mfa_rejected`). |
-| `auth.federation.mfa_invalidated` | Federated MFA continuation invalidated | A federated MFA continuation was terminalized for a reason other than a wrong proof — it expired, or something about its own authority (the provider, the user, the local factor, or the link) changed underneath it. Note field: `reason` (`expired`, `provider_changed`, `provider_disabled`, `link_changed`, `user_inactive`, `factor_changed`, or `ceremony_invalid`). |
-| `auth.federation.mfa_success` | Federated MFA succeeded | A federated sign-in's second factor completed — the federated analogue of `auth.mfa.success`, distinct from `auth.federation.signin.success` (no second factor was needed there). Note fields: `method` (`totp`, `recovery_code`, or `webauthn`), `evicted`. |
+| `auth.federation.mfa_required` | Federated sign-in needs two-factor authentication | An existing, already-linked federated user whose local account requires a second factor stopped here pending that factor. Replaces `auth.login.password_ok_mfa_required` on this path: no password was presented, and a provisioned user may have none at all. Note field: `provider_id`. |
+| `auth.federation.mfa_rejected` | Federated two-factor authentication proof rejected | A wrong, malformed, or unsupported proof against a still-pending federated two-factor authentication continuation. Counted toward the 5-attempt limit. Note field: `reason` (`totp`, `recovery`, `webauthn`, `malformed`, or `method_mismatch`). |
+| `auth.federation.mfa_exhausted` | Federated two-factor authentication attempts exhausted | The fifth wrong proof against a federated two-factor authentication continuation; it is now terminal and must be restarted from sign-in. Note field: `reason` (same set as `mfa_rejected`). |
+| `auth.federation.mfa_invalidated` | Federated two-factor authentication continuation invalidated | A federated two-factor authentication continuation was terminalized for a reason other than a wrong proof — it expired, or something about its own authority (the provider, the user, the local factor, or the link) changed underneath it. Note field: `reason` (`expired`, `provider_changed`, `provider_disabled`, `link_changed`, `user_inactive`, `factor_changed`, or `ceremony_invalid`). |
+| `auth.federation.mfa_success` | Federated two-factor authentication succeeded | A federated sign-in's second factor completed — the federated analogue of `auth.mfa.success`, distinct from `auth.federation.signin.success` (no second factor was needed there). Note fields: `method` (`totp`, `recovery_code`, or `webauthn`), `evicted`. |
 | `auth.federation.signin.upstream_failure` | Federation upstream error | The upstream identity provider returned an error during code exchange or discovery. |
 | `auth.federation.takeover_blocked` | Account takeover blocked | A federated sign-in was rejected because the upstream email matched an existing local user who is not linked to this provider (P2 — potential account takeover attempt). |
 | `auth.federation.link_required` | Local account link required | An upstream identity with no existing link was refused under a provider configured for link-only sign-in; the user must link their account first. Recorded whether or not the identity's email would also have collided with a local account — the result is deliberately generic either way. |
@@ -304,8 +315,8 @@ a silent drop — is the same either way.
 | Event name | Label | Description |
 |---|---|---|
 | `client.dynamic_register` | Dynamic client registered | A third-party application self-registered via `POST /oauth2/register` using a valid initial-access token. The client starts disabled; an administrator must enable it before it can obtain tokens. |
-| `client.registration_token.created` | — | The operator issued a client-registration (initial-access) token via `sui-id admin issue-registration-token`. No actor (CLI-only, the operator's authority is possession of the master key and filesystem access). |
-| `client.registration_token.revoked` | — | The operator revoked a client-registration (initial-access) token via `sui-id admin revoke-registration-token`, so it can no longer be redeemed. No actor (CLI-only, the operator's authority is possession of the master key and filesystem access). |
+| `client.registration_token.created` | — | The operator issued a client-registration (initial-access) token via `sui-id admin registration-token issue`. No actor (CLI-only, the operator's authority is possession of the master key and filesystem access). |
+| `client.registration_token.revoked` | — | The operator revoked a client-registration (initial-access) token via `sui-id admin registration-token revoke`, so it can no longer be redeemed. No actor (CLI-only, the operator's authority is possession of the master key and filesystem access). |
 
 ## External user-source events (RFC 005)
 
@@ -316,7 +327,7 @@ completes with `auth.mfa.success`. Audit logs written before this change may
 also hold rows of an older, separate user-source match event, which is no
 longer written.
 
-## Self-service MFA and passkey events
+## Self-service two-factor authentication and passkey events
 
 | Event name | Label | Description |
 |---|---|---|
@@ -347,7 +358,7 @@ transaction as the change it records.
 | `settings.default_language.changed` | — | An administrator set the server default language, from the admin settings page. Attributes: `old`, `new`. Written with the change, in one transaction. |
 | `settings.idle_timeout.changed` | — | An administrator set the idle-session-timeout value from the admin settings page (`0` turns it off: idle sessions are no longer signed out, and a session then lasts until its fixed lifetime of `SESSION_LIFETIME_HOURS` hours). A strengthening (a shorter timeout, or turning it on from off) saves immediately and records `step_up=not_required:strengthening`; a weakening (a longer timeout, or turning it off) requires a fresh step-up, re-checked in the same transaction, and records `step_up=fresh:<method>:<seconds>` from the confirmation screen. Attributes: `old`, `new` (seconds) and `step_up`. Unlike before `0.99.0` stage 1, an unchanged value writes and records nothing. |
 | `settings.max_sessions.changed` | — | An administrator set the concurrent-session cap from the admin settings page (`0` turns the cap off: one account may keep more sessions open at once). A strengthening (a lower cap, or turning it on from off) saves immediately and records `step_up=not_required:strengthening`; a weakening (a higher cap, or turning it off) requires a fresh step-up, re-checked in the same transaction, and records `step_up=fresh:<method>:<seconds>` from the confirmation screen. Attributes: `old`, `new` and `step_up`. Unlike before `0.99.0` stage 1, an unchanged value writes and records nothing. |
-| `settings.metrics_token.rotated` | — | The `/metrics` endpoint's bearer token was rotated via the CLI (`sui-id admin rotate-metrics-token`). No attributes — neither the new nor the old token hash is recorded. Written with the change, in one transaction. |
+| `settings.metrics_token.rotated` | — | The `/metrics` endpoint's bearer token was rotated via the CLI (`sui-id admin metrics-token rotate`). No attributes — neither the new nor the old token hash is recorded. Written with the change, in one transaction. |
 | `settings.password_min_len.changed` | — | An administrator set the minimum new-password character count, from *Sign-in settings* (existing passwords are not affected). A strengthening (a higher minimum) saves immediately and records `step_up=not_required:strengthening`; a weakening (a lower minimum, down to the floor) requires a fresh step-up, re-checked in the same transaction, and records `step_up=fresh:<method>:<seconds>` from the confirmation screen. Attributes: `old`, `new` and `step_up`. Refused outside 12-128 before the transaction opens. Unlike before `0.99.0` stage 1, an unchanged value writes and records nothing. |
 
 ## Pending settings change events (RFC 090)

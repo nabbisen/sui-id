@@ -28,7 +28,7 @@ part.
 
 ## Registering a client
 
-Clients are created by an administrator from the sui-id admin panel,
+Clients are created by an administrator from the sui-id admin console,
 under `/admin/clients`. The administrator gives:
 
 - A human-readable name.
@@ -119,7 +119,7 @@ in one sorted order regardless of what order the request used — note
 reads `"email openid profile"`.
 
 > **Important.** Dynamically registered clients start **disabled**.
-> An administrator must enable the client in the admin panel before it can
+> An administrator must enable the client in the admin console before it can
 > obtain tokens. This is a deliberate gate — operators review third-party
 > registrations before granting access.
 
@@ -220,7 +220,7 @@ The flow is fully server-side from the RP perspective:
    **verifies the ID token's signature against the provider's JWKS** and
    validates its issuer, audience, time and nonce claims, maps
    `(provider_id, upstream_sub)` → local user (provisioning or link-only
-   depending on `provision_mode`), enforces local MFA if enrolled, and issues
+   depending on `provision_mode`), enforces local two-factor authentication if enrolled, and issues
    a sui-id session. Under `link_only` an identity with no existing link is
    refused: see the operator guide for what that mode does and does not do in
    this release.
@@ -449,17 +449,17 @@ Examples of what your RP will see:
 
 `acr` and `amr` describe the *originating* sign-in. They do not
 change as the user uses your application: a session that started
-as password-only does not become MFA later just because the user
-enrols TOTP afterwards. ID tokens issued via the refresh-token
+as password-only does not gain a second factor later just because the
+user enrols TOTP afterwards. ID tokens issued via the refresh-token
 flow echo the `acr` and `amr` of the original authorization,
 verbatim.
 
-## Multi-factor authentication
+## Two-factor authentication
 
-MFA is an *internal* concern of sui-id, not something the relying
+Two-factor authentication is an *internal* concern of sui-id, not something the relying
 party participates in. The user, on a per-account basis, opts into
 TOTP (RFC 6238 authenticator app) or one or more WebAuthn passkeys —
-or both — from the sui-id Profile page. After they do, the password
+or both — from their Account security page. After they do, the password
 form at `/admin/login` redirects to a second-factor challenge before
 issuing a session.
 
@@ -469,7 +469,7 @@ What this means for you:
   with one factor or two is visible only in `acr`/`amr` (see "ID token
   claims" above) — nothing else about the OIDC dance differs.
 - If your application has its own additional step-up requirement
-  (e.g. "require MFA only for the admin panel"), ask for it with
+  (e.g. "require two-factor authentication only for the admin console"), ask for it with
   `prompt=login` or `max_age` (see "Authorization request parameters"
   below) and check the returned `auth_time`; sui-id has no way to
   demand a *specific* second factor (`acr_values`) up front.

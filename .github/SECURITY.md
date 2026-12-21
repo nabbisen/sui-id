@@ -27,8 +27,8 @@ If you believe you have found a security issue in sui-id:
 Anything that allows:
 
 - Authentication bypass.
-- Privilege escalation between users, between users and admins, or from a
-  client to an admin.
+- Privilege escalation between users, between users and administrators, or
+  from a client to an administrator.
 - Token forgery or unauthorised acceptance of a token issued by sui-id.
 - Reading or writing the encrypted SQLite columns without the master key.
 - Breaking the audit log's append-only property.

@@ -8,7 +8,7 @@ applications authenticate users without building a login system themselves.
 A user flow with sui-id looks like this:
 
 1. Your application redirects the user to sui-id's `/oauth2/authorize`.
-2. sui-id handles login (password + optional MFA / passkey).
+2. sui-id handles login (password and, if enrolled, two-factor authentication — an authenticator app or a passkey).
 3. sui-id returns an authorization code to your application.
 4. Your application exchanges the code for an ID token and access token.
 5. The tokens are signed by sui-id's Ed25519 key, verifiable via JWKS.
@@ -41,32 +41,39 @@ minimal. If you need per-tenant user isolation, see RFC 025 in the
 Three human roles exist in sui-id:
 
 - **Admin** — full read/write access to all admin surfaces. Created at
-  setup; additional admins can be added and role-changed by any existing admin.
+  setup; additional administrators can be added and role-changed by any
+  existing administrator.
 - **Auditor** — read-only access to all admin surfaces. Cannot mutate any
   state; all POST/DELETE routes return 403 for this role. Useful for
   compliance reviewers, on-call SREs, or incident-response staff who need
   visibility without mutation capability.
 - **User** — end-user self-service only (`/me/*`).
 
+An administrator or auditor account cannot use the admin console until it
+holds a second factor (an authenticator app or a passkey) — see
+[Quick start](./quick-start.md#first-run). Signing in still succeeds; only
+the console is refused.
+
 Accounts are created in these ways, each with a fixed starting role:
 
 | Path | Role assigned |
 |---|---|
 | Setup (`sui-id setup` or the `/setup` wizard) | Admin |
-| Admin panel → Users → new user | Admin if "Grant admin privileges" is ticked, otherwise User |
+| Admin console → Users → new user | Admin if "Grant admin privileges" is ticked, otherwise User |
 | First sign-in through an LDAP user source | User |
 | First sign-in through an upstream OIDC provider in `provision_on_first_login` mode | User |
 
 Signing in to a relying party and granting consent creates no account. The
-Auditor role is reached only by an admin changing an existing account's role.
+Auditor role is reached only by an administrator changing an existing
+account's role.
 
-All three roles have access to `/me/security/*` (password, MFA, passkeys,
-sessions, verifying their own email address, and changing it — RFC 101)
-and `/me/apps` (review and revoke OAuth consent grants). Changing the
-address needs a confirmation link to the new one; an account that
-already had an address also gets a notice at the old one, so a change
-made on their behalf — by an administrator, from the user's own page in
-the admin panel — is still visible to them there.
+All three roles have access to `/me/security/*` (password, two-factor
+authentication, passkeys, sessions, verifying their own email address, and
+changing it — RFC 101) and `/me/apps` (review and revoke OAuth consent
+grants). Changing the address needs a confirmation link to the new one; an
+account that already had an address also gets a notice at the old one, so a
+change made on their behalf — by an administrator, from the user's own page
+in the admin console — is still visible to them there.
 
 ### Supported flows
 
@@ -78,12 +85,12 @@ the admin panel — is still visible to them there.
 ### Supported (as of v0.76.x)
 
 - LDAP / Active Directory external user source (RFC 005) — read-only bind; shadow
-  rows for sessions and MFA; local-first cascade with fail-soft.
+  rows for sessions and two-factor authentication; local-first cascade with fail-soft.
 - Dynamic client registration — RFC 7591 (RFC 008) — initial-access-token gated;
   clients start disabled pending admin approval.
 - Federation as upstream OIDC relying party (RFC 004) — "Sign in with X" via any
   OIDC-compliant provider; `link_only` or `provision_on_first_login` modes; local
-  MFA enforced post-callback.
+  two-factor authentication enforced post-callback.
 - Prometheus metrics endpoint (RFC 006) — disabled by default; session-cookie or
   bearer-token auth.
 

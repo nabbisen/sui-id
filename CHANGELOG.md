@@ -32,6 +32,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with no factor (RFC 155 D2), and the wizard's administrator never has it yet.
 - **The dashboard's no-second-factor warning now counts auditors too**, not just administrators: "N
   administrator or auditor account(s) without two-factor authentication" (RFC 155 D8).
+- **The operator's guide is seventeen pages, one task each**, under *Guides → Operators reference*, and its
+  version-specific upgrade notes moved to the upgrade guide. A link to a section of `guides/operators.html` now
+  opens the index page, which links to each task's page.
 
 ### Removed
 

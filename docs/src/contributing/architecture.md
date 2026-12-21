@@ -63,7 +63,7 @@ transplantation attacks.
 
 ```
 Login (POST /admin/login)
- → verify password → verify MFA (if enrolled)
+ → verify password → verify second factor (if enrolled)
  → insert SessionRow, set session cookie
  → redirect to /admin
 

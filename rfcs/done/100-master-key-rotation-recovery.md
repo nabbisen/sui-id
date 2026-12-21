@@ -184,7 +184,7 @@ manual procedure that is **not crash-safe**.
   022](../done/022-single-realm-scope-statement.md)). If multi-tenancy is
   ever adopted, whether each tenant gets its own master key is a question
   for that work — it is recorded in [RFC
-  025](./025-multi-tenant-expansion.md)'s open question 7, and it is **not**
+  025](../accepted/025-multi-tenant-expansion.md)'s open question 7, and it is **not**
   a requirement on this RFC. Stated here only so a later reader knows the
   single-key assumption was made knowingly rather than overlooked.
   Accepted by `@nabbisen` on 2026-10-14, in his word: *"Both accepted."* —

@@ -36,7 +36,7 @@ one operator can keep healthy on a single VM.
 
 sui-id is a **single-realm, first-party IdP.** It manages one flat
 namespace of users, one flat namespace of clients, and three human
-roles: **admin** (full control), **auditor** (read-only access to all
+roles: **administrator** (full control), **auditor** (read-only access to all
 admin surfaces), and **user** (end-user self-service only). There is
 no `tenant_id` column, no organisation table, no group table, and no
 per-tenant scoping anywhere in the schema. This is a deliberate design
@@ -47,7 +47,7 @@ users belong to the same namespace and all clients are first-party
 or trusted third-party apps, sui-id is built for you.
 
 If you need **multi-tenant isolation** (separate user namespaces per
-customer, per-tenant admin roles, cross-tenant federation), sui-id
+customer, per-tenant administrator roles, cross-tenant federation), sui-id
 is not the right tool today. RFC 025 sketches the expansion path for
 a future multi-tenant capability, but that work is explicitly
 not-yet-scheduled.
@@ -152,7 +152,7 @@ After setup, point your relying party at:
 | Authorization       | `/oauth2/authorize`                     |
 | Token               | `/oauth2/token`                         |
 | Userinfo            | `/oauth2/userinfo`                      |
-| Admin UI            | `/admin`                                |
+| Admin console       | `/admin`                                |
 
 ## Features
 
@@ -172,8 +172,8 @@ After setup, point your relying party at:
 - Per-user and server-wide language preference (Japanese, English);
   Simplified Chinese is served to browsers that request it but is not yet
   a selectable option
-- Dev mode: one-flag startup with seed data, no setup wizard
-- Per-IP rate limiting on login, token, and setup endpoints
+- Dev mode (`sui-id dev`): one-command startup with seed data, no setup wizard
+- Per-IP rate limiting on sign-in, token, and other sensitive endpoints
 - Background garbage collection of expired authorization codes, sessions,
   and refresh tokens
 - `/healthz` endpoint that does not leak system state
@@ -182,12 +182,13 @@ After setup, point your relying party at:
 - Single-process, single-binary, single-file deployment
 - Built on Rust 1.95 (MSRV; install via `rustup` if your distro's Rust is
   older) with `unsafe_code = "forbid"` enforced workspace-wide
-- **Three operator roles:** admin (full control), auditor (read-only across
+- **Three operator roles:** administrator (full control), auditor (read-only across
   all admin surfaces), user (self-service only); role-change UI with
   last-admin safeguard
 - **Actionable dashboard:** Getting Started checklist for fresh instances;
-  action items surface admins without MFA, ageing signing keys, stuck email
-  outbox, and outstanding password resets
+  action items surface administrator or auditor accounts without two-factor
+  authentication, ageing signing keys, stuck email outbox, and outstanding
+  password resets
 - **Self-service app-access review:** users can see which OAuth clients hold
   a consent grant, when each was last used, and revoke any grant with
   immediate refresh-token invalidation
@@ -234,7 +235,7 @@ After setup, point your relying party at:
 | sui-id-i18n | Locale tables and Accept-Language negotiation | [![crates.io](https://img.shields.io/crates/v/sui-id-i18n?label=i18n)](https://crates.io/crates/sui-id-i18n) | [![Rust Documentation](https://docs.rs/sui-id-i18n/badge.svg?version=latest)](https://docs.rs/sui-id-i18n) | [![Dependency Status](https://deps.rs/crate/sui-id-i18n/latest/status.svg)](https://deps.rs/crate/sui-id-i18n) |
 | sui-id-shared | DTOs, typed ids, public error type | [![crates.io](https://img.shields.io/crates/v/sui-id-shared?label=shared)](https://crates.io/crates/sui-id-shared) | [![Rust Documentation](https://docs.rs/sui-id-shared/badge.svg?version=latest)](https://docs.rs/sui-id-shared) | [![Dependency Status](https://deps.rs/crate/sui-id-shared/latest/status.svg)](https://deps.rs/crate/sui-id-shared) |
 | sui-id-store | SQLite, migrations, column encryption, repositories | [![crates.io](https://img.shields.io/crates/v/sui-id-store?label=store)](https://crates.io/crates/sui-id-store) | [![Rust Documentation](https://docs.rs/sui-id-store/badge.svg?version=latest)](https://docs.rs/sui-id-store) | [![Dependency Status](https://deps.rs/crate/sui-id-store/latest/status.svg)](https://deps.rs/crate/sui-id-store) |
-| sui-id-web | Leptos SSR pages (login, setup, admin panel) | [![crates.io](https://img.shields.io/crates/v/sui-id-web?label=web)](https://crates.io/crates/sui-id-web) | [![Rust Documentation](https://docs.rs/sui-id-web/badge.svg?version=latest)](https://docs.rs/sui-id-web) | [![Dependency Status](https://deps.rs/crate/sui-id-web/latest/status.svg)](https://deps.rs/crate/sui-id-web) |
+| sui-id-web | Leptos SSR pages (login, setup, admin console) | [![crates.io](https://img.shields.io/crates/v/sui-id-web?label=web)](https://crates.io/crates/sui-id-web) | [![Rust Documentation](https://docs.rs/sui-id-web/badge.svg?version=latest)](https://docs.rs/sui-id-web) | [![Dependency Status](https://deps.rs/crate/sui-id-web/latest/status.svg)](https://deps.rs/crate/sui-id-web) |
 
 ## Documentation
 

@@ -29,6 +29,20 @@ optional CommonMark link title (`"..."` or `'...'`, e.g.
 a parenthesised title (`(title)`) is not supported, since the link regex
 below cannot distinguish it from the link's own closing parenthesis --
 the scanned set has none of either form as of this writing.
+
+Links are matched over the whole file, not line by line: this project's
+hard-wrapped prose routinely opens a link's ``[text]`` on one line and
+closes ``](target)`` on a later one, which a per-line scan never sees as
+a link at all (RFC 155 M-series audit, 2026-12-21). Fenced code blocks are
+excluded using CommonMark's own closing-fence rule -- same character,
+at least as long as the opening fence, and carrying no info string -- so
+a line that merely starts with a fence character deep inside a fenced
+example (itself showing a *shorter* or info-string-bearing fence) does
+not prematurely end the block.
+
+Headings may carry mdBook's explicit ``{#custom-id}`` anchor syntax; when
+present, that id is the heading's only valid anchor (mdBook does not also
+register the text-derived slug), matching mdBook's own behaviour.
 """
 
 from __future__ import annotations
@@ -39,8 +53,10 @@ import sys
 from pathlib import Path
 
 LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
-HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*$")
-FENCE_RE = re.compile(r"^(```|~~~)")
+HEADING_RE = re.compile(
+    r"^(#{1,6})\s+(.+?)\s*(?:\{#([A-Za-z0-9_-]+)\}\s*)?#*$"
+)
+FENCE_RE = re.compile(r"^(`{3,}|~{3,})(.*)$")
 SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 TITLE_RE = re.compile(r"""\s+(?:"[^"]*"|'[^']*')\s*$""")
 # CommonMark inline code span: a run of backticks, matching run to close.
@@ -48,6 +64,44 @@ TITLE_RE = re.compile(r"""\s+(?:"[^"]*"|'[^']*')\s*$""")
 # backticks are not read as links -- `^[a-z0-9](-?[a-z0-9])*$` otherwise parses
 # as [a-z0-9](-?[a-z0-9]) and reports a missing target of "-?[a-z0-9]".
 CODE_SPAN_RE = re.compile(r"(?P<ticks>`+)(?P<body>.*?)(?P=ticks)")
+
+
+def _fence_delimiter(line: str) -> tuple[str, int, str] | None:
+    """If `line` (stripped of leading/trailing whitespace) is a fence
+    delimiter, return (fence char, run length, trailing info string)."""
+    m = FENCE_RE.match(line.strip())
+    if not m:
+        return None
+    run = m.group(1)
+    return run[0], len(run), m.group(2).strip()
+
+
+def _blank_fenced_lines(lines: list[str]) -> list[str]:
+    """Return `lines` with every fenced code block's content -- including
+    its opening and closing delimiter lines -- replaced by an empty
+    string, so neither contributes headings or links. A line only closes
+    an open fence if it repeats the same character, is at least as long,
+    and carries no info string (CommonMark); anything else inside the
+    fence, fence-delimiter-shaped or not, stays fenced."""
+    out: list[str] = []
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+    for line in lines:
+        delim = _fence_delimiter(line)
+        if not in_fence:
+            if delim is not None:
+                fence_char, fence_len, _info = delim
+                in_fence = True
+                out.append("")
+            else:
+                out.append(line)
+            continue
+        # Inside a fence.
+        if delim is not None and delim[0] == fence_char and delim[1] >= fence_len and delim[2] == "":
+            in_fence = False
+        out.append("")
+    return out
 
 
 def slugify(heading_text: str) -> str:
@@ -61,15 +115,16 @@ def slugify(heading_text: str) -> str:
 def extract_heading_slugs(path: Path) -> set[str]:
     slugs: set[str] = set()
     seen_counts: dict[str, int] = {}
-    in_fence = False
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if FENCE_RE.match(line):
-            in_fence = not in_fence
-            continue
-        if in_fence:
-            continue
+    lines = _blank_fenced_lines(path.read_text(encoding="utf-8").splitlines())
+    for line in lines:
         m = HEADING_RE.match(line)
         if not m:
+            continue
+        explicit_id = m.group(3)
+        if explicit_id:
+            # mdBook anchors the heading at exactly this id; the
+            # text-derived slug below is not also registered.
+            slugs.add(explicit_id)
             continue
         base = slugify(m.group(2))
         if base == "":
@@ -83,25 +138,43 @@ def extract_heading_slugs(path: Path) -> set[str]:
 
 def extract_links(path: Path) -> list[tuple[int, str]]:
     """Returns (1-based line number, raw target) for every inline link,
-    skipping fenced code blocks."""
+    skipping fenced code blocks. Matched over the whole file so a link
+    whose ``[text]`` opens on one line and whose ``](target)`` closes on
+    a later one is still found; the reported line is the one the link
+    starts on."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    blanked = _blank_fenced_lines(lines)
+    # Blank inline code spans line by line (spans do not cross fence
+    # boundaries, and in practice do not cross line boundaries either in
+    # this project's documents) so example syntax and backticked regexes
+    # are not read as links, while keeping each line's length so offsets
+    # still map back to the right line.
+    scanned = [CODE_SPAN_RE.sub(lambda m: " " * len(m.group(0)), line) for line in blanked]
+
+    # Cumulative character offset of the start of each line, as they will
+    # sit once joined with "\n", to map a whole-file match back to a line.
+    line_starts: list[int] = []
+    offset = 0
+    for line in scanned:
+        line_starts.append(offset)
+        offset += len(line) + 1
+    text = "\n".join(scanned)
+
     links: list[tuple[int, str]] = []
-    in_fence = False
-    for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-        if FENCE_RE.match(line):
-            in_fence = not in_fence
-            continue
-        if in_fence:
-            continue
-        # Blank out inline code spans, keeping the line's length so any future
-        # column reporting stays accurate. A link whose *text* contains a code
-        # span -- [`ROADMAP.md`](../ROADMAP.md), used widely here -- survives,
-        # because only the span's interior is cleared, never the brackets or
-        # the target.
-        scanned = CODE_SPAN_RE.sub(lambda m: " " * len(m.group(0)), line)
-        for m in LINK_RE.finditer(scanned):
-            target = m.group(1).strip()
-            target = TITLE_RE.sub("", target)
-            links.append((lineno, target))
+    for m in LINK_RE.finditer(text):
+        lineno = 1
+        for i, start in enumerate(line_starts):
+            if start <= m.start():
+                lineno = i + 1
+            else:
+                break
+        target = m.group(1).strip()
+        target = TITLE_RE.sub("", target)
+        # A target does not legitimately contain whitespace; collapsing it
+        # away (rather than just `.strip()`-ing the ends) is what makes a
+        # target whose closing `)` sits on a later line resolve correctly.
+        target = re.sub(r"\s+", "", target)
+        links.append((lineno, target))
     return links
 
 

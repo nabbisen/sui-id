@@ -129,7 +129,7 @@ File paths for the database and the master key.
 
 > **Backup note.** A complete backup is two files: `db_path` + `key_file`.
 > The built-in `sui-id backup` command creates an encrypted archive
-> containing both. See [operators.md](../../docs/src/guides/operators.md#backup-and-restore).
+> containing both. See [the backup and restore guide](../../docs/src/guides/operators/backup-and-restore.md).
 
 ---
 
