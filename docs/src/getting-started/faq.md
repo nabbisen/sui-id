@@ -29,9 +29,9 @@ The tar file contains the master key. For a backup that leaves the host's
 trust boundary, add `--encrypt`. See the
 [deployment guide](../guides/deployment.md#9-backups).
 
-## A user lost their MFA device. What do I do?
+## A user lost their two-factor authentication device. What do I do?
 
-1. Go to **Admin panel → Users**.
+1. Go to **Admin console → Users**.
 2. Click the user's username to open the user detail page.
 3. Click **Reset MFA**. This removes TOTP and all passkeys.
 4. The user can re-enrol at their next sign-in.
@@ -40,7 +40,7 @@ The reset is logged in the audit log.
 
 ## How do I rotate the signing key?
 
-Go to **Admin panel → Signing keys → Rotate signing key**.
+Go to **Admin console → Signing keys → Rotate signing key**.
 
 Rotation issues a new key and retires the current one. Retired keys remain
 published in JWKS so tokens issued under them continue to verify until they
@@ -99,5 +99,5 @@ security vulnerability. Options:
 1. If SMTP is configured, use the forgot-password flow.
 2. Otherwise, restore from a backup taken before the password was lost.
 
-No admin can reset another user's password today: neither the admin panel
-nor the CLI has that action.
+No administrator can reset another user's password today: neither the admin
+console nor the CLI has that action.
