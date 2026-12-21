@@ -209,7 +209,7 @@ pub fn render_settings_authentication(
                             t.help_about_min_length.to_string(),
                             t.help_min_length_body,
                             concat!(
-                                crate::github_doc_url!("docs/src/guides/operators.md"),
+                                crate::github_doc_url!("docs/src/guides/operators/self-service-security.md"),
                                 "#password-minimum-length",
                             ),
                         )}
@@ -237,8 +237,8 @@ pub fn render_settings_authentication(
                             t.help_about_two_step.to_string(),
                             t.help_two_step_body,
                             concat!(
-                                crate::github_doc_url!("docs/src/guides/operators.md"),
-                                "#multi-factor-authentication",
+                                crate::github_doc_url!("docs/src/guides/operators/authentication-hardening.md"),
+                                "#two-factor-authentication",
                             ),
                         )}
                     </h3>

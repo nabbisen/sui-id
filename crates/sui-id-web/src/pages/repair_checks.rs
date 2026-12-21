@@ -412,7 +412,11 @@ fn every_help_block_is_at_most_three_sentences() {
 /// lowercase, drop everything but letters/digits/spaces/hyphens, spaces
 /// become hyphens).
 /// How many `#anchor`s follow a `github_doc_url!` call today (Q4's review).
-const ANCHORS_EXPECTED: usize = 12;
+/// The operators-split fix (0.100.0) added one (the session-limits help,
+/// to `configuration.md#security`, no operator page covering it) and
+/// dropped two whose anchor only restated the target page's own title
+/// (signing-key-rotation.md, backup-and-restore.md): 12 - 2 + 1 = 11.
+const ANCHORS_EXPECTED: usize = 11;
 
 #[test]
 fn every_learn_more_link_resolves() {

@@ -123,7 +123,7 @@ pub fn render_signing_keys(
                             empty_state(
                                 t.empty_signing_keys,
                                 Some((
-                                    crate::github_doc_url!("docs/src/guides/operators.md"),
+                                    crate::github_doc_url!("docs/src/guides/operators/signing-key-rotation.md"),
                                     t.empty_signing_keys_cta,
                                 )),
                             )
@@ -162,10 +162,7 @@ pub fn render_signing_keys(
                                     (t.help_rotation_body)(
                                         sui_id_store::repos::signing_keys::JWKS_MAX_AGE_SECS / 60,
                                     ),
-                                    concat!(
-                                        crate::github_doc_url!("docs/src/guides/operators.md"),
-                                        "#signing-key-rotation",
-                                    ),
+                                    crate::github_doc_url!("docs/src/guides/operators/signing-key-rotation.md"),
                                 )}
                             </h3>
                             <div class="card__footer">

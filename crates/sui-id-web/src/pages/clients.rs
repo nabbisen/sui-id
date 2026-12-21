@@ -524,7 +524,7 @@ fn render_app_form(data: AppFormData, t: &'static sui_id_i18n::Strings) -> impl 
                         t.help_about_redirect_uri.to_string(),
                         t.help_redirect_uri_body,
                         concat!(
-                            crate::github_doc_url!("docs/src/guides/operators.md"),
+                            crate::github_doc_url!("docs/src/guides/operators/concepts.md"),
                             "#how-a-redirect-uri-is-matched",
                         ),
                     )}
@@ -563,7 +563,7 @@ fn render_app_form(data: AppFormData, t: &'static sui_id_i18n::Strings) -> impl 
                             t.help_about_additional_scopes.to_string(),
                             t.help_additional_scopes_body,
                             concat!(
-                                crate::github_doc_url!("docs/src/guides/operators.md"),
+                                crate::github_doc_url!("docs/src/guides/operators/concepts.md"),
                                 "#what-allowed_scopes-controls",
                             ),
                         )}

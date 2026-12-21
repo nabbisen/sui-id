@@ -138,7 +138,7 @@ pub fn render_federation_providers(
                                                     t.help_about_requires_review.to_string(),
                                                     t.help_requires_review_body,
                                                     concat!(
-                                                        crate::github_doc_url!("docs/src/guides/operators.md"),
+                                                        crate::github_doc_url!("docs/src/guides/operators/external-identity.md"),
                                                         "#federated-sign-in-upstream-oidc",
                                                     ),
                                                 )}
