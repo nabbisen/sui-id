@@ -30,7 +30,9 @@ fn argon2_sample_count() -> u64 {
 async fn a_correct_verification_observes_one_argon2_sample() {
     let _guard = LOCK.lock().await;
     ensure_global_metrics();
-    let phc = hash_password("correct horse battery staple").await.expect("hash");
+    let phc = hash_password("correct horse battery staple")
+        .await
+        .expect("hash");
 
     let before = argon2_sample_count();
     verify_password("correct horse battery staple", &phc)
@@ -48,7 +50,9 @@ async fn a_correct_verification_observes_one_argon2_sample() {
 async fn a_wrong_password_still_observes_one_argon2_sample() {
     let _guard = LOCK.lock().await;
     ensure_global_metrics();
-    let phc = hash_password("correct horse battery staple").await.expect("hash");
+    let phc = hash_password("correct horse battery staple")
+        .await
+        .expect("hash");
 
     let before = argon2_sample_count();
     let err = verify_password("wrong password", &phc).await;

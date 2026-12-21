@@ -8,9 +8,9 @@
 //! concurrently on the same shared counters would corrupt each other's
 //! delta.
 
-use super::*;
 use super::login::a_pending_session;
 use super::refresh::{a_successor, seed_family};
+use super::*;
 use sui_id_shared::ids::PendingMfaId;
 
 static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -101,9 +101,15 @@ async fn l02_totp_proof_does_not_count_signin_passkey() {
     let session = a_pending_session(user_id);
     let before = signin_passkey_count();
 
-    complete_second_factor(&db, pending_id, session, SecondFactorProof::Totp { step: 1 }, None)
-        .await
-        .expect("complete");
+    complete_second_factor(
+        &db,
+        pending_id,
+        session,
+        SecondFactorProof::Totp { step: 1 },
+        None,
+    )
+    .await
+    .expect("complete");
 
     assert_eq!(
         signin_passkey_count(),
@@ -228,9 +234,16 @@ async fn u02_disable_user_with_a_refresh_token_counts_token_revoked_admin() {
     let (user_id, _client_id, _family, _hash) = seed_family(&db).await;
     let before = token_revoked_count(crate::metrics::revoke_reason::ADMIN);
 
-    disable_user(&db, admin, session, user_id, None, t + TimeDelta::seconds(7))
-        .await
-        .expect("disable");
+    disable_user(
+        &db,
+        admin,
+        session,
+        user_id,
+        None,
+        t + TimeDelta::seconds(7),
+    )
+    .await
+    .expect("disable");
 
     assert_eq!(
         token_revoked_count(crate::metrics::revoke_reason::ADMIN),
@@ -325,4 +338,3 @@ async fn record_counts_forgot_password_requested() {
         "one accepted request must count exactly one"
     );
 }
-
