@@ -557,7 +557,7 @@ runs no migration, so no pre-migration snapshot is taken.
 
 **`sui-id admin rotate-key` now refuses when the current key came from
 `SUI_ID_MASTER_KEY`** — see the operator guide's [*Rotating the master
-key*](operators.md#rotating-the-master-key).
+key*](operators/master-key.md#rotating-the-master-key).
 
 **Rotation is now durable against a power loss, except between its two
 renames** — see the operator guide's [*Recovering an interrupted

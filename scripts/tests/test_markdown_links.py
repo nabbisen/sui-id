@@ -206,6 +206,63 @@ class MarkdownLinksTest(unittest.TestCase):
             )
             self.assertIn("does-not-exist.md", result.stdout + result.stderr)
 
+    def test_link_wrapped_across_lines_is_still_found(self):
+        """RFC 155 M-series audit, 2026-12-21: a per-line scan never sees a
+        link whose `[text]` opens on one line and whose `](target)` closes
+        on a later one -- common in this project's hard-wrapped prose -- so
+        it is never validated at all. Confirmed against the old per-line
+        `extract_links` (reverted locally, not kept): it reported 0 links
+        for this fixture and exited 0, silently passing a broken target."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "source.md").write_text(
+                "# Source\n\n"
+                "See [the long link\ntext](./does-not-exist.md) for more.\n"
+            )
+            result = run_checker(root, "source.md")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("does-not-exist.md", result.stdout + result.stderr)
+
+    def test_fence_closing_delimiter_must_match_and_carry_no_info_string(self):
+        """A line that merely starts with a fence character while already
+        inside a fenced block -- here, a *shorter* fence with trailing text,
+        which CommonMark never treats as a close -- must not end the block
+        early and expose the link after it to the bare per-line fence
+        toggle this replaced."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "source.md").write_text(
+                "# Source\n\n"
+                "````\n"
+                "```text not a close: shorter and has an info string\n"
+                "[inside fence](./does-not-exist.md)\n"
+                "````\n"
+            )
+            result = run_checker(root, "source.md")
+            self.assertEqual(
+                result.returncode, 0, msg=result.stdout + result.stderr
+            )
+
+    def test_explicit_heading_id_is_the_only_valid_anchor(self):
+        """mdBook's `{#custom-id}` syntax: the heading's only anchor is the
+        explicit id, not a slug of its full text (which, before this fix,
+        included the literal `{#...}` suffix and so matched nothing real).
+        Confirmed against the old `HEADING_RE` (reverted locally, not kept):
+        it reported `bad anchor: #backup-restore not found`, a false
+        positive on a link that was always correct."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "target.md").write_text(
+                "# Target\n\n### `sui-id backup restore` {#backup-restore}\n"
+            )
+            (root / "source.md").write_text(
+                "# Source\n\n[restore](./target.md#backup-restore)\n"
+            )
+            result = run_checker(root, "source.md", "target.md")
+            self.assertEqual(
+                result.returncode, 0, msg=result.stdout + result.stderr
+            )
+
     def test_missing_target_argument_errors(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
