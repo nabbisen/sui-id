@@ -676,9 +676,10 @@ jobs:
             --data-urlencode "from_address=release-check@example.org" \
             --data-urlencode "base_url=$BASE"
 
-          # Prove alice actually reaches the console -- a discarded
-          # response here would "pass" even if the non-admin test user
-          # were refused: check the redirect and the session cookie
+          # Prove alice, who is not an administrator, actually signs in to
+          # her own account page -- next=/me/security sends her there, not
+          # to the console. A discarded response here would "pass" even if
+          # she were refused: check the redirect and the session cookie
           # explicitly, not just that curl itself didn't error.
           login_headers=$(curl -s -o /dev/null -D - "$BASE/admin/login" \
             --data-urlencode "username=alice" \
