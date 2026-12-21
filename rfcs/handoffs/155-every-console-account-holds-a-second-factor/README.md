@@ -40,11 +40,13 @@
 - **G3 and G4 fold into P1 before it lands**, 2026-12-21 (`@nabbisen`: *"Accepted."*). [Dispatched](0.100.0-error-page-language-g3-g4-2026-12-21.md).
 - **P1 landed 2026-12-21** (`f19c1448`), after G3 and G4 were [checked](0.100.0-error-page-language-landing-2026-12-21.md);
   RFC 042 amended.
+- **The documentation audit returned 2026-12-21** (six commits, `4577d509`). [Checked](0.100.0-documentation-audit-check-2026-12-21.md):
+  most holds; G1 to G7 before it lands (G10b fails on the branch; retired audit events on five pages).
 
 **Whose turn it is:**
-- **The implementation role's:** [the documentation audit](0.100.0-documentation-audit-series-2026-12-16.md),
-  resuming now, from `main`.
-- **The architect's:** the audit's review; at the cut, the [series landing record](0.100.0-rfc-155-landing-2026-12-19.md)'s
+- **The implementation role's:** [G1 to G7](0.100.0-documentation-audit-check-2026-12-21.md) on `docs/0.100.0-audit`.
+  **They can start now.**
+- **The architect's:** the audit's landing; at the cut, the [series landing record](0.100.0-rfc-155-landing-2026-12-19.md)'s
   §3 items and RFC 155's closure assessment.
 
 ## Documents
@@ -61,6 +63,7 @@
 | [`0.100.0-rfc-155-commit1-interim-review-2026-12-16.md`](0.100.0-rfc-155-commit1-interim-review-2026-12-16.md) | **Interim check of commit 1**: holds; F1 (TOTP step chooser), F2 (the 63 no-factor callers), F3, P1 |
 | [`0.100.0-rfc-155-commit1-blocker-answer-2026-12-15.md`](0.100.0-rfc-155-commit1-blocker-answer-2026-12-15.md) | **The answer to the commit 1 blocker**: commit 1 verified without the check; refusals split by cause (H1) |
 | [`0.100.0-authorize-locale-landing-2026-12-20.md`](0.100.0-authorize-locale-landing-2026-12-20.md) | **The authorize repair's landing**: G1 to G3 hold; `c1c61079` on `main` |
+| [`0.100.0-documentation-audit-check-2026-12-21.md`](0.100.0-documentation-audit-check-2026-12-21.md) | **The documentation audit's check**: the split is a move; G1 (the link checker), G2 to G7 |
 | [`0.100.0-error-page-language-landing-2026-12-21.md`](0.100.0-error-page-language-landing-2026-12-21.md) | **P1's landing**: G3 and G4 hold; `f19c1448` on `main`; RFC 042 amended |
 | [`0.100.0-error-page-language-g3-g4-2026-12-21.md`](0.100.0-error-page-language-g3-g4-2026-12-21.md) | **G3 and G4's dispatch**: remove `.with_lang`; the mark crate-internal; one new e2e test at a former `.with_lang` site |
 | [`0.100.0-error-page-language-philosophy-check-2026-12-21.md`](0.100.0-error-page-language-philosophy-check-2026-12-21.md) | **B against the philosophy**: holds for people; G3 (one way to set an error page's language) and G4 (the mark crate-internal), with a [reference diff](0.100.0-error-page-language-g3-g4-prototype-2026-12-21.diff) |
