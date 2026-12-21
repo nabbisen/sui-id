@@ -337,7 +337,7 @@ pub fn render_dashboard(
                                     {t.dashboard_gs_step5}
                                     " — "
                                     <a href=concat!(
-                                        crate::github_doc_url!("docs/src/guides/operators.md"),
+                                        crate::github_doc_url!("docs/src/guides/operators/external-identity.md"),
                                         "#federated-sign-in-upstream-oidc",
                                     )>
                                         {t.help_learn_more}
@@ -397,7 +397,7 @@ pub fn render_dashboard(
                                             {text}
                                             " "
                                             <a href=concat!(
-                                                crate::github_doc_url!("docs/src/guides/operators.md"),
+                                                crate::github_doc_url!("docs/src/guides/operators/master-key.md"),
                                                 "#rotating-the-master-key",
                                             )>
                                                 {t.help_learn_more}

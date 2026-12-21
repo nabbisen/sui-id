@@ -116,7 +116,7 @@ pub fn render_audit(
                     t.help_about_chain_check.to_string(),
                     t.help_chain_check_body,
                     concat!(
-                        crate::github_doc_url!("docs/src/guides/operators.md"),
+                        crate::github_doc_url!("docs/src/guides/operators/logging-and-audit.md"),
                         "#audit-log-integrity",
                     ),
                 )}

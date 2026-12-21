@@ -88,7 +88,7 @@ pub fn render_settings_email(
                             t.help_about_smtp_tls.to_string(),
                             t.help_smtp_tls_body,
                             concat!(
-                                crate::github_doc_url!("docs/src/guides/operators.md"),
+                                crate::github_doc_url!("docs/src/guides/operators/email.md"),
                                 "#configuring-smtp",
                             ),
                         )}

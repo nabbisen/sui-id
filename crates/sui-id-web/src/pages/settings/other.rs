@@ -73,10 +73,7 @@ pub fn render_settings_other(
                             t,
                             t.help_about_storage_paths.to_string(),
                             t.help_storage_paths_body,
-                            concat!(
-                                crate::github_doc_url!("docs/src/guides/operators.md"),
-                                "#backup-and-restore",
-                            ),
+                            crate::github_doc_url!("docs/src/guides/operators/backup-and-restore.md"),
                         )}
                     </h3>
                     <div class="table-wrap">

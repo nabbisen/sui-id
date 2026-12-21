@@ -14,8 +14,8 @@
 //!
 //! The CLI subcommand is still `sui-id admin rotate-key`; the old key
 //! file is renamed to `<name>.bak.<ISO timestamp>` by `cli.rs` after
-//! K07 commits. See `docs/src/guides/operators.md`'s "Rotating the
-//! master key" section for the operator-facing procedure.
+//! K07 commits. See `docs/src/guides/operators/master-key.md`'s
+//! "Rotating the master key" section for the operator-facing procedure.
 
 use crate::errors::{CoreError, CoreResult};
 use sui_id_store::crypto::{MasterKey, open, seal};

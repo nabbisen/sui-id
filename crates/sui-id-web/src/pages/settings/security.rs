@@ -57,7 +57,10 @@ pub fn render_settings_security(
                         t,
                         t.help_about_session_limits.to_string(),
                         t.help_session_limits_body,
-                        crate::github_doc_url!("docs/src/guides/operators.md"),
+                        concat!(
+                            crate::github_doc_url!("docs/src/reference/configuration.md"),
+                            "#security",
+                        ),
                     )}
                 </h2>
                 <p class="muted">
@@ -124,7 +127,7 @@ pub fn render_settings_security(
                             t.help_about_lockout.to_string(),
                             t.help_lockout_body,
                             concat!(
-                                crate::github_doc_url!("docs/src/guides/operators.md"),
+                                crate::github_doc_url!("docs/src/guides/operators/authentication-hardening.md"),
                                 "#account-lockout",
                             ),
                         )}
