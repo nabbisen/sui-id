@@ -44,10 +44,15 @@ A few counters and gauges are worth reading precisely, not just by name:
 - `sui_id_token_revoked_total` counts **tokens**, not revocation events --
   revoking a family of five refresh tokens in one call adds five, not one.
   Its `reason` label is exactly one of `logout`, `admin`,
-  `theft_detected`, or `expired_gc`. A client revoking its own token via
-  `POST /oauth2/revoke` (RFC 7009) fits none of these four and is
-  deliberately **not** counted here -- that endpoint has no metric of its
-  own today.
+  `theft_detected`, or `expired_gc`. Three real revocations fit none of
+  these four, and are deliberately **not** counted here -- none of them
+  gets a label value of its own today:
+  - completing a password reset from the forgot-password email revokes
+    the account's other sessions and refresh tokens, as a side effect of
+    the reset, not of signing out;
+  - revoking an application's access from your own account page revokes
+    whatever refresh tokens that application was holding;
+  - a client revoking its own token via `POST /oauth2/revoke` (RFC 7009).
 - `sui_id_forgot_password_requested_total` counts every accepted
   `/forgot-password` submission, whether or not the address turns out to
   belong to a real account -- by design, so the counter itself can never
