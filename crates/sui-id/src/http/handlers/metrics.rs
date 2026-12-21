@@ -53,6 +53,45 @@ pub async fn metrics_get(
         return Err(StatusCode::UNAUTHORIZED);
     }
 
+    // ── RFC 006 A1: the two gauges, computed fresh for this scrape ─────────────
+    //
+    // Set from the database right before `gather()` below, so the value is
+    // never older than this request — no background task updates them. A
+    // database error on either is logged and the scrape still serves every
+    // other metric; the two gauges just keep their last-known value (0 if
+    // this is the first scrape).
+
+    match sui_id_store::repos::server_settings::get(&app.db).await {
+        Ok(settings) => {
+            match sui_id_store::repos::sessions::count_active_total(
+                &app.db,
+                app.clock.now(),
+                settings.idle_session_timeout_secs,
+            )
+            .await
+            {
+                Ok(n) => metrics.set_active_sessions(n as i64),
+                Err(e) => tracing::error!(error = %e, "metrics: active-session gauge read failed"),
+            }
+        }
+        Err(e) => tracing::error!(error = %e, "metrics: active-session gauge read failed"),
+    }
+
+    match sui_id_store::repos::signing_keys::list_published(&app.db).await {
+        Ok(keys) => {
+            let now = app.clock.now();
+            let (mut active, mut retired) = (0i64, 0i64);
+            for k in &keys {
+                match sui_id_store::repos::signing_keys::derive_state(&keys, k.id, now) {
+                    sui_id_shared::api::SigningKeyState::Retired { .. } => retired += 1,
+                    _ => active += 1,
+                }
+            }
+            metrics.set_signing_keys(active, retired);
+        }
+        Err(e) => tracing::error!(error = %e, "metrics: signing-key gauge read failed"),
+    }
+
     // ── Gather and encode ─────────────────────────────────────────────────────
 
     let encoder = TextEncoder::new();

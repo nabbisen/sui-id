@@ -676,9 +676,33 @@ jobs:
             --data-urlencode "from_address=release-check@example.org" \
             --data-urlencode "base_url=$BASE"
 
-          curl -s -o /dev/null "$BASE/admin/login" \
+          # Prove alice, who is not an administrator, actually signs in to
+          # her own account page -- next=/me/security sends her there, not
+          # to the console. A discarded response here would "pass" even if
+          # she were refused: check the redirect and the session cookie
+          # explicitly, not just that curl itself didn't error.
+          login_headers=$(curl -s -o /dev/null -D - "$BASE/admin/login" \
             --data-urlencode "username=alice" \
-            --data-urlencode "password=alice-release-check-pw"
+            --data-urlencode "password=alice-release-check-pw" \
+            --data-urlencode "next=/me/security")
+          login_status=$(printf '%s' "$login_headers" | awk 'NR==1{print $2}')
+          if [ "$login_status" != "303" ]; then
+            echo "::error::alice's sign-in expected 303, got '$login_status'" >&2
+            printf '%s\n' "$login_headers" >&2
+            exit 1
+          fi
+          login_location=$(printf '%s' "$login_headers" \
+            | grep -i '^location:' | tr -d '\r' | awk '{print $2}')
+          if [ "$login_location" != "/me/security" ]; then
+            echo "::error::alice's sign-in expected Location: /me/security, got '$login_location'" >&2
+            printf '%s\n' "$login_headers" >&2
+            exit 1
+          fi
+          if ! printf '%s' "$login_headers" | grep -i '^set-cookie:' | grep -q 'sui_id_session='; then
+            echo "::error::alice's sign-in did not set sui_id_session" >&2
+            printf '%s\n' "$login_headers" >&2
+            exit 1
+          fi
 
           csrf2=$(curl -sL -c "$JAR" -b "$JAR" "$BASE/me/security" \
             | grep -o 'name="_csrf"[^>]*value="[^"]*"' | head -1 \

@@ -2,7 +2,7 @@ use super::*;
 
 // ── T04/T09 — refresh-token rotation and initial issuance ───────
 
-async fn seed_family(
+pub(super) async fn seed_family(
     db: &Database,
 ) -> (UserId, ClientId, FamilyId, sui_id_shared::RefreshTokenHash) {
     let user = a_user();
@@ -35,7 +35,7 @@ async fn seed_family(
     (user.id, client.id, family, hash)
 }
 
-fn a_successor(
+pub(super) fn a_successor(
     user_id: UserId,
     client_id: ClientId,
     family: FamilyId,

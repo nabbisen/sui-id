@@ -6,7 +6,11 @@
 
 use super::*;
 
-async fn seed_client_with_tokens(db: &Database, n: usize, initially_disabled: bool) -> ClientId {
+pub(super) async fn seed_client_with_tokens(
+    db: &Database,
+    n: usize,
+    initially_disabled: bool,
+) -> ClientId {
     let user = a_user();
     repos::users::create(db, &user).await.expect("create user");
     let mut client = a_client();

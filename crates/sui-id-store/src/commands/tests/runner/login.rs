@@ -16,7 +16,7 @@ fn a_shadow() -> crate::repos::users::LdapShadowData {
     }
 }
 
-fn a_pending_session(user_id: UserId) -> crate::models::SessionRow {
+pub(super) fn a_pending_session(user_id: UserId) -> crate::models::SessionRow {
     // One clock read: a session is never signed in after it was created.
     let now = Utc::now();
     crate::models::SessionRow {
@@ -43,7 +43,7 @@ fn a_pending_mfa_row(user_id: UserId) -> crate::models::LoginPendingMfaRow {
     }
 }
 
-async fn user_with_confirmed_totp(db: &Database) -> UserId {
+pub(super) async fn user_with_confirmed_totp(db: &Database) -> UserId {
     let user = a_user();
     repos::users::create(db, &user).await.expect("create user");
     repos::user_totp::upsert_pending(db, user.id, b"totp-secret-placeholder")

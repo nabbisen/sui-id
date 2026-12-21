@@ -58,7 +58,12 @@ pub async fn record(
         )?;
         Ok(())
     })
-    .await
+    .await?;
+    // RFC 006: every accepted request, whether or not the address is known.
+    if let Some(m) = crate::global_metrics() {
+        m.forgot_password_requested();
+    }
+    Ok(())
 }
 
 /// Claim the oldest pending row and mark it `processing`. `None` if the

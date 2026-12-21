@@ -170,15 +170,22 @@ pub async fn revoke(db: &Database, id: &RefreshTokenId) -> StoreResult<()> {
     .await
 }
 
+/// The only production caller is `sui_id_core::session::logout_user`
+/// (RFC 006 `token_revoked`, reason `logout`).
 pub async fn revoke_all_for_user(db: &Database, user_id: UserId) -> StoreResult<usize> {
-    db.with_conn(move |conn| {
-        let n = conn.execute(
-            "UPDATE refresh_tokens SET revoked_at = ?1 WHERE user_id = ?2 AND revoked_at IS NULL",
-            params![Utc::now(), user_id.to_string()],
-        )?;
-        Ok(n)
-    })
-    .await
+    let n = db
+        .with_conn(move |conn| {
+            let n = conn.execute(
+                "UPDATE refresh_tokens SET revoked_at = ?1 WHERE user_id = ?2 AND revoked_at IS NULL",
+                params![Utc::now(), user_id.to_string()],
+            )?;
+            Ok(n)
+        })
+        .await?;
+    if let Some(m) = crate::global_metrics() {
+        m.token_revoked(crate::metrics::revoke_reason::LOGOUT, n as i64);
+    }
+    Ok(n)
 }
 
 /// Same as [`revoke_all_for_user`] but runs inside a caller-owned

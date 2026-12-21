@@ -287,9 +287,13 @@ impl Metrics {
         self.token_issued_total.with_label_values(&[kind]).inc();
     }
 
-    /// Record a token revocation.  Use the constants in [`revoke_reason`].
-    pub fn token_revoked(&self, reason: &str) {
-        self.token_revoked_total.with_label_values(&[reason]).inc();
+    /// Record `count` tokens revoked for one `reason` (one revocation,
+    /// e.g. a bulk logout, can revoke more than one token). Use the
+    /// constants in [`revoke_reason`].
+    pub fn token_revoked(&self, reason: &str, count: i64) {
+        self.token_revoked_total
+            .with_label_values(&[reason])
+            .inc_by(count as u64);
     }
 
     /// Record an MFA factor enrolment.  Use the constants in [`mfa_kind`].

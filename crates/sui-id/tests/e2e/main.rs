@@ -56,6 +56,7 @@ mod me_security;
 mod metrics_boundary;
 mod metrics_listener;
 mod metrics_session_validity;
+mod metrics_wiring;
 mod mfa;
 mod n2b_account_menu;
 mod n2b_signed_out;
