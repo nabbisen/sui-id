@@ -62,12 +62,17 @@ See the [`0.100.0` CHANGELOG
 entry](https://github.com/nabbisen/sui-id/blob/0.100.0/CHANGELOG.md#01000--2026-12-22).
 
 **Every admin or auditor account needs two-factor authentication to use the
-admin console.** Check *Overview → Dashboard* before upgrading — it already
-warns about any account that lacks one. Such an account can still sign in
-after upgrading, but every console page and command — local, directory,
-and federated alike — refuses it, landing it on its own account page to set
-up a factor first. Set one up for any such account before or immediately
-after upgrading, so it is not locked out of the admin console.
+admin console.** On the version you are upgrading from, *Overview →
+Dashboard* warns about an administrator account with none, but not an
+auditor account: check *Users* instead, where the *MFA* column shows `Off`
+for an account with none; open any such account's own page and check its
+*Access role* — an account whose role is *Auditor* needs two-factor
+authentication too. Such an account can still sign in after upgrading, but
+every console page and command — local, directory, and federated alike —
+refuses it, landing it on its own account page to set up two-factor
+authentication first. Ask the account's holder to set it up, on their own
+account page, before or immediately after upgrading, so they are not locked
+out of the admin console.
 
 **The setup wizard asks only for the administrator account** (welcome →
 admin → done). The server's default language and its HIBP breach-password
@@ -81,7 +86,8 @@ does.
 **What else you may notice:**
 
 - Several `/metrics` counters and gauges, and the admin console's dashboard
-  active-session count, start moving instead of reading `0`; see the
+  active-session count, start reporting what they name; an alert built on
+  one of them can start to fire. See the
   [monitoring guide](operators/monitoring.md).
 - Error pages follow the account's own language (or a browser preference)
   rather than Japanese, whatever the server's default.
@@ -89,7 +95,8 @@ does.
 
 Migration `0064` drops `server_settings.first_run_session_id`, the column
 migration `0063` added for the setup-wizard steps this release removes; it
-held no data of yours, only in-flight wizard state.
+held no data of yours, only in-flight wizard state. There is nothing to do
+about it.
 
 ### v0.99.x
 

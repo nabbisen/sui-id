@@ -9,10 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.100.0] — 2026-12-22
 
-**Added:** two warnings about losing two-factor authentication. **Changed:** a shorter setup wizard; the
-operator's guide, split further. **Removed:** two wizard steps. **Fixed:** silent confirmations, wrong-language
-pages, ten dead metrics, SMTP-off mail. **Security:** two-factor authentication for the admin console; a
-bounded SMTP session.
+**Added:** warnings before an administrator or auditor goes without two-factor authentication. **Changed:** a shorter
+setup wizard. **Removed:** its language and breach-check steps. **Fixed:** confirmations, page languages, metrics, and
+mail with SMTP off. **Security:** the admin console requires two-factor authentication; SMTP sessions are bounded.
 
 ### Added
 
@@ -43,24 +42,24 @@ bounded SMTP session.
   them. `/setup/lang` and `/setup/hibp` are now unconditional redirects to the admin console pages that own
   those settings.
 - **RFC 103 D6's own two-factor-authentication check on issuing a recovery link**, and its two refusal
-  strings. The admin console's door now holds the same requirement for every administrator command (see
-  [RFC 155](rfcs/accepted/155-every-console-account-holds-a-second-factor.md) D2).
+  strings. The admin console's door now holds the same requirement for every administrator command (RFC
+  155 D2).
 
 ### Fixed
 
-- **The "sign out this session," "sign out all other sessions," and "disable authenticator app" confirmations
-  now actually appear**, instead of submitting at once with no dialog shown in a real browser. The server's
-  Content-Security-Policy blocks an inline `onsubmit` attribute the same way it blocks an inline `<script>`
-  block, since each was added, at `0.47.0`.
+- **The account page asks for confirmation before it signs out a session, signs out all other sessions, or
+  disables the authenticator app.** The server's own Content-Security-Policy kept these dialogs from
+  appearing: the authenticator app's since `0.17.0`, the other two since `0.18.0`.
 - **The consent page, and the choose-account page `prompt=select_account` shows, followed the server's
   default language instead of the sign-in page's own order of account, browser, then server default.** The
   consent page had this since `0.39.0`, the choose-account page since `0.96.0`.
-- **Most error pages were shown in Japanese, whatever the person's own language and whatever the server's
-  default.** Since `0.40.0`, they now follow the same order every other page does: the account's own, then one
-  chosen earlier in this browser, then the browser's own, then the server default.
-- **Ten `/metrics` counters and gauges published without ever updating**, since `0.76.0`: nothing ever called
-  them, so each read `0` no matter what happened. See the
-  [monitoring guide](docs/src/guides/operators/monitoring.md) for which, and what each counts now.
+- **Most error pages were shown in Japanese since `0.40.0`, whatever the person's own language and the
+  server's default.** They follow the order every other page follows: the account's language, then one
+  chosen earlier in this browser, then the browser's preferred languages, then the server default.
+- **Metrics that `/metrics` defined but never updated, since `0.76.0`, report what they name:** passkey
+  sign-ins, token revocations, two-factor authentication enrolments, recovery-code use, forgot-password
+  requests, failed email deliveries, active sessions, signing keys, HTTP latency and Argon2id verification
+  time. The [monitoring guide](docs/src/guides/operators/monitoring.md) describes each.
 - **The admin console's dashboard showed `0` active sessions, always, since `0.36.0`** — its query named a
   column the sessions table never had. It now counts sessions that are not revoked, expired, or idle past the
   idle timeout.
@@ -79,8 +78,6 @@ bounded SMTP session.
   155 D1/D2/D5).
 - **Each SMTP session — for a send, or for the settings page's connection test — is bounded to 30 seconds.**
   A queued send that reaches the bound fails, and the outbox retries it the same as any other failed send.
-
----
 
 ## Older releases
 
