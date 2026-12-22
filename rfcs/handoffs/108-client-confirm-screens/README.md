@@ -1,13 +1,20 @@
 # Confirm screens for client disable and secret rotation; stop putting the secret in a URL
 
+> **2026-12-23: Accepted, and re-specified.** The specification is now [the RFC](../../accepted/108-client-confirm-screens.md). Where the text below differs, the
+> RFC holds; the text below is the package as written in September. Defect 2 was fixed by RFC 122.
+
+| `0.101.0` record | What it is |
+|---|---|
+| [Stage 1 dispatch](0.101.0-stage-1-dispatch-2026-12-23.md) | **for the implementation role: start here** |
+| [Scope](cycle-and-0.101.0-scope-2026-12-23.md) | what was decided, the check after it (§8), and one open question (§9) |
+| [Design review record](design-review-2026-12-23.md) | who reviewed RFCs 106, 108 and 109, and what changed |
+| [Evidence](evidence-0.101.0/README.md) | the scripts behind the measurements |
+
 **Authorized by.** [`ROADMAP.md`](../../../ROADMAP.md) §Non-RFC work packages. Owner
 authorization, 2026-09-16. This package implements a contract the shipped
 RFCs 030 and 059 already set out: every dangerous operation has a confirm
 screen.
 **Implementer.** Mid-capability model. **Baseline.** `9f6acdb` or later.
-
-**2026-12-23.** Defects 1 and 3 are still in `0.100.0`, measured; defect 2 was fixed by RFC 122. The
-[proposed `0.101.0` scope](cycle-and-0.101.0-scope-2026-12-23.md) takes this up, widened. Not decided yet.
 
 ## The defects
 

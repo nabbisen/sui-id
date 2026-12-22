@@ -1,6 +1,8 @@
 # `0.101.0`: proposed scope
 
-**Proposed.** 2026-12-23, by the architect. Nothing here is decided until §7 is answered.
+**Decided.** `@nabbisen`, 2026-12-23, on §7: *"Accepted as recommended. Verify carefully it matches my fundamental philosophy."* Q1, Q2 and Q3 are each as
+recommended. **§1 to §7 stand as they were when he answered. §8 corrects them, and where they differ, §8 and the RFCs
+hold.** §9 is still open.
 
 **In one sentence:** every control sui-id offers does what it says, a verified backup restores, and one request keeps one
 ID in the logs.
@@ -139,3 +141,49 @@ need it.
 | Q3 | Delivery | three stages, each reviewed and landed; stage 1 first. If stage 2 or 3 is late, `0.101.0` ships without it | a `0.100.1` with the three buttons alone, then the rest. People get those sooner, for a second release's preparation and checks |
 
 *"As recommended"* answers all three.
+
+## §8: the check after the decision
+
+Made on 2026-12-23, by walking each proposed fix as the person who will use it, on the running `0.100.0`. **The direction
+holds. The proposal as written did not: ten corrections.**
+
+**Three where the proposal was wrong:**
+
+| | What the proposal said | What is true | Now |
+|---|---|---|---|
+| **V1** | §4's four fixes make *a verified backup restore* | **they would not have.** After a crash, `restore --force` leaves the old database's log beside the new file. `restore` reports success, the database is corrupt, and the server starts on it. With the old log removed first, the same restore is clean | RFC 106 B3, D3 |
+| **V2** | *"Endpoints that applications call keep their protocol's error format"* | they have none for a request they cannot read: 422 or 415, in plain text, from token, revoke and introspect | RFC 108 C8 |
+| **V3** | removing one field repairs *Sign out all other sessions* | it would work, and say nothing: the message is dropped on the way, as three others are. After the identity check, the person also lands on a page without the button | RFC 108 C3, C4 |
+
+**Seven that it missed:**
+
+| | Found | Now |
+|---|---|---|
+| **V4** | after the identity check, *Disable*, *Enable* and *Rotate secret* return to the list, not to the app's confirmation page | C1 |
+| **V5** | *Rotate client secret* must not be offered for an app that has no secret; the core refuses it | C1 |
+| **V6** | enabling an app does not bring back the sign-ins that disabling it ended | C1, stated on both pages |
+| **V7** | *Enable* and *Disable* are fixed English on a translated page | C1 |
+| **V8** | the 403 page tells an ordinary user that they are an auditor | C6 |
+| **V9** | *"any refusal that is not about what the person typed"* is a matter of opinion, so the guard could be argued with | C9: any answer of 400 or above fails, and unreached pages are listed |
+| **V10** | refusing damaged backups has a cost for a person whose only backup is damaged | RFC 106 D7: stated, with what they can do |
+
+**Against the two principles, after the corrections:**
+- *Clean, safe, robust:* V1 and V4 made it so. No confirmation or identity check is removed (RFC 108 R2).
+- *Not confusing:* V3, V7 and V8 made it so. Each action now says what it did.
+- **Not covered by this check:** the passkey sign-in button on an IP-address issuer, and the pages §2 lists. The guard and
+  stage 1 answer them.
+
+## §9: one question, still open
+
+**An ordinary user signs in without having asked for a page.** Today they are refused: *"This account does not have access
+to the admin panel."* sui-id's own pages send them there: *Back to sign-in* after a password reset, and the bare address.
+A person who has just reset their password is told that their account has no access.
+
+RFC 102's test holds this refusal on purpose, so it is not the architect's to change.
+
+| | What happens | Effect |
+|---|---|---|
+| **A, recommended** | they are signed in and land on their own account page. Asking for an admin page is still refused, and still writes nothing | the same thing already happens to a person who signs in through an outside provider. An administrator still lands on the console. RFC 102 A7's text says *"an admin-only `next`"*, and stays true; one case of its test changes |
+| B | still refused, with a link to sign in to their own account page | no rule changes. The person signs in twice, and is still told first that they have no access |
+
+Stage 1 does not wait for it.

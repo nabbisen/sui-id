@@ -18,8 +18,14 @@ gate.
 ## Now, 2026-12-23
 
 - **Released:** `0.100.0`, published 2026-12-22 ([record](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-released-2026-12-23.md)). Its scope is the [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md)'s.
-- **Next:** `0.101.0`, [proposed](rfcs/handoffs/108-client-confirm-screens/cycle-and-0.101.0-scope-2026-12-23.md) 2026-12-23, not decided: every control sui-id offers works, a verified backup restores, and one
-  request keeps one ID.
+- **Next:** `0.101.0`, decided 2026-12-23 ([scope](rfcs/handoffs/108-client-confirm-screens/cycle-and-0.101.0-scope-2026-12-23.md)): every control sui-id offers works, a verified backup restores, and
+  one request keeps one ID. If stage 2 or 3 is late, it ships without it.
+
+| `0.101.0` stage | State |
+|---|---|
+| **1. [RFC 108](rfcs/accepted/108-client-confirm-screens.md)**: what is offered, works | [dispatched](rfcs/handoffs/108-client-confirm-screens/0.101.0-stage-1-dispatch-2026-12-23.md) 2026-12-23 |
+| **2. [RFC 106](rfcs/accepted/106-backup-restore-hardening.md)**: a verified backup restores | accepted; dispatched after stage 1's return |
+| **3. [RFC 109](rfcs/accepted/109-request-id-span.md)**: one request, one ID | accepted; dispatched after stage 1's return |
 
 What `0.100.0` carried:
 
@@ -34,8 +40,9 @@ What `0.100.0` carried:
 | **Preparation items**: the mechanism-only *Security* entry for the SMTP session bound; the release check's next/session assertion; the nine unwired metrics; two code comments; `0.90.0` to `0.99.0` move to `docs/changelog/v0.90-v0.99.md` | the metrics, the comment and the release check [landed](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-before-the-preparation-landing-2026-12-21.md) 2026-12-21 (`a7265f27`); the rest [landed](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-preparation-landing-2026-12-22.md) 2026-12-22 (`9e1915c1`) | [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md) §2, §9 |
 
 **Whose turn it is:**
-- **The architect's:** RFC 155's closure assessment, then the next release's scope.
-- **The implementation role's:** nothing until the next dispatch.
+- **The implementation role's:** `0.101.0` stage 1.
+- **`@nabbisen`'s:** one question, where an ordinary user lands after signing in ([scope](rfcs/handoffs/108-client-confirm-screens/cycle-and-0.101.0-scope-2026-12-23.md) §9). Stage 1 does not wait for it.
+- **The architect's:** RFC 155's closure assessment, and the dispatches for stages 2 and 3.
 - **Decided:** P1 joined `0.100.0` on 2026-12-19
   ([dispatch](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-error-page-language-2026-12-19.md)). The setup wizard's first-run steps were decided as C on 2026-12-16
   ([record](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-rfc-155-option-c-2026-12-16.md)).
@@ -46,7 +53,7 @@ Versions are given only to a release whose scope is decided. The order below is 
 
 | Step | What it is | Waiting on | Record |
 |---|---|---|---|
-| **M5's remainder** | the `browser-application`, `database-writer` and `operator-cli` worksheets, then stage 3 (compositions, failure and rollback) | scheduling: `0.100.0`, which it waited for, is out | [RFC 097 handoff](rfcs/handoffs/097-threat-model/README.md) |
+| **M5's remainder** | the `browser-application`, `database-writer` and `operator-cli` worksheets, then stage 3 (compositions, failure and rollback) | `0.101.0`, because the worksheets describe controls that it repairs | [RFC 097 handoff](rfcs/handoffs/097-threat-model/README.md) |
 | **Phase A** | the design work before storage and tenancy are built: A2 (RFC 009 stage 1, re-specified for tenants), A3 (the store-boundary RFC), and A4 (the driver measurement). A1, RFC 025's refresh, is done | A4 part 4, by the architect; then A4's amendment, for the owner | [three-themes plan](rfcs/handoffs/009-sql-backends/three-themes-plan-2026-11-28.md) |
 | **Cycle S** | RFC 009 stage 1: the database-neutral store, holding one tenant | Phase A | [three-themes plan](rfcs/handoffs/009-sql-backends/three-themes-plan-2026-11-28.md) §4 |
 | **Cycle T** | tenancy's core (RFC 025) | S; its own freeze exception, not yet granted | [three-themes plan](rfcs/handoffs/009-sql-backends/three-themes-plan-2026-11-28.md) §4 |
@@ -114,6 +121,9 @@ exception above, and each missing feature needs its own. Its decisions are in th
 | [025](rfcs/accepted/025-multi-tenant-expansion.md) | Multi-tenant expansion path |
 | [097](rfcs/accepted/097-current-threat-model.md) | Current threat model and security-assurance baseline |
 | [119](rfcs/accepted/119-embedding-contract.md) | What a host must promise before sui-id can be embedded in it |
+| [106](rfcs/accepted/106-backup-restore-hardening.md) | Backup restore fails closed |
+| [108](rfcs/accepted/108-client-confirm-screens.md) | Every control sui-id offers can succeed |
+| [109](rfcs/accepted/109-request-id-span.md) | One request has one ID |
 | [139](rfcs/accepted/139-getting-started-leaves-its-warnings-elsewhere.md) | Getting Started leaves its warnings in other documents |
 | [140](rfcs/accepted/140-application-identity-the-operator-vouches-for.md) | Application identity the operator vouches for |
 | [141](rfcs/accepted/141-publishing-is-a-workflow-not-a-credential.md) | Publishing is a workflow, not a credential |
@@ -129,9 +139,6 @@ exception above, and each missing feature needs its own. Its decisions are in th
 |---|---|
 | [099](rfcs/proposed/099-operational-hardening-soak-readiness.md) | Operational hardening and soak readiness |
 | [104](rfcs/proposed/104-audit-event-labels.md) | Audit event labels shown, and bound to the registered events |
-| [106](rfcs/proposed/106-backup-restore-hardening.md) | Backup restore fails closed |
-| [108](rfcs/proposed/108-client-confirm-screens.md) | Confirm screens for client disable and secret rotation; the secret leaves the URL |
-| [109](rfcs/proposed/109-request-id-span.md) | Request logs keep their request ID across `.await` |
 | [111](rfcs/proposed/111-rfc-template-reconciliation.md) | Reconcile `rfcs/README.md`'s template with what G11 enforces |
 | [113](rfcs/proposed/113-test-file-organization.md) | Test modules live in their own files |
 | [114](rfcs/proposed/114-ui-contract-reconciliation.md) | Reconcile `docs/ui-ux-contracts.md` with the code |

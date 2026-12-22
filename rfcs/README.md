@@ -119,10 +119,10 @@ the move. The paths below are current.
 | RFC | Title | Handoff |
 |---|---|---|
 | 104 | [Audit event labels shown, and bound to the registered events](./proposed/104-audit-event-labels.md) | [104-audit-event-labels](./handoffs/104-audit-event-labels/README.md) |
-| 106 | [Backup restore fails closed](./proposed/106-backup-restore-hardening.md) | [106-backup-restore-hardening](./handoffs/106-backup-restore-hardening/README.md) |
+| 106 | [Backup restore fails closed](./accepted/106-backup-restore-hardening.md) **(Accepted 2026-12-23)** | [106-backup-restore-hardening](./handoffs/106-backup-restore-hardening/README.md) |
 | 107 | [`sui-id --help` names every subcommand the binary accepts](./done/107-cli-help-completeness.md) **(Implemented, v0.93.0)** | [107-cli-help-completeness](./handoffs/107-cli-help-completeness/README.md) |
-| 108 | [Confirm screens for client disable and secret rotation; the secret leaves the URL](./proposed/108-client-confirm-screens.md) | [108-client-confirm-screens](./handoffs/108-client-confirm-screens/README.md) |
-| 109 | [Request logs keep their request ID across `.await`](./proposed/109-request-id-span.md) | [109-request-id-span](./handoffs/109-request-id-span/README.md) |
+| 108 | [Every control sui-id offers can succeed](./accepted/108-client-confirm-screens.md) **(Accepted 2026-12-23)** | [108-client-confirm-screens](./handoffs/108-client-confirm-screens/README.md) |
+| 109 | [One request has one ID](./accepted/109-request-id-span.md) **(Accepted 2026-12-23)** | [109-request-id-span](./handoffs/109-request-id-span/README.md) |
 | 111 | [Reconcile `rfcs/README.md`'s template with what G11 enforces](./proposed/111-rfc-template-reconciliation.md) | [111-rfc-template-reconciliation](./handoffs/111-rfc-template-reconciliation/README.md) |
 | 112 | [Refuse to run against a database this build does not understand](./done/112-schema-version-fail-closed.md) | [112-schema-version-fail-closed](./handoffs/112-schema-version-fail-closed/README.md) |
 | 113 | [Test modules live in their own files](./proposed/113-test-file-organization.md) | [113-test-file-organization](./handoffs/113-test-file-organization/README.md) |

@@ -1195,10 +1195,10 @@ historical record, not evidence.
 |---|---|
 | [104](../rfcs/proposed/104-audit-event-labels.md) | Audit event labels shown, and bound to the registered events |
 | [105](../rfcs/done/105-audit-note-escaping.md) | Audit notes: escape attribute values |
-| [106](../rfcs/proposed/106-backup-restore-hardening.md) | Backup restore fails closed |
+| [106](../rfcs/accepted/106-backup-restore-hardening.md) | Backup restore fails closed |
 | [107](../rfcs/done/107-cli-help-completeness.md) **(Accepted 2026-10-18)** | `sui-id --help` names every subcommand the binary accepts |
-| [108](../rfcs/proposed/108-client-confirm-screens.md) | Confirm screens for client disable and secret rotation; the secret leaves the URL |
-| [109](../rfcs/proposed/109-request-id-span.md) | Request logs keep their request ID across `.await` |
+| [108](../rfcs/accepted/108-client-confirm-screens.md) | Confirm screens for client disable and secret rotation; the secret leaves the URL |
+| [109](../rfcs/accepted/109-request-id-span.md) | Request logs keep their request ID across `.await` |
 | [110](../rfcs/done/110-rfc-header-governance-guard.md) | An RFC header may not legislate |
 | [111](../rfcs/proposed/111-rfc-template-reconciliation.md) | Reconcile `rfcs/README.md`'s template with what G11 enforces |
 | [112](../rfcs/done/112-schema-version-fail-closed.md) | Refuse to run against a database this build does not understand |

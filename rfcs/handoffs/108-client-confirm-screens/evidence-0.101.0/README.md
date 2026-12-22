@@ -9,8 +9,9 @@ tests, and nothing runs them.
 | `form-sweep.py` | every reachable form, submitted as rendered |
 | `two-sessions.py` | *Sign out all other sessions*, with a real second session |
 | `backup-checks.py` | `backup verify` against `backup restore`; the modes of the files sui-id creates |
+| `restore-over-a-crash.py` | a restore after the server was killed, with the old log left and with it removed. Takes a new directory, then the binary |
 | `backup-damaged-page.py` | a damaged page that `verify` refuses and `restore` installs. Runs after `backup-checks.py` |
 
-The first three take a new directory holding an empty `data/`, then the path of a `sui-id` binary. The last two take a
+The first three take a new directory holding an empty `data/`, then the path of a `sui-id` binary. The two `backup-` scripts take a
 directory that holds a copy of `backup-checks.py` and an `a/` where `sui-id init` has run, then the binary. Each starts sui-id
 on loopback only, with the development credentials it prints.

@@ -90,7 +90,7 @@ runner, backup create, restore, verify and the settings page. Today backup
 create reads the version with `unwrap_or(0)` **twice**, so a snapshot whose
 version cannot be read is stamped `0` in its manifest and passes restore's
 check — the same defect in a second place — and the settings page shows the
-binary's ceiling under the label "schema version". [RFC 106](../proposed/106-backup-restore-hardening.md)
+binary's ceiling under the label "schema version". [RFC 106](../accepted/106-backup-restore-hardening.md)
 consumes these rather than writing a third reader.
 
 **D5 — The refusal reaches the operator, or it has not happened.** Every
