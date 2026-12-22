@@ -52,8 +52,19 @@ and §8. This text replaces the outline that stood here while the RFC was Propos
   fails it.
   - A route that serves a page and was not reached is on a list, each with its reason. A new page on neither fails the test.
 
-**Not decided here:** what happens when an ordinary user signs in without having asked for a page. RFC 102 A7's test holds
-the refusal on purpose, so it is a question for `@nabbisen` (scope §9).
+- **C10. A person who asked for no page lands on their own home.** Decided 2026-12-23 as option A (scope §9).
+  - **Home** is the admin console for a role that can read it, and the person's own account page for everyone else. One
+    function decides it from the role as it is now. If the role cannot be read, home is the account page.
+  - **Every way of signing in without a destination goes straight there:** password, directory, authenticator code, recovery code,
+    passkey, and an outside provider. So does opening the sign-in page, or `/`, while signed in.
+  - **`/`, when signed out, leads to the sign-in page with no destination.** If it led to `/admin`, C5 would turn the bare
+    address into a request for the console, and the person would be refused again.
+  - **The sign-in page speaks to whoever is reading it.** With no page asked for, it says *Sign in*, and does not say *Use
+    an administrator or auditor account*. It keeps the same words after a wrong password, a refusal and a sign-out. Today
+    each of those three falls back to the administrators' words, even for a person signing in to their own page.
+  - **Asking for an admin page is still refused** for an ordinary user, before anything is written (RFC 102 A7). The
+    refusal links to signing in to their own account.
+  - An address that the same-site check refuses counts as no page asked for.
 
 ## §4: what must be held
 
@@ -68,3 +79,6 @@ the refusal on purpose, so it is a question for `@nabbisen` (scope §9).
 | R7 | With an IP-address issuer no passkey registration is offered; with a host name it is |
 | R8 | The three protocol endpoints answer a missing field, a repeated field and a wrong content type in JSON |
 | R9 | The guard fails when one hidden field is removed, when one button points at a route that needs confirmation, and when a page is added that it cannot reach |
+| R10 | With no destination, an ordinary user reaches their own account page, and an administrator and an auditor reach the console, by each way of signing in that C10 names |
+| R11 | An ordinary user who asks for `/admin`, or for any page under it, is refused, with no session, no success event and no new directory account |
+| R12 | The sign-in page's words are the same before and after a wrong password, and after a sign-out they name no role |

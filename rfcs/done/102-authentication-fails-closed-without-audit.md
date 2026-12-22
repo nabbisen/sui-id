@@ -156,6 +156,9 @@ MFA enrolled, and federation with local MFA. Both write
   transaction: for L03, a new shadow user's role is always `user`, so an
   admin-only `next` is refused before the cascade runs (N7). Neither command
   commits a session and success event that no cookie carries.
+  *2026-12-23: unchanged for a `next` that asks for an admin page. A sign-in with **no** `next` was refused by the same
+  code. From `0.101.0` it signs the person in and leads them to their own home
+  ([RFC 108](../accepted/108-client-confirm-screens.md) C10).*
 - **A8 — second-factor failures are counted per user.** A wrong TOTP code,
   recovery code or WebAuthn assertion at the sign-in second factor commits a
   counted failure on the **user** (L07), not on the pending row. A per-row count

@@ -781,6 +781,7 @@ rfcs/handoffs/106-backup-restore-hardening/README.md	13fa7fee8ed13c4b9a3f38f88c5
 rfcs/handoffs/106-backup-restore-hardening/design-review-2026-12-23.md	5c08124228c72a99a76e81302483630ed53a8f383f054d989870e1b7b2cea6e1	1	Reviewer and approver. @nabbisen , who authored neither the RFC nor the scope.
 rfcs/handoffs/108-client-confirm-screens/README.md	eb98493dd35f5763f270aaa282b28f466f4a2e89e486a631f4d0816d8b1a54e6	1	Owner authorization, 2026-09-16.
 rfcs/handoffs/108-client-confirm-screens/cycle-and-0.101.0-scope-2026-12-23.md	4462368d2d423fbd891c44f6bc49c6065228df54d03bc74d289fffbb9380f427	1	Decided. @nabbisen , 2026-12-23, on §7: "Accepted as recommended.
+rfcs/handoffs/108-client-confirm-screens/cycle-and-0.101.0-scope-2026-12-23.md	e232a5cb209d6415df000180b217586c24bcc0b0adb8682fa87f868892d21786	1	Decided. @nabbisen , 2026-12-23: "Accepted as recommended.
 rfcs/handoffs/108-client-confirm-screens/design-review-2026-12-23.md	b29c9beafdac4aca6fe6d076e00de9fcaaf61c02c93370a34976cbff20ed209e	1	Reviewer and approver. @nabbisen , who authored none of the three.
 rfcs/handoffs/109-request-id-span/README.md	13fa7fee8ed13c4b9a3f38f88c535a750a7e3ad5c40514c7d97c71c8c87cbc60	1	Owner authorization 2026-09-17.
 rfcs/handoffs/109-request-id-span/design-review-2026-12-23.md	5c08124228c72a99a76e81302483630ed53a8f383f054d989870e1b7b2cea6e1	1	Reviewer and approver. @nabbisen , who authored neither the RFC nor the scope.

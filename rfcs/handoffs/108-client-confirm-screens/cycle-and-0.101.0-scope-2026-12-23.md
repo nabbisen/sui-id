@@ -2,7 +2,7 @@
 
 **Decided.** `@nabbisen`, 2026-12-23, on §7: *"Accepted as recommended. Verify carefully it matches my fundamental philosophy."* Q1, Q2 and Q3 are each as
 recommended. **§1 to §7 stand as they were when he answered. §8 corrects them, and where they differ, §8 and the RFCs
-hold.** §9 is still open.
+hold.** §9 is answered: A.
 
 **In one sentence:** every control sui-id offers does what it says, a verified backup restores, and one request keeps one
 ID in the logs.
@@ -173,7 +173,9 @@ holds. The proposal as written did not: ten corrections.**
 - **Not covered by this check:** the passkey sign-in button on an IP-address issuer, and the pages §2 lists. The guard and
   stage 1 answer them.
 
-## §9: one question, still open
+## §9: one question, answered: A
+
+**Decided.** `@nabbisen`, 2026-12-23: *"Accepted as recommended. Verify carefully it matches my fundamental philosophy."* The text below is the question as it was put. The check is §10.
 
 **An ordinary user signs in without having asked for a page.** Today they are refused: *"This account does not have access
 to the admin panel."* sui-id's own pages send them there: *Back to sign-in* after a password reset, and the bare address.
@@ -187,3 +189,48 @@ RFC 102's test holds this refusal on purpose, so it is not the architect's to ch
 | B | still refused, with a link to sign in to their own account page | no rule changes. The person signs in twice, and is still told first that they have no access |
 
 Stage 1 does not wait for it.
+
+## §10: the check of A, on a working prototype
+
+**A matches both principles, if it is built whole.** I built it in a throwaway copy and walked it beside `0.100.0`, as an
+ordinary user, an ordinary user with a second factor, and an administrator with one.
+
+| A person | `0.100.0` | The prototype |
+|---|---|---|
+| ordinary, opens the bare address and signs in | refused | their own account page |
+| ordinary, follows *Back to sign-in* | refused | their own account page |
+| ordinary, with a second factor | refused | asked for the code, then their own account page |
+| ordinary, already signed in, opens the bare address or the sign-in page | a 403 that calls them an auditor | their own account page |
+| ordinary, asks for `/admin` | refused, no session | **the same** |
+| administrator, with a second factor | the console | **the same** |
+
+**Four things that §9 did not say, and that a small change would have got wrong:**
+
+1. **Several endings, not one.** The code and passkey steps choose their own destination, and it is always the console. By
+   reading: changing only the password step would sign in a person with a second factor and then show them a 403.
+2. **The bare address leads through `/admin`.** Once a signed-out person returns to the page they opened (C5), it would
+   count as asking for the console, and A would do nothing there.
+3. **The words.** The page says *"Use an administrator or auditor account"* to the people A lets in. It also says so after a
+   sign-out, and after a wrong password by a person signing in to their own page. The last two were measured, and
+   **the prototype still has them**: they need work of their own.
+4. **A person who does ask for `/admin` needs a way out.** The refusal gets a link to their own account.
+
+**Clean, safe, robust.** Nothing new can be reached: the same sign-in, with `next=/me/security/overview`, already works in
+`0.100.0`, for a directory's users too. One rule for *home* replaces a console default written in five places. The refusal
+for admin pages is untouched, and still comes before any write.
+
+**Not confusing.** A person who has just reset their password is no longer told that their account has no access.
+
+**Not walked:** passkey sign-in, a directory, and an auditor. RFC 108 R10 asks for a test of each.
+
+**The existing tests, against the prototype.** The first version sent people through `/`. Of the 1058 end-to-end tests, 9
+failed: two hold the refusal that A changes, and **seven hold accepted behaviour**, that a sign-in goes straight to the
+console. So the design was wrong, not the tests. The second version chooses the home directly. I ran the 167 tests of the
+sign-in groups on it, which include all nine, and **only the two fail**, both on the empty destination:
+
+- `r102_stage2::r102_a7_non_admin_to_an_admin_destination_writes_nothing`
+- `r102_stage4::r102_a7_non_admin_through_the_directory_to_admin_writes_nothing`
+
+§9 said that one case would change. It is two: the password's and the directory's.
+
+The prototype is [kept as evidence](evidence-0.101.0/README.md). It is a sketch, not a design to copy.

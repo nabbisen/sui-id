@@ -1,0 +1,151 @@
+diff --git a/crates/sui-id-web/src/pages/auth.rs b/crates/sui-id-web/src/pages/auth.rs
+index 1d792981..0e3bf526 100644
+--- a/crates/sui-id-web/src/pages/auth.rs
++++ b/crates/sui-id-web/src/pages/auth.rs
+@@ -29,6 +29,8 @@ fn url_encode(s: &str) -> String {
+ /// user-supplied query params that haven't been validated.
+ #[derive(Debug, Clone)]
+ pub enum LoginContext {
++    /// Nothing was asked for: any account may sign in here.
++    Home,
+     /// Default: admin panel or unknown destination.
+     AdminPanel,
+     /// User is signing in to authorise an OIDC client.
+@@ -88,6 +90,7 @@ pub fn render_login(
+         });
+         let ctx = context.unwrap_or(LoginContext::AdminPanel);
+         let (page_title, page_body): (&'static str, Option<String>) = match &ctx {
++            LoginContext::Home => (t.login_title, None),
+             LoginContext::AdminPanel => (t.login_title_admin, Some(t.login_body_admin.to_owned())),
+             LoginContext::OidcAuthorize { client_name } => {
+                 // RFC 091 trusted-name invariant: client_name came from the
+diff --git a/crates/sui-id/src/http/handlers/admin/auth.rs b/crates/sui-id/src/http/handlers/admin/auth.rs
+index 272c9496..5916e182 100644
+--- a/crates/sui-id/src/http/handlers/admin/auth.rs
++++ b/crates/sui-id/src/http/handlers/admin/auth.rs
+@@ -136,6 +136,8 @@ async fn derive_login_context(db: &sui_id_store::Database, next: &str) -> LoginC
+         }
+     } else if next.starts_with("/me/") {
+         return LoginContext::SelfService;
++    } else if next.is_empty() || next == "/" {
++        return LoginContext::Home;
+     }
+     LoginContext::AdminPanel
+ }
+@@ -163,11 +165,12 @@ pub async fn login_get(
+     if !skip_forward
+         && let Some(cookie) = jar.get(SESSION_COOKIE)
+         && let Ok(sid) = SessionId::from_str(cookie.value())
+-        && session::resolve(&app.db, &app.clock, sid).await.is_ok()
++        && let Ok(uid) = session::resolve(&app.db, &app.clock, sid).await
+     {
+-        let dest = same_site_next
+-            .map(str::to_owned)
+-            .unwrap_or_else(|| "/admin".into());
++        let dest = match same_site_next {
++            Some(n) => n.to_owned(),
++            None => crate::handlers::index::home_for(&app, uid).await.to_owned(),
++        };
+         return Ok(Redirect::to(&dest).into_response());
+     }
+     // Thread `next` into the form so login_post can redirect to it.
+@@ -557,11 +560,11 @@ pub async fn login_post(
+     )?;
+     let target = crate::same_site_return_path::same_site_return_path(&form.next)
+         .map(str::to_owned)
+-        .unwrap_or_else(|| "/admin".into());
++        .unwrap_or_else(|| "/".into());
+     // RFC 102 A7: an admin-panel destination is decided before the sign-in
+     // writes anything, so a refused sign-in commits no session and no
+     // success event.
+-    let audience = if target.starts_with("/oauth2/") || target.starts_with("/me/") {
++    let audience = if target == "/" || target.starts_with("/oauth2/") || target.starts_with("/me/") {
+         session::SessionAudience::Any
+     } else {
+         session::SessionAudience::AdminReaders
+@@ -612,6 +615,11 @@ pub async fn login_post(
+ 
+             let cookie = session_cookie(row.id.to_string(), app.config.server.cookie_secure);
+             let jar = jar.add(cookie);
++            let target = if target == "/" {
++                crate::handlers::index::home_for(&app, row.user_id).await.to_owned()
++            } else {
++                target
++            };
+             // RFC 153 R6, E1: `target` can be an `/oauth2/...` path
+             // that will go on to the client's origin -- the chooser
+             // decides, this exit builds no redirect of its own.
+@@ -823,7 +831,11 @@ pub async fn mfa_challenge_post(
+                 .get(PENDING_MFA_NEXT_COOKIE)
+                 .map(|c| c.value().to_owned())
+                 .filter(|s| crate::same_site_return_path::same_site_return_path(s).is_some())
+-                .unwrap_or_else(|| "/admin".into());
++                ;
++            let next_target = match next_target {
++                Some(n) => n,
++                None => crate::handlers::index::home_for(&app, session.user_id).await.to_owned(),
++            };
+             // `auth.mfa.success` was committed by L02 with the session.
+             // RFC 006: MFA verified → full sign-in success.
+             if let Some(m) = app.metric() {
+diff --git a/crates/sui-id/src/http/handlers/admin/webauthn.rs b/crates/sui-id/src/http/handlers/admin/webauthn.rs
+index 1648fe4d..d61e9748 100644
+--- a/crates/sui-id/src/http/handlers/admin/webauthn.rs
++++ b/crates/sui-id/src/http/handlers/admin/webauthn.rs
+@@ -187,7 +187,10 @@ pub async fn webauthn_auth_complete(
+         Err(CoreError::Unauthenticated) => return refused(None),
+         Err(e) => return refused(Some(e)),
+     };
+-    let next = next.unwrap_or_else(|| "/admin".into());
++    let next = match next {
++        Some(n) => n,
++        None => crate::handlers::index::home_for(&app, session.user_id).await.to_owned(),
++    };
+     let cookie = session_cookie(session.id.to_string(), app.config.server.cookie_secure);
+     let jar = jar
+         .add(cookie)
+diff --git a/crates/sui-id/src/http/handlers/index.rs b/crates/sui-id/src/http/handlers/index.rs
+index 342b0a93..14817cab 100644
+--- a/crates/sui-id/src/http/handlers/index.rs
++++ b/crates/sui-id/src/http/handlers/index.rs
+@@ -8,12 +8,21 @@ use serde::Serialize;
+ use sui_id_core::errors::CoreError;
+ use sui_id_store::repos::state;
+ 
+-pub async fn root(state_ext: AppStateExt) -> Result<axum::response::Response, HttpError> {
++pub async fn root(jar: axum_extra::extract::cookie::CookieJar, state_ext: AppStateExt) -> Result<axum::response::Response, HttpError> {
+     let axum::extract::State(app) = state_ext;
+     let initialized =
+         state::is_initialized(&app.db).map_err(|e| HttpError::html(CoreError::from(e)))?;
+-    let target = if !initialized { "/setup" } else { "/admin" };
+-    Ok(Redirect::to(target).into_response())
++    if !initialized {
++        return Ok(Redirect::to("/setup").into_response());
++    }
++    let Some(sid) = crate::handlers::presented_session_id(&jar) else {
++        return Ok(Redirect::to("/admin/login").into_response());
++    };
++    let Ok(uid) = sui_id_core::session::resolve(&app.db, &app.clock, sid).await else {
++        return Ok(Redirect::to("/admin/login").into_response());
++    };
++    let home = home_for(&app, uid).await;
++    Ok(Redirect::to(home).into_response())
+ }
+ 
+ /// Health-check endpoint. Returns a small JSON document and 200 OK as long
+@@ -44,3 +53,15 @@ pub struct HealthResponse {
+     pub status: &'static str,
+     pub version: &'static str,
+ }
++
++/// Where a person who asked for no page lands: decided by their role, read now.
++/// A failed read gives the account page, never the console.
++pub async fn home_for(
++    app: &crate::handlers::AppState,
++    uid: sui_id_shared::ids::UserId,
++) -> &'static str {
++    match sui_id_store::repos::users::get(&app.db, uid).await {
++        Ok(u) if u.role.can_read_admin() => "/admin",
++        _ => "/me/security/overview",
++    }
++}

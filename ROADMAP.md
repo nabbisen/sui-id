@@ -41,7 +41,6 @@ What `0.100.0` carried:
 
 **Whose turn it is:**
 - **The implementation role's:** `0.101.0` stage 1.
-- **`@nabbisen`'s:** one question, where an ordinary user lands after signing in ([scope](rfcs/handoffs/108-client-confirm-screens/cycle-and-0.101.0-scope-2026-12-23.md) §9). Stage 1 does not wait for it.
 - **The architect's:** RFC 155's closure assessment, and the dispatches for stages 2 and 3.
 - **Decided:** P1 joined `0.100.0` on 2026-12-19
   ([dispatch](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-error-page-language-2026-12-19.md)). The setup wizard's first-run steps were decided as C on 2026-12-16
