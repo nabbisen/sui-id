@@ -18,7 +18,8 @@ gate.
 ## Now, 2026-12-23
 
 - **Released:** `0.100.0`, published 2026-12-22 ([record](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-released-2026-12-23.md)). Its scope is the [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md)'s.
-- **Next:** not scoped yet. The architect proposes it, from *Next* below.
+- **Next:** `0.101.0`, [proposed](rfcs/handoffs/108-client-confirm-screens/cycle-and-0.101.0-scope-2026-12-23.md) 2026-12-23, not decided: every control sui-id offers works, a verified backup restores, and one
+  request keeps one ID.
 
 What `0.100.0` carried:
 

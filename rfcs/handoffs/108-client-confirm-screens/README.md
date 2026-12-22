@@ -6,6 +6,9 @@ RFCs 030 and 059 already set out: every dangerous operation has a confirm
 screen.
 **Implementer.** Mid-capability model. **Baseline.** `9f6acdb` or later.
 
+**2026-12-23.** Defects 1 and 3 are still in `0.100.0`, measured; defect 2 was fixed by RFC 122. The
+[proposed `0.101.0` scope](cycle-and-0.101.0-scope-2026-12-23.md) takes this up, widened. Not decided yet.
+
 ## The defects
 
 Measured by reading at `9f6acdb`.
