@@ -7,6 +7,7 @@ Run as: python3.14 -m unittest scripts.tests.test_extract_changelog_section
 from __future__ import annotations
 
 import importlib.util
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -253,13 +254,42 @@ class MainBehaviour(unittest.TestCase):
         self.assertEqual(code, 1)
 
 
+DATED_HEADING_RE = re.compile(r"^## \[(\d+\.\d+\.\d+)\] — ")
+
+
 class RealChangelog(unittest.TestCase):
     """Against the real CHANGELOG.md: a positive integration check that
-    does not depend on the sample fixture above."""
+    does not depend on the sample fixture above. Finds whichever version
+    is newest at the time this test runs, rather than naming one -- a
+    hard-coded version stops being the file's newest once it is archived
+    (the `0.100.0` preparation, 2026-12-22, moved `0.92.0`, the version
+    this test named until then, to `docs/changelog/`)."""
 
-    def test_the_0_92_0_section_is_extracted_verbatim_apart_from_links(self) -> None:
+    def test_the_newest_dated_section_is_extracted_verbatim_apart_from_links(
+        self,
+    ) -> None:
         changelog = REPO_ROOT / "CHANGELOG.md"
-        code = None
+        real_lines = changelog.read_text(encoding="utf-8").splitlines()
+        version = None
+        start = None
+        for i, line in enumerate(real_lines):
+            m = DATED_HEADING_RE.match(line)
+            if m:
+                version = m.group(1)
+                start = i + 1
+                break
+        self.assertIsNotNone(
+            version, "no dated '## [X.Y.Z] — ...' heading found in CHANGELOG.md"
+        )
+        end = start
+        while end < len(real_lines) and not real_lines[end].startswith("## "):
+            end += 1
+        # Whatever repo-relative links the newest section carries, if any,
+        # must match what the tool's own rewrite produces over them.
+        expected = ecs.rewrite_links(
+            ecs.trim_blank(real_lines[start:end]), "o/r", "v1", REPO_ROOT
+        )
+
         import io
         import contextlib
 
@@ -268,7 +298,7 @@ class RealChangelog(unittest.TestCase):
             code = ecs.main(
                 [
                     "--changelog", str(changelog),
-                    "--version", "0.92.0",
+                    "--version", version,
                     "--repo", "o/r",
                     "--ref", "v1",
                     "--root", str(REPO_ROOT),
@@ -276,18 +306,6 @@ class RealChangelog(unittest.TestCase):
             )
         self.assertEqual(code, 0)
         body_lines = out.getvalue().splitlines()
-        self.assertTrue(
-            body_lines[0].startswith("**The console is easier to read"),
-            f"expected the bold summary first, got: {body_lines[0]!r}",
-        )
-        # The 0.92.0 section has no repo-relative links, so every line
-        # must equal the real file's own text exactly.
-        real_lines = changelog.read_text(encoding="utf-8").splitlines()
-        start = real_lines.index("## [0.92.0] — 2026-11-18") + 1
-        end = start
-        while end < len(real_lines) and not real_lines[end].startswith("## "):
-            end += 1
-        expected = ecs.trim_blank(real_lines[start:end])
         self.assertEqual(body_lines, expected)
 
 

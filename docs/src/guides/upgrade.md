@@ -59,24 +59,44 @@ before upgrading across more than one or two of them.
 ### v0.100.x
 
 See the [`0.100.0` CHANGELOG
-entry](https://github.com/nabbisen/sui-id/blob/0.100.0/CHANGELOG.md#01000).
+entry](https://github.com/nabbisen/sui-id/blob/0.100.0/CHANGELOG.md#01000--2026-12-22).
 
-**An administrator or auditor account with no second factor can no longer
-use the admin console.** If your deployment has one today — check *Overview →
-Dashboard*, which already warns about this — that account can still sign
-in, but every console page and command now refuses it, redirecting it to
-its own account page to set up two-factor authentication first. This
-applies uniformly to local, directory, and federated accounts. Set up a
-factor for any such account before or immediately after upgrading, so it
-is not locked out of the console.
+**Every admin or auditor account needs two-factor authentication to use the
+admin console.** On the version you are upgrading from, *Overview →
+Dashboard* warns about an administrator account with none, but not an
+auditor account: check *Users* instead, where the *MFA* column shows `Off`
+for an account with none; open any such account's own page and check its
+*Access role* — an account whose role is *Auditor* needs two-factor
+authentication too. Such an account can still sign in after upgrading, but
+every console page and command — local, directory, and federated alike —
+refuses it, landing it on its own account page to set up two-factor
+authentication first. Ask the account's holder to set it up, on their own
+account page, before or immediately after upgrading, so they are not locked
+out of the admin console.
 
-**The setup wizard asks only for the administrator account now** (welcome
-→ admin → done). The server's default language and its HIBP
-breach-password check moved out of the wizard; set them under *System →
-General* and *Sign-in → Sign-in settings* after setup. The wizard's done
-page, and `sui-id setup`'s printout, now send the new administrator to set
-up two-factor authentication rather than to the console directly — the
-console refuses that account too, until then.
+**The setup wizard asks only for the administrator account** (welcome →
+admin → done). The server's default language and its HIBP breach-password
+check moved out of the wizard; set them under *System → General* and
+*Sign-in → Sign-in settings* after setup, once two-factor authentication is
+set up. The wizard's done page, and `sui-id setup`'s printout, send the new
+administrator to set up two-factor authentication rather than to the admin
+console directly — the console stays closed to that account too, until it
+does.
+
+**What else you may notice:**
+
+- Several `/metrics` counters and gauges, and the admin console's dashboard
+  active-session count, start reporting what they name; an alert built on
+  one of them can start to fire. See the
+  [monitoring guide](operators/monitoring.md).
+- Error pages follow the account's own language (or a browser preference)
+  rather than Japanese, whatever the server's default.
+- A message is refused instead of queued when outgoing mail is not set up.
+
+Migration `0064` drops `server_settings.first_run_session_id`, the column
+migration `0063` added for the setup-wizard steps this release removes; it
+held no data of yours, only in-flight wizard state. There is nothing to do
+about it.
 
 ### v0.99.x
 

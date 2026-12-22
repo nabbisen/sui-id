@@ -57,11 +57,12 @@
 - **`main` is green again** (`c6f9a68a`, 30 of 30). The preparation was [dispatched](0.100.0-preparation-2026-12-22.md) 2026-12-22.
 - **The preparation returned 2026-12-22** (`0c523c90`). [Checked](0.100.0-preparation-check-2026-12-22.md): the version, the archive and packaging hold; H1 to H7,
   wording and one test, before it lands.
+- **The preparation landed 2026-12-22**, after H1 to H7 were [checked](0.100.0-preparation-landing-2026-12-22.md).
 
 **Whose turn it is:**
-- **The implementation role's:** [H1 to H7 of the preparation's check](0.100.0-preparation-check-2026-12-22.md), on `release/0.100.0-preparation`.
-  **They can start now.**
-- **The architect's:** the release check's rehearsal, then the landing, and `@nabbisen`'s go-ahead to tag.
+- **The architect's:** [the preparation landed](0.100.0-preparation-landing-2026-12-22.md). Level B, the audit and the release check on that commit; then
+  `@nabbisen`'s go-ahead to tag.
+- **The implementation role's:** nothing until the release is out.
 
 ## Documents
 
@@ -87,6 +88,7 @@
 | [`0.100.0-console-doc-links-landing-2026-12-22.md`](0.100.0-console-doc-links-landing-2026-12-22.md) | **The console's doc links, landed**; no page documents the session limits (§2), to schedule |
 | [`0.100.0-preparation-2026-12-22.md`](0.100.0-preparation-2026-12-22.md) | **The `0.100.0` preparation**: version, CHANGELOG and its archive, upgrade note, packaging |
 | [`0.100.0-preparation-check-2026-12-22.md`](0.100.0-preparation-check-2026-12-22.md) | **The preparation's check**: H1 to H7; the upgrade note's advice missed auditors |
+| [`0.100.0-preparation-landing-2026-12-22.md`](0.100.0-preparation-landing-2026-12-22.md) | **The preparation's landing**: H1 to H7 measured; what runs before the tag |
 | [`0.100.0-error-page-language-landing-2026-12-21.md`](0.100.0-error-page-language-landing-2026-12-21.md) | **P1's landing**: G3 and G4 hold; `f19c1448` on `main`; RFC 042 amended |
 | [`0.100.0-error-page-language-g3-g4-2026-12-21.md`](0.100.0-error-page-language-g3-g4-2026-12-21.md) | **G3 and G4's dispatch**: remove `.with_lang`; the mark crate-internal; one new e2e test at a former `.with_lang` site |
 | [`0.100.0-error-page-language-philosophy-check-2026-12-21.md`](0.100.0-error-page-language-philosophy-check-2026-12-21.md) | **B against the philosophy**: holds for people; G3 (one way to set an error page's language) and G4 (the mark crate-internal), with a [reference diff](0.100.0-error-page-language-g3-g4-prototype-2026-12-21.diff) |
