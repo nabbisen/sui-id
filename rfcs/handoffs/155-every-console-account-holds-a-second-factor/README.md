@@ -55,11 +55,13 @@
   `cli.md` was regenerated (`4d6a5f3b`). The admin console's links into the split guide are
   [dispatched](0.100.0-console-doc-links-2026-12-21.md) and [landed](0.100.0-console-doc-links-landing-2026-12-22.md).
 - **`main` is green again** (`c6f9a68a`, 30 of 30). The preparation was [dispatched](0.100.0-preparation-2026-12-22.md) 2026-12-22.
+- **The preparation returned 2026-12-22** (`0c523c90`). [Checked](0.100.0-preparation-check-2026-12-22.md): the version, the archive and packaging hold; H1 to H7,
+  wording and one test, before it lands.
 
 **Whose turn it is:**
-- **The implementation role's:** [the `0.100.0` preparation](0.100.0-preparation-2026-12-22.md), on `release/0.100.0-preparation`.
+- **The implementation role's:** [H1 to H7 of the preparation's check](0.100.0-preparation-check-2026-12-22.md), on `release/0.100.0-preparation`.
   **They can start now.**
-- **The architect's:** its review and the release check's rehearsal; then the landing, and `@nabbisen`'s go-ahead to tag.
+- **The architect's:** the release check's rehearsal, then the landing, and `@nabbisen`'s go-ahead to tag.
 
 ## Documents
 
@@ -84,6 +86,7 @@
 | [`0.100.0-console-doc-links-2026-12-21.md`](0.100.0-console-doc-links-2026-12-21.md) | **The console's doc links**: fourteen links into the split guide; `main` red until it lands |
 | [`0.100.0-console-doc-links-landing-2026-12-22.md`](0.100.0-console-doc-links-landing-2026-12-22.md) | **The console's doc links, landed**; no page documents the session limits (§2), to schedule |
 | [`0.100.0-preparation-2026-12-22.md`](0.100.0-preparation-2026-12-22.md) | **The `0.100.0` preparation**: version, CHANGELOG and its archive, upgrade note, packaging |
+| [`0.100.0-preparation-check-2026-12-22.md`](0.100.0-preparation-check-2026-12-22.md) | **The preparation's check**: H1 to H7; the upgrade note's advice missed auditors |
 | [`0.100.0-error-page-language-landing-2026-12-21.md`](0.100.0-error-page-language-landing-2026-12-21.md) | **P1's landing**: G3 and G4 hold; `f19c1448` on `main`; RFC 042 amended |
 | [`0.100.0-error-page-language-g3-g4-2026-12-21.md`](0.100.0-error-page-language-g3-g4-2026-12-21.md) | **G3 and G4's dispatch**: remove `.with_lang`; the mark crate-internal; one new e2e test at a former `.with_lang` site |
 | [`0.100.0-error-page-language-philosophy-check-2026-12-21.md`](0.100.0-error-page-language-philosophy-check-2026-12-21.md) | **B against the philosophy**: holds for people; G3 (one way to set an error page's language) and G4 (the mark crate-internal), with a [reference diff](0.100.0-error-page-language-g3-g4-prototype-2026-12-21.diff) |
