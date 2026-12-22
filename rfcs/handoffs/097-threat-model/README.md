@@ -14,7 +14,7 @@ inventory) is **dispatched 2026-11-25** as `0.94.0` P6:
 `contracts/threat-model.toml` (12 boundaries, one `analysed`); the gate is **G24**
 (`scripts/check-threat-model.py`).
 
-**Whose turn it is:** the implementation role's, on [RFC 155's series](../155-every-console-account-holds-a-second-factor/0.100.0-rfc-155-series-2026-12-15.md), dispatched 2026-12-15. The [conformance follow-up](0.100.0-mail-and-password-conformance-follow-up-2026-12-14.md) landed 2026-12-15 (`140d5274`),
+**Whose turn it is:** the architect's: to schedule the last three worksheets, now that RFC 155 has shipped in `0.100.0`. The [conformance follow-up](0.100.0-mail-and-password-conformance-follow-up-2026-12-14.md) landed 2026-12-15 (`140d5274`),
 after one fix round ([review](0.100.0-conformance-follow-up-fix-round-review-2026-12-15.md)). The [mail and password conformance fixes](0.100.0-mail-and-password-conformance-2026-12-14.md) landed 2026-12-14
 (`d8eb0227`), after one fix round ([review](0.100.0-mail-and-password-conformance-fix-round-review-2026-12-14.md)).
 
@@ -32,6 +32,10 @@ covers touches one of those three, so stage 3 follows them.*
 **Part 2 landed 2026-12-13** (`4134f398`, by a rebase onto `main`), after two fix rounds
 ([review](0.99.0-m5-stage-2-part-2-fix-round-2-review-2026-12-13.md)). `master-key`, `oauth-token-endpoint`,
 `filesystem-environment` and `federation-upstream` are `analysed`: 37 controls and 8 pending residuals in all.
+
+**`0.100.0`, released 2026-12-22**, carries the fix for one defect found in shipped code while part 4 was measured: an
+SMTP session had no time limit. The [exposure note](exposure-0.100.0-2026-12-23.md) says which releases had it and what it
+affected, and links the [finding](finding-smtp-session-unbounded-2026-12-14.md).
 
 **`0.99.0`, released 2026-12-13**, carries fixes for five defects that the stage 2 reviews found in shipped code: an empty
 password at directory sign-in, the directory search timeout, a username timing difference, client registration's

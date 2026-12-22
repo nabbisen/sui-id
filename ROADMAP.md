@@ -15,26 +15,26 @@ gate.
 
 ---
 
-## Now, 2026-12-21
+## Now, 2026-12-23
 
-- **Released:** `0.99.0`, published 2026-12-13.
-- **Next:** `0.100.0`, scoped by the [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md), which `@nabbisen` accepted on 2026-12-16 (*"The
-  recommendations of yours are accepted."*). It carries:
+- **Released:** `0.100.0`, published 2026-12-22 ([record](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-released-2026-12-23.md)). Its scope is the [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md)'s.
+- **Next:** not scoped yet. The architect proposes it, from *Next* below.
+
+What `0.100.0` carried:
 
 | Item | State | Record |
 |---|---|---|
-| **[RFC 155](rfcs/accepted/155-every-console-account-holds-a-second-factor.md)**: every administrator and auditor holds a second factor | landed 2026-12-19 (`4a415301`, `a408c80e`), with option C (decided 2026-12-16); closes at the release | [handoff](rfcs/handoffs/155-every-console-account-holds-a-second-factor/README.md) |
+| **[RFC 155](rfcs/accepted/155-every-console-account-holds-a-second-factor.md)**: every administrator and auditor holds a second factor | landed 2026-12-19 (`4a415301`, `a408c80e`), with option C (decided 2026-12-16); released in `0.100.0`; its closure assessment is next | [handoff](rfcs/handoffs/155-every-console-account-holds-a-second-factor/README.md) |
 | **`CHANGELOG.md`** housekeeping | done 2026-12-16; the archive in tens, 2026-12-20 | [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md) §7, §9 |
 | **`ROADMAP.md`** housekeeping | done 2026-12-16: this file | [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md) §3 |
 | **The documentation audit** | landed 2026-12-21 (`73557daf`): the operator's guide by task; pages true to the code | [landing](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-documentation-audit-landing-2026-12-21.md) |
 | **The authorize language repair**: the consent and choose-account pages follow the person's language, as the sign-in page does (a condition of option C) | landed 2026-12-20 (`c1c61079`) | [option C](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-rfc-155-option-c-2026-12-16.md) §4 |
 | **P1: error pages follow the person's language** (RFC 042 §2, never built; found at the authorize check) | landed 2026-12-21 (`f19c1448`), with the full order (B) and one way to set it (G3, G4); RFC 042 amended | [landing](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-error-page-language-landing-2026-12-21.md) |
-| **Preparation items**: the mechanism-only *Security* entry for the SMTP session bound; the release check's next/session assertion; the nine unwired metrics; two code comments; `0.90.0` to `0.99.0` move to `docs/changelog/v0.90-v0.99.md` | the metrics, the comment and the release check [landed](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-before-the-preparation-landing-2026-12-21.md) 2026-12-21 (`a7265f27`); the rest at the preparation | [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md) §2, §9 |
+| **Preparation items**: the mechanism-only *Security* entry for the SMTP session bound; the release check's next/session assertion; the nine unwired metrics; two code comments; `0.90.0` to `0.99.0` move to `docs/changelog/v0.90-v0.99.md` | the metrics, the comment and the release check [landed](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-before-the-preparation-landing-2026-12-21.md) 2026-12-21 (`a7265f27`); the rest [landed](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-preparation-landing-2026-12-22.md) 2026-12-22 (`9e1915c1`) | [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md) §2, §9 |
 
 **Whose turn it is:**
-- **The architect's:** [the preparation landed](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-preparation-landing-2026-12-22.md). Level B, the audit and the release check on that commit; then
-  `@nabbisen`'s go-ahead to tag.
-- **The implementation role's:** nothing until the release is out.
+- **The architect's:** RFC 155's closure assessment, then the next release's scope.
+- **The implementation role's:** nothing until the next dispatch.
 - **Decided:** P1 joined `0.100.0` on 2026-12-19
   ([dispatch](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-error-page-language-2026-12-19.md)). The setup wizard's first-run steps were decided as C on 2026-12-16
   ([record](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-rfc-155-option-c-2026-12-16.md)).
@@ -45,7 +45,7 @@ Versions are given only to a release whose scope is decided. The order below is 
 
 | Step | What it is | Waiting on | Record |
 |---|---|---|---|
-| **M5's remainder** | the `browser-application`, `database-writer` and `operator-cli` worksheets, then stage 3 (compositions, failure and rollback) | `0.100.0`; moved out of it on 2026-12-16 (cut plan Q1) | [RFC 097 handoff](rfcs/handoffs/097-threat-model/README.md) |
+| **M5's remainder** | the `browser-application`, `database-writer` and `operator-cli` worksheets, then stage 3 (compositions, failure and rollback) | scheduling: `0.100.0`, which it waited for, is out | [RFC 097 handoff](rfcs/handoffs/097-threat-model/README.md) |
 | **Phase A** | the design work before storage and tenancy are built: A2 (RFC 009 stage 1, re-specified for tenants), A3 (the store-boundary RFC), and A4 (the driver measurement). A1, RFC 025's refresh, is done | A4 part 4, by the architect; then A4's amendment, for the owner | [three-themes plan](rfcs/handoffs/009-sql-backends/three-themes-plan-2026-11-28.md) |
 | **Cycle S** | RFC 009 stage 1: the database-neutral store, holding one tenant | Phase A | [three-themes plan](rfcs/handoffs/009-sql-backends/three-themes-plan-2026-11-28.md) §4 |
 | **Cycle T** | tenancy's core (RFC 025) | S; its own freeze exception, not yet granted | [three-themes plan](rfcs/handoffs/009-sql-backends/three-themes-plan-2026-11-28.md) §4 |
@@ -92,7 +92,7 @@ Each milestone closes on its RFC's *Closure prerequisites*.
 | M3: atomic dynamic registration | [RFC 095](rfcs/done/095-dynamic-client-registration-transaction.md) | closed 2026-10-25 |
 | M4-A: federation validation and transport | [RFC 096](rfcs/done/096-upstream-oidc-federation-validation.md) | closed 2026-10-17 |
 | M4-B: federation mutation and session integration | RFC 096 | closed 2026-11-23 |
-| **M5: the threat model and the documentation** | [RFC 097](rfcs/accepted/097-current-threat-model.md); RFC 098 done | **open**: stage 2 has nine of twelve boundaries analysed; the last three and stage 3 follow `0.100.0` |
+| **M5: the threat model and the documentation** | [RFC 097](rfcs/accepted/097-current-threat-model.md); RFC 098 done | **open**: stage 2 has nine of twelve boundaries analysed; the last three and stage 3 remain |
 | **M6: release-assurance closure and soak entry** | [RFC 099](rfcs/proposed/099-operational-hardening-soak-readiness.md) | **open** |
 | **M7: the real-environment soak** | none: operational evidence | **open** |
 
@@ -159,7 +159,6 @@ Taking an item up is a scheduling decision, recorded where it is taken. Removing
 | **`chrono` is unmaintained** (RUSTSEC-2026-0543) | `0.98.0`'s Step 0 audit, 2026-12-08: an allowed warning, not a denial | before it becomes a denial, or a vulnerability is filed against it | a replacement, chosen by measuring `chrono`'s uses in `crates/` | `cargo audit` reports it on every run; the advisory lane denies only vulnerabilities, unsound and yanked crates |
 | **Telling a renamed person their new name, by email** | `0.97.0`'s scope audit, F3 | RFC 101 has shipped, so a verified address exists to send to | an amendment to RFC 150, or its own RFC | until then, the rename's confirmation tells the administrator to tell the person |
 | **A verification prompt inside the sign-in flow** | `0.97.0`'s scope, F5 | after `0.97.0`, on how many people have verified | its own RFC | RFC 152's `prompt=none` rule: no page appears under it |
-| **Ten published metrics are never updated** | M5 stage 2's review, 2026-12-12: ten of the fourteen helpers in `crates/sui-id-store/src/metrics.rs` have no caller outside tests | to be scheduled by the architect; proposed for `0.100.0`. `sui_id_email_outbox_failed_total` was wired by the [mail and password conformance dispatch](rfcs/handoffs/097-threat-model/0.100.0-mail-and-password-conformance-2026-12-14.md), landed 2026-12-14 (`d8eb0227`); nine remain | a correction under [RFC 006](rfcs/done/006-metrics.md): wire each metric, or remove it from the catalogue and the guide | a constant `0` reads as a measurement, and the operator guide names `sui_id_email_outbox_failed_total` as the signal for failing mail |
 | **A directory user's `email_verified`** | `0.97.0`'s scope, §5 | a relying party needs directory users' addresses verified | an RFC 101 follow-up | it is `false`, as RFC 101 D1 requires |
 
 **Closed or scheduled, so no longer listed here** (each row as it stood is in the [history](docs/roadmap-history.md)):
@@ -167,7 +166,8 @@ Taking an item up is a scheduling decision, recorded where it is taken. Removing
 - *Step-up for an account without a second factor*: shipped in `0.98.0`;
 - *A rehearsal cannot render release notes on a release-prep branch*: closed in `0.98.0`;
 - *A browser smoke job in CI*: G25, landed 2026-12-11 for `0.99.0`;
-- *A second factor required for administrators*: RFC 155, in `0.100.0` (*Now*, above).
+- *A second factor required for administrators*: RFC 155, shipped in `0.100.0`;
+- *Ten published metrics are never updated*: all wired, shipped in `0.100.0` ([landing](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-before-the-preparation-landing-2026-12-21.md)).
 
 ## Rules the plan works under
 
@@ -664,6 +664,7 @@ with their run ids and fix rounds, are in the [history](docs/roadmap-history.md)
 
 | Release | Date | Cycle |
 |---|---|---|
+| `0.100.0` | 2026-12-22 | Every administrator and auditor holds a second factor (RFC 155) |
 | `0.99.0` | 2026-12-12 | Every gated action carries its authorization |
 | `0.98.1` | 2026-12-09 | Every dangerous administrator action asks for a proof (RFC 156) |
 | `0.98.0` | 2026-12-08 | Step-up asks every account for a proof (RFC 154) |

@@ -58,16 +58,17 @@
 - **The preparation returned 2026-12-22** (`0c523c90`). [Checked](0.100.0-preparation-check-2026-12-22.md): the version, the archive and packaging hold; H1 to H7,
   wording and one test, before it lands.
 - **The preparation landed 2026-12-22**, after H1 to H7 were [checked](0.100.0-preparation-landing-2026-12-22.md).
+- **`0.100.0` released and published 2026-12-22** ([record](0.100.0-released-2026-12-23.md)).
 
 **Whose turn it is:**
-- **The architect's:** [the preparation landed](0.100.0-preparation-landing-2026-12-22.md). Level B, the audit and the release check on that commit; then
-  `@nabbisen`'s go-ahead to tag.
-- **The implementation role's:** nothing until the release is out.
+- **The architect's:** the closure assessment. The mutations the records do not show are run first.
+- **The implementation role's:** nothing until the next dispatch.
 
 ## Documents
 
 | Document | What it is |
 |---|---|
+| [`0.100.0-released-2026-12-23.md`](0.100.0-released-2026-12-23.md) | **`0.100.0`'s release**: the runs, the checks after the publish, and what is left |
 | [`architect-second-review-2026-12-15.md`](architect-second-review-2026-12-15.md) | The architect's review of D1 to D9 against both principles (V1 to V10) |
 | [`design-review-2026-12-15.md`](design-review-2026-12-15.md) | The approver's decision, verbatim |
 | [`0.100.0-rfc-155-series-2026-12-15.md`](0.100.0-rfc-155-series-2026-12-15.md) | **The series dispatch**: commit 1, test fixtures; commit 2, the rule |
