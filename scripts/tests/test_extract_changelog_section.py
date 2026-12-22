@@ -257,7 +257,7 @@ class RealChangelog(unittest.TestCase):
     """Against the real CHANGELOG.md: a positive integration check that
     does not depend on the sample fixture above."""
 
-    def test_the_0_92_0_section_is_extracted_verbatim_apart_from_links(self) -> None:
+    def test_the_0_100_0_section_is_extracted_verbatim_apart_from_links(self) -> None:
         changelog = REPO_ROOT / "CHANGELOG.md"
         code = None
         import io
@@ -268,7 +268,7 @@ class RealChangelog(unittest.TestCase):
             code = ecs.main(
                 [
                     "--changelog", str(changelog),
-                    "--version", "0.92.0",
+                    "--version", "0.100.0",
                     "--repo", "o/r",
                     "--ref", "v1",
                     "--root", str(REPO_ROOT),
@@ -277,17 +277,20 @@ class RealChangelog(unittest.TestCase):
         self.assertEqual(code, 0)
         body_lines = out.getvalue().splitlines()
         self.assertTrue(
-            body_lines[0].startswith("**The console is easier to read"),
+            body_lines[0].startswith("**Added:** two warnings about losing"),
             f"expected the bold summary first, got: {body_lines[0]!r}",
         )
-        # The 0.92.0 section has no repo-relative links, so every line
-        # must equal the real file's own text exactly.
+        # The 0.100.0 section has two repo-relative links; every other
+        # line must equal the real file's own text exactly, and these
+        # two must match what the same rewrite the tool applies produces.
         real_lines = changelog.read_text(encoding="utf-8").splitlines()
-        start = real_lines.index("## [0.92.0] — 2026-11-18") + 1
+        start = real_lines.index("## [0.100.0] — 2026-12-22") + 1
         end = start
         while end < len(real_lines) and not real_lines[end].startswith("## "):
             end += 1
-        expected = ecs.trim_blank(real_lines[start:end])
+        expected = ecs.rewrite_links(
+            ecs.trim_blank(real_lines[start:end]), "o/r", "v1", REPO_ROOT
+        )
         self.assertEqual(body_lines, expected)
 
 
