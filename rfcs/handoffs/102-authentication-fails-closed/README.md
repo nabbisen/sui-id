@@ -7,6 +7,8 @@ evidence. **Implementer.** Mid-capability model.
 [confirmation review](102-103-confirmation-review-2026-09-17.md); its §2.4 lists
 the `*_within_tx` variants each command needs.
 
+**2026-12-24:** [every sign-in lasts 12 hours](0.101.0-session-length-2026-12-24.md), for `0.101.0`, with its stage 3. Not due yet.
+
 ## Order
 
 Each stage is one review request. Stages 1–4 are dispatched in order. Stage 1 is

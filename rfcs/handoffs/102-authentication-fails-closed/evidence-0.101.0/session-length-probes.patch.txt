@@ -1,0 +1,174 @@
+diff --git a/crates/sui-id/tests/e2e/auth_flow_integrity.rs b/crates/sui-id/tests/e2e/auth_flow_integrity.rs
+index f3caf2ae..d8199024 100644
+--- a/crates/sui-id/tests/e2e/auth_flow_integrity.rs
++++ b/crates/sui-id/tests/e2e/auth_flow_integrity.rs
+@@ -271,3 +271,73 @@ async fn refresh_token_theft_detection_survives_gc() {
+         "expected auth.refresh.theft_detected in audit log after GC + replay"
+     );
+ }
++
++#[tokio::test]
++async fn probe_length_local_and_after_the_end() {
++    let state = test_app();
++    let first = super::common::complete_setup_and_login_without_second_factor(&state).await;
++    super::common::probe_len(&state, "local password", &first).await;
++    let state = test_app();
++    let session = complete_setup_and_login(&state).await;
++    super::common::probe_len(&state, "local + second factor", &session).await;
++    let (client_id, client_secret) = create_client(&state, &session).await;
++    let (code, verifier) = get_auth_code(&state, &session, &client_id).await;
++    let resp = exchange_code(&state, &code, &client_id, &client_secret, &verifier).await;
++    let json: serde_json::Value =
++        serde_json::from_slice(&read_body(resp.into_body()).await).expect("json");
++    let refresh = json["refresh_token"].as_str().expect("rt").to_owned();
++    let access = json["access_token"].as_str().expect("at").to_owned();
++    let csrf = super::common::fetch_csrf(&state, &session).await;
++    let sql =
++        format!("UPDATE sessions SET expires_at = '2020-01-01T00:00:00Z' WHERE id = '{session}'");
++    state
++        .db
++        .with_conn(move |c| Ok(c.execute_batch(&sql)?))
++        .await
++        .expect("end it");
++    for (m, uri, body) in [
++        ("GET", "/me/security", ""),
++        ("GET", "/admin/users", ""),
++        ("GET", "/admin/settings", ""),
++        ("POST", "/admin/settings/security/idle-timeout", "secs=600"),
++        ("POST", "/me/security/sessions/revoke-others", ""),
++        ("POST", "/admin/users", "username=zed&display_name=Zed"),
++    ] {
++        let r = build_router(state.clone())
++            .oneshot(
++                Request::builder()
++                    .method(m)
++                    .uri(uri)
++                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
++                    .header(
++                        header::COOKIE,
++                        format!("sui_id_session={session}; sui_id_csrf={csrf}"),
++                    )
++                    .body(Body::from(format!("{body}&_csrf={csrf}")))
++                    .expect("req"),
++            )
++            .await
++            .expect("r");
++        println!(
++            "PROBE ended session, {m} {uri}: {} -> {:?}",
++            r.status(),
++            r.headers().get(header::LOCATION)
++        );
++    }
++    let r = build_router(state.clone())
++        .oneshot(
++            Request::builder()
++                .uri("/oauth2/userinfo")
++                .header(header::AUTHORIZATION, format!("Bearer {access}"))
++                .body(Body::empty())
++                .expect("req"),
++        )
++        .await
++        .expect("r");
++    println!("PROBE ended session, app userinfo: {}", r.status());
++    let r = build_router(state.clone()).oneshot(Request::builder().method("POST").uri("/oauth2/token")
++        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
++        .body(Body::from(format!("grant_type=refresh_token&refresh_token={refresh}&client_id={client_id}&client_secret={client_secret}")))
++        .expect("req")).await.expect("r");
++    println!("PROBE ended session, app refresh: {}", r.status());
++}
+diff --git a/crates/sui-id/tests/e2e/common.rs b/crates/sui-id/tests/e2e/common.rs
+index 7961b08e..8eceb8fd 100644
+--- a/crates/sui-id/tests/e2e/common.rs
++++ b/crates/sui-id/tests/e2e/common.rs
+@@ -1165,3 +1165,15 @@ pub async fn a_code_no_window_accepts(state: &AppState, secret: &[u8]) -> String
+         .map(|c| format!("{c:06}"))
+         .expect("four accepted codes cannot cover ten candidates")
+ }
++
++pub async fn probe_len(state: &AppState, label: &str, session: &str) {
++    let sql = format!(
++        "SELECT printf('%.2f h  %s', (julianday(expires_at) - julianday(created_at)) * 24, auth_methods) FROM sessions WHERE id = '{session}'"
++    );
++    let v: String = state
++        .db
++        .with_conn(move |c| Ok(c.query_row(&sql, [], |r| r.get(0))?))
++        .await
++        .expect("probe row");
++    println!("PROBE {label}: {v}");
++}
+diff --git a/crates/sui-id/tests/e2e/ldap_returning_signin.rs b/crates/sui-id/tests/e2e/ldap_returning_signin.rs
+index fd276c59..9cf727b9 100644
+--- a/crates/sui-id/tests/e2e/ldap_returning_signin.rs
++++ b/crates/sui-id/tests/e2e/ldap_returning_signin.rs
+@@ -673,3 +673,15 @@ async fn d5_a_directory_console_account_is_refused_then_admitted_once_it_holds_a
+         "now holding a factor, the same session reaches the console"
+     );
+ }
++
++#[tokio::test]
++async fn probe_length_directory() {
++    let (state, _c) = app_with(&[("bob", BOB_ID)]).await;
++    let s = login(&state, "bob", BOB_PW).await.session.expect("s");
++    super::common::probe_len(&state, "directory, first", &s).await;
++    let s = login(&state, "bob", BOB_PW).await.session.expect("s");
++    super::common::probe_len(&state, "directory, returning", &s).await;
++    let (secret, _) = super::common::enroll_mfa_for(&state, &s).await;
++    let s = super::common::login_with_totp(&state, "bob", BOB_PW, &secret).await;
++    super::common::probe_len(&state, "directory + second factor", &s).await;
++}
+diff --git a/crates/sui-id/tests/e2e/r096_b1_stage12b.rs b/crates/sui-id/tests/e2e/r096_b1_stage12b.rs
+index 8f89b73a..3e2495db 100644
+--- a/crates/sui-id/tests/e2e/r096_b1_stage12b.rs
++++ b/crates/sui-id/tests/e2e/r096_b1_stage12b.rs
+@@ -401,3 +401,16 @@ async fn a_correct_federated_totp_code_redirects_to_the_row_s_own_next_path() {
+         "must redirect to the row's own next_path, not a hardcoded default"
+     );
+ }
++
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn probe_length_federated_mfa() {
++    let mut state = test_app();
++    complete_setup_and_login(&state).await;
++    let setup = drive_to_federated_mfa(&mut state).await;
++    let csrf = get_admin_csrf(&state, &setup).await;
++    let step = chrono::Utc::now().timestamp() / 30;
++    let code = sui_id_core::totp::code_for_step(&setup.totp_secret, step).await;
++    let resp = post_mfa_code(&state, &setup, &format!("{code:06}"), &csrf).await;
++    let s = extract_set_cookie(resp.headers(), "sui_id_session").expect("s");
++    super::common::probe_len(&state, "federated + second factor", &s).await;
++}
+diff --git a/crates/sui-id/tests/e2e/r096_b1_stage7.rs b/crates/sui-id/tests/e2e/r096_b1_stage7.rs
+index d2c09ae3..1dafea50 100644
+--- a/crates/sui-id/tests/e2e/r096_b1_stage7.rs
++++ b/crates/sui-id/tests/e2e/r096_b1_stage7.rs
+@@ -267,6 +267,12 @@ async fn a_first_time_identity_is_provisioned_and_signed_in() {
+         extract_set_cookie(&headers, "sui_id_session").is_some(),
+         "a session cookie was issued"
+     );
++    super::common::probe_len(
++        &state,
++        "federated, first",
++        &extract_set_cookie(&headers, "sui_id_session").expect("s"),
++    )
++    .await;
+ 
+     let user_count: i64 = state
+         .db
+diff --git a/crates/sui-id/tests/e2e/r102_stage4.rs b/crates/sui-id/tests/e2e/r102_stage4.rs
+index ae1afe55..7838ddd4 100644
+--- a/crates/sui-id/tests/e2e/r102_stage4.rs
++++ b/crates/sui-id/tests/e2e/r102_stage4.rs
+@@ -742,3 +742,13 @@ async fn r102_l04_rereads_the_user_and_rolls_back_when_inactive() {
+     }
+     assert_eq!(events(&state, "auth.federation.signin.success").await, 0);
+ }
++
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn probe_length_federated() {
++    let (state, _user, slot) = federation_app().await;
++    let s = federated_signin(&state, &slot)
++        .await
++        .session_cookie
++        .expect("s");
++    super::common::probe_len(&state, "federated, returning", &s).await;
++}

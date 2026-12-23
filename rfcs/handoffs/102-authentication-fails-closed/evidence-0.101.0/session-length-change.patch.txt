@@ -1,0 +1,132 @@
+diff --git a/crates/sui-id-core/src/authn/session.rs b/crates/sui-id-core/src/authn/session.rs
+index a4b855bb..e30adcae 100644
+--- a/crates/sui-id-core/src/authn/session.rs
++++ b/crates/sui-id-core/src/authn/session.rs
+@@ -22,7 +22,7 @@ use sui_id_store::repos::{audit, credentials, federation_link, sessions, users};
+ /// screen's sentence (`crates/sui-id/src/http/handlers/settings.rs`)
+ /// states the same number this module enforces, rather than a second
+ /// copy of it in the string.
+-pub const SESSION_LIFETIME_HOURS: i64 = 12;
++pub use sui_id_store::models::SESSION_LIFETIME_HOURS;
+ 
+ /// Progressive backoff curve. Maps a *new* consecutive-failure count
+ /// (so n = 1 means "this is the first failure") to an optional lock
+diff --git a/crates/sui-id-i18n/src/locale/en.rs b/crates/sui-id-i18n/src/locale/en.rs
+index ff670af8..940d95d6 100644
+--- a/crates/sui-id-i18n/src/locale/en.rs
++++ b/crates/sui-id-i18n/src/locale/en.rs
+@@ -1100,7 +1100,7 @@ pub static STRINGS_EN: Strings = Strings {
+     settings_security_idle_timeout_confirm_identity: |old, new| format!("{old} \u{2192} {new}"),
+     settings_security_idle_timeout_confirm_impact_to_off: |hours| {
+         format!(
+-            "Idle sessions are no longer signed out; a session then lasts until its fixed lifetime — {hours} hours for a local sign-in, or 24 hours for a directory or federated one."
++            "Idle sessions are no longer signed out; a session then ends {hours} hours after the sign-in."
+         )
+     },
+     settings_security_idle_timeout_confirm_impact_longer: "An unattended session stays usable for longer.",
+diff --git a/crates/sui-id-i18n/src/locale/ja.rs b/crates/sui-id-i18n/src/locale/ja.rs
+index 28e5aedd..b458fde6 100644
+--- a/crates/sui-id-i18n/src/locale/ja.rs
++++ b/crates/sui-id-i18n/src/locale/ja.rs
+@@ -1083,7 +1083,7 @@ pub static STRINGS_JA: Strings = Strings {
+     settings_security_idle_timeout_confirm_identity: |old, new| format!("{old} \u{2192} {new}"),
+     settings_security_idle_timeout_confirm_impact_to_off: |hours| {
+         format!(
+-            "アイドルセッションは自動でサインアウトされなくなります。セッションは固定の有効期限まで利用可能になります — ローカルサインインは {hours} 時間、ディレクトリまたはフェデレーションサインインは 24 時間です。"
++            "アイドルセッションは自動でサインアウトされなくなります。セッションは、サインインから {hours} 時間後に終了します。"
+         )
+     },
+     settings_security_idle_timeout_confirm_impact_longer: "操作されていないセッションがより長く利用可能になります。",
+diff --git a/crates/sui-id-i18n/src/locale/zh_hans.rs b/crates/sui-id-i18n/src/locale/zh_hans.rs
+index ed445dbb..169774b3 100644
+--- a/crates/sui-id-i18n/src/locale/zh_hans.rs
++++ b/crates/sui-id-i18n/src/locale/zh_hans.rs
+@@ -1056,9 +1056,7 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
+     settings_security_idle_timeout_confirm_title: "要弱化空闲会话超时吗?",
+     settings_security_idle_timeout_confirm_identity: |old, new| format!("{old} \u{2192} {new}"),
+     settings_security_idle_timeout_confirm_impact_to_off: |hours| {
+-        format!(
+-            "空闲会话将不再被自动登出；会话将一直可用，直到达到其固定有效期 — 本地登录为 {hours} 小时，目录或联合登录为 24 小时。"
+-        )
++        format!("空闲会话将不再被自动登出；会话将在登录 {hours} 小时后结束。")
+     },
+     settings_security_idle_timeout_confirm_impact_longer: "未被操作的会话将可用更长时间。",
+     settings_security_idle_timeout_confirm_scope_note: "此设置适用于此后的所有会话，包括已经打开的会话。",
+diff --git a/crates/sui-id-store/src/commands.rs b/crates/sui-id-store/src/commands.rs
+index b4f5dfb3..f341d53d 100644
+--- a/crates/sui-id-store/src/commands.rs
++++ b/crates/sui-id-store/src/commands.rs
+@@ -4774,7 +4774,7 @@ fn promote(
+     let session = crate::models::SessionRow {
+         id: sui_id_shared::ids::SessionId::new(),
+         user_id: row.user_id,
+-        expires_at: now + chrono::Duration::hours(12),
++        expires_at: now + chrono::Duration::hours(crate::models::SESSION_LIFETIME_HOURS),
+         created_at: now,
+         revoked_at: None,
+         auth_methods: vec![sui_id_shared::AuthMethod::Fed, method],
+diff --git a/crates/sui-id-store/src/models.rs b/crates/sui-id-store/src/models.rs
+index ad7d4773..0718d076 100644
+--- a/crates/sui-id-store/src/models.rs
++++ b/crates/sui-id-store/src/models.rs
+@@ -569,6 +569,11 @@ pub struct AuthorizationCodeRow {
+     pub auth_time: DateTime<Utc>,
+ }
+ 
++/// How long a session lasts, whichever way the person signed in. The one
++/// definition: every place that opens a session reads it, and so does the
++/// text that states it.
++pub const SESSION_LIFETIME_HOURS: i64 = 12;
++
+ #[derive(Debug, Clone)]
+ pub struct SessionRow {
+     pub id: SessionId,
+diff --git a/crates/sui-id/src/http/handlers/admin/auth.rs b/crates/sui-id/src/http/handlers/admin/auth.rs
+index a1f294eb..a934d7fe 100644
+--- a/crates/sui-id/src/http/handlers/admin/auth.rs
++++ b/crates/sui-id/src/http/handlers/admin/auth.rs
+@@ -519,7 +519,7 @@ async fn directory_session(
+     let session_row = sui_id_store::models::SessionRow {
+         id: sui_id_shared::ids::SessionId::new(),
+         user_id: existing.as_ref().map(|u| u.id).unwrap_or_default(),
+-        expires_at: now + chrono::Duration::hours(24),
++        expires_at: now + chrono::Duration::hours(sui_id_core::session::SESSION_LIFETIME_HOURS),
+         created_at: now,
+         revoked_at: None,
+         auth_methods: vec![sui_id_shared::AuthMethod::Fed],
+diff --git a/crates/sui-id/src/http/handlers/federation.rs b/crates/sui-id/src/http/handlers/federation.rs
+index c0c866ff..4588fcfa 100644
+--- a/crates/sui-id/src/http/handlers/federation.rs
++++ b/crates/sui-id/src/http/handlers/federation.rs
+@@ -2167,7 +2167,8 @@ pub async fn federated_callback(
+             let session_row = SessionRow {
+                 id: SessionId::new(),
+                 user_id: uid,
+-                expires_at: validation_now + chrono::Duration::hours(24),
++                expires_at: validation_now
++                    + chrono::Duration::hours(sui_id_core::session::SESSION_LIFETIME_HOURS),
+                 created_at: validation_now,
+                 revoked_at: None,
+                 auth_methods: vec![sui_id_shared::AuthMethod::Fed],
+@@ -2496,7 +2497,7 @@ async fn complete_federated_signin(
+     let session_row = SessionRow {
+         id: SessionId::new(),
+         user_id,
+-        expires_at: now + chrono::Duration::hours(24),
++        expires_at: now + chrono::Duration::hours(sui_id_core::session::SESSION_LIFETIME_HOURS),
+         created_at: now,
+         revoked_at: None,
+         auth_methods: vec![sui_id_shared::AuthMethod::Fed],
+diff --git a/crates/sui-id/tests/e2e/settings.rs b/crates/sui-id/tests/e2e/settings.rs
+index 56aa5abb..ecec83d6 100644
+--- a/crates/sui-id/tests/e2e/settings.rs
++++ b/crates/sui-id/tests/e2e/settings.rs
+@@ -243,7 +243,7 @@ async fn idle_timeout_confirm_to_off_states_the_real_session_lifetime() {
+     let to_off = idle_timeout_confirm_body_en(&state, &session, 0).await;
+     assert!(
+         to_off.contains(&format!(
+-            "{} hours for a local sign-in, or 24 hours for a directory or federated one",
++            "a session then ends {} hours after the sign-in.",
+             sui_id_core::session::SESSION_LIFETIME_HOURS
+         )),
+         "{to_off}"

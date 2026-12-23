@@ -596,7 +596,8 @@ Measured by reading on 2026-09-16. Each needs its own decision, not this RFC's:
   place.
 - Paths 4 and 5 set a 24-hour session lifetime directly. Paths 1–3 use
   `SESSION_LIFETIME_HOURS`, which is 12, so external-source and federated sessions
-  last twice as long, and no decision records why.
+  last twice as long, and no decision records why. **Decided 2026-12-24:** 12 hours for
+  every sign-in ([record](../handoffs/102-authentication-fails-closed/0.101.0-session-length-2026-12-24.md)).
 - The settings log summary and the dashboard count only `auth.login.success`.
   Sign-ins completed through a second factor or federation are not counted as
   sign-ins.

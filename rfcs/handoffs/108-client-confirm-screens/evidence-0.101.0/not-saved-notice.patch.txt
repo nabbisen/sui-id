@@ -1,0 +1,156 @@
+diff --git a/crates/sui-id-i18n/src/locale/en.rs b/crates/sui-id-i18n/src/locale/en.rs
+index 940d95d6..784d2c0e 100644
+--- a/crates/sui-id-i18n/src/locale/en.rs
++++ b/crates/sui-id-i18n/src/locale/en.rs
+@@ -188,6 +188,7 @@ pub static STRINGS_EN: Strings = Strings {
+     login_federation_divider: "or",
+     login_federation_button: "Sign in with {name}",
+     login_reauth_notice: "{name} asks you to sign in again.",
++    login_not_saved_notice: "You were not signed in, so what you sent was not saved. Sign in, then do it again.",
+ 
+     // Setup wizard
+     setup_step_welcome: "Welcome",
+diff --git a/crates/sui-id-i18n/src/locale/ja.rs b/crates/sui-id-i18n/src/locale/ja.rs
+index b458fde6..f921825c 100644
+--- a/crates/sui-id-i18n/src/locale/ja.rs
++++ b/crates/sui-id-i18n/src/locale/ja.rs
+@@ -187,6 +187,7 @@ pub static STRINGS_JA: Strings = Strings {
+     login_federation_divider: "または",
+     login_federation_button: "{name} でサインイン",
+     login_reauth_notice: "{name} がもう一度サインインするよう求めています。",
++    login_not_saved_notice: "サインインしていなかったため、送信した内容は保存されていません。サインインしてから、もう一度操作してください。",
+ 
+     // Setup wizard
+     setup_step_welcome: "ようこそ",
+diff --git a/crates/sui-id-i18n/src/locale/zh_hans.rs b/crates/sui-id-i18n/src/locale/zh_hans.rs
+index 169774b3..568ee026 100644
+--- a/crates/sui-id-i18n/src/locale/zh_hans.rs
++++ b/crates/sui-id-i18n/src/locale/zh_hans.rs
+@@ -190,6 +190,7 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
+     login_federation_divider: "或",
+     login_federation_button: "使用 {name} 登录",
+     login_reauth_notice: "{name} 要求您重新登录。",
++    login_not_saved_notice: "您当时未登录，因此提交的内容未保存。请登录后重新操作。",
+ 
+     // Setup wizard
+     setup_step_welcome: "欢迎",
+diff --git a/crates/sui-id-i18n/src/strings.rs b/crates/sui-id-i18n/src/strings.rs
+index fee3bb76..aa7e222c 100644
+--- a/crates/sui-id-i18n/src/strings.rs
++++ b/crates/sui-id-i18n/src/strings.rs
+@@ -312,6 +312,8 @@ pub struct Strings {
+     /// client's validated name, the same `.replace` precedent as
+     /// [`Self::login_federation_button`].
+     pub login_reauth_notice: &'static str,
++    /// The sign-in page, after a form was sent with no live session.
++    pub login_not_saved_notice: &'static str,
+ 
+     // ---- Setup wizard ----
+     pub setup_step_welcome: &'static str,
+diff --git a/crates/sui-id/src/http/error_locale.rs b/crates/sui-id/src/http/error_locale.rs
+index 37b9d2a0..55067694 100644
+--- a/crates/sui-id/src/http/error_locale.rs
++++ b/crates/sui-id/src/http/error_locale.rs
+@@ -49,6 +49,9 @@ pub async fn middleware(State(app): State<AppState>, req: Request, next: Next) -
+     let original = (req.method() == axum::http::Method::GET)
+         .then(|| req.uri().path_and_query().map(|pq| pq.as_str().to_owned()))
+         .flatten();
++    // A form was sent, to an address outside the sign-in steps themselves.
++    let form_sent =
++        req.method() == axum::http::Method::POST && !req.uri().path().starts_with("/admin/login");
+     let mut resp = next.run(req).await;
+     if let Some(mark) = resp.extensions_mut().remove::<ErrorPageToLocalize>() {
+         let lang = crate::handlers::resolve_request_locale(&app, &headers).await;
+@@ -64,14 +67,24 @@ pub async fn middleware(State(app): State<AppState>, req: Request, next: Next) -
+         .extensions_mut()
+         .remove::<UnauthenticatedRedirectToLogin>()
+         .is_some()
+-        && let Some(next_path) = original.as_deref()
+-        && crate::same_site_return_path::same_site_return_path(next_path).is_some()
+-        && let Ok(value) = HeaderValue::from_str(&format!(
+-            "/admin/login?next={}",
+-            percent_encoding::utf8_percent_encode(next_path, percent_encoding::NON_ALPHANUMERIC)
+-        ))
+     {
+-        resp.headers_mut().insert(header::LOCATION, value);
++        if let Some(next_path) = original.as_deref()
++            && crate::same_site_return_path::same_site_return_path(next_path).is_some()
++            && let Ok(value) = HeaderValue::from_str(&format!(
++                "/admin/login?next={}",
++                percent_encoding::utf8_percent_encode(
++                    next_path,
++                    percent_encoding::NON_ALPHANUMERIC
++                )
++            ))
++        {
++            resp.headers_mut().insert(header::LOCATION, value);
++        } else if form_sent {
++            resp.headers_mut().insert(
++                header::LOCATION,
++                HeaderValue::from_static("/admin/login?msg=not_saved"),
++            );
++        }
+     }
+     // RFC 108 C8: a raw axum rejection that reached here untouched --
+     // not already rendered as HTML by `html_error_response` (it always
+diff --git a/crates/sui-id/src/http/handlers/admin/auth.rs b/crates/sui-id/src/http/handlers/admin/auth.rs
+index a934d7fe..c9e23619 100644
+--- a/crates/sui-id/src/http/handlers/admin/auth.rs
++++ b/crates/sui-id/src/http/handlers/admin/auth.rs
+@@ -55,6 +55,10 @@ pub struct LoginGetQuery {
+     pub next: String,
+     #[serde(default)]
+     pub fed_error: Option<String>,
++    /// Caller-supplied like `fed_error`, and never rendered itself: only
++    /// the values `login_get` names show a sentence.
++    #[serde(default)]
++    pub msg: Option<String>,
+     /// RFC 152 D2 (Q6): set by `/oauth2/authorize`'s own `send_to_login`
+     /// when this exact request needs a sign-in newer than any the
+     /// browser's current session (if any) has proven. Only honoured
+@@ -210,6 +214,17 @@ pub async fn login_get(
+         q.fed_error
+             .as_deref()
+             .map(|v| crate::handlers::federation::fed_error_message(v, lang.strings()))
++            .or_else(|| {
++                let text = match q.msg.as_deref()? {
++                    "not_saved" => lang.strings().login_not_saved_notice,
++                    "session_revoked" => lang.strings().signed_out_flash,
++                    _ => return None,
++                };
++                Some(Flash {
++                    kind: FlashKind::Info,
++                    text: text.into(),
++                })
++            })
+     };
+     let providers = enabled_federation_providers_for_login(&app.db).await;
+     // RFC 152 D3 (Q6c) item 6: only honoured alongside `reauth=1` for a
+diff --git a/crates/sui-id/tests/e2e/r108_c5_next_redirect.rs b/crates/sui-id/tests/e2e/r108_c5_next_redirect.rs
+index c74282c5..d4b2d27d 100644
+--- a/crates/sui-id/tests/e2e/r108_c5_next_redirect.rs
++++ b/crates/sui-id/tests/e2e/r108_c5_next_redirect.rs
+@@ -92,7 +92,7 @@ async fn a_sent_form_is_never_carried_but_an_opened_page_still_is() {
+         .unwrap_or("")
+         .to_owned();
+     assert_eq!(
+-        location, "/admin/login",
++        location, "/admin/login?msg=not_saved",
+         "a sent form must never be carried as next="
+     );
+ 
+diff --git a/crates/sui-id/tests/e2e/r120_routes.rs b/crates/sui-id/tests/e2e/r120_routes.rs
+index fb1c8978..4f5ddd03 100644
+--- a/crates/sui-id/tests/e2e/r120_routes.rs
++++ b/crates/sui-id/tests/e2e/r120_routes.rs
+@@ -565,7 +565,9 @@ async fn every_route_classified_as_requiring_an_actor_turns_an_anonymous_caller_
+         // RFC 108 C5: the login redirect now carries the original
+         // request back as `?next=`.
+         let turned_away = (resp.status().is_redirection()
+-            && (loc == "/admin/login" || loc.starts_with("/admin/login?next=")))
++            && (loc == "/admin/login"
++                || loc == "/admin/login?msg=not_saved"
++                || loc.starts_with("/admin/login?next=")))
+             || resp.status() == StatusCode::UNAUTHORIZED
+             || resp.status() == StatusCode::FORBIDDEN;
+         if !turned_away {

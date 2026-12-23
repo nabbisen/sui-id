@@ -25,7 +25,7 @@ gate.
 |---|---|
 | **1. [RFC 108](rfcs/accepted/108-client-confirm-screens.md)**: what is offered, works | landed 2026-12-23 (`152b8e8a`), after [three fix rounds](rfcs/handoffs/108-client-confirm-screens/README.md) |
 | **2. [RFC 106](rfcs/accepted/106-backup-restore-hardening.md)**: a verified backup restores | [dispatched](rfcs/handoffs/106-backup-restore-hardening/0.101.0-stage-2-dispatch-2026-12-23.md) 2026-12-23 |
-| **3. [RFC 109](rfcs/accepted/109-request-id-span.md)**: one request, one ID | accepted; dispatched after stage 2's return |
+| **3. [RFC 109](rfcs/accepted/109-request-id-span.md)**: one request, one ID | accepted; dispatched after stage 2's return, with [every sign-in lasts 12 hours](rfcs/handoffs/102-authentication-fails-closed/0.101.0-session-length-2026-12-24.md) and [the "not saved" notice](rfcs/handoffs/108-client-confirm-screens/0.101.0-not-saved-notice-2026-12-24.md) (decided 2026-12-24) |
 
 What `0.100.0` carried:
 
@@ -41,7 +41,7 @@ What `0.100.0` carried:
 
 **Whose turn it is:**
 - **The implementation role's:** `0.101.0` stage 2.
-- **The architect's:** RFC 155's closure assessment, and the dispatches for stages 2 and 3.
+- **The architect's:** RFC 155's closure assessment, and stage 3's dispatch.
 - **Decided:** P1 joined `0.100.0` on 2026-12-19
   ([dispatch](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-error-page-language-2026-12-19.md)). The setup wizard's first-run steps were decided as C on 2026-12-16
   ([record](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-rfc-155-option-c-2026-12-16.md)).
