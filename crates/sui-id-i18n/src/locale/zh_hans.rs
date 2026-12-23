@@ -886,7 +886,7 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     confirm_delete_client_reversibility: "此操作无法撤销。",
     confirm_delete_client_button: "删除应用",
     confirm_disable_client_title: "停用此应用？",
-    confirm_disable_client_impact: "停用会撤销此应用的刷新令牌；在重新启用之前，任何人都无法通过此应用登录。已颁发的访问令牌在过期前仍然有效——内省和用户信息端点验证的是本人，而非应用。",
+    confirm_disable_client_impact: "停用会撤销此应用的刷新令牌；在重新启用之前，任何人都无法通过此应用登录。已颁发的访问令牌在过期前仍然有效。",
     confirm_disable_client_reversibility: "可以重新启用该应用，但被撤销的刷新令牌不会恢复。",
     confirm_disable_client_button: "停用应用",
     confirm_enable_client_title: "启用此应用？",

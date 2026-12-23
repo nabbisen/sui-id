@@ -917,7 +917,7 @@ pub static STRINGS_EN: Strings = Strings {
     confirm_delete_client_reversibility: "This cannot be undone.",
     confirm_delete_client_button: "Delete app",
     confirm_disable_client_title: "Disable this app?",
-    confirm_disable_client_impact: "Disabling revokes this app's refresh tokens; nobody can sign in through it until it is enabled again. An access token already issued still works until it expires — introspection and userinfo check the person, not the app.",
+    confirm_disable_client_impact: "Disabling revokes this app's refresh tokens; nobody can sign in through it until it is enabled again. An access token already issued still works until it expires.",
     confirm_disable_client_reversibility: "The app can be enabled again, but its revoked refresh tokens do not come back.",
     confirm_disable_client_button: "Disable app",
     confirm_enable_client_title: "Enable this app?",

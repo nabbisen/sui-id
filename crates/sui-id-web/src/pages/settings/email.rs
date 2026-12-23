@@ -159,17 +159,23 @@ pub fn render_settings_email(
             }
             .into_any()
         };
-        let test_row = if can_write {
+        // RFC 108 C9 (fix round 2, G2): an auditor can never submit this
+        // card either -- leave the whole card out, not just its button,
+        // so there is nothing here that reads as an offer to them.
+        let test_card = can_write.then(|| {
             view! {
-                <form method="post" action="/admin/settings/email/test" class="stack">
-                    <input type="hidden" name="_csrf" value=csrf_test />
-                    <button type="submit" class="secondary">{t.settings_email_test_button}</button>
-                </form>
+                <div class="card">
+                    <h3 class="card__title">{t.settings_email_test_section}</h3>
+                    <p class="muted">
+                        {t.settings_email_test_lede}
+                    </p>
+                    <form method="post" action="/admin/settings/email/test" class="stack">
+                        <input type="hidden" name="_csrf" value=csrf_test />
+                        <button type="submit" class="secondary">{t.settings_email_test_button}</button>
+                    </form>
+                </div>
             }
-            .into_any()
-        } else {
-            ().into_any()
-        };
+        });
 
         view! {
             <Shell title=NavItem::Email.label(t).to_string() nav=Chrome::Console{username: admin_username, item: NavItem::Email} lang=lang csrf_token=csrf_token.clone()>
@@ -200,13 +206,7 @@ pub fn render_settings_email(
                     {smtp_row}
                 </div>
 
-                <div class="card">
-                    <h3 class="card__title">{t.settings_email_test_section}</h3>
-                    <p class="muted">
-                        {t.settings_email_test_lede}
-                    </p>
-                    {test_row}
-                </div>
+                {test_card}
             </Shell>
         }
     })

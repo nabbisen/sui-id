@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-**Fixed:** five admin-console controls that could not actually complete the action they offered;
-a passkey-registration offer that could not work on an IP-address issuer is now refused with a
-plain error; a breach check that could not run is now recorded as such.
+**Fixed:** nine admin-console controls that could not actually complete the action they offered;
+three settings pages that offered an auditor a control they could never use; a passkey-registration
+offer that could not work on an IP-address issuer is now refused with a plain error; a breach check
+that could not run is now recorded as such; a stored SMTP error text is shortened at a character
+boundary.
 **Changed:** a signed-out visit to a bare `/` or an unauthenticated redirect now carries the page
 you asked for back to you; "admin console" and "two-factor authentication" are each named the same
 way everywhere; the 403 page and every unmatched or malformed request now answer truthfully for
@@ -31,6 +33,15 @@ who and what they are.
 - **A stale step-up on "Sign out all other sessions" returns to the sessions tab**, not the
   overview tab, since `v0.98.0`'s typed `StepUpTarget` (RFC 154 F1/F7) named the wrong path for it
   (RFC 108 C3).
+- **Four more settings could not actually be weakened from the admin console, since `v0.99.0`.**
+  Turning off or raising the idle timeout, turning off or raising the concurrent session cap,
+  lowering the minimum password length, and relaxing the breach check each end in a confirmation
+  page whose form sends `_confirmed`; the four handlers read the field as `confirmed`, so the
+  button that mattered always answered 400 (RFC 108 C9).
+- **An auditor no longer sees a *Save* or *Send test email* control they could never use.** The
+  *Basic*, *Security* and *Email* tabs offered one anyway, and each always answered 403 (RFC 108
+  C9).
+- **SMTP: a stored error text is shortened at a character boundary.**
 - **Registering a passkey is refused with a plain error, not a server error, on an issuer whose
   origin is a bare IP address** — `webauthn-rs` itself rejects an IP relying-party id; sui-id now
   checks first, and the passkeys page stops offering the control where it can never work (RFC 108

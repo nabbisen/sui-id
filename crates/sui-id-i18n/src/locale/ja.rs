@@ -905,7 +905,7 @@ pub static STRINGS_JA: Strings = Strings {
     confirm_delete_client_reversibility: "この操作は元に戻せません。",
     confirm_delete_client_button: "アプリを削除",
     confirm_disable_client_title: "このアプリを無効化しますか?",
-    confirm_disable_client_impact: "無効化すると、このアプリのリフレッシュトークンが取り消され、再度有効化されるまで誰もこのアプリでサインインできなくなります。すでに発行されたアクセストークンは有効期限が切れるまで引き続き機能します — イントロスペクションとユーザー情報エンドポイントはアプリではなく本人を確認するためです。",
+    confirm_disable_client_impact: "無効化すると、このアプリのリフレッシュトークンが取り消され、再度有効化されるまで誰もこのアプリでサインインできなくなります。すでに発行されたアクセストークンは有効期限が切れるまで引き続き機能します。",
     confirm_disable_client_reversibility: "アプリは再度有効化できますが、取り消されたリフレッシュトークンは復元されません。",
     confirm_disable_client_button: "アプリを無効化",
     confirm_enable_client_title: "このアプリを有効化しますか?",
