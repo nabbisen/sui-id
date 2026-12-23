@@ -412,11 +412,14 @@ fn every_help_block_is_at_most_three_sentences() {
 /// lowercase, drop everything but letters/digits/spaces/hyphens, spaces
 /// become hyphens).
 /// How many `#anchor`s follow a `github_doc_url!` call today (Q4's review).
-/// The operators-split fix (0.100.0) added one (the session-limits help,
-/// to `configuration.md#security`, no operator page covering it) and
-/// dropped two whose anchor only restated the target page's own title
-/// (signing-key-rotation.md, backup-and-restore.md): 12 - 2 + 1 = 11.
-const ANCHORS_EXPECTED: usize = 11;
+/// The operators-split fix (0.100.0) dropped two whose anchor only
+/// restated the target page's own title (signing-key-rotation.md,
+/// backup-and-restore.md): 12 - 2 = 10. RFC 108 stage 1's fix round 1
+/// moved the session-limits help from `configuration.md#security` to
+/// its own *Session policy* operator page, with no `#anchor` (the page
+/// covers only idle timeout and the session cap, so the whole page is
+/// the target) -- no net change to the count.
+const ANCHORS_EXPECTED: usize = 10;
 
 #[test]
 fn every_learn_more_link_resolves() {
