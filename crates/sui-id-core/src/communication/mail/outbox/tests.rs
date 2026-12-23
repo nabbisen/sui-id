@@ -24,14 +24,15 @@ fn it_strips_crlf_and_truncates_but_has_no_credential_pattern() {
     assert_eq!(redact_smtp_error(&long), format!("{}…", "x".repeat(200)));
 }
 
-/// Held finding: `&cleaned[..200]` is a byte position, not a character
-/// one. When byte 200 fell inside a multi-byte character this used to
-/// panic. The three paddings below put byte 200 at each of the three
-/// places a 3-byte character's own bytes can land: its first byte
-/// (a real boundary either way), or one byte into it, or two bytes into
-/// it (both invalid boundaries under the old code).
+/// `&cleaned[..200]` is a byte position, not a character one, so a cut
+/// at exactly byte 200 is only sometimes a valid character boundary.
+/// The three paddings below put byte 200 at each of the three places a
+/// 3-byte character's own bytes can land: its first byte (a real
+/// boundary either way), or one byte into it, or two bytes into it
+/// (neither of the last two a valid boundary, which `floor_char_boundary`
+/// rounds down from).
 #[test]
-fn it_shortens_multi_byte_text_at_every_alignment_without_panicking() {
+fn it_shortens_multi_byte_text_cleanly_at_every_alignment() {
     for ascii_padding in 0..3 {
         let text = "x".repeat(ascii_padding) + &"日".repeat(80);
         let got = redact_smtp_error(&text);
@@ -44,7 +45,7 @@ fn it_shortens_multi_byte_text_at_every_alignment_without_panicking() {
     }
 }
 
-/// The same held finding, driven through the real `SmtpMailSender` and
+/// The same property, driven through the real `SmtpMailSender` and
 /// `OutboxWorker` pair -- not just the pure function. A relay that
 /// refuses before `EHLO` (a non-`2xx` greeting) puts its own reply text
 /// directly into the error `redact_smtp_error` shortens, with a fixed
@@ -146,8 +147,7 @@ mod greeting_refusal_boundary {
     }
 
     #[tokio::test]
-    async fn a_relay_refusing_in_japanese_at_every_alignment_requeues_instead_of_stopping_the_worker()
-     {
+    async fn a_relay_refusing_in_japanese_at_every_alignment_requeues_and_the_worker_continues() {
         for ascii_padding in 0..3 {
             let message = "x".repeat(ascii_padding) + &"日".repeat(40);
             let (host, port) = refusing_relay(message).await;
@@ -192,7 +192,7 @@ mod greeting_refusal_boundary {
             .unwrap_or_else(|_| {
                 panic!(
                     "padding {ascii_padding}: both rows must be attempted -- \
-                     a panic inside the first must not have stopped the worker \
+                     whatever the first attempt does must not keep the worker \
                      from reaching the second"
                 )
             });
