@@ -3,10 +3,31 @@
 use super::common::*;
 use leptos::prelude::*;
 
-pub fn render_error(status: u16, request_id: &str, lang: sui_id_i18n::Locale) -> String {
+/// RFC 108 C6: a 403 is reached by more than one kind of person -- an
+/// auditor on a write-only route, but also a plain user or a disabled
+/// account on any admin route at all. The auditor-specific copy is only
+/// true for the first; everyone else needs the generic one.
+#[derive(Debug, Clone, Copy, Default)]
+pub enum ForbiddenReason {
+    #[default]
+    Generic,
+    AuditorReadOnly,
+}
+
+pub fn render_error(
+    status: u16,
+    request_id: &str,
+    lang: sui_id_i18n::Locale,
+    forbidden: ForbiddenReason,
+) -> String {
     let t = lang.strings();
     let (title, lede) = match status {
-        403 => (t.error_403_auditor_title, t.error_403_auditor_body),
+        403 => match forbidden {
+            ForbiddenReason::AuditorReadOnly => {
+                (t.error_403_auditor_title, t.error_403_auditor_body)
+            }
+            ForbiddenReason::Generic => (t.error_403_title, t.error_403_body),
+        },
         404 => (t.error_not_found_title, t.error_not_found_lede),
         429 => (
             t.error_too_many_requests_label,

@@ -2,6 +2,7 @@
 //! the app form).
 
 use super::common::*;
+use super::confirm::{ConfirmScreenData, ReversibilityKind, confirm_screen};
 use crate::components::empty_state;
 use crate::components::forms::{FieldError, error_summary};
 use crate::layout::{Chrome, NavItem, Shell};
@@ -12,7 +13,6 @@ fn client_row_view(
     can_write: bool,
     t: &'static sui_id_i18n::Strings,
     c: ClientSummary,
-    csrf: String,
 ) -> impl IntoView {
     let is_disabled = c.is_disabled;
     let is_deleted = c.is_deleted;
@@ -22,9 +22,16 @@ fn client_row_view(
         "public"
     };
     let id_str = c.id.to_string();
-    let action_label = if is_disabled { "Enable" } else { "Disable" };
-    let action_target = if is_disabled { "false" } else { "true" };
-    let disabled_url = format!("/admin/clients/{id_str}/disabled");
+    let action_label = if is_disabled {
+        t.clients_enable_button
+    } else {
+        t.clients_disable_button
+    };
+    let confirm_url = if is_disabled {
+        format!("/admin/clients/{id_str}/enable-confirm")
+    } else {
+        format!("/admin/clients/{id_str}/disable-confirm")
+    };
 
     let status_view = if is_deleted {
         crate::components::status_badge(t, crate::components::StatusKind::Deleted).into_any()
@@ -67,11 +74,7 @@ fn client_row_view(
             <td>
                 <div class="row gap-1">
                     <a href=edit_url class="button secondary">{t.button_edit}</a>
-                    <form method="post" action=disabled_url class="inline-el">
-                        <input type="hidden" name="_csrf" value=csrf />
-                        <input type="hidden" name="disabled" value=action_target />
-                        <button type="submit" class="secondary">{action_label}</button>
-                    </form>
+                    <a href=confirm_url class="button secondary">{action_label}</a>
                 </div>
             </td>
         }
@@ -114,7 +117,6 @@ pub fn render_clients(
 ) -> String {
     render(move || {
         let t = lang.strings();
-        let csrf_for_rows = csrf_token.clone();
         let (from, to) = page_info.range();
         let total = page_info.total;
         let pager = crate::components::pager::offset_pager_view(t, "/admin/clients", &page_info);
@@ -131,7 +133,7 @@ pub fn render_clients(
         });
         let rows: Vec<_> = clients
             .into_iter()
-            .map(|c| client_row_view(can_write, t, c, csrf_for_rows.clone()))
+            .map(|c| client_row_view(can_write, t, c))
             .collect();
         view! {
             <Shell title=t.clients_title.to_string() nav=Chrome::Console{username, item: NavItem::Apps} dev_mode=dev_mode lang=lang csrf_token=csrf_token.clone()>
@@ -810,12 +812,147 @@ pub fn render_client_edit(
                             "⚠ " {t.danger_zone_title}
                         </h2>
                         <div class="form-actions">
+                            // RFC 108 C1 (R3): a public client has no secret
+                            // to rotate -- the core already refuses the
+                            // others, but there is nothing to offer here.
+                            {confidential.then(|| view! {
+                                <a href=format!("/admin/clients/{}/rotate-secret-confirm", id) class="button secondary">
+                                    {t.client_rotate_secret_button}
+                                </a>
+                            })}
                             <a href=format!("/admin/clients/{}/delete-confirm", id) class="button danger">
                                 {t.button_delete}
                             </a>
                         </div>
                     </section>
                 })}
+            </Shell>
+        }
+    })
+}
+
+// ---------- disable/enable confirm (RFC 108 C1) ----------
+
+pub struct ConfirmDisableClientData {
+    pub client_id: String,
+    pub client_name: String,
+    pub is_disabled: bool,
+    /// "admin" or "dynamic" -- whether the enable page also names the
+    /// app's own redirect addresses (a self-registered app chose
+    /// them, not an administrator).
+    pub registered_via: String,
+    pub redirect_uris: Vec<String>,
+    pub csrf_token: String,
+    /// The signed-in administrator's own name, for the account menu.
+    pub admin_username: String,
+}
+
+pub fn render_confirm_disable_client(
+    data: ConfirmDisableClientData,
+    dev_mode: bool,
+    lang: sui_id_i18n::Locale,
+) -> String {
+    render(move || {
+        let t = lang.strings();
+        let admin_username = data.admin_username.clone();
+        let new_state = if data.is_disabled { "false" } else { "true" };
+        let title = if data.is_disabled {
+            t.confirm_enable_client_title
+        } else {
+            t.confirm_disable_client_title
+        };
+        let impact = if data.is_disabled {
+            t.confirm_enable_client_impact
+        } else {
+            t.confirm_disable_client_impact
+        };
+        // RFC 108 C1: re-enabling does not undo the token revocation a
+        // prior disable caused, so only the disable direction gets the
+        // "recoverable" badge -- for the *disabled flag*, never the
+        // tokens, which the impact text already says plainly.
+        let badge = (!data.is_disabled).then_some(ReversibilityKind::Recoverable);
+        let reversibility_text =
+            (!data.is_disabled).then_some(t.confirm_disable_client_reversibility);
+        let button_label = if data.is_disabled {
+            t.confirm_enable_client_button
+        } else {
+            t.confirm_disable_client_button
+        };
+        let notice = (data.is_disabled
+            && data.registered_via == "dynamic"
+            && !data.redirect_uris.is_empty())
+        .then(|| (t.confirm_enable_client_redirects)(&data.redirect_uris.join(", ")));
+        let body = confirm_screen(
+            ConfirmScreenData {
+                title: title.into(),
+                identity: data.client_name.clone(),
+                impact: Some(impact.into()),
+                impact_count: None,
+                impact_link: None,
+                badge,
+                reversibility_text: reversibility_text.map(Into::into),
+                action_url: format!("/admin/clients/{}/disabled", data.client_id),
+                csrf_token: data.csrf_token.clone(),
+                extra_hidden: vec![("disabled".into(), new_state.into())],
+                include_reason_field: !data.is_disabled,
+                reason_required: false,
+                notice,
+                button_label: button_label.into(),
+                button_danger: !data.is_disabled,
+                cancel_url: "/admin/clients".into(),
+            },
+            lang,
+        );
+        view! {
+            <Shell title=title.to_string() nav=Chrome::Console{username: admin_username, item: NavItem::Apps} dev_mode=dev_mode lang=lang csrf_token=data.csrf_token.clone()>
+                {body}
+            </Shell>
+        }
+    })
+}
+
+// ---------- rotate secret confirm (RFC 108 C1) ----------
+
+pub struct ConfirmRotateClientSecretData {
+    pub client_id: String,
+    pub client_name: String,
+    pub csrf_token: String,
+    /// The signed-in administrator's own name, for the account menu.
+    pub admin_username: String,
+}
+
+pub fn render_confirm_rotate_client_secret(
+    data: ConfirmRotateClientSecretData,
+    dev_mode: bool,
+    lang: sui_id_i18n::Locale,
+) -> String {
+    render(move || {
+        let t = lang.strings();
+        let admin_username = data.admin_username.clone();
+        let body = confirm_screen(
+            ConfirmScreenData {
+                title: t.confirm_rotate_client_secret_title.into(),
+                identity: data.client_name.clone(),
+                impact: Some(t.confirm_rotate_client_secret_impact.into()),
+                impact_count: None,
+                impact_link: None,
+                badge: Some(ReversibilityKind::Irreversible),
+                reversibility_text: Some(t.confirm_rotate_client_secret_reversibility.into()),
+                action_url: format!("/admin/clients/{}/rotate-secret", data.client_id),
+                csrf_token: data.csrf_token.clone(),
+                extra_hidden: vec![],
+                include_reason_field: true,
+                reason_required: false,
+                notice: None,
+                button_label: t.confirm_rotate_client_secret_button.into(),
+                button_danger: true,
+                cancel_url: format!("/admin/clients/{}/edit", data.client_id),
+            },
+            lang,
+        );
+        view! {
+            <Shell title=t.confirm_rotate_client_secret_title.to_string() nav=Chrome::Console{username: admin_username, item: NavItem::Apps} dev_mode=dev_mode lang=lang csrf_token=data.csrf_token.clone()>
+                {body}
             </Shell>
         }
     })

@@ -4,16 +4,42 @@ use crate::errors::HttpError;
 use crate::handlers::AppStateExt;
 use axum::Json;
 use axum::response::{IntoResponse, Redirect};
+use axum_extra::extract::cookie::CookieJar;
 use serde::Serialize;
+use std::str::FromStr;
 use sui_id_core::errors::CoreError;
+use sui_id_core::session;
+use sui_id_shared::ids::SessionId;
 use sui_id_store::repos::state;
 
-pub async fn root(state_ext: AppStateExt) -> Result<axum::response::Response, HttpError> {
+const SESSION_COOKIE: &str = "sui_id_session";
+
+/// RFC 108 C5/C10: `/` decides home directly, by role, the same as every
+/// sign-in ending -- it never bounces through `/admin` first. A signed-out
+/// visitor lands on the sign-in page itself, not on a page that will only
+/// refuse them.
+pub async fn root(
+    state_ext: AppStateExt,
+    jar: CookieJar,
+) -> Result<axum::response::Response, HttpError> {
     let axum::extract::State(app) = state_ext;
     let initialized =
         state::is_initialized(&app.db).map_err(|e| HttpError::html(CoreError::from(e)))?;
-    let target = if !initialized { "/setup" } else { "/admin" };
-    Ok(Redirect::to(target).into_response())
+    if !initialized {
+        return Ok(Redirect::to("/setup").into_response());
+    }
+    let uid = match jar
+        .get(SESSION_COOKIE)
+        .and_then(|c| SessionId::from_str(c.value()).ok())
+    {
+        Some(sid) => session::resolve(&app.db, &app.clock, sid).await.ok(),
+        None => None,
+    };
+    let target = match uid {
+        Some(uid) => crate::handlers::federation::home_for_signed_in_user(&app.db, uid).await,
+        None => "/admin/login".to_owned(),
+    };
+    Ok(Redirect::to(&target).into_response())
 }
 
 /// Health-check endpoint. Returns a small JSON document and 200 OK as long

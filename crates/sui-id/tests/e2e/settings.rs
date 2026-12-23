@@ -243,7 +243,7 @@ async fn idle_timeout_confirm_to_off_states_the_real_session_lifetime() {
     let to_off = idle_timeout_confirm_body_en(&state, &session, 0).await;
     assert!(
         to_off.contains(&format!(
-            "fixed lifetime of {} hours",
+            "{} hours for a local sign-in, or 24 hours for a directory or federated one",
             sui_id_core::session::SESSION_LIFETIME_HOURS
         )),
         "{to_off}"

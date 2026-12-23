@@ -244,6 +244,12 @@ pub async fn admin_post(
             sui_id_core::hibp::enforce_hibp(hibp_mode, Some(client.as_ref()), &pw_for_check).await;
         match outcome {
             sui_id_core::hibp::HibpEnforcement::Allowed => {}
+            sui_id_core::hibp::HibpEnforcement::AllowedUnavailable => {
+                tracing::warn!(
+                    "setup-wizard could not reach HIBP to check the admin password; \
+                     accepted unchecked on the fail-open policy"
+                );
+            }
             sui_id_core::hibp::HibpEnforcement::AllowedWithWarning { count } => {
                 tracing::warn!(
                     count,

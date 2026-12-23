@@ -97,7 +97,8 @@ password-complexity parameters) will be added here.
 > **Session policy** (idle timeout, concurrent session cap) is configured
 > in the admin console under **Security → Sessions and lockout**, not in this
 > file. The TOML governs sign-in policy; the admin console governs session
-> policy.
+> policy — see
+> [Guides → Operators reference → Session policy](../guides/operators/session-policy.md).
 
 ---
 

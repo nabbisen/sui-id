@@ -308,7 +308,7 @@ pub async fn idle_timeout_confirm_get(
 pub struct IdleTimeoutConfirmForm {
     #[serde(rename = "_csrf", default)]
     pub csrf: String,
-    #[serde(default)]
+    #[serde(rename = "_confirmed", default)]
     pub confirmed: String,
     pub secs: i64,
 }
@@ -461,7 +461,7 @@ pub async fn max_sessions_confirm_get(
 pub struct MaxSessionsConfirmForm {
     #[serde(rename = "_csrf", default)]
     pub csrf: String,
-    #[serde(default)]
+    #[serde(rename = "_confirmed", default)]
     pub confirmed: String,
     pub cap: i64,
 }
@@ -709,7 +709,7 @@ pub async fn password_min_len_confirm_get(
 pub struct PasswordMinLenConfirmForm {
     #[serde(rename = "_csrf", default)]
     pub csrf: String,
-    #[serde(default)]
+    #[serde(rename = "_confirmed", default)]
     pub confirmed: String,
     pub len: i64,
 }
@@ -889,7 +889,7 @@ pub async fn hibp_mode_confirm_get(
 pub struct HibpModeConfirmForm {
     #[serde(rename = "_csrf", default)]
     pub csrf: String,
-    #[serde(default)]
+    #[serde(rename = "_confirmed", default)]
     pub confirmed: String,
     pub mode: String,
 }

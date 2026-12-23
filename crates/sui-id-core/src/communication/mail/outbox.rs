@@ -289,13 +289,17 @@ impl OutboxWorker {
     }
 }
 
-/// Redact potential credential leakage from SMTP error strings.
-/// Strips anything that looks like a password or auth token.
+/// Make an SMTP error string safe to store in `last_error`, a plaintext
+/// column: fold CRLF so one row can't inject extra log/display lines, and
+/// bound its length. Does **not** strip anything credential-shaped — see
+/// the `smtp-relay-password-never-in-stored-error-text` residual in
+/// `contracts/threat-model.toml` for why that's a recorded, narrow gap
+/// rather than a defect here.
 fn redact_smtp_error(s: &str) -> String {
-    // Simple: truncate to 200 chars and strip newlines.
     let cleaned = s.replace(['\r', '\n'], " ");
     if cleaned.len() > 200 {
-        format!("{}…", &cleaned[..200])
+        let boundary = cleaned.floor_char_boundary(200);
+        format!("{}…", &cleaned[..boundary])
     } else {
         cleaned
     }

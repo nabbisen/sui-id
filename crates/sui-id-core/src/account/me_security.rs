@@ -110,7 +110,11 @@ pub async fn change_password_self(
             return Err(CoreError::PasswordBreached);
         }
         HibpEnforcement::AllowedWithWarning { .. } => true,
-        _ => false,
+        // This self-service path has no audit-note mechanism for the HIBP
+        // outcome at all (unlike U10's forgot-password completion), so
+        // `Allowed` and `AllowedUnavailable` are indistinguishable past
+        // this point either way; see the stage 1 return for RFC 108.
+        HibpEnforcement::Allowed | HibpEnforcement::AllowedUnavailable => false,
     };
 
     // 4-6. Hash, store, optionally sweep other live state, and append

@@ -44,11 +44,88 @@ pub fn render_settings_security(
             idle_session_timeout_secs,
             max_concurrent_sessions,
             csrf_token,
-            can_write: _can_write,
+            can_write,
             username,
         } = data;
         let csrf_for_idle = csrf_token.clone();
         let csrf_for_cap = csrf_token.clone();
+        // RFC 088 / RFC 108 C9: an auditor can view this page but never
+        // submit it -- a visible `Save` button that always 403s is
+        // exactly the "dead button" the RFC's guard looks for, same as
+        // `authentication.rs`'s own two gated rows.
+        let off_label = |n: i64| {
+            if n == 0 {
+                t.status_off.to_owned()
+            } else {
+                n.to_string()
+            }
+        };
+        let idle_timeout_row = if can_write {
+            view! {
+                <form method="post" action="/admin/settings/security/idle-timeout" class="stack">
+                    <input type="hidden" name="_csrf" value=csrf_for_idle />
+                    <div class="field">
+                        <label for="idle-timeout" class="field__label">
+                            {t.settings_security_idle_timeout_label}
+                        </label>
+                        <input id="idle-timeout" name="secs" type="number"
+                               min="0" max="2592000"
+                               value=idle_session_timeout_secs.to_string() />
+                        <span class="field__hint">
+                            {t.settings_security_idle_timeout_hint}
+                        </span>
+                    </div>
+                    <div>
+                        <button type="submit">{t.button_save}</button>
+                    </div>
+                </form>
+            }
+            .into_any()
+        } else {
+            view! {
+                <div class="table-wrap">
+                    <table>
+                        <tbody>
+                            {kv_text(t.settings_security_idle_timeout_label, off_label(idle_session_timeout_secs))}
+                        </tbody>
+                    </table>
+                </div>
+            }
+            .into_any()
+        };
+        let max_sessions_row = if can_write {
+            view! {
+                <form method="post" action="/admin/settings/security/max-sessions" class="stack">
+                    <input type="hidden" name="_csrf" value=csrf_for_cap />
+                    <div class="field">
+                        <label for="max-sessions" class="field__label">
+                            {t.settings_security_max_sessions_label}
+                        </label>
+                        <input id="max-sessions" name="cap" type="number"
+                               min="0" max="1000"
+                               value=max_concurrent_sessions.to_string() />
+                        <span class="field__hint">
+                            {t.settings_security_max_sessions_hint}
+                        </span>
+                    </div>
+                    <div>
+                        <button type="submit">{t.button_save}</button>
+                    </div>
+                </form>
+            }
+            .into_any()
+        } else {
+            view! {
+                <div class="table-wrap">
+                    <table>
+                        <tbody>
+                            {kv_text(t.settings_security_max_sessions_label, off_label(max_concurrent_sessions))}
+                        </tbody>
+                    </table>
+                </div>
+            }
+            .into_any()
+        };
         let session_forms = view! {
             <section class="section">
                 <h2 class="section__title">
@@ -57,53 +134,14 @@ pub fn render_settings_security(
                         t,
                         t.help_about_session_limits.to_string(),
                         t.help_session_limits_body,
-                        concat!(
-                            crate::github_doc_url!("docs/src/reference/configuration.md"),
-                            "#security",
-                        ),
+                        crate::github_doc_url!("docs/src/guides/operators/session-policy.md"),
                     )}
                 </h2>
                 <p class="muted">
                     {t.settings_security_session_lede}
                 </p>
-                <div class="card">
-                    <form method="post" action="/admin/settings/security/idle-timeout" class="stack">
-                        <input type="hidden" name="_csrf" value=csrf_for_idle />
-                        <div class="field">
-                            <label for="idle-timeout" class="field__label">
-                                {t.settings_security_idle_timeout_label}
-                            </label>
-                            <input id="idle-timeout" name="secs" type="number"
-                                   min="0" max="2592000"
-                                   value=idle_session_timeout_secs.to_string() />
-                            <span class="field__hint">
-                                {t.settings_security_idle_timeout_hint}
-                            </span>
-                        </div>
-                        <div>
-                            <button type="submit">{t.button_save}</button>
-                        </div>
-                    </form>
-                </div>
-                <div class="card">
-                    <form method="post" action="/admin/settings/security/max-sessions" class="stack">
-                        <input type="hidden" name="_csrf" value=csrf_for_cap />
-                        <div class="field">
-                            <label for="max-sessions" class="field__label">
-                                {t.settings_security_max_sessions_label}
-                            </label>
-                            <input id="max-sessions" name="cap" type="number"
-                                   min="0" max="1000"
-                                   value=max_concurrent_sessions.to_string() />
-                            <span class="field__hint">
-                                {t.settings_security_max_sessions_hint}
-                            </span>
-                        </div>
-                        <div>
-                            <button type="submit">{t.button_save}</button>
-                        </div>
-                    </form>
-                </div>
+                <div class="card">{idle_timeout_row}</div>
+                <div class="card">{max_sessions_row}</div>
             </section>
         };
         view! {

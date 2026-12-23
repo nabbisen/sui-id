@@ -115,7 +115,7 @@ async fn enforce_block_lets_clean_through() {
 async fn enforce_warn_fail_open_when_unavailable() {
     let stub = StubUnavailable;
     let result = enforce_hibp(HibpMode::Warn, Some(&stub), "p").await;
-    assert_eq!(result, HibpEnforcement::Allowed);
+    assert_eq!(result, HibpEnforcement::AllowedUnavailable);
 }
 
 #[tokio::test]
@@ -124,7 +124,7 @@ async fn enforce_block_fail_open_when_unavailable() {
     // unreachable. This is the documented fail-open policy.
     let stub = StubUnavailable;
     let result = enforce_hibp(HibpMode::Block, Some(&stub), "p").await;
-    assert_eq!(result, HibpEnforcement::Allowed);
+    assert_eq!(result, HibpEnforcement::AllowedUnavailable);
 }
 
 #[tokio::test]
@@ -295,13 +295,13 @@ mod http_stand_in {
         );
     }
 
-    /// Evidence for the `hibp-non-success-status-not-distinguished`
-    /// residual: `check` never reads the status code before handing the
-    /// body to `parse_response` -- a 503 whose body matches no suffix line
-    /// (a plausible shape for a real outage/rate-limit page) yields
-    /// `NotBreached`, not `Unavailable`.
+    /// Closes the `hibp-non-success-status-not-distinguished` residual:
+    /// `check` now reads the status code before handing the body to
+    /// `parse_response` -- a 503 whose body matches no suffix line (a
+    /// plausible shape for a real outage/rate-limit page) must yield
+    /// `Unavailable`, not `NotBreached`.
     #[tokio::test]
-    async fn a_503_with_a_body_yields_not_breached_not_unavailable() {
+    async fn a_503_with_a_body_yields_unavailable_not_not_breached() {
         let endpoint = stand_in(Reply::NonSuccessWithBody(503, "Service Unavailable\r\n")).await;
         let client = HttpHibpClient::new()
             .with_endpoint(endpoint)
@@ -309,10 +309,23 @@ mod http_stand_in {
         let outcome = client.check("x").await;
         assert_eq!(
             outcome,
-            HibpCheckOutcome::NotBreached,
-            "the status is never read first -- a 503 with an unmatched body \
-             is indistinguishable from a real clean range response"
+            HibpCheckOutcome::Unavailable,
+            "a non-2xx response must never be read as a clean range response, \
+             matched body or not"
         );
+    }
+
+    /// A 429 (rate-limited) with no parseable body must also read as
+    /// `Unavailable`, not as a parse-error edge case that happens to
+    /// land on `NotBreached` by accident.
+    #[tokio::test]
+    async fn a_429_with_no_body_yields_unavailable() {
+        let endpoint = stand_in(Reply::NonSuccessWithBody(429, "")).await;
+        let client = HttpHibpClient::new()
+            .with_endpoint(endpoint)
+            .with_timeout(Duration::from_secs(2));
+        let outcome = client.check("x").await;
+        assert_eq!(outcome, HibpCheckOutcome::Unavailable);
     }
 
     /// Control: `hibp-only-prefix-leaves-the-host`. The candidate password
@@ -366,9 +379,10 @@ fn hex_is_zeroized_on_every_path_that_creates_it() {
         .expect("read hibp.rs");
     let count = source.matches("hex.zeroize()").count();
     assert_eq!(
-        count, 3,
-        "expected exactly 3 call sites (send-error, body-read-error, \
-         success) -- found {count}; `check`'s own shape changed, so this \
-         test (and the claim it backs) must be re-read against the new code"
+        count, 4,
+        "expected exactly 4 call sites (send-error, non-2xx status, \
+         body-read-error, success) -- found {count}; `check`'s own shape \
+         changed, so this test (and the claim it backs) must be re-read \
+         against the new code"
     );
 }

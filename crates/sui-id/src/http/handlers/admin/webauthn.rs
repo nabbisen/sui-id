@@ -187,7 +187,15 @@ pub async fn webauthn_auth_complete(
         Err(CoreError::Unauthenticated) => return refused(None),
         Err(e) => return refused(Some(e)),
     };
-    let next = next.unwrap_or_else(|| "/admin".into());
+    // RFC 108 C10: no cookie at all means the original sign-in asked for
+    // no particular destination -- decide by role (`post_signin_target`),
+    // the same as every other ending.
+    let next = match next {
+        Some(n) => n,
+        None => {
+            crate::handlers::federation::home_for_signed_in_user(&app.db, session.user_id).await
+        }
+    };
     let cookie = session_cookie(session.id.to_string(), app.config.server.cookie_secure);
     let jar = jar
         .add(cookie)

@@ -798,6 +798,7 @@ async fn d3_completing_one_link_revokes_the_others() {
         },
         Utc::now(),
         false,
+        false,
     )
     .await
     .expect("complete");
@@ -872,6 +873,7 @@ async fn a_revoked_link_cannot_complete_and_writes_no_credential() {
         },
         Utc::now(),
         false,
+        false,
     )
     .await;
     assert!(
@@ -920,6 +922,7 @@ async fn u10_records_the_origin_of_the_consumed_link() {
                 updated_at: Utc::now(),
             },
             Utc::now(),
+            false,
             false,
         )
         .await
@@ -1190,6 +1193,7 @@ async fn an_expired_token_cannot_complete_and_writes_no_credential() {
         },
         now,
         false,
+        false,
     )
     .await;
     assert!(
@@ -1311,6 +1315,7 @@ async fn completion_refuses_a_user_linked_after_the_token_was_issued() {
         },
         now,
         false,
+        false,
     )
     .await;
     assert!(
@@ -1346,6 +1351,7 @@ async fn an_unlinked_user_is_eligible_and_completes() {
             updated_at: now,
         },
         now,
+        false,
         false,
     )
     .await;

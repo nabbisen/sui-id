@@ -302,6 +302,15 @@ async fn auditor_sees_the_list_with_no_action_links_and_gets_403_everywhere_else
     ] {
         let resp = get(&state, &uri, &session).await;
         assert_eq!(resp.status(), StatusCode::FORBIDDEN, "GET {uri}");
+        // RFC 108 C6/R6: an auditor's 403 says truthfully that their
+        // own role is read-only, not the generic page.
+        let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).into_owned();
+        assert!(
+            body.contains("read-only (auditor) access")
+                || body.contains("読み取り専用")
+                || body.contains("只读"),
+            "an auditor's 403 must say their role is read-only: {body}"
+        );
     }
 
     let csrf = {
@@ -322,6 +331,77 @@ async fn auditor_sees_the_list_with_no_action_links_and_gets_403_everywhere_else
         )
         .await;
         assert_eq!(resp.status(), StatusCode::FORBIDDEN, "POST {uri}");
+    }
+}
+
+/// RFC 108 C6/F6: the complement of the auditor case above -- an
+/// ordinary user who reaches the same write-only route (with a
+/// session they already hold; R11 covers the separate case of asking
+/// for it at sign-in) gets the *generic* 403, truthfully, not the
+/// auditor-specific "read-only" copy that would misdescribe their
+/// own role.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ordinary_user_gets_the_generic_403_on_the_same_write_only_route() {
+    let state = test_app();
+    let admin_session = complete_setup_and_login(&state).await;
+    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin user");
+    let admin_actor = admin_actor_on_session(admin.id, &admin_session);
+    let provider_id = seed_disabled_configured_provider(&state, "https://user-test.example").await;
+
+    const PW: &str = "a-password-strong-enough-f6-403";
+    create_user_with_password(
+        &state.db,
+        &state.clock,
+        &admin_actor,
+        sui_id_core::admin::CreateUserSpec {
+            username: "f6-403-user",
+            display_name: Some("F6 403 User"),
+            email: None,
+            is_admin: false,
+        },
+        PW,
+    )
+    .await
+    .expect("create ordinary user");
+    let body = format!(
+        "username={}&password={}",
+        urlencode("f6-403-user"),
+        urlencode(PW)
+    );
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/admin/login")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(body))
+                .expect("req"),
+        )
+        .await
+        .expect("ordinary user login");
+    assert_eq!(resp.status(), StatusCode::SEE_OTHER, "direct sign-in");
+    let session = extract_set_cookie(resp.headers(), "sui_id_session").expect("session cookie set");
+
+    for uri in [
+        format!("/admin/federation-providers/{provider_id}/enable-confirm"),
+        format!("/admin/federation-providers/{provider_id}/disable-confirm"),
+    ] {
+        let resp = get(&state, &uri, &session).await;
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN, "GET {uri}");
+        let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).into_owned();
+        assert!(
+            !body.contains("read-only (auditor) access")
+                && !body.contains("読み取り専用")
+                && !body.contains("只读"),
+            "an ordinary user's 403 must not claim the auditor's read-only role: {body}"
+        );
+        assert!(
+            body.contains("You do not have permission to view this page.")
+                || body.contains("このページを表示する権限がありません。"),
+            "an ordinary user's 403 must show the generic words: {body}"
+        );
     }
 }
 

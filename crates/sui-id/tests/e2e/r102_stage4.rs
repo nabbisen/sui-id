@@ -394,10 +394,17 @@ async fn r102_a7_non_admin_through_the_directory_to_admin_writes_nothing() {
             .is_some()
     );
     let row = bob(&state).await.expect("row");
+    // RFC 108 C10: an *empty* `next` asks for no particular destination
+    // at all -- it no longer defaults to `/admin` and is no longer
+    // refused. The session lands by role, on `/me/security`.
     let r = login(&state, "bob", BOB_PW, "").await;
-    assert!(r.session.is_none());
-    assert_eq!(all_sessions(&state, row.id).await, 1, "no session row");
-    assert_eq!(success_events_for(&state, row.id).await, 1);
+    assert!(r.session.is_some(), "empty next: signs in");
+    assert_eq!(
+        all_sessions(&state, row.id).await,
+        2,
+        "empty next: second session row"
+    );
+    assert_eq!(success_events_for(&state, row.id).await, 2);
 }
 
 #[tokio::test]

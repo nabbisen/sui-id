@@ -21,8 +21,12 @@ use sui_id_store::models::TokenEndpointAuthMethod;
 use sui_id_store::repos::clients;
 use sui_id_web::{
     ClientFormNotice,
-    pages::{AppFormData, ClientEditData, ConfirmDeleteClientData},
+    pages::{
+        AppFormData, ClientEditData, ConfirmDeleteClientData, ConfirmDisableClientData,
+        ConfirmRotateClientSecretData,
+    },
     render_client_edit, render_clients, render_clients_new, render_confirm_delete_client,
+    render_confirm_disable_client, render_confirm_rotate_client_secret,
 };
 
 pub async fn clients_delete_confirm_get(
@@ -55,6 +59,134 @@ pub async fn clients_delete_confirm_get(
         admin_username,
     };
     let resp = Html(render_confirm_delete_client(data, app.is_dev_mode, lang)).into_response();
+    Ok(with_csrf_cookie(resp, &app, &token))
+}
+
+/// RFC 108 C1: the disable direction's own confirmation page. The
+/// only page that ever links here (the clients list, for an enabled
+/// app) decides the direction -- this handler does not re-derive it
+/// from the client's own current state.
+pub async fn clients_disable_confirm_get(
+    state_ext: AppStateExt,
+    CurrentAdminOrAuditor(_admin_id, _role, ref actor, admin_username): CurrentAdminOrAuditor,
+    crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
+    ctx: crate::handlers::SessionContext,
+    jar: CookieJar,
+    Path(id): Path<String>,
+) -> Result<Response, HttpError> {
+    if !actor.can_write() {
+        return Err(crate::errors::HttpError::html_403_auditor());
+    }
+    let State(app) = state_ext;
+    let cid = ClientId::from_str(&id)
+        .map_err(|_| HttpError::html(CoreError::BadRequest("invalid client id".into())))?;
+    let step_up_target = crate::handlers::StepUpTarget::DisableClient(cid);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
+        return Ok(redirect);
+    }
+    let client = clients::get(&app.db, cid)
+        .await
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+    let token = crate::csrf::ensure_token(&jar);
+    let data = ConfirmDisableClientData {
+        client_id: id,
+        client_name: client.name,
+        is_disabled: false,
+        registered_via: client.registered_via.as_str().to_owned(),
+        redirect_uris: client.redirect_uris,
+        csrf_token: token.clone(),
+        admin_username,
+    };
+    let resp = Html(render_confirm_disable_client(data, app.is_dev_mode, lang)).into_response();
+    Ok(with_csrf_cookie(resp, &app, &token))
+}
+
+/// RFC 108 C1: the enable direction's own confirmation page -- see
+/// [`clients_disable_confirm_get`].
+pub async fn clients_enable_confirm_get(
+    state_ext: AppStateExt,
+    CurrentAdminOrAuditor(_admin_id, _role, ref actor, admin_username): CurrentAdminOrAuditor,
+    crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
+    ctx: crate::handlers::SessionContext,
+    jar: CookieJar,
+    Path(id): Path<String>,
+) -> Result<Response, HttpError> {
+    if !actor.can_write() {
+        return Err(crate::errors::HttpError::html_403_auditor());
+    }
+    let State(app) = state_ext;
+    let cid = ClientId::from_str(&id)
+        .map_err(|_| HttpError::html(CoreError::BadRequest("invalid client id".into())))?;
+    let step_up_target = crate::handlers::StepUpTarget::EnableClient(cid);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
+        return Ok(redirect);
+    }
+    let client = clients::get(&app.db, cid)
+        .await
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+    let token = crate::csrf::ensure_token(&jar);
+    let data = ConfirmDisableClientData {
+        client_id: id,
+        client_name: client.name,
+        is_disabled: true,
+        registered_via: client.registered_via.as_str().to_owned(),
+        redirect_uris: client.redirect_uris,
+        csrf_token: token.clone(),
+        admin_username,
+    };
+    let resp = Html(render_confirm_disable_client(data, app.is_dev_mode, lang)).into_response();
+    Ok(with_csrf_cookie(resp, &app, &token))
+}
+
+/// RFC 108 C1: the rotate-secret confirmation page. The core
+/// (`admin_uc::rotate_client_secret`) already refuses a public client
+/// (R3) -- this page does not duplicate that check, since the edit
+/// page it is linked from already hides the control for one.
+pub async fn clients_rotate_secret_confirm_get(
+    state_ext: AppStateExt,
+    CurrentAdminOrAuditor(_admin_id, _role, ref actor, admin_username): CurrentAdminOrAuditor,
+    crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
+    ctx: crate::handlers::SessionContext,
+    jar: CookieJar,
+    Path(id): Path<String>,
+) -> Result<Response, HttpError> {
+    if !actor.can_write() {
+        return Err(crate::errors::HttpError::html_403_auditor());
+    }
+    let State(app) = state_ext;
+    let cid = ClientId::from_str(&id)
+        .map_err(|_| HttpError::html(CoreError::BadRequest("invalid client id".into())))?;
+    let step_up_target = crate::handlers::StepUpTarget::RotateClientSecret(cid);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
+        return Ok(redirect);
+    }
+    let client = clients::get(&app.db, cid)
+        .await
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+    // RFC 108 R3: an app with no secret has nothing to rotate --
+    // `rotate_client_secret` already refuses this at the command, but
+    // showing the form at all first is the "dead button" C9 looks for.
+    if !client.confidential {
+        return Err(HttpError::html(CoreError::BadRequest(
+            "cannot rotate secret for a public (PKCE-only) client".into(),
+        )));
+    }
+    let token = crate::csrf::ensure_token(&jar);
+    let data = ConfirmRotateClientSecretData {
+        client_id: id,
+        client_name: client.name,
+        csrf_token: token.clone(),
+        admin_username,
+    };
+    let resp = Html(render_confirm_rotate_client_secret(
+        data,
+        app.is_dev_mode,
+        lang,
+    ))
+    .into_response();
     Ok(with_csrf_cookie(resp, &app, &token))
 }
 
@@ -440,19 +572,21 @@ pub async fn clients_set_disabled(
     crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
     // RFC 060 bug fix: also gate on `_confirmed=1`.
     crate::handlers::require_confirmed(&form.confirmed)?;
-    // RFC 058: step-up immediately after CSRF + confirm gate.
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(
-        &app,
-        &ctx,
-        &crate::handlers::StepUpTarget::ManageClient,
-    )
-    .await
-    {
-        return Ok(redirect);
-    }
     let target = ClientId::from_str(&id)
         .map_err(|_| HttpError::html(CoreError::BadRequest("invalid client id".into())))?;
     let value = matches!(form.disabled.as_str(), "true" | "on" | "1");
+    // RFC 108 C1, "the return": the direction being submitted decides
+    // which confirmation page a lapsed step-up returns to.
+    let step_up_target = if value {
+        crate::handlers::StepUpTarget::DisableClient(target)
+    } else {
+        crate::handlers::StepUpTarget::EnableClient(target)
+    };
+    // RFC 058: step-up immediately after CSRF + confirm gate.
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+    {
+        return Ok(redirect);
+    }
     let reason_opt = if form.reason.trim().is_empty() {
         None
     } else {
@@ -471,10 +605,7 @@ pub async fn clients_set_disabled(
     )
     .await
     {
-        return crate::handlers::gated_command_error(
-            e,
-            &crate::handlers::StepUpTarget::ManageClient,
-        );
+        return crate::handlers::gated_command_error(e, &step_up_target);
     }
     Ok(Redirect::to("/admin/clients").into_response())
 }
@@ -842,17 +973,13 @@ pub async fn clients_rotate_secret_post(
     let State(app) = state_ext;
     crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
     crate::handlers::require_confirmed(&form.confirmed)?;
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(
-        &app,
-        &ctx,
-        &crate::handlers::StepUpTarget::ManageClient,
-    )
-    .await
+    let target = ClientId::from_str(&id)
+        .map_err(|_| HttpError::html(CoreError::BadRequest("invalid client id".into())))?;
+    let step_up_target = crate::handlers::StepUpTarget::RotateClientSecret(target);
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
     {
         return Ok(redirect);
     }
-    let target = ClientId::from_str(&id)
-        .map_err(|_| HttpError::html(CoreError::BadRequest("invalid client id".into())))?;
     // `0.99.0` stage 1 (B4): the command re-checks the actor's session
     // freshness inside its own transaction.
     let new_secret = match admin_uc::rotate_client_secret(
@@ -866,10 +993,7 @@ pub async fn clients_rotate_secret_post(
     {
         Ok(secret) => secret,
         Err(e) => {
-            return crate::handlers::gated_command_error(
-                e,
-                &crate::handlers::StepUpTarget::ManageClient,
-            );
+            return crate::handlers::gated_command_error(e, &step_up_target);
         }
     };
     // RFC 122 D1: the new secret never becomes a URL component. Render the

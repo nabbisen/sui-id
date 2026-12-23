@@ -85,7 +85,7 @@ async fn u09(db: &Database, id: UserId) {
 
 async fn u10(db: &Database, id: UserId) {
     let token = super::passwords::seed_reset_token(db, id).await;
-    consume_and_reset_password(db, id, token, new_credential(id), Utc::now(), false)
+    consume_and_reset_password(db, id, token, new_credential(id), Utc::now(), false, false)
         .await
         .expect("U10");
 }
@@ -235,7 +235,8 @@ async fn u10_injected_failure_leaves_the_counter_and_the_lock_exactly_as_they_we
     let token = super::passwords::seed_reset_token(&db, id).await;
     db.fault_injector().fail_before_next_append();
     let result =
-        consume_and_reset_password(&db, id, token, new_credential(id), Utc::now(), false).await;
+        consume_and_reset_password(&db, id, token, new_credential(id), Utc::now(), false, false)
+            .await;
     assert!(result.is_err(), "injected failure must surface as Err");
     assert_eq!(lock_of(&db, id).await, before, "the clear rolled back");
     assert_eq!(
@@ -313,7 +314,7 @@ async fn a_kept_second_factor_lock_alone_is_not_reported_as_cleared() {
 
 async fn u10_snapshot(db: &Database, id: UserId) -> crate::repos::users::PasswordLockoutCleared {
     let token = super::passwords::seed_reset_token(db, id).await;
-    consume_and_reset_password(db, id, token, new_credential(id), Utc::now(), false)
+    consume_and_reset_password(db, id, token, new_credential(id), Utc::now(), false, false)
         .await
         .expect("U10")
         .into_inner()

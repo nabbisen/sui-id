@@ -7,6 +7,76 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Fixed:** nine admin-console controls that could not actually complete the action they offered;
+three settings pages that offered an auditor a control they could never use; a passkey-registration
+offer that could not work on an IP-address issuer is now refused with a plain error; a breach check
+that could not run is now recorded as such; a stored SMTP error text is shortened at a character
+boundary.
+**Changed:** a signed-out visit to a bare `/` or an unauthenticated redirect now carries the page
+you asked for back to you; "admin console" and "two-factor authentication" are each named the same
+way everywhere; the 403 page and every unmatched or malformed request now answer truthfully for
+who and what they are.
+
+### Fixed
+
+- **Disabling or enabling a client from the admin console now works.** Its button has posted
+  without the confirmation `clients_set_disabled` has required since `v0.45.0` (RFC 058/060); it
+  now opens a confirm screen first, like every other dangerous operation (RFC 108 C1).
+- **Client secret rotation has an admin-console control for the first time.** `v0.45.0`'s own
+  confirm-screen requirement never shipped a button for the route. The app's edit page now has a
+  *Rotate secret* control, through its own confirm screen (RFC 108 C1).
+- **Rotating the signing key from the admin console now works.** Its form has posted without the
+  confirmation `signing_keys_rotate` has required since `v0.45.0`; it now goes through the existing
+  confirm screen (RFC 108 C2).
+- **"Sign out all other sessions" works again.** An unread `current_session` field left the action
+  showing an error, since `v0.95.0` (RFC 108 C3).
+- **A stale step-up on "Sign out all other sessions" returns to the sessions tab**, not the
+  overview tab, since `v0.98.0`'s typed `StepUpTarget` (RFC 154 F1/F7) named the wrong path for it
+  (RFC 108 C3).
+- **Four more settings could not actually be weakened from the admin console, since `v0.99.0`.**
+  Turning off or raising the idle timeout, turning off or raising the concurrent session cap,
+  lowering the minimum password length, and relaxing the breach check each end in a confirmation
+  page whose form sends `_confirmed`; the four handlers read the field as `confirmed`, so the
+  button that mattered always answered 400 (RFC 108 C9).
+- **An auditor no longer sees a *Save* or *Send test email* control they could never use.** The
+  *Basic*, *Security* and *Email* tabs offered one anyway, and each always answered 403 (RFC 108
+  C9).
+- **SMTP: a stored error text is shortened at a character boundary.**
+- **Registering a passkey is refused with a plain error, not a server error, on an issuer whose
+  origin is a bare IP address** — `webauthn-rs` itself rejects an IP relying-party id; sui-id now
+  checks first, and the passkeys page stops offering the control where it can never work (RFC 108
+  C7).
+- **A breach check that could not run is recorded as such**, not folded into "checked, not
+  breached": a non-2xx response from the breach-check service (a rate limit, an outage page) is no
+  longer handed to the parser, and a password reset let through on the fail-open policy records
+  `hibp=unavailable`, distinct from `hibp=warned`.
+- `redact_smtp_error`'s own doc comment claimed it stripped password- and token-shaped text from a
+  stored SMTP error; it never has. The comment now says only what the function does (RFC 108
+  commit 3).
+
+### Changed
+
+- **A signed-out visit to an authenticated page returns you to it after you sign in**, through the
+  same same-site check `next=` already uses elsewhere; a bare `/` with no session goes straight to
+  the sign-in page, not through the console first (RFC 108 C5, C10).
+- **Finishing a sign-in with no particular destination in mind lands you on your own home** — the
+  console for an administrator or auditor, your account page otherwise — rather than defaulting
+  toward the console regardless of whether your account can use it (RFC 108 C10).
+- **The 403 page tells you the truth for your own account**: a plain refusal reads as a plain
+  refusal, and only an auditor genuinely blocked from a write-only page reads that it's read-only
+  access (RFC 108 C6).
+- **An unmatched path, a disallowed method, or a malformed request to a protocol endpoint each
+  answer in their own shape**: the three OAuth 2.0 endpoints (`/oauth2/token`, `/oauth2/revoke`,
+  `/oauth2/introspect`) answer a malformed request with the RFC 6749 JSON error shape instead of a
+  bare HTTP status; every other page-shaped 404/405/415/422 renders sui-id's own page, in your
+  language (RFC 108 C8).
+- **"Admin console" and "two-factor authentication" are each named one way, in every language.**
+  Admin panel/console/screen in Japanese, and panel/console in English and Chinese, were three
+  names for the same thing; two-step verification, 2段階認証 and 两步验证 were each a second name for
+  two-factor authentication alongside the name already used everywhere else.
+- The operator's guide gains a *Session policy* page (idle timeout, concurrent session cap), linked
+  from the configuration reference's existing note on where session policy is actually set.
+
 ## [0.100.0] — 2026-12-22
 
 **Added:** warnings before an administrator or auditor goes without two-factor authentication. **Changed:** a shorter

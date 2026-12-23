@@ -41,39 +41,60 @@ pub fn render_settings_basic(
             jwks_url,
             default_lang,
             csrf_token,
-            can_write: _can_write,
+            can_write,
             username,
         } = data;
         let csrf_for_lang = csrf_token.clone();
+        // RFC 088 / RFC 108 C9: an auditor views this page but can never
+        // submit it -- a visible `Save` button that always 403s is a
+        // dead button, the same gating `authentication.rs` already does.
+        let lang_row = if can_write {
+            view! {
+                <form method="post" action="/admin/settings/basic/lang" class="stack">
+                    <input type="hidden" name="_csrf" value=csrf_for_lang />
+                    <div class="field">
+                        <label for="default-lang-select" class="field__label">
+                            {t.profile_lang_label}
+                        </label>
+                        <select id="default-lang-select" name="default_lang">
+                            {sui_id_i18n::Locale::ALL.iter().map(|loc| {
+                                let tag = loc.tag();
+                                let selected = default_lang == tag;
+                                let label = loc.native_name();
+                                view! {
+                                    <option value=tag selected=selected>{label}</option>
+                                }
+                            }).collect::<Vec<_>>()}
+                        </select>
+                    </div>
+                    <div>
+                        <button type="submit">{t.button_save}</button>
+                    </div>
+                </form>
+            }
+            .into_any()
+        } else {
+            let label = sui_id_i18n::Locale::parse(&default_lang)
+                .map(|l| l.native_name().to_owned())
+                .unwrap_or_else(|| default_lang.clone());
+            view! {
+                <div class="table-wrap">
+                    <table>
+                        <tbody>
+                            {kv_text(t.profile_lang_label, label)}
+                        </tbody>
+                    </table>
+                </div>
+            }
+            .into_any()
+        };
         let lang_form = view! {
             <section class="section">
                 <h2 class="section__title">{t.settings_basic_default_lang}</h2>
                 <p class="muted">
                     {t.settings_basic_default_lang_hint}
                 </p>
-                <div class="card">
-                    <form method="post" action="/admin/settings/basic/lang" class="stack">
-                        <input type="hidden" name="_csrf" value=csrf_for_lang />
-                        <div class="field">
-                            <label for="default-lang-select" class="field__label">
-                                {t.profile_lang_label}
-                            </label>
-                            <select id="default-lang-select" name="default_lang">
-                                {sui_id_i18n::Locale::ALL.iter().map(|loc| {
-                                    let tag = loc.tag();
-                                    let selected = default_lang == tag;
-                                    let label = loc.native_name();
-                                    view! {
-                                        <option value=tag selected=selected>{label}</option>
-                                    }
-                                }).collect::<Vec<_>>()}
-                            </select>
-                        </div>
-                        <div>
-                            <button type="submit">{t.button_save}</button>
-                        </div>
-                    </form>
-                </div>
+                <div class="card">{lang_row}</div>
             </section>
         };
         let proxies_display = if trusted_proxies.is_empty() {

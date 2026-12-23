@@ -174,13 +174,25 @@ impl HibpClient for HttpHibpClient {
             .await;
 
         let body = match result {
-            Ok(resp) => match resp.text().await {
-                Ok(s) => s,
-                Err(_) => {
+            Ok(resp) => {
+                // RFC 108 commit 3: a non-2xx (429 rate-limited, 503
+                // degraded, ...) is a failed check, not a response to
+                // hand to the parser -- its body, if any, matches no
+                // suffix line and would otherwise read as a clean
+                // range response, understating how often the check
+                // isn't really running.
+                if !resp.status().is_success() {
                     hex.zeroize();
                     return HibpCheckOutcome::Unavailable;
                 }
-            },
+                match resp.text().await {
+                    Ok(s) => s,
+                    Err(_) => {
+                        hex.zeroize();
+                        return HibpCheckOutcome::Unavailable;
+                    }
+                }
+            }
             Err(_) => {
                 hex.zeroize();
                 return HibpCheckOutcome::Unavailable;
@@ -228,10 +240,16 @@ pub fn parse_response(body: &str, suffix: &str) -> HibpCheckOutcome {
 /// Outcome of [`enforce_hibp`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HibpEnforcement {
-    /// Password may proceed (modes Off, or Warn / Block when the
-    /// password is not breached, or any mode when HIBP is
-    /// unavailable — fail-open).
+    /// Password may proceed: mode Off, or Warn / Block and the
+    /// password was actually checked and is not breached.
     Allowed,
+    /// Password may proceed because HIBP could not be reached or
+    /// its response could not be parsed, not because the password
+    /// was checked and found clean — this mode's fail-open policy
+    /// let it through unchecked. Distinct from `Allowed` so a
+    /// caller's audit note can say so, rather than recording
+    /// nothing and reading as "checked, not breached".
+    AllowedUnavailable,
     /// Password is breached and the configured mode warns but
     /// does not block. Caller should record an audit event;
     /// password is accepted.
@@ -260,7 +278,8 @@ pub async fn enforce_hibp(
         return HibpEnforcement::Allowed;
     };
     match client.check(password).await {
-        HibpCheckOutcome::NotBreached | HibpCheckOutcome::Unavailable => HibpEnforcement::Allowed,
+        HibpCheckOutcome::NotBreached => HibpEnforcement::Allowed,
+        HibpCheckOutcome::Unavailable => HibpEnforcement::AllowedUnavailable,
         HibpCheckOutcome::Breached { count } => match mode {
             HibpMode::Off => HibpEnforcement::Allowed, // unreachable
             HibpMode::Warn => HibpEnforcement::AllowedWithWarning { count },

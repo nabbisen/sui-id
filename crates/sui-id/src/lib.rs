@@ -73,6 +73,8 @@ pub mod key_adapter;
 pub mod keyring;
 #[path = "http/nonce_claim.rs"]
 pub mod nonce_claim;
+#[path = "http/oauth_wire_fallback.rs"]
+pub mod oauth_wire_fallback;
 #[path = "http/optional_claims.rs"]
 pub mod optional_claims;
 #[path = "runtime/ratelimit.rs"]

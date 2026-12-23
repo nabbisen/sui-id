@@ -47,8 +47,19 @@ pub use sessions::*;
 // ---------- umbrella-level redirects ----------
 
 /// GET /me/security → /me/security/overview (canonical redirect).
-pub async fn security_redirect() -> Redirect {
-    Redirect::to("/me/security/overview")
+///
+/// RFC 108 C4: several handlers report their outcome with `?msg=` on
+/// this same root (following the `?passkey_notice=` pattern). This
+/// redirect used to drop the query outright; it now carries it
+/// through unchanged, since the value is read only against a closed
+/// set further down and this hop names no destination of its own.
+pub async fn security_redirect(
+    axum::extract::RawQuery(query): axum::extract::RawQuery,
+) -> Redirect {
+    match query {
+        Some(q) if !q.is_empty() => Redirect::to(&format!("/me/security/overview?{q}")),
+        _ => Redirect::to("/me/security/overview"),
+    }
 }
 
 /// GET /admin/profile → /me/security/overview (RFC 055 legacy compat).

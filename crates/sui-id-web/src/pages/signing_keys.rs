@@ -79,7 +79,6 @@ pub fn render_signing_keys(
     render(move || {
         let t = lang.strings();
         let csrf_for_rows = csrf_token.clone();
-        let csrf_for_form = csrf_token.clone();
         let key_count = keys.len();
         let rows: Vec<_> = keys
             .into_iter()
@@ -166,10 +165,9 @@ pub fn render_signing_keys(
                                 )}
                             </h3>
                             <div class="card__footer">
-                                <form method="post" action="/admin/signing-keys/rotate">
-                                    <input type="hidden" name="_csrf" value=csrf_for_form />
-                                    <button type="submit">{t.signing_keys_rotate_button}</button>
-                                </form>
+                                <a href="/admin/signing-keys/rotate-confirm" class="button">
+                                    {t.signing_keys_rotate_button}
+                                </a>
                             </div>
                         </div>
                     </section>

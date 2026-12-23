@@ -29,23 +29,30 @@ fn url_encode(s: &str) -> String {
 /// user-supplied query params that haven't been validated.
 #[derive(Debug, Clone)]
 pub enum LoginContext {
-    /// Default: admin panel or unknown destination.
+    /// An explicit destination under the admin panel.
     AdminPanel,
     /// User is signing in to authorise an OIDC client.
     /// `client_name` comes from the *validated* client record.
     OidcAuthorize { client_name: String },
     /// User is signing in to manage their own security settings.
     SelfService,
+    /// No destination was asked for (RFC 108 C10/R12): the page speaks
+    /// to whoever is reading it, so it says only "Sign in" and names no
+    /// role -- never `AdminPanel`'s "Use an administrator or auditor
+    /// account", which presumes a destination that was never given.
+    Generic,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_login(
     flash: Option<Flash>,
     next: Option<String>,
     lang: sui_id_i18n::Locale,
     // When true, renders a passkey sign-in button above the password form (RFC 034).
     show_passkey_option: bool,
-    // RFC 091: context-aware copy. None defaults to AdminPanel.
-    context: Option<LoginContext>,
+    // RFC 091: context-aware copy. RFC 108 C10: required -- every caller
+    // now names its own context explicitly, so one cannot be forgotten.
+    context: LoginContext,
     // RFC 096-B2 S5b: every enabled federation provider, already ordered
     // by `display_name` by the caller. Empty means no group and no
     // divider at all -- cycle L's own "the login screen does not offer a
@@ -57,6 +64,11 @@ pub fn render_login(
     // page to enforce the binding; `/oauth2/authorize`'s own check of
     // the returning session does that.
     fixed_username: Option<String>,
+    // RFC 108 C10, stage 1 check fix round F4: true only for the
+    // admin-panel refusal (`login_no_admin_access`) -- a way out that
+    // signs in for no particular destination, landing on the same
+    // account's own page instead of retrying the admin one.
+    show_own_account_link: bool,
 ) -> String {
     render(move || {
         let next_value = next.clone().unwrap_or_default();
@@ -86,9 +98,9 @@ pub fn render_login(
                 <div class="stack">{buttons}</div>
             }
         });
-        let ctx = context.unwrap_or(LoginContext::AdminPanel);
-        let (page_title, page_body): (&'static str, Option<String>) = match &ctx {
+        let (page_title, page_body): (&'static str, Option<String>) = match &context {
             LoginContext::AdminPanel => (t.login_title_admin, Some(t.login_body_admin.to_owned())),
+            LoginContext::Generic => (t.login_title, None),
             LoginContext::OidcAuthorize { client_name } => {
                 // RFC 091 trusted-name invariant: client_name came from the
                 // validated client record, never from a raw query param.
@@ -147,6 +159,11 @@ pub fn render_login(
                 <p class="muted auth-meta-link">
                     <a href="/forgot-password">{t.login_forgot_password_link}</a>
                 </p>
+                {show_own_account_link.then(|| view! {
+                    <p class="muted auth-meta-link">
+                        <a href="/admin/login?next=%2Fme%2Fsecurity">{t.login_own_account_link}</a>
+                    </p>
+                })}
                 {federation_group}
                 {show_passkey_option.then(|| view! {
                     <script src="/static/webauthn.js"></script>

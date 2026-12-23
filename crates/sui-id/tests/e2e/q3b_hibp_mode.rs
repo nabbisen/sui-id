@@ -227,7 +227,7 @@ async fn weakening_with_no_fresh_step_up_is_not_saved() {
         "/admin/settings/authentication/hibp-mode-confirm",
         &session,
         &csrf2,
-        &format!("_csrf={csrf2}&confirmed=1&mode=off"),
+        &format!("_csrf={csrf2}&_confirmed=1&mode=off"),
     )
     .await;
     assert!(
@@ -263,7 +263,7 @@ async fn weakening_after_confirmation_and_fresh_step_up_saves_with_the_record() 
     )
     .await;
 
-    // Without `confirmed=1`, even with a fresh step-up, nothing is
+    // Without `_confirmed=1`, even with a fresh step-up, nothing is
     // saved — the confirmation itself is a separate gate from step-up.
     let csrf0 = fetch_csrf(&state, &session).await;
     let unconfirmed = post_form(
@@ -287,7 +287,7 @@ async fn weakening_after_confirmation_and_fresh_step_up_saves_with_the_record() 
         "/admin/settings/authentication/hibp-mode-confirm",
         &session,
         &csrf,
-        &format!("_csrf={csrf}&confirmed=1&mode=off"),
+        &format!("_csrf={csrf}&_confirmed=1&mode=off"),
     )
     .await;
     assert!(

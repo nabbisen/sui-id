@@ -744,6 +744,14 @@ pub enum StepUpTarget {
     /// page, not to the list — the person was already mid-edit.
     EditClient(ClientId),
     ManageClient,
+    /// RFC 108 C1, "the return": one target per confirmation page, so
+    /// a lapsed step-up returns to the page the person was actually
+    /// on, not the list `ManageClient` still serves for
+    /// `clients_new_get` (which has no existing client to key a
+    /// per-id target on).
+    DisableClient(ClientId),
+    EnableClient(ClientId),
+    RotateClientSecret(ClientId),
     DeleteSigningKey(SigningKeyId),
     RotateSigningKey,
     EnableFederationProvider(FederationProviderId),
@@ -769,7 +777,7 @@ impl StepUpTarget {
     /// The path to redirect back to, once this gate is satisfied.
     pub fn path(&self) -> String {
         match self {
-            Self::SignOutEverywhere => "/me/security".to_owned(),
+            Self::SignOutEverywhere => "/me/security/sessions".to_owned(),
             Self::ManageMfa => "/me/security/mfa".to_owned(),
             Self::ManagePasskeys => "/me/security/passkeys".to_owned(),
             Self::ChangeOwnEmail => "/me/security/email/change".to_owned(),
@@ -791,6 +799,9 @@ impl StepUpTarget {
             Self::DeleteClient(id) => format!("/admin/clients/{id}/delete-confirm"),
             Self::EditClient(id) => format!("/admin/clients/{id}/edit"),
             Self::ManageClient => "/admin/clients".to_owned(),
+            Self::DisableClient(id) => format!("/admin/clients/{id}/disable-confirm"),
+            Self::EnableClient(id) => format!("/admin/clients/{id}/enable-confirm"),
+            Self::RotateClientSecret(id) => format!("/admin/clients/{id}/rotate-secret-confirm"),
             Self::DeleteSigningKey(id) => format!("/admin/signing-keys/{id}/delete-confirm"),
             Self::RotateSigningKey => "/admin/signing-keys/rotate-confirm".to_owned(),
             Self::EnableFederationProvider(id) => {
@@ -841,6 +852,9 @@ impl StepUpTarget {
             Self::DeleteClient(_) => t.step_up_action_delete_client,
             Self::EditClient(_) => t.step_up_action_manage_client,
             Self::ManageClient => t.step_up_action_manage_client,
+            Self::DisableClient(_) => t.step_up_action_disable_client,
+            Self::EnableClient(_) => t.step_up_action_enable_client,
+            Self::RotateClientSecret(_) => t.step_up_action_rotate_client_secret,
             Self::DeleteSigningKey(_) => t.step_up_action_delete_signing_key,
             Self::RotateSigningKey => t.step_up_action_rotate_signing_key,
             Self::EnableFederationProvider(_) => t.step_up_action_enable_federation_provider,
@@ -862,7 +876,7 @@ impl StepUpTarget {
     /// action's name for a path that isn't it.
     pub fn parse(raw: &str) -> Option<Self> {
         let raw = crate::same_site_return_path::same_site_return_path(raw)?;
-        if raw == "/me/security" {
+        if raw == "/me/security/sessions" {
             return Some(Self::SignOutEverywhere);
         }
         if raw == "/me/security/mfa" {
@@ -936,6 +950,24 @@ impl StepUpTarget {
             .and_then(|s| s.strip_suffix("/edit"))
         {
             return Some(Self::EditClient(seg.parse().ok()?));
+        }
+        if let Some(seg) = raw
+            .strip_prefix("/admin/clients/")
+            .and_then(|s| s.strip_suffix("/disable-confirm"))
+        {
+            return Some(Self::DisableClient(seg.parse().ok()?));
+        }
+        if let Some(seg) = raw
+            .strip_prefix("/admin/clients/")
+            .and_then(|s| s.strip_suffix("/enable-confirm"))
+        {
+            return Some(Self::EnableClient(seg.parse().ok()?));
+        }
+        if let Some(seg) = raw
+            .strip_prefix("/admin/clients/")
+            .and_then(|s| s.strip_suffix("/rotate-secret-confirm"))
+        {
+            return Some(Self::RotateClientSecret(seg.parse().ok()?));
         }
         if let Some(seg) = raw
             .strip_prefix("/admin/signing-keys/")

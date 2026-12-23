@@ -32,6 +32,26 @@ use webauthn_rs::prelude::{
     RegisterPublicKeyCredential, Webauthn, WebauthnBuilder,
 };
 
+/// RFC 108 C7: whether `issuer_url` could ever pass [`build`]'s own
+/// checks -- the single source of truth both the passkeys page's own
+/// "can you register one here" banner and its register-start route
+/// read, so neither can drift from what `build` actually accepts.
+pub fn origin_eligible(issuer_url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(issuer_url) else {
+        return false;
+    };
+    if matches!(
+        parsed.host(),
+        Some(url::Host::Ipv4(_)) | Some(url::Host::Ipv6(_))
+    ) {
+        return false;
+    }
+    matches!(
+        (parsed.scheme(), parsed.host_str()),
+        ("https", Some(_)) | ("http", Some("localhost"))
+    )
+}
+
 /// Build a `Webauthn` instance from a sui-id issuer URL.
 ///
 /// `issuer_url` is the URL the operator advertises in `iss` (taken from
@@ -48,16 +68,33 @@ use webauthn_rs::prelude::{
 /// fail-loud-at-startup posture for other config invariants.
 ///
 /// Accepted combinations:
-/// - `https://` with any host
-/// - `http://` with `localhost`, `127.0.0.1`, or `::1`
+/// - `https://` with any host that is a real hostname, not a bare IP
+///   address (RFC 108 C7: a relying-party id must be a domain string --
+///   `127.0.0.1` and `::1` were accepted here, then rejected two lines
+///   later inside `WebauthnBuilder`, surfacing as an opaque 500)
+/// - `http://` with `localhost`
 pub async fn build(issuer_url: &str) -> CoreResult<Webauthn> {
     let parsed = url::Url::parse(issuer_url).map_err(|_| CoreError::Internal)?;
     let scheme = parsed.scheme();
     let host = parsed.host_str().ok_or(CoreError::Internal)?;
 
+    // RFC 108 C7: a WebAuthn relying-party id must be a registrable
+    // domain string -- never a bare IP address, under any scheme. Catch
+    // this here, with a clear reason, instead of letting it reach
+    // `WebauthnBuilder::new` below and surface as a generic internal
+    // error.
+    if matches!(
+        parsed.host(),
+        Some(url::Host::Ipv4(_)) | Some(url::Host::Ipv6(_))
+    ) {
+        return Err(CoreError::ConfigError(format!(
+            "WebAuthn's relying-party id cannot be a bare IP address ({host}); \
+             use http://localhost instead of an IP address for local development"
+        )));
+    }
     // Server-enforced WebAuthn transport invariant.
     // Spec requirement: WebAuthn must run over HTTPS or http on localhost.
-    let is_localhost = matches!(host, "localhost" | "127.0.0.1" | "::1");
+    let is_localhost = host == "localhost";
     if scheme != "https" && !(scheme == "http" && is_localhost) {
         return Err(CoreError::ConfigError(format!(
             "WebAuthn requires https, or http on localhost; \

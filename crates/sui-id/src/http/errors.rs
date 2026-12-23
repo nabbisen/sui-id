@@ -27,6 +27,7 @@ pub struct HttpError {
     representation: ErrorRepresentation,
     forced_status: Option<StatusCode>,
     retry_after_secs: Option<i64>,
+    forbidden_reason: sui_id_web::ForbiddenReason,
 }
 
 /// Marks every HTML error page, so the response edge renders it again in
@@ -37,7 +38,16 @@ pub struct HttpError {
 pub(crate) struct ErrorPageToLocalize {
     pub(crate) status: u16,
     pub(crate) request_id: String,
+    pub(crate) forbidden_reason: sui_id_web::ForbiddenReason,
 }
+
+/// RFC 108 C5: marks the sign-in redirect built for an unauthenticated
+/// protected `GET`, so the response edge ([`crate::error_locale`]) can
+/// carry the *original* request as `?next=` -- it still holds the request
+/// this error was built from, which `html_error_response` never sees.
+/// Crate-internal for the same reason as [`ErrorPageToLocalize`].
+#[derive(Debug, Clone)]
+pub(crate) struct UnauthenticatedRedirectToLogin;
 
 #[derive(Debug, Clone, Copy)]
 enum ErrorRepresentation {
@@ -68,6 +78,7 @@ impl HttpError {
             representation: ErrorRepresentation::Json,
             forced_status: None,
             retry_after_secs: None,
+            forbidden_reason: sui_id_web::ForbiddenReason::Generic,
         }
     }
 
@@ -78,6 +89,7 @@ impl HttpError {
             representation: ErrorRepresentation::Html,
             forced_status: None,
             retry_after_secs: None,
+            forbidden_reason: sui_id_web::ForbiddenReason::Generic,
         }
     }
 
@@ -87,6 +99,11 @@ impl HttpError {
     /// login redirect (401). The distinction matters: 403 means the
     /// session is valid but the role is insufficient, not that
     /// re-authentication would help.
+    ///
+    /// RFC 108 C6: this is the *only* path that may truthfully say
+    /// "read-only (auditor) access" -- every other 403 (a plain user or a
+    /// disabled account reaching an admin route at all) uses `html`'s
+    /// generic copy instead.
     pub fn html_403_auditor() -> Self {
         Self {
             inner: CoreError::Forbidden,
@@ -94,6 +111,7 @@ impl HttpError {
             representation: ErrorRepresentation::Html,
             forced_status: Some(StatusCode::FORBIDDEN),
             retry_after_secs: None,
+            forbidden_reason: sui_id_web::ForbiddenReason::AuditorReadOnly,
         }
     }
 
@@ -118,6 +136,7 @@ impl HttpError {
             representation: ErrorRepresentation::OAuth,
             forced_status: None,
             retry_after_secs: None,
+            forbidden_reason: sui_id_web::ForbiddenReason::Generic,
         }
     }
 
@@ -254,17 +273,19 @@ fn html_error_response(e: HttpError, code: ApiErrorCode) -> Response {
     // conditions (malformed cookie, server side problem), not for
     // "you need to sign in".
     //
-    // We deliberately do NOT include the original URL as a
-    // `?return=` query parameter in this hotfix: the open-redirect
-    // safety logic needs to be designed properly first (only allow
-    // same-origin path-only values, etc.), and that is v0.48.2+
-    // territory. The plain redirect to /admin/login is correct and
-    // safe.
+    // RFC 108 C5: the open-redirect safety logic the comment above once
+    // deferred is now `same_site_return_path`, already used by every other
+    // `next=` site. `html_error_response` itself never sees the original
+    // request, so it only marks the response; `crate::error_locale`'s
+    // middleware, which still holds the request, appends `?next=` to the
+    // Location header below.
     if matches!(e.inner, CoreError::Unauthenticated)
         && matches!(e.representation, ErrorRepresentation::Html)
         && e.forced_status.is_none()
     {
-        return Redirect::to("/admin/login").into_response();
+        let mut resp = Redirect::to("/admin/login").into_response();
+        resp.extensions_mut().insert(UnauthenticatedRedirectToLogin);
+        return resp;
     }
 
     // RFC 155 D2/R2, item 4 §4 item 3's last bullet (dispatched
@@ -294,11 +315,17 @@ fn html_error_response(e: HttpError, code: ApiErrorCode) -> Response {
     // Rendered in the default language here; the response edge
     // ([`crate::error_locale::middleware`]) renders it again in the
     // person's own, which only the request can tell.
-    let body = sui_id_web::render_error(status_u16, &e.request_id, Default::default());
+    let body = sui_id_web::render_error(
+        status_u16,
+        &e.request_id,
+        Default::default(),
+        e.forbidden_reason,
+    );
     let mut resp = (status, Html(body)).into_response();
     resp.extensions_mut().insert(ErrorPageToLocalize {
         status: status_u16,
         request_id: e.request_id.clone(),
+        forbidden_reason: e.forbidden_reason,
     });
     if let Some(secs) = e.retry_after_secs
         && let Ok(value) = axum::http::HeaderValue::from_str(&secs.to_string())
