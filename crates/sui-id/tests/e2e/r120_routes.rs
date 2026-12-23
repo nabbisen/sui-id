@@ -562,7 +562,10 @@ async fn every_route_classified_as_requiring_an_actor_turns_an_anonymous_caller_
             .get(header::LOCATION)
             .and_then(|v| v.to_str().ok())
             .unwrap_or("");
-        let turned_away = (resp.status().is_redirection() && loc == "/admin/login")
+        // RFC 108 C5: the login redirect now carries the original
+        // request back as `?next=`.
+        let turned_away = (resp.status().is_redirection()
+            && (loc == "/admin/login" || loc.starts_with("/admin/login?next=")))
             || resp.status() == StatusCode::UNAUTHORIZED
             || resp.status() == StatusCode::FORBIDDEN;
         if !turned_away {

@@ -913,11 +913,11 @@ async fn disabled_provider_is_refused_at_every_stage() {
         })
         .await
         .expect("count attempts");
-    let started = start_step_up(&state, session, &slot, "/me/security").await;
+    let started = start_step_up(&state, session, &slot, "/me/security/sessions").await;
     assert!(started.status.is_redirection(), "{}", started.status);
     assert_eq!(
         location_of(&started),
-        "/me/security/step-up?fed_step_up_error=provider_unavailable&fed_step_up_provider=Up&return_to=%2Fme%2Fsecurity"
+        "/me/security/step-up?fed_step_up_error=provider_unavailable&fed_step_up_provider=Up&return_to=%2Fme%2Fsecurity%2Fsessions"
     );
     let after = state
         .db

@@ -29,13 +29,18 @@ fn url_encode(s: &str) -> String {
 /// user-supplied query params that haven't been validated.
 #[derive(Debug, Clone)]
 pub enum LoginContext {
-    /// Default: admin panel or unknown destination.
+    /// An explicit destination under the admin panel.
     AdminPanel,
     /// User is signing in to authorise an OIDC client.
     /// `client_name` comes from the *validated* client record.
     OidcAuthorize { client_name: String },
     /// User is signing in to manage their own security settings.
     SelfService,
+    /// No destination was asked for (RFC 108 C10/R12): the page speaks
+    /// to whoever is reading it, so it says only "Sign in" and names no
+    /// role -- never `AdminPanel`'s "Use an administrator or auditor
+    /// account", which presumes a destination that was never given.
+    Generic,
 }
 
 pub fn render_login(
@@ -44,8 +49,9 @@ pub fn render_login(
     lang: sui_id_i18n::Locale,
     // When true, renders a passkey sign-in button above the password form (RFC 034).
     show_passkey_option: bool,
-    // RFC 091: context-aware copy. None defaults to AdminPanel.
-    context: Option<LoginContext>,
+    // RFC 091: context-aware copy. RFC 108 C10: required -- every caller
+    // now names its own context explicitly, so one cannot be forgotten.
+    context: LoginContext,
     // RFC 096-B2 S5b: every enabled federation provider, already ordered
     // by `display_name` by the caller. Empty means no group and no
     // divider at all -- cycle L's own "the login screen does not offer a
@@ -86,9 +92,9 @@ pub fn render_login(
                 <div class="stack">{buttons}</div>
             }
         });
-        let ctx = context.unwrap_or(LoginContext::AdminPanel);
-        let (page_title, page_body): (&'static str, Option<String>) = match &ctx {
+        let (page_title, page_body): (&'static str, Option<String>) = match &context {
             LoginContext::AdminPanel => (t.login_title_admin, Some(t.login_body_admin.to_owned())),
+            LoginContext::Generic => (t.login_title, None),
             LoginContext::OidcAuthorize { client_name } => {
                 // RFC 091 trusted-name invariant: client_name came from the
                 // validated client record, never from a raw query param.

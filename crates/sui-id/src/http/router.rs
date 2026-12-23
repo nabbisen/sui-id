@@ -35,7 +35,12 @@ pub fn build_router(app: AppState) -> Router {
         .layer(public_cors);
 
     let token_routes = Router::new()
-        .route("/oauth2/token", post(oidc::token))
+        .route(
+            "/oauth2/token",
+            post(oidc::token).layer(axum::middleware::from_fn(
+                crate::oauth_wire_fallback::middleware,
+            )),
+        )
         // RFC 122 D3: the returned `client_secret` is shown once; this
         // response is unstorable, the same pattern `/reset-password` uses.
         // RFC 122 D4's own route-layer watcher (`r122_routes.rs`) scans
@@ -89,9 +94,16 @@ pub fn build_router(app: AppState) -> Router {
         .route("/oauth2/logout", get(oidc::logout))
         .route(
             "/oauth2/introspect",
-            post(crate::handlers::oauth_token::introspect),
+            post(crate::handlers::oauth_token::introspect).layer(axum::middleware::from_fn(
+                crate::oauth_wire_fallback::middleware,
+            )),
         )
-        .route("/oauth2/revoke", post(crate::handlers::oauth_token::revoke))
+        .route(
+            "/oauth2/revoke",
+            post(crate::handlers::oauth_token::revoke).layer(axum::middleware::from_fn(
+                crate::oauth_wire_fallback::middleware,
+            )),
+        )
         .route(
             "/admin/login",
             get(admin::login_get).post(admin::login_post),
@@ -267,6 +279,18 @@ pub fn build_router(app: AppState) -> Router {
         .route(
             "/admin/clients/{id}/delete-confirm",
             get(admin::clients_delete_confirm_get),
+        )
+        .route(
+            "/admin/clients/{id}/disable-confirm",
+            get(admin::clients_disable_confirm_get),
+        )
+        .route(
+            "/admin/clients/{id}/enable-confirm",
+            get(admin::clients_enable_confirm_get),
+        )
+        .route(
+            "/admin/clients/{id}/rotate-secret-confirm",
+            get(admin::clients_rotate_secret_confirm_get),
         )
         .route(
             "/admin/clients/{id}/edit",

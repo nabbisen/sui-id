@@ -432,6 +432,9 @@ fn expected_current_for(path_template: &str) -> Option<&'static str> {
         "/admin/clients/{id}" => Some("/admin/clients"),
         "/admin/clients/{id}/edit" => Some("/admin/clients"),
         "/admin/clients/{id}/delete-confirm" => Some("/admin/clients"),
+        "/admin/clients/{id}/disable-confirm" => Some("/admin/clients"),
+        "/admin/clients/{id}/enable-confirm" => Some("/admin/clients"),
+        "/admin/clients/{id}/rotate-secret-confirm" => Some("/admin/clients"),
         "/admin/signing-keys" => Some("/admin/signing-keys"),
         "/admin/signing-keys/rotate-confirm" => Some("/admin/signing-keys"),
         "/admin/signing-keys/{id}/delete-confirm" => Some("/admin/signing-keys"),
@@ -537,6 +540,18 @@ fn concrete_console_routes(seed: &Seed) -> Vec<(String, &'static str)> {
     ));
     out.push((
         format!("/admin/clients/{}/delete-confirm", seed.client_id),
+        "/admin/clients",
+    ));
+    out.push((
+        format!("/admin/clients/{}/disable-confirm", seed.client_id),
+        "/admin/clients",
+    ));
+    out.push((
+        format!("/admin/clients/{}/enable-confirm", seed.client_id),
+        "/admin/clients",
+    ));
+    out.push((
+        format!("/admin/clients/{}/rotate-secret-confirm", seed.client_id),
         "/admin/clients",
     ));
     out.push((

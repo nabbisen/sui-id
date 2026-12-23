@@ -187,7 +187,19 @@ pub async fn webauthn_auth_complete(
         Err(CoreError::Unauthenticated) => return refused(None),
         Err(e) => return refused(Some(e)),
     };
-    let next = next.unwrap_or_else(|| "/admin".into());
+    // RFC 108 C10: no cookie at all means the original sign-in asked for
+    // no particular destination -- decide by role (`post_signin_target`),
+    // the same as every other ending.
+    let next = match next {
+        Some(n) => n,
+        None => {
+            let role = sui_id_store::repos::users::get(&app.db, session.user_id)
+                .await
+                .map(|u| u.role)
+                .unwrap_or(sui_id_store::models::Role::User);
+            crate::handlers::federation::post_signin_target(None, role)
+        }
+    };
     let cookie = session_cookie(session.id.to_string(), app.config.server.cookie_secure);
     let jar = jar
         .add(cookie)

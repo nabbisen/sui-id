@@ -39,12 +39,12 @@ pub async fn revoke_one(
         Err(sui_id_store::StoreError::NotFound) => {
             // Treat unknown ids the same as foreign ids — both
             // produce a redirect back to the page, no leak.
-            return Ok(Redirect::to("/me/security?msg=unknown").into_response());
+            return Ok(Redirect::to("/me/security/sessions?msg=unknown").into_response());
         }
         Err(e) => return Err(HttpError::html(e.into())),
     };
     if row.user_id != user_id {
-        return Ok(Redirect::to("/me/security?msg=unknown").into_response());
+        return Ok(Redirect::to("/me/security/sessions?msg=unknown").into_response());
     }
 
     // Cycle I stage 2, U18: the sealed `auth.session.revoked` command,
@@ -75,13 +75,12 @@ pub async fn revoke_one(
             .into_response());
     }
 
-    Ok(Redirect::to("/me/security?msg=session_revoked").into_response())
+    Ok(Redirect::to("/me/security/sessions?msg=session_revoked").into_response())
 }
 
 /// Revoke every session for the current user *except* the one
-/// issuing the request. The "keep" id comes from the cookie, not
-/// the form field — the form field is decorative; if it disagrees
-/// we honour the cookie.
+/// issuing the request. The "keep" id comes from the cookie
+/// (`ctx.session_id`) alone, never from a form field.
 pub async fn revoke_all_others(
     state_ext: AppStateExt,
     ctx: crate::handlers::SessionContext,
@@ -95,8 +94,8 @@ pub async fn revoke_all_others(
     // significant action; require a fresh strong-factor proof. A user
     // without MFA enrolled steps up with their password instead (RFC
     // 154 D1) — the free pass this comment once described is gone.
-    // After step-up the operator is bounced back to /me/security and
-    // can click the form again.
+    // After step-up the operator is bounced back to /me/security/sessions
+    // and can click the form again.
     if let Err(redirect) = crate::handlers::require_fresh_step_up(
         &app,
         &ctx,
@@ -136,9 +135,9 @@ pub async fn revoke_all_others(
     };
 
     let target = if n == 0 {
-        "/me/security?msg=no_other_sessions"
+        "/me/security/sessions?msg=no_other_sessions"
     } else {
-        "/me/security?msg=others_revoked"
+        "/me/security/sessions?msg=others_revoked"
     };
     let mut resp = Response::default();
     *resp.status_mut() = axum::http::StatusCode::SEE_OTHER;
@@ -151,14 +150,54 @@ pub async fn revoke_all_others(
 
 // ---------- helpers ----------
 
+/// `?msg=` on `GET /me/security/sessions` (RFC 108 C4/C3): set by
+/// `revoke_one` and `revoke_all_others`'s own redirects, following
+/// the `?passkey_notice=` pattern (`me_security/passkey.rs`).
+#[derive(Debug, serde::Deserialize, Default)]
+pub struct SessionsNoticeQuery {
+    #[serde(default)]
+    pub msg: Option<String>,
+}
+
+/// These four are the only values this page's own handlers ever send;
+/// a hand-typed or bookmarked value is not otherwise protected
+/// against, same as `?passkey_notice=` — an unrecognised one shows no
+/// flash at all.
+fn sessions_notice_flash(
+    notice: &SessionsNoticeQuery,
+    t: &'static sui_id_i18n::Strings,
+) -> Option<sui_id_web::Flash> {
+    match notice.msg.as_deref() {
+        Some("session_revoked") => Some(sui_id_web::Flash {
+            kind: sui_id_web::FlashKind::Info,
+            text: t.me_sessions_revoked_one_notice.to_owned(),
+        }),
+        Some("others_revoked") => Some(sui_id_web::Flash {
+            kind: sui_id_web::FlashKind::Info,
+            text: t.me_sessions_revoked_others_notice.to_owned(),
+        }),
+        Some("no_other_sessions") => Some(sui_id_web::Flash {
+            kind: sui_id_web::FlashKind::Info,
+            text: t.me_sessions_no_other_sessions_notice.to_owned(),
+        }),
+        Some("unknown") => Some(sui_id_web::Flash {
+            kind: sui_id_web::FlashKind::Warn,
+            text: t.me_sessions_unknown_notice.to_owned(),
+        }),
+        _ => None,
+    }
+}
+
 pub async fn sessions_tab_get(
     state_ext: AppStateExt,
     CurrentUser(user_id): CurrentUser,
     jar: CookieJar,
     crate::handlers::RequestLocale(req_locale): crate::handlers::RequestLocale,
+    axum::extract::Query(notice): axum::extract::Query<SessionsNoticeQuery>,
 ) -> Result<Response, HttpError> {
     let State(app) = state_ext;
     let lang = req_locale;
+    let flash = sessions_notice_flash(&notice, lang.strings());
     let user = sui_id_store::repos::users::get(&app.db, user_id)
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)))?;
@@ -205,7 +244,7 @@ pub async fn sessions_tab_get(
             sessions: sessions_view,
             csrf_token: csrf_tok.clone(),
         },
-        None,
+        flash,
         app.is_dev_mode,
         lang,
     ))

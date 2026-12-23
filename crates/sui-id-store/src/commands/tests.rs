@@ -718,6 +718,7 @@ fn u10_records_origin() {
         user_id: UserId::new(),
         origin: crate::models::ResetTokenOrigin::Cli,
         hibp_warned: false,
+        hibp_unavailable: false,
         lockout_cleared: None,
     };
     assert_eq!(
@@ -734,6 +735,7 @@ fn u09_and_u10_record_lockout_cleared_when_given_and_only_then() {
         user_id: UserId::new(),
         origin: crate::models::ResetTokenOrigin::Email,
         hibp_warned: true,
+        hibp_unavailable: false,
         lockout_cleared: Some(4),
     };
     assert_eq!(
@@ -769,6 +771,7 @@ fn u10_records_a_warn_mode_breach_hit_and_only_then() {
         user_id: UserId::new(),
         origin: crate::models::ResetTokenOrigin::Email,
         hibp_warned: true,
+        hibp_unavailable: false,
         lockout_cleared: None,
     };
     assert_eq!(
@@ -776,6 +779,27 @@ fn u10_records_a_warn_mode_breach_hit_and_only_then() {
         vec![
             ("origin".to_owned(), "email".to_owned()),
             ("hibp".to_owned(), "warned".to_owned())
+        ]
+    );
+}
+
+#[test]
+fn u10_records_the_check_never_running_and_only_then() {
+    // RFC 108 commit 3: `hibp=unavailable` when the breach check itself
+    // couldn't run, kept apart from `hibp=warned` and from an ordinary
+    // completion's absent note.
+    let unavailable = U10Event::Completed {
+        user_id: UserId::new(),
+        origin: crate::models::ResetTokenOrigin::Email,
+        hibp_warned: false,
+        hibp_unavailable: true,
+        lockout_cleared: None,
+    };
+    assert_eq!(
+        attribute_map(&unavailable.attributes().expect("attributes")),
+        vec![
+            ("origin".to_owned(), "email".to_owned()),
+            ("hibp".to_owned(), "unavailable".to_owned())
         ]
     );
 }

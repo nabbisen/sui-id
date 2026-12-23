@@ -169,10 +169,13 @@ entry_points = [
   "GET /admin/clients/{id}",
   "POST /admin/clients/{id}/delete",
   "GET /admin/clients/{id}/delete-confirm",
+  "GET /admin/clients/{id}/disable-confirm",
   "POST /admin/clients/{id}/disabled",
   "GET /admin/clients/{id}/edit",
   "POST /admin/clients/{id}/edit",
+  "GET /admin/clients/{id}/enable-confirm",
   "POST /admin/clients/{id}/rotate-secret",
+  "GET /admin/clients/{id}/rotate-secret-confirm",
   "GET /admin/federation-providers",
   "POST /admin/federation-providers/{id}/check",
   "POST /admin/federation-providers/{id}/delete",
@@ -422,7 +425,7 @@ stores = ["smtp_config", "email_outbox"]
 stride.S = { threat = "a peer impersonating the configured relay -- on-path, via DNS, or by presenting a certificate for the wrong identity -- gets the AUTH credential and every message sui-id sends, since `send` authenticates to whatever answers at `cfg.host`/`cfg.port` with no pinning beyond ordinary CA trust.", controls = ["smtp-relay-certificate-verified-against-default-roots"] }
 stride.T = { threat = "a hostile or misconfigured relay injects a second SMTP command by exploiting a race between the STARTTLS reply and the TLS handshake (RFC 3207 §5 / CVE-2011-1575), or the client falls back to plaintext when STARTTLS is not advertised rather than refusing; a recipient address carrying CR/LF is passed through to the wire unescaped, letting it inject a header or a second SMTP command; the relay settings themselves (host, port, tls_mode, credentials) are changed without the fresh step-up a security-weakening settings change requires; or an email address is stored, by the administrator's create-user form or the setup wizard, without ever being checked for mailbox shape.", controls = ["smtp-starttls-defenses-are-reached", "smtp-recipient-crlf-refused-before-mail-from", "smtp-settings-write-requires-fresh-step-up", "smtp-new-user-email-validated-before-write"] }
 stride.R = { not_applicable = "The act this boundary could let go unaudited is the request, not the delivery: enqueueing fires the feature's own `*_email_sent` audit event (`auth.password.reset_email_sent` and its siblings) every time, naming the request's own actor. Delivery -- the worker later dialing out, retrying, and eventually succeeding or permanently failing -- is the system's own later act, with no actor of its own to repudiate it. RFC 094's write-command inventory classifies the worker's writes as `O02`, operational, not Class A or B -- its own rationale is 'worker lifecycle with structured operational telemetry' (contrasted with `O01`'s 'originating security command owns its event'). RFC 094 came after RFC 001 and was reviewed, so its classification stands: delivery outcomes do not become audit rows; `O02`'s own telemetry is `sui_id_email_outbox_failed_total`, wired by the 0.100.0 fix round (RFC 006)." }
-stride.I = { threat = "the relay's password is recovered from the database, or cross-read from a different sealed column under the wrong AAD; the recipient address or message body is recovered from `email_outbox` at rest; or a misbehaving/compromised relay echoes something secret-shaped in its own rejection text, which `redact_smtp_error` -- despite its own doc comment -- strips no credential-shaped pattern from before it reaches `last_error`'s plaintext column.", controls = ["smtp-relay-password-sealed-under-its-own-aad", "smtp-outbox-recipient-and-payload-sealed-under-distinct-aad"], residuals = ["smtp-relay-password-never-in-stored-error-text"] }
+stride.I = { threat = "the relay's password is recovered from the database, or cross-read from a different sealed column under the wrong AAD; the recipient address or message body is recovered from `email_outbox` at rest; or a misbehaving/compromised relay echoes something secret-shaped in its own rejection text, which `redact_smtp_error` strips no credential-shaped pattern from before it reaches `last_error`'s plaintext column.", controls = ["smtp-relay-password-sealed-under-its-own-aad", "smtp-outbox-recipient-and-payload-sealed-under-distinct-aad"], residuals = ["smtp-relay-password-never-in-stored-error-text"] }
 stride.D = { threat = "a peer that never answers, or keeps sending, ties up a session; a process restart or crash while a row is mid-send (`state = 'sending'`) could leave it stuck there forever, past `OutboxWorker`'s own claim query, which never picks a `sending` row again on its own; separately, the request side that feeds the queue (forgot-password, email-verification request, email-change request) has no enforced upper bound on the queue itself -- including when SMTP is not configured, which still enqueues rather than refusing, and is this same unbounded-queue property, not a separate threat.", controls = ["smtp-session-bounded-by-timeout", "smtp-outbox-resumes-stuck-rows-after-restart"], residuals = ["smtp-outbox-queue-has-no-upper-bound", "smtp-rate-limit-wiring-unproven-for-three-mail-triggers", "smtp-outbox-max-attempts-stop-unproven-end-to-end"] }
 stride.E = { not_applicable = "There is no caller-held privilege level this boundary could let a lesser-privileged caller escalate past -- it is reached only from inside already-authorized account-flow code or the worker's own unconditional loop, never by a request carrying a privilege claim of its own." }
 
@@ -440,7 +443,7 @@ entry_points = []
 outbound = ["k-anonymity range query"]
 stores = []
 stride.S = { threat = "a peer impersonating `api.pwnedpasswords.com` -- on-path, via DNS, or a compromised/coerced CA -- sees every prefix this host sends and can return a crafted range response of its own choosing, including a false negative (letting a breached password through) or a false positive (refusing a clean one).", residuals = ["hibp-upstream-impersonation-relies-on-default-tls-trust"] }
-stride.T = { threat = "the server-wide `hibp_mode` setting is weakened (`Block` to `Warn`/`Off`) without the fresh step-up RFC 156 requires for a security-weakening change; a password-set entry point's own call site skips `enforce_hibp` entirely, bypassing the operator's chosen policy regardless of its mode; or a hostile/compromised upstream redirects the range query elsewhere; or a non-success response (429, 503) carrying a body is misread as a clean, successful check rather than as the check having failed.", controls = ["hibp-mode-change-requires-step-up-to-weaken", "hibp-enforce-hibp-precedes-every-password-hash-write"], residuals = ["hibp-no-redirect-guard-on-fixed-host", "hibp-non-success-status-not-distinguished"] }
+stride.T = { threat = "the server-wide `hibp_mode` setting is weakened (`Block` to `Warn`/`Off`) without the fresh step-up RFC 156 requires for a security-weakening change; a password-set entry point's own call site skips `enforce_hibp` entirely, bypassing the operator's chosen policy regardless of its mode; or a hostile/compromised upstream redirects the range query elsewhere; or a non-success response (429, 503) carrying a body is misread as a clean, successful check rather than as the check having failed.", controls = ["hibp-mode-change-requires-step-up-to-weaken", "hibp-enforce-hibp-precedes-every-password-hash-write", "hibp-non-success-status-is-unavailable"], residuals = ["hibp-no-redirect-guard-on-fixed-host"] }
 stride.R = { not_applicable = "The act this boundary could affect is the password-set command's own write (U09/U10/S10), which already commits through its own RFC 094 Class-A transaction with its own audit event -- that event's existence is covered by the writing boundary, not this one. change_hibp_mode (S02) is itself always audited when it makes a real change (hibp-mode-change-requires-step-up-to-weaken's own evidence)." }
 stride.I = { threat = "the candidate password, or its derivable SHA-1, leaves this host or outlives the request in memory; or an HIBP-warned outcome, when one reaches an audit row at all, carries more than RFC 003's own bound (never the password, never the prefix).", controls = ["hibp-only-prefix-leaves-the-host", "hibp-hash-zeroized-on-every-return"], residuals = ["hibp-warned-attribute-missing-from-self-service-change"] }
 stride.D = { threat = "an HIBP peer that never answers, or answers slowly, stalls the password-set request indefinitely; conversely (RFC 003 requirement 4), any failure of the HIBP service itself must never be allowed to refuse a legitimate password operation.", controls = ["hibp-request-bounded-by-timeout", "hibp-fails-open-on-any-unavailability"] }
@@ -1512,6 +1515,19 @@ evidence = [
 ]
 
 [[control]]
+id = "hibp-non-success-status-is-unavailable"
+boundary = "hibp"
+stride = ["T"]
+claim = "`check` reads `resp.status()` before handing the body to `parse_response`: any non-2xx response (a 429 rate-limit, a 503 degraded-service page, ...) returns `Unavailable` immediately, never reaching the parser -- closes the former `hibp-non-success-status-not-distinguished` residual. RFC 003 requirement 4 (fail-open) is unaffected either way; what this restores is operator visibility: a body that happens to match no suffix line no longer reads as \"HIBP confirmed this password clean\" when the service was actually degraded and the password was never really checked. Mutated: the new status check short-circuited to `if false`; both `a_503_with_a_body_yields_unavailable_not_not_breached` and `a_429_with_no_body_yields_unavailable` failed (`left: NotBreached, right: Unavailable`)."
+keys_on = ["resp.status()", "whether the body parses"]
+evidence = [
+  "rfc:003",
+  "test:sui-id-core::hibp::tests::http_stand_in::a_503_with_a_body_yields_unavailable_not_not_breached",
+  "test:sui-id-core::hibp::tests::http_stand_in::a_429_with_no_body_yields_unavailable",
+  "code:crates/sui-id-core/src/authn/hibp.rs::check",
+]
+
+[[control]]
 id = "hibp-mode-change-requires-step-up-to-weaken"
 boundary = "hibp"
 stride = ["T"]
@@ -1563,17 +1579,6 @@ rating = "low"
 accepted_by = ""
 accepted_words = ""
 revisit_when = "HttpHibpClient gains its own .redirect(Policy::none()), matching egress.rs's own precedent for the identical threat shape"
-
-[[residual]]
-id = "hibp-non-success-status-not-distinguished"
-boundary = "hibp"
-risk = "`check` never reads `resp.status()` before handing the body to `parse_response`. Demonstrated: `a_503_with_a_body_yields_not_breached_not_unavailable` shows a 503 with a body matching no suffix line yields `NotBreached`, not `Unavailable`. RFC 003 requirement 4 (fail-open) is unaffected either way -- the end-user outcome (password allowed) is identical whether the outcome is classified `Unavailable` or `NotBreached`. What changes is operator visibility: nothing distinguishes \"HIBP confirmed this password clean\" from \"HIBP was degraded and this password was never actually checked\", understating how often the check is not really running."
-likelihood = "medium"
-impact = "low"
-rating = "low"
-accepted_by = ""
-accepted_words = ""
-revisit_when = "check reads resp.status() before parsing and returns Unavailable for any non-2xx, regardless of body content"
 
 [[residual]]
 id = "hibp-warned-attribute-missing-from-self-service-change"
@@ -1714,13 +1719,13 @@ evidence = [
 [[residual]]
 id = "smtp-relay-password-never-in-stored-error-text"
 boundary = "smtp"
-risk = "`redact_smtp_error`'s doc comment claims it \"strips anything that looks like a password or auth token\"; the implementation only folds `\\r\\n` and truncates to 200 characters -- no credential-shaped pattern is matched or removed (`it_strips_crlf_and_truncates_but_has_no_credential_pattern` demonstrates a literal `password 'hunter2'` string passes through verbatim, spacing aside). In the ordinary case this costs nothing: `wasm_smtp::error::AuthError::Rejected`'s own fields (`code`, `enhanced`, `message`) carry only the server's own reply text, never the client-submitted credential (confirmed from the vendored type definition, `error.rs:579-590`) -- a plain `535` rejection cannot leak the password this way. The residual is narrower: a malicious or compromised relay could still choose to echo something secret-shaped in its own reply text, and `last_error` (unlike `payload_enc`/`recipient_enc`) is a plaintext column; nothing downstream of `redact_smtp_error` would catch that."
+risk = "`redact_smtp_error` only folds `\\r\\n` and truncates to 200 characters -- no credential-shaped pattern is matched or removed (`it_strips_crlf_and_truncates_but_has_no_credential_pattern` demonstrates a literal `password 'hunter2'` string passes through verbatim, spacing aside). Its doc comment used to claim otherwise (\"strips anything that looks like a password or auth token\"); corrected by RFC 108 commit 3 to describe only what it does. In the ordinary case the underlying gap costs nothing: `wasm_smtp::error::AuthError::Rejected`'s own fields (`code`, `enhanced`, `message`) carry only the server's own reply text, never the client-submitted credential (confirmed from the vendored type definition, `error.rs:579-590`) -- a plain `535` rejection cannot leak the password this way. The residual is narrower: a malicious or compromised relay could still choose to echo something secret-shaped in its own reply text, and `last_error` (unlike `payload_enc`/`recipient_enc`) is a plaintext column; nothing downstream of `redact_smtp_error` would catch that."
 likelihood = "low"
 impact = "low"
 rating = "low"
 accepted_by = ""
 accepted_words = ""
-revisit_when = "redact_smtp_error gains an actual credential-shaped pattern match, or its doc comment is corrected to describe only what it does (CRLF folding and truncation)"
+revisit_when = "redact_smtp_error gains an actual credential-shaped pattern match"
 
 [[residual]]
 id = "smtp-outbox-queue-has-no-upper-bound"

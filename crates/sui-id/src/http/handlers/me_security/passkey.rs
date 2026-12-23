@@ -96,13 +96,10 @@ pub async fn passkeys_get(
             last_used_at: None,
         })
         .collect();
-    // Check if issuer is HTTPS or localhost
-    let origin_eligible = {
-        let issuer = app.issuer();
-        issuer.starts_with("https://")
-            || issuer.starts_with("http://localhost")
-            || issuer.starts_with("http://127.0.0.1")
-    };
+    // RFC 108 C7: the same check `webauthn::build` itself applies, so
+    // this banner can never say "eligible" for an issuer the start
+    // route will then refuse.
+    let origin_eligible = sui_id_core::webauthn::origin_eligible(app.issuer());
     let flash = passkey_notice_flash(&notice, lang.strings());
     let csrf_tok = csrf::ensure_token(&jar);
     let resp = axum::response::Html(sui_id_web::render_me_passkey(
@@ -179,6 +176,15 @@ pub async fn passkey_register_start(
     .await
     {
         return Ok(resp);
+    }
+    // RFC 108 C7: the page itself hides this route's button on an
+    // ineligible origin, but a hand-sent request must still be refused
+    // with a reason -- never let it reach `start_registration`, where
+    // the same ineligibility surfaces as an opaque internal error.
+    if !sui_id_core::webauthn::origin_eligible(app.issuer()) {
+        return Err(HttpError::html(CoreError::BadRequest(
+            "passkey registration is not available on this server's configured origin".into(),
+        )));
     }
     let started =
         sui_id_core::webauthn::start_registration(&app.db, &app.clock, app.issuer(), user_id)

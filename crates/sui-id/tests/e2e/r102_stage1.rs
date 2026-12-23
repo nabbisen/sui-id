@@ -810,8 +810,11 @@ async fn r102_n1_fifth_wrong_password_on_the_step_up_page_revokes_the_session() 
     assert_eq!(events(&state, "auth.step_up.failure").await, 4);
     assert_eq!(events(&state, "auth.step_up.session_revoked").await, 1);
     let next = get(&state, "/me/security/mfa", &session).await;
+    // RFC 108 C5: the login redirect now carries the original request
+    // back as `?next=`.
     assert!(
-        next.status.is_redirection() && next.location.as_deref() == Some("/admin/login"),
+        next.status.is_redirection()
+            && next.location.as_deref() == Some("/admin/login?next=%2Fme%2Fsecurity%2Fmfa"),
         "the next request is unauthenticated: {} {:?}",
         next.status,
         next.location
@@ -1028,7 +1031,12 @@ async fn r102_l06_five_failures_revoke_the_session() {
     assert!(is_revoked(&state, &session).await);
     assert_eq!(events(&state, "auth.step_up.session_revoked").await, 1);
     let next = get(&state, "/me/security/mfa", &session).await;
-    assert_eq!(next.location.as_deref(), Some("/admin/login"));
+    // RFC 108 C5: the login redirect now carries the original request
+    // back as `?next=`.
+    assert_eq!(
+        next.location.as_deref(),
+        Some("/admin/login?next=%2Fme%2Fsecurity%2Fmfa")
+    );
 }
 
 #[tokio::test]

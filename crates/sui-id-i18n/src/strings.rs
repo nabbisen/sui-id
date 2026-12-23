@@ -412,6 +412,9 @@ pub struct Strings {
     pub step_up_action_unlink_federation: &'static str,
     pub step_up_action_delete_client: &'static str,
     pub step_up_action_manage_client: &'static str,
+    pub step_up_action_disable_client: &'static str,
+    pub step_up_action_enable_client: &'static str,
+    pub step_up_action_rotate_client_secret: &'static str,
     pub step_up_action_delete_signing_key: &'static str,
     pub step_up_action_rotate_signing_key: &'static str,
     pub step_up_action_enable_federation_provider: &'static str,
@@ -780,6 +783,12 @@ pub struct Strings {
     pub me_security_sessions_revoke_confirm: &'static str,
     pub me_security_sessions_revoke_all_others: &'static str,
     pub me_security_sessions_revoke_all_others_confirm: &'static str,
+    // RFC 108 C4: ?msg= flashes on this page, following the
+    // ?passkey_notice= pattern.
+    pub me_sessions_revoked_one_notice: &'static str,
+    pub me_sessions_revoked_others_notice: &'static str,
+    pub me_sessions_no_other_sessions_notice: &'static str,
+    pub me_sessions_unknown_notice: &'static str,
     pub me_security_activity_section: &'static str,
     pub me_security_activity_lede: &'static str,
     pub me_security_activity_th_when: &'static str,
@@ -1314,6 +1323,9 @@ pub struct Strings {
     pub me_console_removal_warning: &'static str,
     pub me_overview_section_status: &'static str,
     pub me_overview_section_activity: &'static str,
+    /// RFC 108 C4: `?msg=password_changed`, following the
+    /// `?passkey_notice=` pattern.
+    pub me_overview_password_changed_notice: &'static str,
     /// "Showing the newest {n}." RFC 149 Q5 §1: no page lists this
     /// account's full history (the audit log is admin-only, and this
     /// page is reachable by any signed-in user).
@@ -1524,6 +1536,9 @@ pub struct Strings {
     /// (`button_save` or `clients_button_register`).
     pub step_up_confirm_link_suffix: fn(&str) -> String,
     pub client_edit_new_secret_label: &'static str,
+    /// RFC 108 C1: the danger-zone link to the rotate-secret confirm
+    /// page — shown only for a confidential client (R3).
+    pub client_rotate_secret_button: &'static str,
     pub client_edit_label_client_id: &'static str,
     pub client_edit_label_kind: &'static str,
     pub client_edit_label_status: &'static str,
@@ -1542,6 +1557,10 @@ pub struct Strings {
     pub clients_table_th_kind: &'static str,
     pub clients_table_th_status: &'static str,
     pub clients_single_realm_note: &'static str,
+    /// RFC 108 C1 (V7): the list row's own action, translated — a
+    /// fixed-English literal before this.
+    pub clients_disable_button: &'static str,
+    pub clients_enable_button: &'static str,
     // ---- Clients page extensions (RFC 051) ----
     pub clients_table_th_client_id: &'static str,
     /// "Showing {from}–{to} of {total}." Same rule as
@@ -1672,6 +1691,25 @@ pub struct Strings {
     pub confirm_delete_client_impact: &'static str,
     pub confirm_delete_client_reversibility: &'static str,
     pub confirm_delete_client_button: &'static str,
+    // disable/enable client (RFC 108 C1): disabling revokes the app's
+    // refresh tokens; enabling again does not restore them, so both
+    // pages say so.
+    pub confirm_disable_client_title: &'static str,
+    pub confirm_disable_client_impact: &'static str,
+    pub confirm_disable_client_reversibility: &'static str,
+    pub confirm_disable_client_button: &'static str,
+    pub confirm_enable_client_title: &'static str,
+    pub confirm_enable_client_impact: &'static str,
+    pub confirm_enable_client_button: &'static str,
+    /// RFC 108 C1: shown only when enabling a self-registered app that
+    /// still has redirect addresses on file — an administrator did not
+    /// choose them, the app did.
+    pub confirm_enable_client_redirects: fn(&str) -> String,
+    // rotate client secret (RFC 108 C1)
+    pub confirm_rotate_client_secret_title: &'static str,
+    pub confirm_rotate_client_secret_impact: &'static str,
+    pub confirm_rotate_client_secret_reversibility: &'static str,
+    pub confirm_rotate_client_secret_button: &'static str,
     // delete signing key
     pub confirm_delete_signing_key_title: &'static str,
     pub confirm_delete_signing_key_impact: &'static str,
@@ -1686,6 +1724,11 @@ pub struct Strings {
     pub error_403_auditor_title: &'static str,
     pub error_403_auditor_body: &'static str,
     pub client_detail_readonly_title: &'static str,
+    // RFC 108 C6: the role-neutral 403, true for every kind of person who
+    // is not an auditor denied a write (a plain user or a disabled
+    // account reaching any admin route at all).
+    pub error_403_title: &'static str,
+    pub error_403_body: &'static str,
     // RFC 090: signing-key rotation confirm
     pub confirm_rotate_signing_key_title: &'static str,
     pub confirm_rotate_signing_key_impact: &'static str,

@@ -440,7 +440,7 @@ async fn r102_a7_non_admin_to_an_admin_destination_writes_nothing() {
     complete_setup_and_login(&state).await;
     let bob = seed_user(&state, BOB, BOB_PASSWORD, Role::User).await;
 
-    for next in ["", "/admin", "/admin/users"] {
+    for next in ["/admin", "/admin/users"] {
         let r = post_login(&state, BOB, BOB_PASSWORD, next).await;
         assert_eq!(r.status, StatusCode::OK, "next={next:?}: refusal page");
         assert!(r.session.is_none(), "next={next:?}: no cookie");
@@ -456,6 +456,22 @@ async fn r102_a7_non_admin_to_an_admin_destination_writes_nothing() {
     }
     assert_eq!(session_rows(&state, bob).await, 0, "no session row");
     assert_eq!(success_events(&state, bob).await, 0, "no success event");
+
+    // RFC 108 C10: an *empty* `next` asks for no particular destination
+    // at all -- it no longer defaults to `/admin` and is no longer
+    // refused. The session lands by role, on `/me/security`.
+    let r = post_login(&state, BOB, BOB_PASSWORD, "").await;
+    assert!(r.session.is_some(), "empty next: signs in");
+    assert_eq!(
+        session_rows(&state, bob).await,
+        1,
+        "empty next: one session row"
+    );
+    assert_eq!(
+        success_events(&state, bob).await,
+        1,
+        "empty next: one success event"
+    );
 
     // The same user to a non-admin destination signs in.
     let r = post_login(&state, BOB, BOB_PASSWORD, "/me/security").await;

@@ -72,9 +72,12 @@ fn an_admin_settings_path_not_in_the_table_collapses_to_default() {
 
 #[test]
 fn a_sign_out_everywhere_return_to_names_its_own_action() {
+    // RFC 108 C3: `SignOutEverywhere`'s own path moved to
+    // `/me/security/sessions` -- the page where the form that gates it
+    // actually lives.
     let t = sui_id_i18n::Locale::En.strings();
-    let (path, action) = resolve_return_target("/me/security", t);
-    assert_eq!(path, "/me/security");
+    let (path, action) = resolve_return_target("/me/security/sessions", t);
+    assert_eq!(path, "/me/security/sessions");
     assert_eq!(action, t.step_up_action_sign_out_everywhere);
 }
 
@@ -206,6 +209,9 @@ every_step_up_target! {
     DeleteClient(ClientId::new()),
     EditClient(ClientId::new()),
     ManageClient,
+    DisableClient(ClientId::new()),
+    EnableClient(ClientId::new()),
+    RotateClientSecret(ClientId::new()),
     DeleteSigningKey(SigningKeyId::new()),
     RotateSigningKey,
     EnableFederationProvider(FederationProviderId::new()),

@@ -21,22 +21,27 @@ async fn build_accepts_localhost_http() {
 }
 
 #[tokio::test]
-async fn build_accepts_127_0_0_1_http() {
-    // webauthn-rs requires a hostname for rp_id, not a raw IP address.
-    // 127.0.0.1 passes our transport check (it's a loopback address)
-    // but is rejected at the WebauthnBuilder level with an Err — which
-    // is the correct behaviour: operators should use `localhost`, not the
-    // numeric address, for local dev.  We test that we reach the builder
-    // stage (i.e., our transport guard doesn't reject it) by checking that
-    // the error, if any, is *not* a ConfigError.
+async fn build_rejects_127_0_0_1_as_a_bare_ip_relying_party_id() {
+    // RFC 108 C7: a relying-party id must be a domain string, never a
+    // bare IP address — `127.0.0.1` used to pass this transport check
+    // and only fail two lines later inside `WebauthnBuilder`, surfacing
+    // to the person registering a passkey as a generic 500. It is now
+    // rejected here, with a `ConfigError` naming the reason, the same
+    // way every other misconfiguration this function catches is.
     let r = build("http://127.0.0.1:8801/").await;
-    match r {
-        Ok(_) => {} // webauthn-rs accepted it — fine
-        Err(CoreError::ConfigError(_)) => {
-            panic!("127.0.0.1 http must not be rejected by our transport guard (RFC 011)")
-        }
-        Err(_) => {} // webauthn-rs rejected the IP as rp_id — expected
-    }
+    assert!(
+        matches!(r, Err(CoreError::ConfigError(_))),
+        "expected ConfigError, got: {r:?}"
+    );
+}
+
+#[tokio::test]
+async fn build_rejects_ipv6_loopback_as_a_bare_ip_relying_party_id() {
+    let r = build("https://[::1]/").await;
+    assert!(
+        matches!(r, Err(CoreError::ConfigError(_))),
+        "expected ConfigError, got: {r:?}"
+    );
 }
 
 // RFC 011: http on a non-localhost host must be rejected at startup.

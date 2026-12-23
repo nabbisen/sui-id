@@ -27,6 +27,7 @@
   - [Systemd unit](./guides/operators/systemd-unit.md)
   - [Signing key rotation](./guides/operators/signing-key-rotation.md)
   - [Two-factor authentication, WebAuthn and account lockout](./guides/operators/authentication-hardening.md)
+  - [Session policy](./guides/operators/session-policy.md)
   - [Self-service security](./guides/operators/self-service-security.md)
   - [Per-client scope policy](./guides/operators/client-scope-policy.md)
   - [External user sources and federated sign-in](./guides/operators/external-identity.md)

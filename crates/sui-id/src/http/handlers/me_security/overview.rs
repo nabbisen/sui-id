@@ -69,15 +69,43 @@ pub(crate) async fn pending_email_change_display(
         })
 }
 
+/// `?msg=` on `GET /me/security/overview` (RFC 108 C4): set by
+/// `password_change_post`'s own redirect, following the
+/// `?passkey_notice=` pattern (`me_security/passkey.rs`).
+#[derive(Debug, serde::Deserialize, Default)]
+pub struct OverviewNoticeQuery {
+    #[serde(default)]
+    pub msg: Option<String>,
+}
+
+/// `password_changed` is the only value `password_change_post` ever
+/// sends; a hand-typed or bookmarked value is not otherwise
+/// protected against, same as `?passkey_notice=` — an unrecognised
+/// one shows no flash at all.
+fn overview_notice_flash(
+    notice: &OverviewNoticeQuery,
+    t: &'static sui_id_i18n::Strings,
+) -> Option<sui_id_web::Flash> {
+    match notice.msg.as_deref() {
+        Some("password_changed") => Some(sui_id_web::Flash {
+            kind: sui_id_web::FlashKind::Info,
+            text: t.me_overview_password_changed_notice.to_owned(),
+        }),
+        _ => None,
+    }
+}
+
 /// `GET /me/security` — the account overview page.
 pub async fn overview_get(
     state_ext: AppStateExt,
     CurrentUser(user_id): CurrentUser,
     jar: CookieJar,
     crate::handlers::RequestLocale(req_locale): crate::handlers::RequestLocale,
+    axum::extract::Query(notice): axum::extract::Query<OverviewNoticeQuery>,
 ) -> Result<Response, HttpError> {
     let State(app) = state_ext;
-    render_overview_with_flash(&app, user_id, jar, req_locale, None).await
+    let flash = overview_notice_flash(&notice, req_locale.strings());
+    render_overview_with_flash(&app, user_id, jar, req_locale, flash).await
 }
 
 /// `POST /me/security/email/verification` (RFC 101 R3's dispatch §3.3):

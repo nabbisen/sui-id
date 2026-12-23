@@ -129,7 +129,14 @@ pub(crate) async fn client_name_for_oauth_next(
 /// Trusted-name invariant: `OidcAuthorize` is only produced after a
 /// successful synchronous lookup of the client record by UUID.
 /// A malformed or unknown client_id falls back to `AdminPanel`.
+///
+/// RFC 108 C10/R12: an empty `next` asked for no particular page, so it
+/// is `Generic`, not `AdminPanel` -- the admin-panel wording is only
+/// correct once a destination under it was actually named.
 async fn derive_login_context(db: &sui_id_store::Database, next: &str) -> LoginContext {
+    if next.is_empty() {
+        return LoginContext::Generic;
+    }
     if next.starts_with("/oauth2/") {
         if let Some(name) = client_name_for_oauth_next(db, next).await {
             return LoginContext::OidcAuthorize { client_name: name };
@@ -159,15 +166,19 @@ pub async fn login_get(
     let same_site_next = crate::same_site_return_path::same_site_return_path(&q.next);
     let skip_forward = q.reauth.as_deref() == Some("1")
         && same_site_next.is_some_and(|n| n.starts_with("/oauth2/authorize"));
-    // Already logged in? Forward to `next` if present, otherwise /admin.
+    // Already logged in? Forward to `next` if present, otherwise home by
+    // role (RFC 108 C10/C5: this is also where `/` lands a signed-in
+    // visitor of the sign-in page, never through a second hop).
     if !skip_forward
         && let Some(cookie) = jar.get(SESSION_COOKIE)
         && let Ok(sid) = SessionId::from_str(cookie.value())
-        && session::resolve(&app.db, &app.clock, sid).await.is_ok()
+        && let Ok(uid) = session::resolve(&app.db, &app.clock, sid).await
     {
-        let dest = same_site_next
-            .map(str::to_owned)
-            .unwrap_or_else(|| "/admin".into());
+        let role = sui_id_store::repos::users::get(&app.db, uid)
+            .await
+            .map(|u| u.role)
+            .unwrap_or(sui_id_store::models::Role::User);
+        let dest = crate::handlers::federation::post_signin_target(same_site_next, role);
         return Ok(Redirect::to(&dest).into_response());
     }
     // Thread `next` into the form so login_post can redirect to it.
@@ -207,7 +218,7 @@ pub async fn login_get(
         next,
         lang,
         false,
-        Some(login_ctx),
+        login_ctx,
         providers,
         fixed_username,
     ))
@@ -555,16 +566,26 @@ pub async fn login_post(
         ip,
         crate::handlers::ErrorAs::Html,
     )?;
-    let target = crate::same_site_return_path::same_site_return_path(&form.next)
-        .map(str::to_owned)
-        .unwrap_or_else(|| "/admin".into());
+    let next_is_empty = form.next.is_empty();
+    let same_site_next =
+        crate::same_site_return_path::same_site_return_path(&form.next).map(str::to_owned);
     // RFC 102 A7: an admin-panel destination is decided before the sign-in
     // writes anything, so a refused sign-in commits no session and no
-    // success event.
-    let audience = if target.starts_with("/oauth2/") || target.starts_with("/me/") {
+    // success event. RFC 108 C10: an *empty* `next` asks for no particular
+    // destination at all, so it no longer defaults to `/admin` here --
+    // `post_signin_target` decides where an ordinary sign-in with no
+    // destination lands, by role, once the session actually exists. A
+    // present `next` (same-site or not) is unchanged: still bound for the
+    // admin panel unless it plainly names `/oauth2/` or `/me/`.
+    let audience = if next_is_empty {
         session::SessionAudience::Any
     } else {
-        session::SessionAudience::AdminReaders
+        match same_site_next.as_deref() {
+            Some(n) if n.starts_with("/oauth2/") || n.starts_with("/me/") => {
+                session::SessionAudience::Any
+            }
+            _ => session::SessionAudience::AdminReaders,
+        }
     };
     let providers = enabled_federation_providers_for_login(&app.db).await;
     let fixed_username_for_retry = form.fixed_username.clone();
@@ -575,12 +596,15 @@ pub async fn login_post(
             text: t.login_no_admin_access.into(),
         };
         let next = if next.is_empty() { None } else { Some(next) };
+        // RFC 108 C10: this refusal only ever happens for an explicit
+        // admin-panel-bound destination (RFC 102 A7) -- that is always
+        // the right context to show the retry page in.
         Html(render_login(
             Some(flash),
             next,
             lang,
             false,
-            None,
+            LoginContext::AdminPanel,
             providers.clone(),
             fixed_username_for_retry.clone(),
         ))
@@ -607,8 +631,19 @@ pub async fn login_post(
 
             // The admin panel needs a role that can read it. Every sign-in
             // path (L01, L02's password step, L03) refuses a non-reader
-            // bound for it before writing anything (`AudienceRefused`
-            // above), so no session reaches here that nobody will hold.
+            // bound for an *explicit* admin-panel destination before
+            // writing anything (`AudienceRefused` above); a session
+            // reaching here either held that role already or asked for
+            // no particular destination at all (RFC 108 C10).
+            let target = if next_is_empty {
+                let role = sui_id_store::repos::users::get(&app.db, row.user_id)
+                    .await
+                    .map(|u| u.role)
+                    .unwrap_or(sui_id_store::models::Role::User);
+                crate::handlers::federation::post_signin_target(None, role)
+            } else {
+                same_site_next.clone().unwrap_or_else(|| "/admin".into())
+            };
 
             let cookie = session_cookie(row.id.to_string(), app.config.server.cookie_secure);
             let jar = jar.add(cookie);
@@ -667,11 +702,18 @@ pub async fn login_post(
             if let Some(m) = app.metric() {
                 m.signin(sui_id_store::metrics::signin_result::WRONG_PASSWORD);
             }
+            // RFC 108 C10 ("the words"): this literal was fixed English on
+            // a translated page; `login_invalid_credentials` already said
+            // the same thing in all three languages with no caller at all.
             let flash = Flash {
                 kind: FlashKind::Error,
-                text: "Sign-in failed. Check your username and password.".into(),
+                text: lang.strings().login_invalid_credentials.into(),
             };
             let fixed_username = form.fixed_username.clone();
+            // RFC 108 C10: keep the same context the page was reached
+            // with -- a failed OIDC or self-service sign-in retries in
+            // that same context, not a generic admin-panel one.
+            let login_ctx = derive_login_context(&app.db, &form.next).await;
             let next = if form.next.is_empty() {
                 None
             } else {
@@ -684,7 +726,7 @@ pub async fn login_post(
                     next,
                     lang,
                     false,
-                    None,
+                    login_ctx,
                     providers,
                     fixed_username,
                 )),
@@ -819,11 +861,23 @@ pub async fn mfa_challenge_post(
         Ok(session) => {
             let cookie = session_cookie(session.id.to_string(), app.config.server.cookie_secure);
             // Compose the redirect target from the optional next cookie.
-            let next_target = jar
+            // RFC 108 C10: no cookie at all means the original sign-in
+            // asked for no particular destination -- decide by role
+            // (`post_signin_target`), the same as every other ending.
+            let next_target = match jar
                 .get(PENDING_MFA_NEXT_COOKIE)
                 .map(|c| c.value().to_owned())
                 .filter(|s| crate::same_site_return_path::same_site_return_path(s).is_some())
-                .unwrap_or_else(|| "/admin".into());
+            {
+                Some(next) => next,
+                None => {
+                    let role = sui_id_store::repos::users::get(&app.db, session.user_id)
+                        .await
+                        .map(|u| u.role)
+                        .unwrap_or(sui_id_store::models::Role::User);
+                    crate::handlers::federation::post_signin_target(None, role)
+                }
+            };
             // `auth.mfa.success` was committed by L02 with the session.
             // RFC 006: MFA verified → full sign-in success.
             if let Some(m) = app.metric() {
@@ -1213,7 +1267,9 @@ pub async fn logout(
             None,
             lang,
             false,
-            None,
+            // RFC 108 C10/R12: a sign-out names no role, whatever role
+            // the session that just ended held.
+            LoginContext::Generic,
             providers,
             None,
         )),

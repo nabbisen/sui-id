@@ -1448,7 +1448,7 @@ static U10_RESET_COMPLETED: EventDescriptor = EventDescriptor {
         },
         AttributeSpec {
             name: "hibp",
-            description: "\"warned\" when the new password appears in a known breach and the deployment's HIBP mode is `warn` (RFC 115 D9); absent otherwise",
+            description: "\"warned\" when the new password appears in a known breach and the deployment's HIBP mode is `warn` (RFC 115 D9); \"unavailable\" when the breach check could not run and the password went through unchecked on the fail-open policy (RFC 108 commit 3); absent when the password was actually checked and is not breached",
             required: false,
             required_when: None,
         },
@@ -1475,6 +1475,7 @@ crate::declare_write_command! {
                 user_id: UserId,
                 origin: crate::models::ResetTokenOrigin,
                 hibp_warned: bool,
+                hibp_unavailable: bool,
                 lockout_cleared: Option<i64>,
             } => &U10_RESET_COMPLETED,
         }
@@ -1495,12 +1496,15 @@ impl SealedCommandEvent<U10> for U10Event {
         let Self::Completed {
             origin,
             hibp_warned,
+            hibp_unavailable,
             lockout_cleared,
             ..
         } = self;
         let mut builder = AuditAttributes::builder().attribute("origin", origin.as_str());
         if *hibp_warned {
             builder = builder.attribute("hibp", "warned");
+        } else if *hibp_unavailable {
+            builder = builder.attribute("hibp", "unavailable");
         }
         if let Some(count) = lockout_cleared {
             builder = builder.attribute("lockout_cleared", count.to_string());
@@ -1513,6 +1517,9 @@ impl SealedCommandEvent<U10> for U10Event {
 /// `hibp_warned` is the caller's already-decided outcome of the breach check
 /// on the new password in `warn` mode (RFC 115 D9): the event records it, so
 /// a breached password the deployment chose to allow is no longer silent.
+/// `hibp_unavailable` is the same idea for the check never having run at all
+/// (RFC 108 commit 3): kept apart from `hibp_warned` so the audit note never
+/// reads as "checked, not breached" for a password HIBP was never asked about.
 ///
 /// The credential swap, token consume, and session/refresh-token revocation
 /// were already atomic before this candidate (a raw `db.with_tx` block
@@ -1528,6 +1535,7 @@ pub async fn consume_and_reset_password(
     credential: crate::models::CredentialRow,
     consumed_at: chrono::DateTime<chrono::Utc>,
     hibp_warned: bool,
+    hibp_unavailable: bool,
 ) -> StoreResult<crate::registry::Audited<crate::repos::users::PasswordLockoutCleared>> {
     let context = AuthorizedCommandContext::<U10>::for_system_actor(None);
     db.class_a(context, move |tx: &mut ClassATx<'_, U10>| {
@@ -1568,6 +1576,7 @@ pub async fn consume_and_reset_password(
                 user_id,
                 origin,
                 hibp_warned,
+                hibp_unavailable,
                 lockout_cleared: lockout.attribute(),
             },
         ))

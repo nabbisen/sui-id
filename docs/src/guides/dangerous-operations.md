@@ -11,20 +11,21 @@
 
 Every dangerous action is gated by:
 
-1. **Confirm screen.** Seven of the nine operations — disable user,
-   delete user, reset MFA, issue recovery link, delete client, rotate
-   signing key and delete signing key — show a separate page first, explaining what is about
-   to happen and what is reversible. Those pages share one template
-   (`ConfirmScreenData`) with the same affordances: identity-of-target
-   line, blast-radius summary, reversibility badge, optional reason
-   textarea, cancel button. Client disable and client secret rotation
-   have no confirm screen.
+1. **Confirm screen.** All nine of the operations whose POST handler
+   requires a `_confirmed=1` field — disable user, delete user, reset
+   MFA, issue recovery link, disable client, delete client, rotate
+   client secret, rotate signing key and delete signing key — show a
+   separate page first, explaining what is about to happen and what is
+   reversible. Those pages share one template (`ConfirmScreenData`)
+   with the same affordances: identity-of-target line, blast-radius
+   summary, reversibility badge, optional reason textarea, cancel
+   button.
 
-   All nine POST handlers require a `_confirmed=1` field and reject a
-   request without it with HTTP 400. The Disable / Enable button on the
-   client list does not send that field, so disabling or enabling a
-   client from the admin console currently fails with HTTP 400. The admin
-   console has no control for client secret rotation.
+   Each of the nine POST handlers rejects a request without
+   `_confirmed=1` with HTTP 400; the admin console's own Disable /
+   Enable and Rotate secret controls on the client list send it, via
+   the same confirm-screen link every other operation on this list
+   uses (RFC 108 commit 1).
 2. **Step-up.** Immediately before the action runs, the server checks
    that the operator has completed a fresh re-authentication (within
    the last 5 minutes, a fixed constant). Stale sessions are redirected to

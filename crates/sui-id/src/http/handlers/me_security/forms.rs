@@ -13,11 +13,6 @@ pub struct CsrfOnlyForm {
 pub struct RevokeAllOthersForm {
     #[serde(rename = "_csrf")]
     pub csrf: String,
-    /// The session id of the request itself, posted from a hidden
-    /// field. We don't trust it on its own — we cross-check against
-    /// the cookie — but having it in the form means the keep-set is
-    /// explicit and auditable.
-    pub current_session: String,
 }
 
 #[derive(Debug, Deserialize)]

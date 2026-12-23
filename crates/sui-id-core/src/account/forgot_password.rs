@@ -383,14 +383,18 @@ pub async fn consume_and_reset_password(
     // RFC 003: HIBP breach check on token-based password reset.
     // Fail-open: network failures let the reset through. A `warn`-mode hit is
     // allowed, and is recorded on the completion event (RFC 115 D9): it used
-    // to be discarded here.
-    let hibp_warned = match hibp::enforce_hibp(hibp_mode, hibp_client, new_password).await {
-        HibpEnforcement::Blocked { .. } => {
-            return Err(CoreError::PasswordBreached);
-        }
-        HibpEnforcement::AllowedWithWarning { .. } => true,
-        HibpEnforcement::Allowed => false,
-    };
+    // to be discarded here. RFC 108 commit 3: a check that never ran because
+    // HIBP was unreachable is recorded as such too, not silently folded into
+    // "checked, not breached" — `hibp_unavailable` keeps the two apart.
+    let (hibp_warned, hibp_unavailable) =
+        match hibp::enforce_hibp(hibp_mode, hibp_client, new_password).await {
+            HibpEnforcement::Blocked { .. } => {
+                return Err(CoreError::PasswordBreached);
+            }
+            HibpEnforcement::AllowedWithWarning { .. } => (true, false),
+            HibpEnforcement::AllowedUnavailable => (false, true),
+            HibpEnforcement::Allowed => (false, false),
+        };
     let hash = hash_token(plaintext_token);
     let row = password_reset_tokens::find_by_hash(db, &hash)
         .await?
@@ -436,6 +440,7 @@ pub async fn consume_and_reset_password(
         credential,
         now,
         hibp_warned,
+        hibp_unavailable,
     )
     .await
     .map_err(|e| match e {
