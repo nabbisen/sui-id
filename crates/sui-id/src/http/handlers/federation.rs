@@ -2602,6 +2602,24 @@ pub(crate) fn post_signin_target(next_path: Option<&str>, role: Role) -> String 
         })
 }
 
+/// Where a signed-in user with no particular destination lands --
+/// reads the role itself, rather than leaving every caller to repeat
+/// the same read-role-then-call-`post_signin_target(None, role)`
+/// sequence (stage 1 check fix round F7: "one function decides home").
+/// A best-effort read: a role that cannot be read defaults to
+/// [`Role::User`], the same safe direction `post_signin_target` itself
+/// defaults in.
+pub(crate) async fn home_for_signed_in_user(
+    db: &sui_id_store::Database,
+    user_id: UserId,
+) -> String {
+    let role = sui_id_store::repos::users::get(db, user_id)
+        .await
+        .map(|u| u.role)
+        .unwrap_or(Role::User);
+    post_signin_target(None, role)
+}
+
 // ── RFC 096-B1 stage 6e: the `fed_error` surfacing map ───────────────────────
 //
 // `:714-716`'s rule applies to rendered output at least as strongly as to

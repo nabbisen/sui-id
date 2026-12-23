@@ -188,7 +188,10 @@ pub async fn login_get(
         Some(q.next.clone())
     };
     // RFC 091: derive LoginContext from `next` for context-aware copy.
-    let login_ctx = derive_login_context(&app.db, &q.next).await;
+    // Stage 1 check fix round F3: the same `same_site_next` already
+    // computed above, not the raw query value -- an address the check
+    // refuses is no page asked for, the same as an empty one.
+    let login_ctx = derive_login_context(&app.db, same_site_next.unwrap_or("")).await;
     // RFC 096-B1 stage 6e: `fed_error`, mapped to one of four bounded
     // messages -- never the raw value itself (see `LoginGetQuery`'s own
     // doc comment and `fed_error_message`'s).
@@ -221,6 +224,7 @@ pub async fn login_get(
         login_ctx,
         providers,
         fixed_username,
+        false,
     ))
     .into_response())
 }
@@ -566,17 +570,22 @@ pub async fn login_post(
         ip,
         crate::handlers::ErrorAs::Html,
     )?;
-    let next_is_empty = form.next.is_empty();
+    // Stage 1 check fix round F3: run the same-site check once, and
+    // treat a refused address the same as an empty one everywhere below
+    // -- an off-site `next` is no page asked for, not a (refused)
+    // admin-panel destination.
     let same_site_next =
         crate::same_site_return_path::same_site_return_path(&form.next).map(str::to_owned);
+    let next_is_empty = same_site_next.is_none();
     // RFC 102 A7: an admin-panel destination is decided before the sign-in
     // writes anything, so a refused sign-in commits no session and no
-    // success event. RFC 108 C10: an *empty* `next` asks for no particular
-    // destination at all, so it no longer defaults to `/admin` here --
-    // `post_signin_target` decides where an ordinary sign-in with no
-    // destination lands, by role, once the session actually exists. A
-    // present `next` (same-site or not) is unchanged: still bound for the
-    // admin panel unless it plainly names `/oauth2/` or `/me/`.
+    // success event. RFC 108 C10: an *empty* `next` -- or one the
+    // same-site check refuses -- asks for no particular destination at
+    // all, so it no longer defaults to `/admin` here; `post_signin_target`
+    // decides where an ordinary sign-in with no destination lands, by
+    // role, once the session actually exists. A present, same-site `next`
+    // is unchanged: still bound for the admin panel unless it plainly
+    // names `/oauth2/` or `/me/`.
     let audience = if next_is_empty {
         session::SessionAudience::Any
     } else {
@@ -607,6 +616,10 @@ pub async fn login_post(
             LoginContext::AdminPanel,
             providers.clone(),
             fixed_username_for_retry.clone(),
+            // Stage 1 check fix round F4: this refusal's own way out --
+            // sign in for no particular destination instead, landing
+            // on the account's own page (RFC 108 §3, C10).
+            true,
         ))
         .into_response()
     };
@@ -636,11 +649,7 @@ pub async fn login_post(
             // reaching here either held that role already or asked for
             // no particular destination at all (RFC 108 C10).
             let target = if next_is_empty {
-                let role = sui_id_store::repos::users::get(&app.db, row.user_id)
-                    .await
-                    .map(|u| u.role)
-                    .unwrap_or(sui_id_store::models::Role::User);
-                crate::handlers::federation::post_signin_target(None, role)
+                crate::handlers::federation::home_for_signed_in_user(&app.db, row.user_id).await
             } else {
                 same_site_next.clone().unwrap_or_else(|| "/admin".into())
             };
@@ -712,8 +721,11 @@ pub async fn login_post(
             let fixed_username = form.fixed_username.clone();
             // RFC 108 C10: keep the same context the page was reached
             // with -- a failed OIDC or self-service sign-in retries in
-            // that same context, not a generic admin-panel one.
-            let login_ctx = derive_login_context(&app.db, &form.next).await;
+            // that same context, not a generic admin-panel one. Stage 1
+            // check fix round F3: the `same_site_next` already computed
+            // above, not the raw form value.
+            let login_ctx =
+                derive_login_context(&app.db, same_site_next.as_deref().unwrap_or("")).await;
             let next = if form.next.is_empty() {
                 None
             } else {
@@ -729,6 +741,7 @@ pub async fn login_post(
                     login_ctx,
                     providers,
                     fixed_username,
+                    false,
                 )),
             )
                 .into_response())
@@ -871,11 +884,8 @@ pub async fn mfa_challenge_post(
             {
                 Some(next) => next,
                 None => {
-                    let role = sui_id_store::repos::users::get(&app.db, session.user_id)
+                    crate::handlers::federation::home_for_signed_in_user(&app.db, session.user_id)
                         .await
-                        .map(|u| u.role)
-                        .unwrap_or(sui_id_store::models::Role::User);
-                    crate::handlers::federation::post_signin_target(None, role)
                 }
             };
             // `auth.mfa.success` was committed by L02 with the session.
@@ -1272,6 +1282,7 @@ pub async fn logout(
             LoginContext::Generic,
             providers,
             None,
+            false,
         )),
     )
         .into_response())

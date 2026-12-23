@@ -87,6 +87,16 @@ async fn me_password_change_happy_path_replaces_password() {
         "expected redirect; got {}",
         resp.status()
     );
+    let location = resp
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_owned();
+    assert_eq!(
+        location, "/me/security?msg=password_changed",
+        "RFC 108 C4: the change must report its own result"
+    );
 
     // Old password no longer logs in; new one does.
     let resp = build_router(state.clone())
@@ -112,6 +122,87 @@ async fn me_password_change_happy_path_replaces_password() {
 
     let new_cookie = login_again_for_admin(&state, USERNAME, new_pw).await;
     assert!(!new_cookie.is_empty());
+}
+
+/// RFC 108 C4/F6: `password_changed`'s result, from the action to the
+/// notice on the page it lands on (`/me/security`, not
+/// `/me/security/password` -- `overview.rs` is the one page this
+/// `msg=` value renders on).
+#[tokio::test]
+async fn password_change_shows_its_own_notice_on_the_page_it_lands_on() {
+    let state = test_app();
+    let s1 = complete_setup_and_login(&state).await;
+    let csrf = fetch_csrf(&state, &s1).await;
+
+    let new_pw = "the-new-tester-password-f6";
+    let body = format!(
+        "_csrf={}&current_password={}&new_password={}&confirm_password={}",
+        csrf,
+        urlencode(PASSWORD),
+        urlencode(new_pw),
+        urlencode(new_pw)
+    );
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/me/security/password")
+                .header(
+                    header::COOKIE,
+                    format!("sui_id_session={s1}; sui_id_csrf={csrf}"),
+                )
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(body))
+                .expect("req"),
+        )
+        .await
+        .expect("change");
+    let location = resp
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_owned();
+    assert_eq!(location, "/me/security?msg=password_changed");
+
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(&location)
+                .header(header::COOKIE, format!("sui_id_session={s1}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("page after password change");
+    // `/me/security` itself redirects to `/me/security/overview`,
+    // carrying the `?msg=` along -- the real content page is one hop
+    // further.
+    assert_eq!(resp.status(), StatusCode::SEE_OTHER);
+    let overview_location = resp
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_owned();
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(&overview_location)
+                .header(header::COOKIE, format!("sui_id_session={s1}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("overview page after password change");
+    let bytes = read_body(resp.into_body()).await;
+    let html = String::from_utf8_lossy(&bytes);
+    assert!(
+        html.contains("Your password was changed.") || html.contains("パスワードを変更しました。"),
+        "the page landed on must show the password_changed notice: {html}"
+    );
 }
 
 /// RFC 003 requirement 1: self-service password change is one of the four

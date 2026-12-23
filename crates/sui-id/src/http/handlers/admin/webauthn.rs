@@ -193,11 +193,7 @@ pub async fn webauthn_auth_complete(
     let next = match next {
         Some(n) => n,
         None => {
-            let role = sui_id_store::repos::users::get(&app.db, session.user_id)
-                .await
-                .map(|u| u.role)
-                .unwrap_or(sui_id_store::models::Role::User);
-            crate::handlers::federation::post_signin_target(None, role)
+            crate::handlers::federation::home_for_signed_in_user(&app.db, session.user_id).await
         }
     };
     let cookie = session_cookie(session.id.to_string(), app.config.server.cookie_secure);

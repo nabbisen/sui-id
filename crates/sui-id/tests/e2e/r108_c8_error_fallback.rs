@@ -76,6 +76,45 @@ async fn a_wrong_method_on_a_real_admin_route_gets_sui_ids_own_405_page() {
     );
 }
 
+/// Stage 1 check fix round F2: `/oauth2/authorize` is not one of the
+/// three OAuth *wire* endpoints -- it is a page, so a request it cannot
+/// read must answer as a page too, not with the query-deserializer's
+/// own plain-text library message. `error_locale::middleware`'s
+/// fallback now covers 400, not only 404/405/415/422.
+#[tokio::test]
+async fn a_malformed_authorize_link_gets_sui_ids_own_400_page() {
+    let state = test_app();
+    for uri in [
+        "/oauth2/authorize",
+        "/oauth2/authorize?client_id=a&client_id=b",
+    ] {
+        let resp = build_router(state.clone())
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri(uri)
+                    .body(Body::empty())
+                    .expect("req"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{uri}");
+        assert!(
+            resp.headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v.starts_with("text/html")),
+            "{uri}: expected an HTML page, got {:?}",
+            resp.headers().get(header::CONTENT_TYPE)
+        );
+        let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).into_owned();
+        assert!(
+            !body.contains("deserialize"),
+            "{uri}: the query-deserializer's own text leaked through: {body}"
+        );
+    }
+}
+
 /// The three protocol endpoints are carved out of the generic HTML
 /// fallback above: a malformed request to any of them answers in the
 /// RFC 6749 wire format instead, never HTML.

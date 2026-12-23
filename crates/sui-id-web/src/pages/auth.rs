@@ -43,6 +43,7 @@ pub enum LoginContext {
     Generic,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_login(
     flash: Option<Flash>,
     next: Option<String>,
@@ -63,6 +64,11 @@ pub fn render_login(
     // page to enforce the binding; `/oauth2/authorize`'s own check of
     // the returning session does that.
     fixed_username: Option<String>,
+    // RFC 108 C10, stage 1 check fix round F4: true only for the
+    // admin-panel refusal (`login_no_admin_access`) -- a way out that
+    // signs in for no particular destination, landing on the same
+    // account's own page instead of retrying the admin one.
+    show_own_account_link: bool,
 ) -> String {
     render(move || {
         let next_value = next.clone().unwrap_or_default();
@@ -153,6 +159,11 @@ pub fn render_login(
                 <p class="muted auth-meta-link">
                     <a href="/forgot-password">{t.login_forgot_password_link}</a>
                 </p>
+                {show_own_account_link.then(|| view! {
+                    <p class="muted auth-meta-link">
+                        <a href="/admin/login?next=%2Fme%2Fsecurity">{t.login_own_account_link}</a>
+                    </p>
+                })}
                 {federation_group}
                 {show_passkey_option.then(|| view! {
                     <script src="/static/webauthn.js"></script>

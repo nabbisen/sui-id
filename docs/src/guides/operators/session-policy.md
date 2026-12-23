@@ -8,8 +8,9 @@ admin console under **Security → Sessions and lockout** — not in
 ## Idle timeout
 
 Ends a session after it sits unused for this many seconds. `0` disables
-it — a session then lasts until its fixed lifetime of 12 hours, regardless
-of activity. Valid range: `0 < N ≤ 2,592,000` (30 days).
+it — a session then lasts until its fixed lifetime, regardless of
+activity: 12 hours for a local sign-in, or 24 hours for a directory or
+federated one. Valid range: `0 < N ≤ 2,592,000` (30 days).
 
 A session a person left signed in on a shared or unattended machine is the
 risk this bounds: the shorter the timeout, the sooner that machine stops
@@ -42,9 +43,12 @@ re-checked at the moment you confirm, not just when the page first loaded.
 An unchanged value — confirming the form without actually changing the
 number — writes nothing and records nothing.
 
-Both changes apply to every session and account from that point on,
-including sessions already open: there's no grandfathering of a session that
-started under a looser setting.
+Changing the idle timeout applies to every session from that point on,
+including sessions already open: there's no grandfathering of a session
+that started under a looser setting. Changing the concurrent session cap
+applies to every account from that point on, but a session already open
+is not retroactively counted against a lower cap — it takes effect at
+that account's next sign-in.
 
 ## Audit trail
 
@@ -52,7 +56,7 @@ started under a looser setting.
 |---|---|
 | [`settings.idle_timeout.changed`](../../reference/audit-events.md#server-settings-events) | The idle timeout is saved, strengthened or weakened. Attributes: `old`, `new` (seconds), `step_up`. |
 | [`settings.max_sessions.changed`](../../reference/audit-events.md#server-settings-events) | The concurrent-session cap is saved, strengthened or weakened. Attributes: `old`, `new`, `step_up`. |
-| [`auth.session.revoked`](../../reference/audit-events.md#authentication-events) | A session ends, for any reason. Note field `trigger`: `idle_timeout` for this page's own timeout firing, plus `self_signout`, `self_service` and `replaced_by_sign_in` for the other ways a session ends. |
+| [`auth.session.revoked`](../../reference/audit-events.md#authentication-events) | A session ends, for most reasons. Note field `trigger`: `idle_timeout` for this page's own timeout firing, plus `self_signout`, `self_service` and `replaced_by_sign_in` for the other ways a session ends. A session ended by the concurrent cap is the exception: it is recorded as `evicted=1` on the new sign-in's own `auth.login.success` event, not as a separate `auth.session.revoked` row. |
 
 A sweep of session rows revoked by the idle timeout or the concurrent cap
 appears in the same `sessions` table your other session accounting already

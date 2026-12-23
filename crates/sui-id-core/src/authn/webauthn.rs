@@ -32,6 +32,26 @@ use webauthn_rs::prelude::{
     RegisterPublicKeyCredential, Webauthn, WebauthnBuilder,
 };
 
+/// RFC 108 C7: whether `issuer_url` could ever pass [`build`]'s own
+/// checks -- the single source of truth both the passkeys page's own
+/// "can you register one here" banner and its register-start route
+/// read, so neither can drift from what `build` actually accepts.
+pub fn origin_eligible(issuer_url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(issuer_url) else {
+        return false;
+    };
+    if matches!(
+        parsed.host(),
+        Some(url::Host::Ipv4(_)) | Some(url::Host::Ipv6(_))
+    ) {
+        return false;
+    }
+    matches!(
+        (parsed.scheme(), parsed.host_str()),
+        ("https", Some(_)) | ("http", Some("localhost"))
+    )
+}
+
 /// Build a `Webauthn` instance from a sui-id issuer URL.
 ///
 /// `issuer_url` is the URL the operator advertises in `iss` (taken from
@@ -53,27 +73,6 @@ use webauthn_rs::prelude::{
 ///   `127.0.0.1` and `::1` were accepted here, then rejected two lines
 ///   later inside `WebauthnBuilder`, surfacing as an opaque 500)
 /// - `http://` with `localhost`
-///
-/// RFC 108 C7: whether `issuer_url` could ever pass [`build`]'s own
-/// checks -- the single source of truth both the passkey page's own
-/// "can you register one here" banner and the sign-in page's passkey
-/// button read, so neither can drift from what `build` actually accepts.
-pub fn origin_eligible(issuer_url: &str) -> bool {
-    let Ok(parsed) = url::Url::parse(issuer_url) else {
-        return false;
-    };
-    if matches!(
-        parsed.host(),
-        Some(url::Host::Ipv4(_)) | Some(url::Host::Ipv6(_))
-    ) {
-        return false;
-    }
-    matches!(
-        (parsed.scheme(), parsed.host_str()),
-        ("https", Some(_)) | ("http", Some("localhost"))
-    )
-}
-
 pub async fn build(issuer_url: &str) -> CoreResult<Webauthn> {
     let parsed = url::Url::parse(issuer_url).map_err(|_| CoreError::Internal)?;
     let scheme = parsed.scheme();

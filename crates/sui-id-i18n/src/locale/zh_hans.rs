@@ -246,13 +246,13 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     step_up_passkey_button: "使用通行密钥重新验证",
     step_up_action_generic: "继续操作",
     step_up_action_sign_out_everywhere: "退出所有其他会话",
-    step_up_action_manage_mfa: "管理双因素认证",
+    step_up_action_manage_mfa: "管理双重认证",
     step_up_action_manage_passkeys: "管理您的通行密钥",
     step_up_action_change_own_email: "更改您的恢复电子邮件地址",
     step_up_action_disable_user: "停用此用户的账户",
     step_up_action_change_user_role: "更改此用户的角色",
     step_up_action_delete_user: "删除此用户的账户",
-    step_up_action_reset_user_mfa: "重置此用户的双因素认证",
+    step_up_action_reset_user_mfa: "重置此用户的双重认证",
     step_up_action_issue_recovery_link: "为此用户发出恢复链接",
     step_up_action_rename_user: "重命名此用户的账户",
     step_up_action_change_user_email: "更改此用户的恢复电子邮件地址",
@@ -880,17 +880,17 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     confirm_reset_mfa_title: "重置双重认证？",
     confirm_reset_mfa_impact: "该用户的 TOTP 认证器和所有通行密钥将被删除，下次登录时需要重新注册。",
     confirm_reset_mfa_reversibility: "操作后用户可重新注册。",
-    confirm_reset_mfa_button: "重置 MFA",
+    confirm_reset_mfa_button: "重置双重认证",
     confirm_delete_client_title: "删除应用？",
     confirm_delete_client_impact: "此应用将被永久删除，颁发给它的所有活跃会话和刷新令牌将被撤销。",
     confirm_delete_client_reversibility: "此操作无法撤销。",
     confirm_delete_client_button: "删除应用",
     confirm_disable_client_title: "停用此应用？",
-    confirm_disable_client_impact: "停用会撤销此应用的刷新令牌，使用者必须重新登录。之后重新启用也不会恢复这些令牌。",
+    confirm_disable_client_impact: "停用会撤销此应用的刷新令牌；在重新启用之前，任何人都无法通过此应用登录。已颁发的访问令牌在过期前仍然有效——内省和用户信息端点验证的是本人，而非应用。",
     confirm_disable_client_reversibility: "可以重新启用该应用，但被撤销的刷新令牌不会恢复。",
     confirm_disable_client_button: "停用应用",
     confirm_enable_client_title: "启用此应用？",
-    confirm_enable_client_impact: "人们将可以再次通过此应用登录。启用并不会恢复停用时撤销的刷新令牌——无论如何都必须重新登录。",
+    confirm_enable_client_impact: "人们可以通过此应用登录。如果该应用在停用期间有刷新令牌被撤销，启用并不会恢复这些令牌。",
     confirm_enable_client_button: "启用应用",
     confirm_enable_client_redirects: |uris| format!("此应用会将用户发送到：{uris}"),
     confirm_rotate_client_secret_title: "轮换此应用的密钥？",
@@ -921,7 +921,7 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     login_title_admin: "登录以管理 sui-id",
     login_body_admin: "请使用管理员或审计员账户。",
     login_title_self_service: "登录以管理您的安全设置",
-    login_body_self_service: "管理 MFA、通行密钥、会话和密码。",
+    login_body_self_service: "管理双重认证、通行密钥、会话和密码。",
     login_body_oidc: "sui-id 将为此应用程序验证您的身份。",
     theme_noscript_note: "主题跟随设备设置。",
     empty_users: "暂无用户。",
@@ -1056,7 +1056,9 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     settings_security_idle_timeout_confirm_title: "要弱化空闲会话超时吗?",
     settings_security_idle_timeout_confirm_identity: |old, new| format!("{old} \u{2192} {new}"),
     settings_security_idle_timeout_confirm_impact_to_off: |hours| {
-        format!("空闲会话将不再被自动登出；会话将一直可用，直到达到其固定有效期 {hours} 小时。")
+        format!(
+            "空闲会话将不再被自动登出；会话将一直可用，直到达到其固定有效期 — 本地登录为 {hours} 小时，目录或联合登录为 24 小时。"
+        )
     },
     settings_security_idle_timeout_confirm_impact_longer: "未被操作的会话将可用更长时间。",
     settings_security_idle_timeout_confirm_scope_note: "此设置适用于此后的所有会话，包括已经打开的会话。",
@@ -1198,7 +1200,7 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     me_apps_revoke_button: "撤销访问",
     me_apps_revoked: "访问已撤销。该应用需要再次请求权限。",
     me_apps_empty: "您尚未授权任何应用。",
-    me_tab_mfa: "多重认证",
+    me_tab_mfa: "双重认证",
     me_tab_passkey: "通行密钥",
     me_tab_sessions: "会话",
     me_tab_language: "语言",
@@ -1209,7 +1211,7 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     me_overview_section_activity: "最近活动",
     me_overview_password_changed_notice: "密码已修改。",
     me_overview_activity_caption: |n| format!("显示最新 {n} 条。"),
-    me_overview_label_mfa_totp: "MFA（TOTP）",
+    me_overview_label_mfa_totp: "双重认证（TOTP）",
     me_overview_label_passkeys: "通行密钥",
     me_overview_no_recent_events: "暂无最近活动记录。",
 
@@ -1447,6 +1449,8 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     continue_heading_unnamed: "正在跳转到应用程序",
     continue_body: "如果此页面没有自动跳转，请选择继续。",
     continue_link: "继续",
+
+    login_own_account_link: "改为登录您自己的账户",
 };
 
 // ── Formatters ───────────────────────────────────────────────────────────────

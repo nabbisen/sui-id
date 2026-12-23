@@ -166,6 +166,14 @@ pub async fn clients_rotate_secret_confirm_get(
     let client = clients::get(&app.db, cid)
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)))?;
+    // RFC 108 R3: an app with no secret has nothing to rotate --
+    // `rotate_client_secret` already refuses this at the command, but
+    // showing the form at all first is the "dead button" C9 looks for.
+    if !client.confidential {
+        return Err(HttpError::html(CoreError::BadRequest(
+            "cannot rotate secret for a public (PKCE-only) client".into(),
+        )));
+    }
     let token = crate::csrf::ensure_token(&jar);
     let data = ConfirmRotateClientSecretData {
         client_id: id,

@@ -1496,7 +1496,7 @@ async fn door_settings_idle_timeout_confirm() {
         &state,
         &session,
         "/admin/settings/security/idle-timeout-confirm",
-        "confirmed=1&secs=900",
+        "_confirmed=1&secs=900",
         Some("settings.idle_timeout.changed"),
     )
     .await;
@@ -1510,7 +1510,7 @@ async fn door_settings_max_sessions_confirm() {
         &state,
         &session,
         "/admin/settings/security/max-sessions-confirm",
-        "confirmed=1&cap=5",
+        "_confirmed=1&cap=5",
         Some("settings.max_sessions.changed"),
     )
     .await;
@@ -1524,7 +1524,7 @@ async fn door_settings_password_min_len_confirm() {
         &state,
         &session,
         "/admin/settings/authentication/password-min-len-confirm",
-        "confirmed=1&len=20",
+        "_confirmed=1&len=20",
         Some("settings.password_min_len.changed"),
     )
     .await;
@@ -1539,7 +1539,7 @@ async fn door_settings_hibp_mode_confirm() {
         &state,
         &session,
         "/admin/settings/authentication/hibp-mode-confirm",
-        "confirmed=1&mode=off",
+        "_confirmed=1&mode=off",
         Some("settings.hibp_mode.changed"),
     )
     .await;

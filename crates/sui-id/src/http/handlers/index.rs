@@ -36,13 +36,7 @@ pub async fn root(
         None => None,
     };
     let target = match uid {
-        Some(uid) => {
-            let role = sui_id_store::repos::users::get(&app.db, uid)
-                .await
-                .map(|u| u.role)
-                .unwrap_or(sui_id_store::models::Role::User);
-            crate::handlers::federation::post_signin_target(None, role)
-        }
+        Some(uid) => crate::handlers::federation::home_for_signed_in_user(&app.db, uid).await,
         None => "/admin/login".to_owned(),
     };
     Ok(Redirect::to(&target).into_response())

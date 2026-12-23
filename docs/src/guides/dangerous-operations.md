@@ -23,9 +23,10 @@ Every dangerous action is gated by:
 
    Each of the nine POST handlers rejects a request without
    `_confirmed=1` with HTTP 400; the admin console's own Disable /
-   Enable and Rotate secret controls on the client list send it, via
-   the same confirm-screen link every other operation on this list
-   uses (RFC 108 commit 1).
+   Enable controls on the client list, and its Rotate secret / Delete
+   controls on the client's edit page, all send it, via the same
+   confirm-screen link every other dangerous operation uses (RFC 108
+   commit 1).
 2. **Step-up.** Immediately before the action runs, the server checks
    that the operator has completed a fresh re-authentication (within
    the last 5 minutes, a fixed constant). Stale sessions are redirected to

@@ -753,7 +753,7 @@ pub static STRINGS_EN: Strings = Strings {
     users_create_button: "Create user",
     users_table_section: "User list",
     users_table_th_status: "Status",
-    users_table_th_mfa: "MFA",
+    users_table_th_mfa: "Two-factor",
     users_is_admin_label: "Grant admin privileges",
     // Users extensions (RFC 051)
     users_count_caption: |from, to, total| format!("Showing {from}\u{2013}{to} of {total}."),
@@ -911,17 +911,17 @@ pub static STRINGS_EN: Strings = Strings {
     confirm_reset_mfa_title: "Reset two-factor authentication?",
     confirm_reset_mfa_impact: "The user's TOTP authenticator and all passkeys will be removed. They will need to re-enrol at next sign-in.",
     confirm_reset_mfa_reversibility: "The user can re-enrol after this action.",
-    confirm_reset_mfa_button: "Reset MFA",
+    confirm_reset_mfa_button: "Reset two-factor",
     confirm_delete_client_title: "Delete app?",
     confirm_delete_client_impact: "This app will be permanently removed. All active sessions and refresh tokens issued to it will be revoked.",
     confirm_delete_client_reversibility: "This cannot be undone.",
     confirm_delete_client_button: "Delete app",
     confirm_disable_client_title: "Disable this app?",
-    confirm_disable_client_impact: "Disabling revokes this app's refresh tokens. People using it must sign in again. Enabling it again later does not restore those tokens.",
+    confirm_disable_client_impact: "Disabling revokes this app's refresh tokens; nobody can sign in through it until it is enabled again. An access token already issued still works until it expires — introspection and userinfo check the person, not the app.",
     confirm_disable_client_reversibility: "The app can be enabled again, but its revoked refresh tokens do not come back.",
     confirm_disable_client_button: "Disable app",
     confirm_enable_client_title: "Enable this app?",
-    confirm_enable_client_impact: "People can sign in through this app again. Enabling does not restore the refresh tokens that disabling revoked — people must sign in again regardless.",
+    confirm_enable_client_impact: "People can sign in through this app. If it had any refresh tokens revoked while disabled, enabling does not restore them.",
     confirm_enable_client_button: "Enable app",
     confirm_enable_client_redirects: |uris| format!("This app sends people to: {uris}"),
     confirm_rotate_client_secret_title: "Rotate this app's secret?",
@@ -958,7 +958,7 @@ pub static STRINGS_EN: Strings = Strings {
     login_title_admin: "Sign in to manage sui-id",
     login_body_admin: "Use an administrator or auditor account.",
     login_title_self_service: "Sign in to manage your security",
-    login_body_self_service: "Manage MFA, passkeys, sessions, and password.",
+    login_body_self_service: "Manage two-factor authentication, passkeys, sessions, and password.",
     login_body_oidc: "sui-id will verify your identity for this application.",
     theme_noscript_note: "The theme follows your device's setting.",
     empty_users: "No users yet.",
@@ -1100,7 +1100,7 @@ pub static STRINGS_EN: Strings = Strings {
     settings_security_idle_timeout_confirm_identity: |old, new| format!("{old} \u{2192} {new}"),
     settings_security_idle_timeout_confirm_impact_to_off: |hours| {
         format!(
-            "Idle sessions are no longer signed out; a session then lasts until its fixed lifetime of {hours} hours."
+            "Idle sessions are no longer signed out; a session then lasts until its fixed lifetime — {hours} hours for a local sign-in, or 24 hours for a directory or federated one."
         )
     },
     settings_security_idle_timeout_confirm_impact_longer: "An unattended session stays usable for longer.",
@@ -1245,7 +1245,7 @@ pub static STRINGS_EN: Strings = Strings {
     me_apps_revoke_button: "Revoke access",
     me_apps_revoked: "Access revoked. The app will need to ask for permission again.",
     me_apps_empty: "You have not authorized any applications.",
-    me_tab_mfa: "MFA",
+    me_tab_mfa: "Two-factor",
     me_tab_passkey: "Passkeys",
     me_tab_sessions: "Sessions",
     me_tab_language: "Language",
@@ -1256,7 +1256,7 @@ pub static STRINGS_EN: Strings = Strings {
     me_overview_section_activity: "Recent activity",
     me_overview_password_changed_notice: "Your password was changed.",
     me_overview_activity_caption: |n| format!("Showing the newest {n}."),
-    me_overview_label_mfa_totp: "MFA (TOTP)",
+    me_overview_label_mfa_totp: "Two-factor (TOTP)",
     me_overview_label_passkeys: "Passkeys",
     me_overview_no_recent_events: "No recent activity to display.",
 
@@ -1545,6 +1545,8 @@ pub static STRINGS_EN: Strings = Strings {
     continue_heading_unnamed: "Continuing to the application",
     continue_body: "If this page does not move on by itself, select Continue.",
     continue_link: "Continue",
+
+    login_own_account_link: "Sign in to your own account instead",
 };
 
 // ── Formatters ───────────────────────────────────────────────────────────────

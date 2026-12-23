@@ -249,7 +249,7 @@ pub static STRINGS_JA: Strings = Strings {
     step_up_action_disable_user: "このユーザーのアカウントを無効化",
     step_up_action_change_user_role: "このユーザーのロールを変更",
     step_up_action_delete_user: "このユーザーのアカウントを削除",
-    step_up_action_reset_user_mfa: "このユーザーの2 段階認証をリセット",
+    step_up_action_reset_user_mfa: "このユーザーの 2 段階認証をリセット",
     step_up_action_issue_recovery_link: "このユーザーにリカバリーリンクを発行",
     step_up_action_rename_user: "このユーザーのアカウント名を変更",
     step_up_action_change_user_email: "このユーザーの回復用メールアドレスを変更",
@@ -309,7 +309,7 @@ pub static STRINGS_JA: Strings = Strings {
     profile_subtitle_template: "{username} のセキュリティ設定",
     profile_recovery_save_now: "リカバリーコードを今すぐ保存してください。再表示はされません。",
     profile_recovery_save_lede: "各コードは 1 度だけ使えます。安全な場所に保管してください。認証アプリへのアクセスを失った場合、6 桁コードの代わりにこのいずれかを入力してサインインできます。",
-    me_mfa_lede: "自分自身の2 段階認証（認証アプリ・TOTP）とリカバリーコードを設定・解除します。",
+    me_mfa_lede: "自分自身の 2 段階認証（認証アプリ・TOTP）とリカバリーコードを設定・解除します。",
     profile_mfa_section: "2 段階認証",
     profile_mfa_totp_card_title: "認証アプリ(TOTP)",
     profile_mfa_status_label: "状態:",
@@ -742,7 +742,7 @@ pub static STRINGS_JA: Strings = Strings {
     users_create_button: "ユーザーを作成",
     users_table_section: "ユーザー一覧",
     users_table_th_status: "状態",
-    users_table_th_mfa: "MFA",
+    users_table_th_mfa: "2 段階認証",
     users_is_admin_label: "管理者権限を付与する",
     // Users extensions (RFC 051)
     users_count_caption: |from, to, total| format!("{total} 名中 {from}–{to} 名を表示中。"),
@@ -899,17 +899,17 @@ pub static STRINGS_JA: Strings = Strings {
     confirm_reset_mfa_title: "2 段階認証をリセットしますか？",
     confirm_reset_mfa_impact: "ユーザーの TOTP 認証アプリとすべてのパスキーが削除されます。次回サインイン時に再登録が必要になります。",
     confirm_reset_mfa_reversibility: "この操作後、ユーザーは再登録できます。",
-    confirm_reset_mfa_button: "MFA をリセット",
+    confirm_reset_mfa_button: "2 段階認証をリセット",
     confirm_delete_client_title: "アプリを削除しますか？",
     confirm_delete_client_impact: "このアプリは完全に削除されます。このアプリに発行されたすべてのセッションとリフレッシュトークンが失効します。",
     confirm_delete_client_reversibility: "この操作は元に戻せません。",
     confirm_delete_client_button: "アプリを削除",
     confirm_disable_client_title: "このアプリを無効化しますか?",
-    confirm_disable_client_impact: "無効化すると、このアプリのリフレッシュトークンが取り消されます。利用者は再度サインインする必要があります。後で再度有効化しても、それらのトークンは復元されません。",
+    confirm_disable_client_impact: "無効化すると、このアプリのリフレッシュトークンが取り消され、再度有効化されるまで誰もこのアプリでサインインできなくなります。すでに発行されたアクセストークンは有効期限が切れるまで引き続き機能します — イントロスペクションとユーザー情報エンドポイントはアプリではなく本人を確認するためです。",
     confirm_disable_client_reversibility: "アプリは再度有効化できますが、取り消されたリフレッシュトークンは復元されません。",
     confirm_disable_client_button: "アプリを無効化",
     confirm_enable_client_title: "このアプリを有効化しますか?",
-    confirm_enable_client_impact: "このアプリを通じて再度サインインできるようになります。有効化しても、無効化によって取り消されたリフレッシュトークンは復元されません。いずれにせよ利用者は再度サインインする必要があります。",
+    confirm_enable_client_impact: "このアプリを通じてサインインできるようになります。無効化中にリフレッシュトークンが取り消されていた場合でも、有効化はそれらを復元しません。",
     confirm_enable_client_button: "アプリを有効化",
     confirm_enable_client_redirects: |uris| {
         format!("このアプリは次の送信先にユーザーを送ります: {uris}")
@@ -942,7 +942,7 @@ pub static STRINGS_JA: Strings = Strings {
     login_title_admin: "sui-id の管理にサインイン",
     login_body_admin: "管理者または監査者アカウントを使用してください。",
     login_title_self_service: "セキュリティ管理にサインイン",
-    login_body_self_service: "MFA、パスキー、セッション、パスワードを管理します。",
+    login_body_self_service: "2 段階認証、パスキー、セッション、パスワードを管理します。",
     login_body_oidc: "sui-id がこのアプリケーションのためにあなたの本人確認を行います。",
     theme_noscript_note: "テーマは端末の設定に従います。",
     empty_users: "まだユーザーがいません。",
@@ -1083,7 +1083,7 @@ pub static STRINGS_JA: Strings = Strings {
     settings_security_idle_timeout_confirm_identity: |old, new| format!("{old} \u{2192} {new}"),
     settings_security_idle_timeout_confirm_impact_to_off: |hours| {
         format!(
-            "アイドルセッションは自動でサインアウトされなくなります。セッションは固定の有効期限である {hours} 時間まで利用可能になります。"
+            "アイドルセッションは自動でサインアウトされなくなります。セッションは固定の有効期限まで利用可能になります — ローカルサインインは {hours} 時間、ディレクトリまたはフェデレーションサインインは 24 時間です。"
         )
     },
     settings_security_idle_timeout_confirm_impact_longer: "操作されていないセッションがより長く利用可能になります。",
@@ -1228,7 +1228,7 @@ pub static STRINGS_JA: Strings = Strings {
     me_apps_revoke_button: "アクセスを取り消す",
     me_apps_revoked: "アクセスを取り消しました。アプリは再度許可を求める必要があります。",
     me_apps_empty: "認証済みのアプリはありません。",
-    me_tab_mfa: "MFA",
+    me_tab_mfa: "2 段階認証",
     me_tab_passkey: "パスキー",
     me_tab_sessions: "セッション",
     me_tab_language: "言語",
@@ -1239,7 +1239,7 @@ pub static STRINGS_JA: Strings = Strings {
     me_overview_section_activity: "最近のアクティビティ",
     me_overview_password_changed_notice: "パスワードを変更しました。",
     me_overview_activity_caption: |n| format!("最新 {n} 件を表示中。"),
-    me_overview_label_mfa_totp: "MFA（TOTP）",
+    me_overview_label_mfa_totp: "2 段階認証（TOTP）",
     me_overview_label_passkeys: "パスキー",
     me_overview_no_recent_events: "最近の操作はまだ記録されていません。",
 
@@ -1509,6 +1509,8 @@ pub static STRINGS_JA: Strings = Strings {
     continue_heading_unnamed: "アプリケーションに戻ります",
     continue_body: "このページが自動的に進まない場合は、続行を選択してください。",
     continue_link: "続行",
+
+    login_own_account_link: "代わりにご自身のアカウントにサインイン",
 };
 
 // ── Formatters ───────────────────────────────────────────────────────────────

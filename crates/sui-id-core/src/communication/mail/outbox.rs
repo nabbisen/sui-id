@@ -293,7 +293,7 @@ impl OutboxWorker {
 /// column: fold CRLF so one row can't inject extra log/display lines, and
 /// bound its length. Does **not** strip anything credential-shaped — see
 /// the `smtp-relay-password-never-in-stored-error-text` residual in
-/// `contracts/threat-model.toml` for why that's an accepted, narrow gap
+/// `contracts/threat-model.toml` for why that's a recorded, narrow gap
 /// rather than a defect here.
 fn redact_smtp_error(s: &str) -> String {
     let cleaned = s.replace(['\r', '\n'], " ");

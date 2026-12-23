@@ -7,27 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-**Fixed:** five admin-console controls that could not actually complete the action they offered.
+**Fixed:** five admin-console controls that could not actually complete the action they offered;
+a passkey-registration offer that could not work on an IP-address issuer is now refused with a
+plain error; a breach check that could not run is now recorded as such.
 **Changed:** a signed-out visit to a bare `/` or an unauthenticated redirect now carries the page
 you asked for back to you; "admin console" and "two-factor authentication" are each named the same
-way everywhere. **Security:** the 403 page, the passkey-registration offer, and every unmatched or
-malformed request now answer truthfully for who and what they are; a breach check that could not
-run is recorded as such.
+way everywhere; the 403 page and every unmatched or malformed request now answer truthfully for
+who and what they are.
 
 ### Fixed
 
 - **Disabling or enabling a client from the admin console now works.** Its button has posted
   without the confirmation `clients_set_disabled` has required since `v0.45.0` (RFC 058/060); it
   now opens a confirm screen first, like every other dangerous operation (RFC 108 C1).
-- **Client secret rotation has an admin-console control for the first time.** The route has been
-  reachable only from the command line since `v0.45.0`: `v0.45.0`'s own confirm-screen requirement
-  never shipped a button for it. The client list now has a *Rotate secret* control, through its own
-  confirm screen (RFC 108 C1).
+- **Client secret rotation has an admin-console control for the first time.** `v0.45.0`'s own
+  confirm-screen requirement never shipped a button for the route. The app's edit page now has a
+  *Rotate secret* control, through its own confirm screen (RFC 108 C1).
 - **Rotating the signing key from the admin console now works.** Its form has posted without the
   confirmation `signing_keys_rotate` has required since `v0.45.0`; it now goes through the existing
   confirm screen (RFC 108 C2).
 - **"Sign out all other sessions" works again.** An unread `current_session` field left the action
-  refusing every call silently (RFC 108 C3).
+  showing an error, since `v0.95.0` (RFC 108 C3).
 - **A stale step-up on "Sign out all other sessions" returns to the sessions tab**, not the
   overview tab, since `v0.98.0`'s typed `StepUpTarget` (RFC 154 F1/F7) named the wrong path for it
   (RFC 108 C3).

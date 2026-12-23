@@ -1994,4 +1994,11 @@ pub struct Strings {
     pub continue_heading_unnamed: &'static str,
     pub continue_body: &'static str,
     pub continue_link: &'static str,
+
+    // ---- RFC 108, C10/F4: the admin-panel refusal's own way out ----
+    /// Shown only alongside [`Self::login_no_admin_access`] -- the
+    /// account was refused the admin destination it asked for, so the
+    /// refusal page links to signing in for no particular destination
+    /// instead, landing on the account's own page (RFC 108 §3, C10).
+    pub login_own_account_link: &'static str,
 }

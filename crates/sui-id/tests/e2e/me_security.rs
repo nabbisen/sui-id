@@ -397,3 +397,108 @@ async fn sessions_msg_lands_on_the_sessions_page_and_an_unknown_value_shows_noth
         "an unrecognised msg= must show none of the known notices: {html}"
     );
 }
+
+/// RFC 108 C4/F6: `revoke-all-others`'s `no_other_sessions` result,
+/// from the action with only one session alive to the notice on the
+/// page it lands on.
+#[tokio::test]
+async fn revoke_all_others_with_no_other_sessions_shows_its_own_notice() {
+    let state = test_app();
+    let s1 = complete_setup_and_login(&state).await;
+    let csrf = fetch_csrf(&state, &s1).await;
+
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/me/security/sessions/revoke-all-others")
+                .header(
+                    header::COOKIE,
+                    format!("sui_id_session={s1}; sui_id_csrf={csrf}"),
+                )
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!("_csrf={csrf}")))
+                .expect("req"),
+        )
+        .await
+        .expect("revoke-all-others");
+    let location = resp
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_owned();
+    assert_eq!(location, "/me/security/sessions?msg=no_other_sessions");
+
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(&location)
+                .header(header::COOKIE, format!("sui_id_session={s1}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("page after revoke-all-others");
+    let bytes = read_body(resp.into_body()).await;
+    let html = String::from_utf8_lossy(&bytes);
+    assert!(
+        html.contains("You had no other sessions to sign out.")
+            || html.contains("サインアウトする他のセッションはありませんでした。"),
+        "the page landed on must show the no_other_sessions notice: {html}"
+    );
+}
+
+/// RFC 108 C4/F6: `revoke-all-others`'s `others_revoked` result, from
+/// the action with a second session alive to the notice on the page
+/// it lands on.
+#[tokio::test]
+async fn revoke_all_others_with_another_session_shows_its_own_notice() {
+    let state = test_app();
+    let s1 = complete_setup_and_login(&state).await;
+    let _s2 = login_again_for_admin(&state, USERNAME, PASSWORD).await;
+    let csrf = fetch_csrf(&state, &s1).await;
+
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/me/security/sessions/revoke-all-others")
+                .header(
+                    header::COOKIE,
+                    format!("sui_id_session={s1}; sui_id_csrf={csrf}"),
+                )
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!("_csrf={csrf}")))
+                .expect("req"),
+        )
+        .await
+        .expect("revoke-all-others");
+    let location = resp
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_owned();
+    assert_eq!(location, "/me/security/sessions?msg=others_revoked");
+
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(&location)
+                .header(header::COOKIE, format!("sui_id_session={s1}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("page after revoke-all-others");
+    let bytes = read_body(resp.into_body()).await;
+    let html = String::from_utf8_lossy(&bytes);
+    assert!(
+        html.contains("Your other sessions were signed out.")
+            || html.contains("他のセッションをすべてサインアウトしました。"),
+        "the page landed on must show the others_revoked notice: {html}"
+    );
+}

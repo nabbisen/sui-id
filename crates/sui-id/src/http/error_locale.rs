@@ -9,17 +9,23 @@
 //! [`UnauthenticatedRedirectToLogin`] instead, carrying the request's own
 //! path and query forward as `?next=` -- validated the same way every
 //! other `next=` site validates one, through `same_site_return_path`.
+//! Stage 1 check fix round F1: only a `GET` is a page that was opened,
+//! and so only a `GET`'s own path and query is ever a candidate to
+//! carry forward this way -- a form that was sent carries nothing,
+//! since replaying it as a `GET` against a different route is not the
+//! same action the person asked for.
 //!
 //! RFC 108 C8: a request this router never matches (404), a method a
-//! matched route doesn't answer (405), or a body a handler's own
-//! extractor rejects (415, 422) never reaches a handler at all --
-//! axum answers all four itself, in a plain-text body in none of
-//! sui-id's own wire formats. Catch whatever reaches here still in that
-//! shape (nothing marked it, and it isn't already HTML) and render it as
-//! the same page [`crate::errors::html_error_response`] renders for
-//! everything else. The three OAuth wire endpoints are carved out
-//! earlier, by [`crate::oauth_wire_fallback`], into their own format --
-//! by the time a response from those routes reaches here, it is already
+//! matched route doesn't answer (405), a query string or body a
+//! handler's own extractor rejects (400, 415, 422) never reaches a
+//! handler at all -- axum answers all of these itself, in a plain-text
+//! body in none of sui-id's own wire formats. Catch whatever reaches
+//! here still in that shape (nothing marked it, and it isn't already
+//! HTML) and render it as the same page
+//! [`crate::errors::html_error_response`] renders for everything else.
+//! The three OAuth wire endpoints are carved out earlier, by
+//! [`crate::oauth_wire_fallback`], into their own format -- by the time
+//! a response from those routes reaches here, it is already
 //! `application/json` and this layer leaves it alone.
 
 use axum::body::Body;
@@ -40,7 +46,9 @@ pub async fn middleware(State(app): State<AppState>, req: Request, next: Next) -
             headers.append(name.clone(), value.clone());
         }
     }
-    let original = req.uri().path_and_query().map(|pq| pq.as_str().to_owned());
+    let original = (req.method() == axum::http::Method::GET)
+        .then(|| req.uri().path_and_query().map(|pq| pq.as_str().to_owned()))
+        .flatten();
     let mut resp = next.run(req).await;
     if let Some(mark) = resp.extensions_mut().remove::<ErrorPageToLocalize>() {
         let lang = crate::handlers::resolve_request_locale(&app, &headers).await;
@@ -77,7 +85,8 @@ pub async fn middleware(State(app): State<AppState>, req: Request, next: Next) -
     if !already_handled
         && matches!(
             resp.status(),
-            StatusCode::NOT_FOUND
+            StatusCode::BAD_REQUEST
+                | StatusCode::NOT_FOUND
                 | StatusCode::METHOD_NOT_ALLOWED
                 | StatusCode::UNSUPPORTED_MEDIA_TYPE
                 | StatusCode::UNPROCESSABLE_ENTITY

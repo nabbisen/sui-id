@@ -63,3 +63,58 @@ async fn a_path_and_query_the_same_site_check_refuses_is_not_carried() {
         "a same-site-refused path+query must not be carried as next="
     );
 }
+
+/// RFC 108 C5, stage 1 check fix round F1: "only a page that was opened
+/// is carried, never a form that was sent." A signed-out `POST` to the
+/// same session-gated route carries nothing -- replaying it as a `GET`
+/// against a different route (here, the login page) is not the action
+/// the person asked for, and the route it posted to does not answer a
+/// `GET` the same way regardless.
+#[tokio::test]
+async fn a_sent_form_is_never_carried_but_an_opened_page_still_is() {
+    let state = test_app();
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/me/security/sessions/revoke-all-others")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(""))
+                .expect("req"),
+        )
+        .await
+        .expect("unauthenticated POST");
+    assert!(resp.status().is_redirection());
+    let location = resp
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_owned();
+    assert_eq!(
+        location, "/admin/login",
+        "a sent form must never be carried as next="
+    );
+
+    // The opened-page case keeps working -- the same route, as a `GET`.
+    let resp = build_router(state)
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/me/security/sessions")
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("unauthenticated GET");
+    let location = resp
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_owned();
+    assert!(
+        location.contains("next=") && location.contains("sessions"),
+        "an opened page must still be carried: {location}"
+    );
+}
