@@ -1,8 +1,9 @@
 # Backup restore hardening
 
 > **2026-12-23: Accepted, and re-specified.** The specification is now [the RFC](../../accepted/106-backup-restore-hardening.md). Where the text below differs, the
-> RFC holds; the text below is the package as written in September. F1 and the key check are done. Not dispatched yet:
-> it is `0.101.0` stage 2.
+> RFC holds; the text below is the package as written in September. F1 and the key check are done.
+>
+> **For the implementation role, start here:** [`0.101.0` stage 2, the dispatch](0.101.0-stage-2-dispatch-2026-12-23.md).
 
 **Authorized by.** [`ROADMAP.md`](../../../ROADMAP.md) §Non-RFC work packages. Owner
 authorization 2026-09-17. **Implementer.** Mid-capability model.
