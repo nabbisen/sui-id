@@ -5,7 +5,8 @@
 
 | `0.101.0` record | What it is |
 |---|---|
-| [Stage 1 check, fix round 2](0.101.0-stage-1-check-2-2026-12-23.md) | **for the implementation role: start here** |
+| [Stage 1 check, one test left](0.101.0-stage-1-check-3-2026-12-23.md) | **for the implementation role: start here** |
+| [Stage 1 check, fix round 2](0.101.0-stage-1-check-2-2026-12-23.md) | returned and checked 2026-12-23 |
 | [Stage 1 check, fix round 1](0.101.0-stage-1-check-2026-12-23.md) | returned and checked 2026-12-23 |
 | [Stage 1 dispatch](0.101.0-stage-1-dispatch-2026-12-23.md) | what stage 1 asked for |
 | [Scope](cycle-and-0.101.0-scope-2026-12-23.md) | what was decided, the check after it (§8), and where an ordinary user lands (§9, §10) |
