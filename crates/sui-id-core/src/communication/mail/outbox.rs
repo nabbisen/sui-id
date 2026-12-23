@@ -298,7 +298,8 @@ impl OutboxWorker {
 fn redact_smtp_error(s: &str) -> String {
     let cleaned = s.replace(['\r', '\n'], " ");
     if cleaned.len() > 200 {
-        format!("{}…", &cleaned[..200])
+        let boundary = cleaned.floor_char_boundary(200);
+        format!("{}…", &cleaned[..boundary])
     } else {
         cleaned
     }
