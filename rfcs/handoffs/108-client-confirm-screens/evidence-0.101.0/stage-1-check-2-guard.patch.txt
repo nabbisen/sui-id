@@ -1,0 +1,164 @@
+diff --git a/crates/sui-id/tests/e2e/r108_c9_form_sweep.rs b/crates/sui-id/tests/e2e/r108_c9_form_sweep.rs
+index 2ff959a0..95921a2d 100644
+--- a/crates/sui-id/tests/e2e/r108_c9_form_sweep.rs
++++ b/crates/sui-id/tests/e2e/r108_c9_form_sweep.rs
+@@ -958,9 +958,11 @@ fn destructive_last(forms: &mut [(String, String, FoundForm)]) {
+     forms.sort_by_key(|(k, ..)| {
+         (
+             k.contains("logout"),
++            // Turning the second factor off closes the console to this
++            // session (RFC 155 D2): everything after it would bounce.
++            k.contains("mfa/disable"),
+             k.contains("revoke-all")
+                 || k.contains("/delete")
+-                || k.contains("mfa/disable")
+                 || k.contains("disabled")
+                 || k.contains("federation-providers")
+                 || k.contains("retired-names"),
+@@ -1144,6 +1146,22 @@ async fn submit_forms(
+             last_action = confirm_form.action.clone();
+             location = confirm_resp.location;
+         }
++        // Where the answer leads is part of the answer: a console action
++        // that lands outside the console was refused, and a landing page
++        // that fails is a dead end.
++        if ok && let Some(loc) = location.clone() {
++            let bounced = loc.starts_with("/admin/login")
++                || (f.action.starts_with("/admin") && !loc.starts_with("/admin"));
++            let mut landed = client.get(&loc).await;
++            if is_step_up_redirect(&landed) {
++                client.give_fresh_step_up().await;
++                landed = client.get(&loc).await;
++            }
++            if bounced || status_is_a_failure(landed.status) {
++                ok = false;
++                last_status = landed.status;
++            }
++        }
+         if !ok {
+             broken.push(format!(
+                 "{last_status} | {key} | on {page} -> {last_action} | location={}",
+@@ -1278,59 +1296,19 @@ async fn every_control_each_role_can_reach_behaves() {
+     // `SystemClock` for). Each of the three roles below submits its
+     // own password-change form; without this, the window never has
+     // room for all three in the few real seconds a crawl takes.
+-    tokio::time::sleep(std::time::Duration::from_secs(61)).await;
++    state.limiters = AppState::new(
++        state.db.clone(),
++        (*state.config).clone(),
++        SETUP_TOKEN.into(),
++        state.mailer.clone(),
++        state.hibp_client.clone(),
++        state.caches.clone(),
++    )
++    .limiters;
+ 
+     let mut seen_all: HashSet<String> = HashSet::new();
+     let mut broken: Vec<String> = Vec::new();
+ 
+-    // ---- administrator ----
+-    {
+-        let mut client = Client::new(&state, &admin_session);
+-        let mut forms = crawl(
+-            &mut client,
+-            &["/admin", "/me/security/overview", "/me/security/step-up"],
+-            &mut seen_all,
+-            &mut broken,
+-        )
+-        .await;
+-
+-        assert!(
+-            forms.iter().any(|(k, ..)| k.contains("rotate-secret")),
+-            "the administrator's crawl must reach the seeded client's \
+-             rotate-secret confirm form"
+-        );
+-        // R3: a client with no secret is never offered rotate-secret.
+-        let no_secret_prefix = format!("/admin/clients/{no_secret_client}/rotate-secret");
+-        assert!(
+-            !forms
+-                .iter()
+-                .any(|(.., f)| f.action.starts_with(&no_secret_prefix)),
+-            "a client without a secret must not expose a rotate-secret form"
+-        );
+-        // R3: opened by address anyway, the confirm page itself refuses
+-        // rather than showing a form that could never succeed. Before
+-        // `submit_forms` below, which can leave the admin's own session
+-        // invalidated by a later destructive form -- a fresh step-up
+-        // first and one retry, the same as every other probe in this
+-        // crawl (F5 point 4), since a step-up redirect is not the
+-        // refusal this assertion is about.
+-        client.give_fresh_step_up().await;
+-        let direct_path = format!("/admin/clients/{no_secret_client}/rotate-secret-confirm");
+-        let mut direct = client.get(&direct_path).await;
+-        if is_step_up_redirect(&direct) {
+-            client.give_fresh_step_up().await;
+-            direct = client.get(&direct_path).await;
+-        }
+-        assert!(
+-            status_is_a_failure(direct.status),
+-            "the confirm page for a client without a secret must refuse, got {}",
+-            direct.status
+-        );
+-
+-        destructive_last(&mut forms);
+-        submit_forms(&mut client, &forms, PASSWORD, &mut seen_all, &mut broken).await;
+-    }
+-
+     // ---- auditor ----
+     {
+         // RFC 155 D2: a console role (admin OR auditor) without a
+@@ -1381,6 +1359,54 @@ async fn every_control_each_role_can_reach_behaves() {
+         .await;
+     }
+ 
++    // ---- administrator ----
++    {
++        let mut client = Client::new(&state, &admin_session);
++        let mut forms = crawl(
++            &mut client,
++            &["/admin", "/me/security/overview", "/me/security/step-up"],
++            &mut seen_all,
++            &mut broken,
++        )
++        .await;
++
++        assert!(
++            forms.iter().any(|(k, ..)| k.contains("rotate-secret")),
++            "the administrator's crawl must reach the seeded client's \
++             rotate-secret confirm form"
++        );
++        // R3: a client with no secret is never offered rotate-secret.
++        let no_secret_prefix = format!("/admin/clients/{no_secret_client}/rotate-secret");
++        assert!(
++            !forms
++                .iter()
++                .any(|(.., f)| f.action.starts_with(&no_secret_prefix)),
++            "a client without a secret must not expose a rotate-secret form"
++        );
++        // R3: opened by address anyway, the confirm page itself refuses
++        // rather than showing a form that could never succeed. Before
++        // `submit_forms` below, which can leave the admin's own session
++        // invalidated by a later destructive form -- a fresh step-up
++        // first and one retry, the same as every other probe in this
++        // crawl (F5 point 4), since a step-up redirect is not the
++        // refusal this assertion is about.
++        client.give_fresh_step_up().await;
++        let direct_path = format!("/admin/clients/{no_secret_client}/rotate-secret-confirm");
++        let mut direct = client.get(&direct_path).await;
++        if is_step_up_redirect(&direct) {
++            client.give_fresh_step_up().await;
++            direct = client.get(&direct_path).await;
++        }
++        assert!(
++            status_is_a_failure(direct.status),
++            "the confirm page for a client without a secret must refuse, got {}",
++            direct.status
++        );
++
++        destructive_last(&mut forms);
++        submit_forms(&mut client, &forms, PASSWORD, &mut seen_all, &mut broken).await;
++    }
++
+     assert!(
+         broken.is_empty(),
+         "dead buttons or failing pages found:\n{}",

@@ -14,6 +14,7 @@ tests, and nothing runs them.
 | `restore-over-a-crash.py` | a restore after the server was killed, with the old log left and with it removed. Takes a new directory, then the binary |
 | `stage-1-check-prototype.patch.txt` | fixes F1 to F3 of the stage 1 check, with their three tests. Applies to `107b7ee3` |
 | `stage-1-check-planted-faults.patch.txt` | the four groups of faults that no test noticed. Applies to `107b7ee3`; **never merge it** |
+| `stage-1-check-2-guard.patch.txt` | the guard with its destructive buttons really pressed (G1). Applies to `2fa9663e` |
 | `backup-damaged-page.py` | a damaged page that `verify` refuses and `restore` installs. Runs after `backup-checks.py` |
 
 The first three in this list by name (`client-`, `form-`, `two-`) take a new directory holding an empty `data/`, then the path of a `sui-id` binary. The two `backup-` scripts take a
