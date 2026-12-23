@@ -302,6 +302,15 @@ async fn auditor_sees_the_list_with_no_action_links_and_gets_403_everywhere_else
     ] {
         let resp = get(&state, &uri, &session).await;
         assert_eq!(resp.status(), StatusCode::FORBIDDEN, "GET {uri}");
+        // RFC 108 C6/R6: an auditor's 403 says truthfully that their
+        // own role is read-only, not the generic page.
+        let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).into_owned();
+        assert!(
+            body.contains("read-only (auditor) access")
+                || body.contains("読み取り専用")
+                || body.contains("只读"),
+            "an auditor's 403 must say their role is read-only: {body}"
+        );
     }
 
     let csrf = {

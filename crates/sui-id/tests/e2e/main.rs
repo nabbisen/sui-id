@@ -129,6 +129,8 @@ mod r103_stage3;
 mod r103_stage4;
 mod r103_stage5;
 mod r105_escaping;
+mod r108_c10_root_landing;
+mod r108_c5_next_redirect;
 mod r108_c7_passkey_origin;
 mod r108_c8_error_fallback;
 mod r108_c9_form_sweep;

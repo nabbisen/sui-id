@@ -317,3 +317,83 @@ async fn me_security_cannot_revoke_someone_elses_session() {
         "bob's session must NOT have been revoked by the admin's attempt"
     );
 }
+
+/// RFC 108 C4/R4: each of `revoke`/`revoke-all-others`'s own `?msg=`
+/// values lands on `/me/security/sessions` (not the old, wrong
+/// `/me/security`) and shows there; a value this page never sends
+/// shows nothing.
+#[tokio::test]
+async fn sessions_msg_lands_on_the_sessions_page_and_an_unknown_value_shows_nothing() {
+    let state = test_app();
+    let s1 = complete_setup_and_login(&state).await;
+    let s2 = login_again_for_admin(&state, USERNAME, PASSWORD).await;
+    let csrf = fetch_csrf(&state, &s1).await;
+
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/me/security/sessions/{s2}/revoke"))
+                .header(
+                    header::COOKIE,
+                    format!("sui_id_session={s1}; sui_id_csrf={csrf}"),
+                )
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!("_csrf={csrf}")))
+                .expect("req"),
+        )
+        .await
+        .expect("revoke");
+    let location = resp
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_owned();
+    assert_eq!(location, "/me/security/sessions?msg=session_revoked");
+
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(&location)
+                .header(header::COOKIE, format!("sui_id_session={s1}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("page after revoke");
+    let bytes = read_body(resp.into_body()).await;
+    let html = String::from_utf8_lossy(&bytes);
+    assert!(
+        html.contains("That session was signed out.")
+            || html.contains("そのセッションをサインアウトしました。"),
+        "the page landed on must show the notice for its own msg=: {html}"
+    );
+
+    // A value this page never sends shows no flash at all.
+    let resp = build_router(state)
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/me/security/sessions?msg=not-a-real-value")
+                .header(header::COOKIE, format!("sui_id_session={s1}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("page with an unrecognised msg=");
+    let bytes = read_body(resp.into_body()).await;
+    let html = String::from_utf8_lossy(&bytes);
+    assert!(
+        !html.contains("That session was signed out.")
+            && !html.contains("そのセッションをサインアウトしました。")
+            && !html.contains("Your other sessions were signed out.")
+            && !html.contains("他のセッションをすべてサインアウトしました。")
+            && !html.contains("You had no other sessions to sign out.")
+            && !html.contains("サインアウトする他のセッションはありませんでした。")
+            && !html.contains("That session was not found.")
+            && !html.contains("そのセッションは見つかりませんでした。"),
+        "an unrecognised msg= must show none of the known notices: {html}"
+    );
+}
