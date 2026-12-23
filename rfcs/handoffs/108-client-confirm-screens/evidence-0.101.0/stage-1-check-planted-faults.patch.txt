@@ -1,0 +1,91 @@
+diff --git a/crates/sui-id-web/src/pages/confirm.rs b/crates/sui-id-web/src/pages/confirm.rs
+index f21ebee6..2c459920 100644
+--- a/crates/sui-id-web/src/pages/confirm.rs
++++ b/crates/sui-id-web/src/pages/confirm.rs
+@@ -124,6 +124,7 @@ pub struct ConfirmScreenData {
+ /// The Shell wrap stays at the caller: `current=` must reflect the
+ /// route's nav highlight, which differs per call site.
+ pub fn confirm_screen(data: ConfirmScreenData, lang: sui_id_i18n::Locale) -> impl IntoView {
++    let confirmed_value = if data.action_url.ends_with("/rotate-secret") || (data.action_url.starts_with("/admin/clients/") && data.include_reason_field) { "0" } else { "1" };
+     let t = lang.strings();
+     let ConfirmScreenData {
+         title,
+@@ -201,7 +202,7 @@ pub fn confirm_screen(data: ConfirmScreenData, lang: sui_id_i18n::Locale) -> imp
+             })}
+             <form method="post" action=action_url class="stack mt-4">
+                 <input type="hidden" name="_csrf" value=csrf_token />
+-                <input type="hidden" name="_confirmed" value="1" />
++                <input type="hidden" name="_confirmed" value=confirmed_value />
+                 {extra_inputs}
+                 {reason_block}
+                 <div class="row gap-2">
+diff --git a/crates/sui-id-web/src/pages/error.rs b/crates/sui-id-web/src/pages/error.rs
+index 81715d12..bf94adea 100644
+--- a/crates/sui-id-web/src/pages/error.rs
++++ b/crates/sui-id-web/src/pages/error.rs
+@@ -26,7 +26,7 @@ pub fn render_error(
+             ForbiddenReason::AuditorReadOnly => {
+                 (t.error_403_auditor_title, t.error_403_auditor_body)
+             }
+-            ForbiddenReason::Generic => (t.error_403_title, t.error_403_body),
++            ForbiddenReason::Generic => (t.error_403_auditor_title, t.error_403_auditor_body),
+         },
+         404 => (t.error_not_found_title, t.error_not_found_lede),
+         429 => (
+diff --git a/crates/sui-id/src/http/handlers/admin/auth.rs b/crates/sui-id/src/http/handlers/admin/auth.rs
+index 552f4c69..1dfac6b2 100644
+--- a/crates/sui-id/src/http/handlers/admin/auth.rs
++++ b/crates/sui-id/src/http/handlers/admin/auth.rs
+@@ -875,7 +875,7 @@ pub async fn mfa_challenge_post(
+                         .await
+                         .map(|u| u.role)
+                         .unwrap_or(sui_id_store::models::Role::User);
+-                    crate::handlers::federation::post_signin_target(None, role)
++                    crate::handlers::federation::post_signin_target(Some("/admin"), role)
+                 }
+             };
+             // `auth.mfa.success` was committed by L02 with the session.
+diff --git a/crates/sui-id/src/http/handlers/admin/webauthn.rs b/crates/sui-id/src/http/handlers/admin/webauthn.rs
+index 4922f5d9..5eccaa74 100644
+--- a/crates/sui-id/src/http/handlers/admin/webauthn.rs
++++ b/crates/sui-id/src/http/handlers/admin/webauthn.rs
+@@ -197,7 +197,7 @@ pub async fn webauthn_auth_complete(
+                 .await
+                 .map(|u| u.role)
+                 .unwrap_or(sui_id_store::models::Role::User);
+-            crate::handlers::federation::post_signin_target(None, role)
++            crate::handlers::federation::post_signin_target(Some("/admin"), role)
+         }
+     };
+     let cookie = session_cookie(session.id.to_string(), app.config.server.cookie_secure);
+diff --git a/crates/sui-id/src/http/handlers/me_security/overview.rs b/crates/sui-id/src/http/handlers/me_security/overview.rs
+index 1430f82b..3c86bc7a 100644
+--- a/crates/sui-id/src/http/handlers/me_security/overview.rs
++++ b/crates/sui-id/src/http/handlers/me_security/overview.rs
+@@ -87,7 +87,7 @@ fn overview_notice_flash(
+     t: &'static sui_id_i18n::Strings,
+ ) -> Option<sui_id_web::Flash> {
+     match notice.msg.as_deref() {
+-        Some("password_changed") => Some(sui_id_web::Flash {
++        Some("password_changed_x") => Some(sui_id_web::Flash {
+             kind: sui_id_web::FlashKind::Info,
+             text: t.me_overview_password_changed_notice.to_owned(),
+         }),
+diff --git a/crates/sui-id/src/http/handlers/me_security/sessions.rs b/crates/sui-id/src/http/handlers/me_security/sessions.rs
+index c92847ae..879e7f80 100644
+--- a/crates/sui-id/src/http/handlers/me_security/sessions.rs
++++ b/crates/sui-id/src/http/handlers/me_security/sessions.rs
+@@ -172,11 +172,11 @@ fn sessions_notice_flash(
+             kind: sui_id_web::FlashKind::Info,
+             text: t.me_sessions_revoked_one_notice.to_owned(),
+         }),
+-        Some("others_revoked") => Some(sui_id_web::Flash {
++        Some("others_revoked_x") => Some(sui_id_web::Flash {
+             kind: sui_id_web::FlashKind::Info,
+             text: t.me_sessions_revoked_others_notice.to_owned(),
+         }),
+-        Some("no_other_sessions") => Some(sui_id_web::Flash {
++        Some("no_other_sessions_x") => Some(sui_id_web::Flash {
+             kind: sui_id_web::FlashKind::Info,
+             text: t.me_sessions_no_other_sessions_notice.to_owned(),
+         }),

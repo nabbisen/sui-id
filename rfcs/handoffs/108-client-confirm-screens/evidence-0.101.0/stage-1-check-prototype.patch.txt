@@ -1,0 +1,108 @@
+diff --git a/crates/sui-id/src/http/error_locale.rs b/crates/sui-id/src/http/error_locale.rs
+index 88c76155..ba624563 100644
+--- a/crates/sui-id/src/http/error_locale.rs
++++ b/crates/sui-id/src/http/error_locale.rs
+@@ -40,7 +40,9 @@ pub async fn middleware(State(app): State<AppState>, req: Request, next: Next) -
+             headers.append(name.clone(), value.clone());
+         }
+     }
+-    let original = req.uri().path_and_query().map(|pq| pq.as_str().to_owned());
++    let original = (req.method() == axum::http::Method::GET)
++        .then(|| req.uri().path_and_query().map(|pq| pq.as_str().to_owned()))
++        .flatten();
+     let mut resp = next.run(req).await;
+     if let Some(mark) = resp.extensions_mut().remove::<ErrorPageToLocalize>() {
+         let lang = crate::handlers::resolve_request_locale(&app, &headers).await;
+@@ -77,7 +79,8 @@ pub async fn middleware(State(app): State<AppState>, req: Request, next: Next) -
+     if !already_handled
+         && matches!(
+             resp.status(),
+-            StatusCode::NOT_FOUND
++            StatusCode::BAD_REQUEST
++                | StatusCode::NOT_FOUND
+                 | StatusCode::METHOD_NOT_ALLOWED
+                 | StatusCode::UNSUPPORTED_MEDIA_TYPE
+                 | StatusCode::UNPROCESSABLE_ENTITY
+diff --git a/crates/sui-id/src/http/handlers/admin/auth.rs b/crates/sui-id/src/http/handlers/admin/auth.rs
+index 552f4c69..337c97b3 100644
+--- a/crates/sui-id/src/http/handlers/admin/auth.rs
++++ b/crates/sui-id/src/http/handlers/admin/auth.rs
+@@ -188,7 +188,7 @@ pub async fn login_get(
+         Some(q.next.clone())
+     };
+     // RFC 091: derive LoginContext from `next` for context-aware copy.
+-    let login_ctx = derive_login_context(&app.db, &q.next).await;
++    let login_ctx = derive_login_context(&app.db, crate::same_site_return_path::same_site_return_path(&q.next).unwrap_or("")).await;
+     // RFC 096-B1 stage 6e: `fed_error`, mapped to one of four bounded
+     // messages -- never the raw value itself (see `LoginGetQuery`'s own
+     // doc comment and `fed_error_message`'s).
+@@ -566,9 +566,9 @@ pub async fn login_post(
+         ip,
+         crate::handlers::ErrorAs::Html,
+     )?;
+-    let next_is_empty = form.next.is_empty();
+     let same_site_next =
+         crate::same_site_return_path::same_site_return_path(&form.next).map(str::to_owned);
++    let next_is_empty = same_site_next.is_none();
+     // RFC 102 A7: an admin-panel destination is decided before the sign-in
+     // writes anything, so a refused sign-in commits no session and no
+     // success event. RFC 108 C10: an *empty* `next` asks for no particular
+@@ -713,7 +713,7 @@ pub async fn login_post(
+             // RFC 108 C10: keep the same context the page was reached
+             // with -- a failed OIDC or self-service sign-in retries in
+             // that same context, not a generic admin-panel one.
+-            let login_ctx = derive_login_context(&app.db, &form.next).await;
++            let login_ctx = derive_login_context(&app.db, crate::same_site_return_path::same_site_return_path(&form.next).unwrap_or("")).await;
+             let next = if form.next.is_empty() {
+                 None
+             } else {
+diff --git a/crates/sui-id/tests/e2e/r102_stage2.rs b/crates/sui-id/tests/e2e/r102_stage2.rs
+index d0644224..5fd5c09f 100644
+--- a/crates/sui-id/tests/e2e/r102_stage2.rs
++++ b/crates/sui-id/tests/e2e/r102_stage2.rs
+@@ -547,3 +547,45 @@ async fn r102_l01_rereads_the_user_and_rolls_back_when_inactive() {
+     let r = post_login(&state, BOB, BOB_PASSWORD, "/me/security").await;
+     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+ }
++
++// PROTOTYPE stage 1 check
++async fn proto_send(state: &AppState, method: Method, uri: &str, cookie: &str, body: &str) -> (StatusCode, String, String, String) {
++    let resp = build_router(state.clone()).oneshot(
++        Request::builder().method(method).uri(uri).header(header::COOKIE, cookie)
++            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
++            .body(Body::from(body.to_owned())).expect("req")).await.expect("resp");
++    let h = |n: header::HeaderName| resp.headers().get(n).and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
++    let (s, l, c) = (resp.status(), h(header::LOCATION), h(header::CONTENT_TYPE));
++    (s, l, c, String::from_utf8_lossy(&read_body(resp.into_body()).await).into_owned())
++}
++#[tokio::test]
++async fn proto_f1_a_sent_form_is_never_carried() {
++    let state = test_app();
++    complete_setup_and_login(&state).await;
++    let (_, l, _, _) = proto_send(&state, Method::POST, "/me/security/sessions/revoke-all-others", "", "").await;
++    assert_eq!(l, "/admin/login");
++    let (_, l, _, _) = proto_send(&state, Method::GET, "/me/security/sessions", "", "").await;
++    assert!(l.contains("next=") && l.contains("sessions"), "an opened page is still carried: {l}");
++}
++#[tokio::test]
++async fn proto_f2_a_malformed_authorize_link_is_a_page() {
++    let state = test_app();
++    complete_setup_and_login(&state).await;
++    for uri in ["/oauth2/authorize", "/oauth2/authorize?client_id=a&client_id=b"] {
++        let (s, _, c, b) = proto_send(&state, Method::GET, uri, "", "").await;
++        assert_eq!(s, StatusCode::BAD_REQUEST);
++        assert!(c.starts_with("text/html") && !b.contains("deserialize"), "{uri}: {c} {b}");
++    }
++}
++#[tokio::test]
++async fn proto_f3_an_off_site_next_is_no_page_asked_for() {
++    let state = test_app();
++    complete_setup_and_login(&state).await;
++    seed_user(&state, BOB, BOB_PASSWORD, Role::User).await;
++    let r = post_login(&state, BOB, BOB_PASSWORD, "//evil.example/x").await;
++    assert!(r.session.is_some(), "signs in");
++    let (_, _, _, plain) = proto_send(&state, Method::GET, "/admin/login", "", "").await;
++    let (_, _, _, off) = proto_send(&state, Method::GET, "/admin/login?next=%2F%2Fevil.example%2Fx", "", "").await;
++    let lede = |b: &str| { let i = b.find("<h1").expect("h1"); b[i..].chars().take(400).collect::<String>() };
++    assert_eq!(lede(&plain), lede(&off));
++}

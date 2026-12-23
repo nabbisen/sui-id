@@ -5,7 +5,8 @@
 
 | `0.101.0` record | What it is |
 |---|---|
-| [Stage 1 dispatch](0.101.0-stage-1-dispatch-2026-12-23.md) | **for the implementation role: start here** |
+| [Stage 1 check, fix round 1](0.101.0-stage-1-check-2026-12-23.md) | **for the implementation role: start here** |
+| [Stage 1 dispatch](0.101.0-stage-1-dispatch-2026-12-23.md) | what stage 1 asked for |
 | [Scope](cycle-and-0.101.0-scope-2026-12-23.md) | what was decided, the check after it (§8), and where an ordinary user lands (§9, §10) |
 | [Design review record](design-review-2026-12-23.md) | who reviewed RFCs 106, 108 and 109, and what changed |
 | [Evidence](evidence-0.101.0/README.md) | the scripts behind the measurements |

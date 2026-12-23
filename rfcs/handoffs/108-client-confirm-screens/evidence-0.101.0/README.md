@@ -12,6 +12,8 @@ tests, and nothing runs them.
 | `sign-in-walk.py`, `sign-in-walk-second-factor.py` | where each kind of person lands after signing in. They take a new directory holding an empty `data/`, the binary, and a port |
 | `home-prototype.patch.txt` | the prototype of C10 that those two walked. A sketch: it was never reviewed, and some of its words on screen are still wrong |
 | `restore-over-a-crash.py` | a restore after the server was killed, with the old log left and with it removed. Takes a new directory, then the binary |
+| `stage-1-check-prototype.patch.txt` | fixes F1 to F3 of the stage 1 check, with their three tests. Applies to `107b7ee3` |
+| `stage-1-check-planted-faults.patch.txt` | the four groups of faults that no test noticed. Applies to `107b7ee3`; **never merge it** |
 | `backup-damaged-page.py` | a damaged page that `verify` refuses and `restore` installs. Runs after `backup-checks.py` |
 
 The first three in this list by name (`client-`, `form-`, `two-`) take a new directory holding an empty `data/`, then the path of a `sui-id` binary. The two `backup-` scripts take a

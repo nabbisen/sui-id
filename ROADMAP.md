@@ -23,7 +23,7 @@ gate.
 
 | `0.101.0` stage | State |
 |---|---|
-| **1. [RFC 108](rfcs/accepted/108-client-confirm-screens.md)**: what is offered, works | [dispatched](rfcs/handoffs/108-client-confirm-screens/0.101.0-stage-1-dispatch-2026-12-23.md) 2026-12-23 |
+| **1. [RFC 108](rfcs/accepted/108-client-confirm-screens.md)**: what is offered, works | returned 2026-12-23; [fix round 1](rfcs/handoffs/108-client-confirm-screens/0.101.0-stage-1-check-2026-12-23.md) with the implementation role |
 | **2. [RFC 106](rfcs/accepted/106-backup-restore-hardening.md)**: a verified backup restores | accepted; dispatched after stage 1's return |
 | **3. [RFC 109](rfcs/accepted/109-request-id-span.md)**: one request, one ID | accepted; dispatched after stage 1's return |
 
@@ -40,7 +40,7 @@ What `0.100.0` carried:
 | **Preparation items**: the mechanism-only *Security* entry for the SMTP session bound; the release check's next/session assertion; the nine unwired metrics; two code comments; `0.90.0` to `0.99.0` move to `docs/changelog/v0.90-v0.99.md` | the metrics, the comment and the release check [landed](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-before-the-preparation-landing-2026-12-21.md) 2026-12-21 (`a7265f27`); the rest [landed](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-preparation-landing-2026-12-22.md) 2026-12-22 (`9e1915c1`) | [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md) §2, §9 |
 
 **Whose turn it is:**
-- **The implementation role's:** `0.101.0` stage 1.
+- **The implementation role's:** `0.101.0` stage 1, fix round 1.
 - **The architect's:** RFC 155's closure assessment, and the dispatches for stages 2 and 3.
 - **Decided:** P1 joined `0.100.0` on 2026-12-19
   ([dispatch](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-error-page-language-2026-12-19.md)). The setup wizard's first-run steps were decided as C on 2026-12-16
