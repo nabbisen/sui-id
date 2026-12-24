@@ -232,6 +232,12 @@ pub enum BackupError {
         #[source]
         source: std::io::Error,
     },
+    #[error("writing temp file {}", .path.display())]
+    WriteTempFile {
+        path: std::path::PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
     #[error("renaming temp file into {}", .path.display())]
     RenameTempFile {
         path: std::path::PathBuf,
@@ -262,8 +268,8 @@ pub enum BackupError {
          environment; it already restores to a file"
     )]
     KeyToFileMeaningless,
-    /// RFC 150 R0's review, D2: `--key-to-file` writes through
-    /// `write_atomic`, same as the database and key file, so it needs
+    /// RFC 150 R0's review, D2: `--key-to-file` writes through the same
+    /// staged-then-renamed path as the database and key file, so it needs
     /// the same existing-file refusal — a mistyped path, or one
     /// pointing at another deployment's key file, must not be
     /// silently replaced.
@@ -272,6 +278,34 @@ pub enum BackupError {
         .0.display()
     )]
     KeyToFileExists(std::path::PathBuf),
+    /// RFC 106 commit 2, trap (b): `--key-to-file` named this restore's
+    /// own database or key file. Refused even with `--force` — staging
+    /// both under that name would have one replace the other.
+    #[error(
+        "--key-to-file {} is this restore's own database or key file; refusing, even with \
+         --force",
+        .0.display()
+    )]
+    KeyToFileCollides(std::path::PathBuf),
+    /// RFC 106 commit 2: a `-wal`, `-shm` or `-journal` file exists with no
+    /// database beside it. It may belong to an unrelated or stale
+    /// database; applying it to a freshly restored one is B3's danger.
+    /// `--force` proceeds (the old-WAL-removal step below removes it).
+    #[error(
+        "{} exists, but {} does not; refusing without --force, in case it belongs to a \
+         different database",
+        .artifact.display(), .database.display()
+    )]
+    OrphanWalArtifact {
+        artifact: std::path::PathBuf,
+        database: std::path::PathBuf,
+    },
+    #[error("removing {}", .path.display())]
+    RemoveWalArtifact {
+        path: std::path::PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
 
     /// RFC 106 D5: a directory that could not be created, named with the
     /// system's own reason (B5: this used to surface as "creating temp
@@ -283,6 +317,38 @@ pub enum BackupError {
         #[source]
         source: std::io::Error,
     },
+    /// RFC 106 D4: a failed sync is an error, not a silently ignored
+    /// `.ok()` — for the file written and for the directory it lives in.
+    #[error("syncing {}", .path.display())]
+    SyncFile {
+        path: std::path::PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("syncing directory {}", .path.display())]
+    SyncDirectory {
+        path: std::path::PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    /// RFC 106 D7: wraps any refusal [`crate::backup::run_restore`] raised
+    /// before step 3 of the replace-safely order began — nothing at the
+    /// real destination paths has been touched. `verify`'s own refusals
+    /// are never wrapped this way: it changes nothing by nature, so
+    /// saying so would add nothing true that the bare message does not
+    /// already say.
+    #[error("{0}\n\nNothing was changed.")]
+    NothingWasChanged(#[source] Box<BackupError>),
+    /// RFC 106 D7 / commit 2, trap (c): wraps a failure from step 3
+    /// onward — the old WAL family has been (or is being) removed, or one
+    /// of the two renames has completed. The destination may now be
+    /// partially replaced; running the same restore command again (with
+    /// `--force`) resumes from here and completes it.
+    #[error(
+        "{0}\n\nThe restore was interrupted after replacing part of the destination; running \
+         the same restore command again (with --force) resumes from here and completes it."
+    )]
+    PartiallyReplaced(#[source] Box<BackupError>),
 
     // ---- verify / restore: the shared archive checks (RFC 106 D1) ----
     #[error("staging snapshot for check")]

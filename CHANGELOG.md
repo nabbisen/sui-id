@@ -12,7 +12,8 @@ three settings pages that offered an auditor a control they could never use; a p
 offer that could not work on an IP-address issuer is now refused with a plain error; a breach check
 that could not run is now recorded as such; a stored SMTP error text is shortened at a character
 boundary; `backup verify` and `backup restore` now run the same checks, in the same order, so a
-backup that verifies also restores, and one that fails to verify is never installed.
+backup that verifies also restores, and one that fails to verify is never installed; restoring
+right after a crash no longer corrupts the restored database.
 **Changed:** a signed-out visit to a bare `/` or an unauthenticated redirect now carries the page
 you asked for back to you; "admin console" and "two-factor authentication" are each named the same
 way everywhere; the 403 page and every unmatched or malformed request now answer truthfully for
@@ -67,6 +68,14 @@ mode 0700.
   the wrong path (RFC 106 D5).
 - Removed a check for a mismatched encrypted-envelope magic that could never be reached — the only
   caller already compares the same bytes beforehand (RFC 106 D6).
+- **Restoring right after a crash no longer corrupts the restored database.** The destination
+  directory's old `-wal`, `-shm` and `-journal` files are now removed before the restored database
+  takes their place — before this fix, SQLite would replay the *old* database's unfinished writes
+  onto the *new* one (RFC 106 D3). Without `--force`, one of these files with no database beside it
+  is now also refused, rather than silently left for the next SQLite connection to apply.
+- **`--key-to-file` naming the restore's own database or key file is now refused**, even with
+  `--force` — before, staging both under the same name could have had one replace the other (RFC
+  106 commit 2).
 
 ### Security
 

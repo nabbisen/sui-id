@@ -409,6 +409,16 @@ fn k19_restored_files_are_mode_0600() {
     }
 }
 
+/// The staging name RFC 106 commit 2 moved to: appended to the whole file
+/// name, not `Path::with_extension`'s replacement -- `sui-id.sqlite` and
+/// `sui-id.key` both became `*.restoring` under the old scheme
+/// (`with_extension`), so staging both before either was renamed would
+/// have had the key replace the database.
+fn staging_path(target: &std::path::Path) -> PathBuf {
+    let name = target.file_name().unwrap().to_str().unwrap();
+    target.with_file_name(format!("{name}.restoring"))
+}
+
 #[test]
 fn k20_restore_replaces_via_temp_file_and_clears_a_stale_one() {
     let t = tempfile::tempdir().unwrap();
@@ -416,9 +426,10 @@ fn k20_restore_replaces_via_temp_file_and_clears_a_stale_one() {
     let dst = empty_target(t.path());
     std::fs::write(&dst.storage.db_path, b"old").unwrap();
     std::fs::write(&dst.storage.key_file, b"old").unwrap();
-    // A leftover temp file from an interrupted restore: `create_new` on it
-    // would fail unless the stale file is removed first.
-    std::fs::write(dst.storage.db_path.with_extension("restoring"), b"stale").unwrap();
+    // A leftover staged file from an interrupted restore: `create_new` on
+    // it would fail unless the stale file is removed first.
+    std::fs::write(staging_path(&dst.storage.db_path), b"stale").unwrap();
+    std::fs::write(staging_path(&dst.storage.key_file), b"stale too").unwrap();
     backup::run_restore(
         &dst,
         &a,
@@ -431,7 +442,12 @@ fn k20_restore_replaces_via_temp_file_and_clears_a_stale_one() {
     )
     .expect("forced restore");
     assert_ne!(std::fs::read(&dst.storage.db_path).unwrap(), b"old");
-    assert!(!dst.storage.db_path.with_extension("restoring").exists());
+    assert!(!staging_path(&dst.storage.db_path).exists());
+    assert!(!staging_path(&dst.storage.key_file).exists());
+    // The staging names no longer collide (`sui-id.sqlite.restoring` vs
+    // `sui-id.key.restoring`): the key must still be the backup's key, not
+    // whatever the database's own staged bytes were.
+    assert_ne!(std::fs::read(&dst.storage.key_file).unwrap(), b"stale too");
 }
 
 #[test]

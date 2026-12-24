@@ -62,6 +62,13 @@
 //! or whose `schema_version` is newer than the latest migration this
 //! build can run. Both are reversible operator failures: rebuild
 //! with the right binary version.
+//!
+//! Nothing is replaced until everything above has passed and the new
+//! database and key have been staged, written and synced beside their
+//! targets (D2). Only then are the old database's `-wal`, `-shm` and
+//! `-journal` files removed and the new files renamed into place (D3)
+//! — the new database must never meet the old one's log, which SQLite
+//! would otherwise replay onto it.
 
 use super::types::BackupError;
 use chacha20poly1305::aead::Aead;
@@ -214,20 +221,49 @@ pub fn run_backup(
 
 /// Restore a backup tarball into `db_path` and `key_file`.
 ///
-/// RFC 106: `verify` and `restore` share one check function
-/// ([`check_archive`], D1) before this does anything only it can:
-/// finding the key that will be in effect afterward (the environment's,
-/// if `SUI_ID_MASTER_KEY` is set, otherwise the backup's own) and
-/// refusing on an existing destination. A backup from before RFC 100's
-/// sentinel existed cannot be checked here; the caller is told so
-/// through [`RestoreReport::sentinel_checked`], and sui-id's own start
-/// checks it the usual way.
+/// RFC 106: everything is checked, and every refusal about an existing
+/// destination is raised, before anything is touched — an error from this
+/// phase is wrapped in [`BackupError::NothingWasChanged`]. Only then is the
+/// new database and key staged beside their targets (synced); the old
+/// database's `-wal`/`-shm`/`-journal` removed; and the staged files renamed
+/// into place (each followed by a directory sync). An error from that
+/// second phase is wrapped in [`BackupError::PartiallyReplaced`] — from that
+/// point on, running the same command again resumes and completes it.
 pub fn run_restore(
     db_path: &Path,
     key_file: &Path,
     src: &Path,
     opts: &RestoreOptions,
 ) -> Result<RestoreReport> {
+    let staged = stage_restore(db_path, key_file, src, opts)
+        .map_err(|e| BackupError::NothingWasChanged(Box::new(e)))?;
+    commit_restore(staged).map_err(|e| BackupError::PartiallyReplaced(Box::new(e)))
+}
+
+/// What [`stage_restore`] leaves ready for [`commit_restore`]: the new
+/// database and (if any) key already staged beside their targets, written
+/// and synced (D2). Nothing at `db_path`, `key_file` or a `key_target` has
+/// been touched — a staged file lives under a name nothing else reads.
+struct StagedRestore {
+    db_path: PathBuf,
+    staged_db: PathBuf,
+    key_target: Option<PathBuf>,
+    staged_key: Option<PathBuf>,
+    backup_key_origin: BackupKeyOrigin,
+    key_fingerprint: String,
+    sentinel_checked: bool,
+}
+
+/// Steps 1 and 2 of the replace-safely order (D2): every check (shared
+/// with `verify`, D1), every refusal about a destination that already
+/// exists, then staging. An error anywhere in this function means nothing
+/// at the real destination paths has changed.
+fn stage_restore(
+    db_path: &Path,
+    key_file: &Path,
+    src: &Path,
+    opts: &RestoreOptions,
+) -> Result<StagedRestore> {
     if !src.exists() {
         return Err(BackupError::SourceMissing(src.to_path_buf()));
     }
@@ -240,11 +276,18 @@ pub fn run_restore(
     let backup_key_origin = checked.manifest.key_origin_or_default();
 
     // RFC 150 R0's review, D3: the key file is only ever written for a
-    // key-file-origin backup restored with no SUI_ID_MASTER_KEY set
-    // (the `(BackupKeyOrigin::KeyFile, false, None)` arm below) — refuse
-    // on an existing key file only in that case, not for every restore.
+    // key-file-origin backup restored with no SUI_ID_MASTER_KEY set.
     if opts.key_to_file.is_some() && backup_key_origin == BackupKeyOrigin::KeyFile {
         return Err(BackupError::KeyToFileMeaningless);
+    }
+    // RFC 106 commit 2, trap (b): `--key-to-file` naming one of this
+    // restore's own targets would have the key replace the database, or
+    // have the restore silently overwrite the key with itself. Refused
+    // even with `--force`.
+    if let Some(path) = &opts.key_to_file
+        && (same_file(path, db_path) || same_file(path, key_file))
+    {
+        return Err(BackupError::KeyToFileCollides(path.clone()));
     }
 
     let will_write_key_file =
@@ -257,14 +300,17 @@ pub fn run_restore(
         if will_write_key_file && key_file.exists() {
             return Err(BackupError::KeyFileExists(key_file.to_path_buf()));
         }
-        // RFC 150 R0's review, D2: --key-to-file writes through
-        // write_atomic just like the database and key file, so it
-        // needs the same refusal.
         if let Some(path) = &opts.key_to_file
             && path.exists()
         {
             return Err(BackupError::KeyToFileExists(path.clone()));
         }
+        // RFC 106 commit 2: a `-wal`/`-shm`/`-journal` with no database
+        // beside it is surprising state — it may belong to an unrelated or
+        // stale database, and applying it to a freshly restored one is
+        // exactly B3's danger. Refuse without `--force`; with `--force`,
+        // step 3 below removes whichever of these exist regardless.
+        refuse_orphan_wal_family(db_path)?;
     }
 
     ensure_parent_dir(db_path)?;
@@ -273,35 +319,71 @@ pub fn run_restore(
         ensure_parent_dir(path)?;
     }
 
-    write_atomic(db_path, &checked.db_bytes, 0o600)?;
-
     // RFC 150 R0: where (if anywhere) the key goes.
-    let wrote_key_file = match (backup_key_origin, opts.env_key.is_some(), &opts.key_to_file) {
-        // Environment-origin backup: never written unless asked by name.
-        (BackupKeyOrigin::Environment, _, Some(path)) => {
-            write_atomic(path, &checked.key_bytes, 0o600)?;
-            true
-        }
-        (BackupKeyOrigin::Environment, _, None) => false,
-        // Key-file-origin backup: as always, except the file would
-        // never be read with SUI_ID_MASTER_KEY set.
-        (BackupKeyOrigin::KeyFile, true, None) => false,
-        (BackupKeyOrigin::KeyFile, false, None) => {
-            write_atomic(key_file, &checked.key_bytes, 0o600)?;
-            true
-        }
-        // --key-to-file against a key-file-origin backup is refused
-        // above, before anything is written.
-        (BackupKeyOrigin::KeyFile, _, Some(_)) => {
-            unreachable!("KeyToFileMeaningless refuses this combination earlier")
-        }
+    let key_target: Option<PathBuf> =
+        match (backup_key_origin, opts.env_key.is_some(), &opts.key_to_file) {
+            // Environment-origin backup: never written unless asked by name.
+            (BackupKeyOrigin::Environment, _, Some(path)) => Some(path.clone()),
+            (BackupKeyOrigin::Environment, _, None) => None,
+            // Key-file-origin backup: as always, except the file would
+            // never be read with SUI_ID_MASTER_KEY set.
+            (BackupKeyOrigin::KeyFile, true, None) => None,
+            (BackupKeyOrigin::KeyFile, false, None) => Some(key_file.to_path_buf()),
+            // --key-to-file against a key-file-origin backup is refused
+            // above, before anything is written.
+            (BackupKeyOrigin::KeyFile, _, Some(_)) => {
+                unreachable!("KeyToFileMeaningless refuses this combination earlier")
+            }
+        };
+
+    // Step 2 (D2): stage the database, and the key if any, beside their
+    // targets — written and synced.
+    let staged_db = stage_bytes(db_path, &checked.db_bytes, "restore.stage_db")?;
+    let staged_key = match &key_target {
+        Some(target) => Some(stage_bytes(
+            target,
+            &checked.key_bytes,
+            "restore.stage_key",
+        )?),
+        None => None,
     };
 
-    Ok(RestoreReport {
-        key_origin: backup_key_origin,
+    Ok(StagedRestore {
+        db_path: db_path.to_path_buf(),
+        staged_db,
+        key_target,
+        staged_key,
+        backup_key_origin,
         key_fingerprint: checked.key_fingerprint,
-        wrote_key_file,
         sentinel_checked: checked.sentinel_checked,
+    })
+}
+
+/// Steps 3 and 4 of the replace-safely order (D3): remove the *old*
+/// database's `-wal`/`-shm`/`-journal`, then rename the staged database
+/// and (if any) key into place, syncing each directory. From here on, a
+/// failure is no longer "nothing was changed" — [`run_restore`] wraps it
+/// to say so, and that running the same command again resumes and
+/// finishes it.
+fn commit_restore(s: StagedRestore) -> Result<RestoreReport> {
+    remove_wal_family(&s.db_path, "restore.wal_dir")?;
+
+    // Between the two renames below, the new database briefly stands
+    // beside the old key (or no key, with `--key-to-file`) — sui-id's own
+    // start refuses that pairing by the sentinel (RFC 106 commit 2, trap
+    // (d); held by
+    // `restore_leaves_a_refusable_pair_if_interrupted_between_the_two_renames`
+    // in the e2e suite).
+    commit_staged(&s.staged_db, &s.db_path, "restore.db_dir")?;
+    if let (Some(staged), Some(target)) = (&s.staged_key, &s.key_target) {
+        commit_staged(staged, target, "restore.key_dir")?;
+    }
+
+    Ok(RestoreReport {
+        key_origin: s.backup_key_origin,
+        key_fingerprint: s.key_fingerprint,
+        wrote_key_file: s.staged_key.is_some(),
+        sentinel_checked: s.sentinel_checked,
     })
 }
 
@@ -839,29 +921,177 @@ fn hostname_or_unknown() -> String {
         .unwrap_or_else(|| "<unknown>".into())
 }
 
-fn write_atomic(target: &Path, bytes: &[u8], mode: u32) -> Result<()> {
-    let tmp = target.with_extension("restoring");
-    if tmp.exists() {
-        std::fs::remove_file(&tmp).ok();
+/// The name [`stage_bytes`] stages `target` under, beside it. Appends to
+/// the whole file name, rather than replacing the extension
+/// (`Path::with_extension`) — `sui-id.sqlite` and `sui-id.key` both end in
+/// `.restoring` under the old scheme, so staging both before either is
+/// renamed would have the key replace the database (RFC 106 commit 2,
+/// trap, found at `k20`).
+fn staging_path(target: &Path) -> Result<PathBuf> {
+    let name = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or(BackupError::SnapshotPathNotUtf8)?;
+    Ok(target.with_file_name(format!("{name}.restoring")))
+}
+
+/// Stage `bytes` beside `target` (never at `target` itself), mode `0600`,
+/// written and synced (D2, D4). A stale staged file from an interrupted
+/// restore is cleared first — `create_new` would otherwise refuse it.
+fn stage_bytes(target: &Path, bytes: &[u8], sync_point: &str) -> Result<PathBuf> {
+    let staged = staging_path(target)?;
+    if staged.exists() {
+        std::fs::remove_file(&staged).ok();
     }
-    {
-        let mut f = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(mode)
-            .open(&tmp)
-            .map_err(|source| BackupError::CreateTempFile {
-                path: tmp.clone(),
-                source,
-            })?;
-        f.write_all(bytes)?;
-        f.sync_all().ok();
-    }
-    std::fs::rename(&tmp, target).map_err(|source| BackupError::RenameTempFile {
+    let mut f = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(&staged)
+        .map_err(|source| BackupError::CreateTempFile {
+            path: staged.clone(),
+            source,
+        })?;
+    f.write_all(bytes)
+        .map_err(|source| BackupError::WriteTempFile {
+            path: staged.clone(),
+            source,
+        })?;
+    sync_file_checked(&f, sync_point, &staged)?;
+    Ok(staged)
+}
+
+/// Rename `staged` into `target`, then sync `target`'s directory (D2, D3,
+/// D4) — the second half of staging a file into place.
+fn commit_staged(staged: &Path, target: &Path, sync_point: &str) -> Result<()> {
+    std::fs::rename(staged, target).map_err(|source| BackupError::RenameTempFile {
         path: target.to_path_buf(),
         source,
     })?;
+    let dir = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    sync_dir_checked(&dir, sync_point)
+}
+
+/// `db_path`'s `-wal`, `-shm` and `-journal`, each path, whether or not it
+/// currently exists.
+fn wal_family_paths(db_path: &Path) -> [PathBuf; 3] {
+    ["-wal", "-shm", "-journal"].map(|suffix| {
+        let mut s = db_path.as_os_str().to_owned();
+        s.push(suffix);
+        PathBuf::from(s)
+    })
+}
+
+/// RFC 106 commit 2: without `--force`, one of `db_path`'s WAL-family files
+/// with no database at `db_path` is refused — it may belong to an
+/// unrelated or stale database, and letting a freshly restored database
+/// meet it is exactly B3's danger.
+fn refuse_orphan_wal_family(db_path: &Path) -> Result<()> {
+    if db_path.exists() {
+        return Ok(());
+    }
+    for artifact in wal_family_paths(db_path) {
+        if artifact.exists() {
+            return Err(BackupError::OrphanWalArtifact {
+                artifact,
+                database: db_path.to_path_buf(),
+            });
+        }
+    }
     Ok(())
+}
+
+/// D3: remove the *old* database's `-wal`/`-shm`/`-journal` (each missing
+/// one is not an error — most restores have none), then sync the
+/// directory they lived in.
+fn remove_wal_family(db_path: &Path, sync_point: &str) -> Result<()> {
+    for artifact in wal_family_paths(db_path) {
+        match std::fs::remove_file(&artifact) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(source) => {
+                return Err(BackupError::RemoveWalArtifact {
+                    path: artifact,
+                    source,
+                });
+            }
+        }
+    }
+    let dir = db_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    sync_dir_checked(&dir, sync_point)
+}
+
+/// `true` when `a` and `b` are the same path textually, or — if both exist
+/// — the same file by device and inode. Deliberately does not resolve a
+/// path that does not exist yet (the normal case for a restore's own
+/// targets): a misconfigured `--key-to-file` pointing at a database that
+/// has not been created yet is still caught by the textual comparison.
+fn same_file(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    use std::os::unix::fs::MetadataExt;
+    match (std::fs::metadata(a), std::fs::metadata(b)) {
+        (Ok(ma), Ok(mb)) => ma.dev() == mb.dev() && ma.ino() == mb.ino(),
+        _ => false,
+    }
+}
+
+fn sync_file_checked(f: &std::fs::File, point: &str, path: &Path) -> Result<()> {
+    #[cfg(feature = "test-support")]
+    if failpoint::fire(point) {
+        return Err(BackupError::SyncFile {
+            path: path.to_path_buf(),
+            source: std::io::Error::other(format!("sui-id test failpoint at {point}")),
+        });
+    }
+    f.sync_all().map_err(|source| BackupError::SyncFile {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
+fn sync_dir_checked(dir: &Path, point: &str) -> Result<()> {
+    #[cfg(feature = "test-support")]
+    if failpoint::fire(point) {
+        return Err(BackupError::SyncDirectory {
+            path: dir.to_path_buf(),
+            source: std::io::Error::other(format!("sui-id test failpoint at {point}")),
+        });
+    }
+    std::fs::File::open(dir)
+        .and_then(|f| f.sync_all())
+        .map_err(|source| BackupError::SyncDirectory {
+            path: dir.to_path_buf(),
+            source,
+        })
+}
+
+/// RFC 106 R4: the store crate cannot depend on `sui-id`'s own
+/// `key_adapter::failpoint` (the pattern this follows), since `sui-id`
+/// depends on this crate, not the reverse. A small point-named injection
+/// local to this module, same idea: never compiled into a release build,
+/// since `test-support` is dev-only (no production build of any crate
+/// enables it, same as `sui-id-store`'s own feature doc says).
+#[cfg(feature = "test-support")]
+mod failpoint {
+    pub const ENV_VAR: &str = "SUI_ID_BACKUP_FAILPOINT";
+
+    /// `true` only when `point` is exactly what the environment names —
+    /// read fresh every call, so a test can change points between calls
+    /// within one process (`cargo test` runs each test in its own thread,
+    /// but a child process started by a test is a fresh read anyway).
+    pub fn fire(point: &str) -> bool {
+        std::env::var(ENV_VAR).map(|v| v == point).unwrap_or(false)
+    }
 }
 
 /// A place to stage archive bytes for a read-only check, or a database
