@@ -49,6 +49,7 @@ pub async fn middleware(State(app): State<AppState>, req: Request, next: Next) -
     let original = (req.method() == axum::http::Method::GET)
         .then(|| req.uri().path_and_query().map(|pq| pq.as_str().to_owned()))
         .flatten();
+    let form_sent = form_sent(req.method(), req.uri().path());
     let mut resp = next.run(req).await;
     if let Some(mark) = resp.extensions_mut().remove::<ErrorPageToLocalize>() {
         let lang = crate::handlers::resolve_request_locale(&app, &headers).await;
@@ -64,14 +65,24 @@ pub async fn middleware(State(app): State<AppState>, req: Request, next: Next) -
         .extensions_mut()
         .remove::<UnauthenticatedRedirectToLogin>()
         .is_some()
-        && let Some(next_path) = original.as_deref()
-        && crate::same_site_return_path::same_site_return_path(next_path).is_some()
-        && let Ok(value) = HeaderValue::from_str(&format!(
-            "/admin/login?next={}",
-            percent_encoding::utf8_percent_encode(next_path, percent_encoding::NON_ALPHANUMERIC)
-        ))
     {
-        resp.headers_mut().insert(header::LOCATION, value);
+        if let Some(next_path) = original.as_deref()
+            && crate::same_site_return_path::same_site_return_path(next_path).is_some()
+            && let Ok(value) = HeaderValue::from_str(&format!(
+                "/admin/login?next={}",
+                percent_encoding::utf8_percent_encode(
+                    next_path,
+                    percent_encoding::NON_ALPHANUMERIC
+                )
+            ))
+        {
+            resp.headers_mut().insert(header::LOCATION, value);
+        } else if form_sent {
+            resp.headers_mut().insert(
+                header::LOCATION,
+                HeaderValue::from_static("/admin/login?msg=not_saved"),
+            );
+        }
     }
     // RFC 108 C8: a raw axum rejection that reached here untouched --
     // not already rendered as HTML by `html_error_response` (it always
@@ -108,3 +119,16 @@ pub async fn middleware(State(app): State<AppState>, req: Request, next: Next) -
     }
     resp
 }
+
+/// A form was sent, to an address outside the sign-in steps
+/// themselves -- a pure predicate over the pieces of the request this
+/// decision actually needs, so it can be checked directly rather than
+/// only through whichever route happens to exercise it today.
+fn form_sent(method: &axum::http::Method, path: &str) -> bool {
+    *method == axum::http::Method::POST && !path.starts_with("/admin/login")
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+#[path = "error_locale/tests.rs"]
+mod tests;

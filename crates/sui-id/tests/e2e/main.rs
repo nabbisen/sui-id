@@ -137,6 +137,7 @@ mod r108_c5_next_redirect;
 mod r108_c7_passkey_origin;
 mod r108_c8_error_fallback;
 mod r108_c9_form_sweep;
+mod r108_not_saved_notice;
 mod r112;
 mod r112_stage2;
 mod r115_stage1;

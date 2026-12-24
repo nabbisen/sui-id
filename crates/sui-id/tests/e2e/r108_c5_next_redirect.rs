@@ -92,7 +92,7 @@ async fn a_sent_form_is_never_carried_but_an_opened_page_still_is() {
         .unwrap_or("")
         .to_owned();
     assert_eq!(
-        location, "/admin/login",
+        location, "/admin/login?msg=not_saved",
         "a sent form must never be carried as next="
     );
 

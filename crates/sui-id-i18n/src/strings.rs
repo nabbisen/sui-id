@@ -312,6 +312,8 @@ pub struct Strings {
     /// client's validated name, the same `.replace` precedent as
     /// [`Self::login_federation_button`].
     pub login_reauth_notice: &'static str,
+    /// The sign-in page, after a form was sent with no live session.
+    pub login_not_saved_notice: &'static str,
 
     // ---- Setup wizard ----
     pub setup_step_welcome: &'static str,

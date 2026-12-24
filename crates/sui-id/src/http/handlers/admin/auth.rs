@@ -55,6 +55,10 @@ pub struct LoginGetQuery {
     pub next: String,
     #[serde(default)]
     pub fed_error: Option<String>,
+    /// Caller-supplied like `fed_error`, and never rendered itself: only
+    /// the values `login_get` names show a sentence.
+    #[serde(default)]
+    pub msg: Option<String>,
     /// RFC 152 D2 (Q6): set by `/oauth2/authorize`'s own `send_to_login`
     /// when this exact request needs a sign-in newer than any the
     /// browser's current session (if any) has proven. Only honoured
@@ -210,6 +214,17 @@ pub async fn login_get(
         q.fed_error
             .as_deref()
             .map(|v| crate::handlers::federation::fed_error_message(v, lang.strings()))
+            .or_else(|| {
+                let text = match q.msg.as_deref()? {
+                    "not_saved" => lang.strings().login_not_saved_notice,
+                    "session_revoked" => lang.strings().signed_out_flash,
+                    _ => return None,
+                };
+                Some(Flash {
+                    kind: FlashKind::Info,
+                    text: text.into(),
+                })
+            })
     };
     let providers = enabled_federation_providers_for_login(&app.db).await;
     // RFC 152 D3 (Q6c) item 6: only honoured alongside `reauth=1` for a
