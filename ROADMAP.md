@@ -31,7 +31,7 @@ What `0.100.0` carried:
 
 | Item | State | Record |
 |---|---|---|
-| **[RFC 155](rfcs/accepted/155-every-console-account-holds-a-second-factor.md)**: every administrator and auditor holds a second factor | landed 2026-12-19 (`4a415301`, `a408c80e`), with option C (decided 2026-12-16); released in `0.100.0`; its closure assessment is next | [handoff](rfcs/handoffs/155-every-console-account-holds-a-second-factor/README.md) |
+| **[RFC 155](rfcs/accepted/155-every-console-account-holds-a-second-factor.md)**: every administrator and auditor holds a second factor | landed 2026-12-19 (`4a415301`, `a408c80e`), with option C (decided 2026-12-16); released in `0.100.0`; [assessed](rfcs/handoffs/155-every-console-account-holds-a-second-factor/closure-assessment-0.100.0-2026-12-24.md) 2026-12-24: it closes when `0.101.0` stage 3's commit 4 lands | [handoff](rfcs/handoffs/155-every-console-account-holds-a-second-factor/README.md) |
 | **`CHANGELOG.md`** housekeeping | done 2026-12-16; the archive in tens, 2026-12-20 | [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md) §7, §9 |
 | **`ROADMAP.md`** housekeeping | done 2026-12-16: this file | [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md) §3 |
 | **The documentation audit** | landed 2026-12-21 (`73557daf`): the operator's guide by task; pages true to the code | [landing](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-documentation-audit-landing-2026-12-21.md) |
@@ -41,7 +41,7 @@ What `0.100.0` carried:
 
 **Whose turn it is:**
 - **The implementation role's:** `0.101.0` stage 3.
-- **The architect's:** RFC 155's closure assessment.
+- **The architect's:** the closure assessments of RFCs 139, 140, 144 and 147.
 - **Decided:** P1 joined `0.100.0` on 2026-12-19
   ([dispatch](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-error-page-language-2026-12-19.md)). The setup wizard's first-run steps were decided as C on 2026-12-16
   ([record](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-rfc-155-option-c-2026-12-16.md)).

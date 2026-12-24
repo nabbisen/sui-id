@@ -61,13 +61,15 @@
 - **`0.100.0` released and published 2026-12-22** ([record](0.100.0-released-2026-12-23.md)).
 
 **Whose turn it is:**
-- **The architect's:** the closure assessment. The mutations the records do not show are run first.
-- **The implementation role's:** nothing until the next dispatch.
+- **The implementation role's:** [the wider scan for D7](0.101.0-one-definition-scan-2026-12-24.md), as commit 4 of `0.101.0`'s stage 3.
+- **The architect's, after it lands:** moving RFC 155 to `done/`. [The closure assessment](closure-assessment-0.100.0-2026-12-24.md) finds every other condition held.
 
 ## Documents
 
 | Document | What it is |
 |---|---|
+| [`closure-assessment-0.100.0-2026-12-24.md`](closure-assessment-0.100.0-2026-12-24.md) | **The closure assessment**: every condition of §6 held but D7's, held in part |
+| [`0.101.0-one-definition-scan-2026-12-24.md`](0.101.0-one-definition-scan-2026-12-24.md) | **Due now**, with stage 3: the scan that closes D7 |
 | [`0.100.0-released-2026-12-23.md`](0.100.0-released-2026-12-23.md) | **`0.100.0`'s release**: the runs, the checks after the publish, and what is left |
 | [`architect-second-review-2026-12-15.md`](architect-second-review-2026-12-15.md) | The architect's review of D1 to D9 against both principles (V1 to V10) |
 | [`design-review-2026-12-15.md`](design-review-2026-12-15.md) | The approver's decision, verbatim |
