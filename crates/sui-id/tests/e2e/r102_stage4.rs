@@ -698,3 +698,20 @@ async fn r102_l04_rereads_the_user_and_rolls_back_when_inactive() {
     }
     assert_eq!(events(&state, "auth.federation.signin.success").await, 0);
 }
+
+// ---------- RFC 102 `0.101.0`: every sign-in lasts 12 hours ----------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn session_length_federated_returning() {
+    let (state, _user, nonce_slot) = federation_app().await;
+    let session = federated_signin(&state, &nonce_slot)
+        .await
+        .session_cookie
+        .expect("session");
+    super::common::assert_session_lifetime_is_the_constant(
+        &state,
+        "federated, returning",
+        &session,
+    )
+    .await;
+}

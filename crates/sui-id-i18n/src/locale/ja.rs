@@ -1083,7 +1083,7 @@ pub static STRINGS_JA: Strings = Strings {
     settings_security_idle_timeout_confirm_identity: |old, new| format!("{old} \u{2192} {new}"),
     settings_security_idle_timeout_confirm_impact_to_off: |hours| {
         format!(
-            "アイドルセッションは自動でサインアウトされなくなります。セッションは固定の有効期限まで利用可能になります — ローカルサインインは {hours} 時間、ディレクトリまたはフェデレーションサインインは 24 時間です。"
+            "アイドルセッションは自動でサインアウトされなくなります。セッションは、サインインから {hours} 時間後に終了します。"
         )
     },
     settings_security_idle_timeout_confirm_impact_longer: "操作されていないセッションがより長く利用可能になります。",

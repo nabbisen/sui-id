@@ -519,7 +519,7 @@ async fn directory_session(
     let session_row = sui_id_store::models::SessionRow {
         id: sui_id_shared::ids::SessionId::new(),
         user_id: existing.as_ref().map(|u| u.id).unwrap_or_default(),
-        expires_at: now + chrono::Duration::hours(24),
+        expires_at: now + chrono::Duration::hours(sui_id_core::session::SESSION_LIFETIME_HOURS),
         created_at: now,
         revoked_at: None,
         auth_methods: vec![sui_id_shared::AuthMethod::Fed],

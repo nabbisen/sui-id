@@ -399,3 +399,21 @@ async fn a_first_time_identity_lands_on_the_next_it_started_with() {
         "a session cookie was issued"
     );
 }
+
+// ---------- RFC 102 `0.101.0`: every sign-in lasts 12 hours ----------
+
+#[tokio::test]
+async fn session_length_federated_first() {
+    let mut state = base_state().await;
+    let (issuer, slot) =
+        mock_upstream_for("sub-session-length".into(), "sessionlen@example.com".into()).await;
+    add_federation_provider_config(&mut state, &issuer);
+    seed_provider_row(&state, &issuer).await;
+
+    let started = start(&state, &slot).await;
+    let (status, headers) = callback(&state, &started).await;
+    assert!(status.is_redirection(), "callback: {status}");
+    let session = extract_set_cookie(&headers, "sui_id_session").expect("a session cookie");
+    super::common::assert_session_lifetime_is_the_constant(&state, "federated, first", &session)
+        .await;
+}

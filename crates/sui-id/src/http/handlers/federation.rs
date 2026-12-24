@@ -2168,7 +2168,8 @@ pub async fn federated_callback(
             let session_row = SessionRow {
                 id: SessionId::new(),
                 user_id: uid,
-                expires_at: validation_now + chrono::Duration::hours(24),
+                expires_at: validation_now
+                    + chrono::Duration::hours(sui_id_core::session::SESSION_LIFETIME_HOURS),
                 created_at: validation_now,
                 revoked_at: None,
                 auth_methods: vec![sui_id_shared::AuthMethod::Fed],
@@ -2497,7 +2498,7 @@ async fn complete_federated_signin(
     let session_row = SessionRow {
         id: SessionId::new(),
         user_id,
-        expires_at: now + chrono::Duration::hours(24),
+        expires_at: now + chrono::Duration::hours(sui_id_core::session::SESSION_LIFETIME_HOURS),
         created_at: now,
         revoked_at: None,
         auth_methods: vec![sui_id_shared::AuthMethod::Fed],

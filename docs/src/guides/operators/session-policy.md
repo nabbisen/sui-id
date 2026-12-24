@@ -9,8 +9,8 @@ admin console under **Security → Sessions and lockout** — not in
 
 Ends a session after it sits unused for this many seconds. `0` disables
 it — a session then lasts until its fixed lifetime, regardless of
-activity: 12 hours for a local sign-in, or 24 hours for a directory or
-federated one. Valid range: `0 < N ≤ 2,592,000` (30 days).
+activity: 12 hours after the sign-in, whichever way the person signed in.
+Valid range: `0 < N ≤ 2,592,000` (30 days).
 
 A session a person left signed in on a shared or unattended machine is the
 risk this bounds: the shorter the timeout, the sooner that machine stops

@@ -1056,9 +1056,7 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     settings_security_idle_timeout_confirm_title: "要弱化空闲会话超时吗?",
     settings_security_idle_timeout_confirm_identity: |old, new| format!("{old} \u{2192} {new}"),
     settings_security_idle_timeout_confirm_impact_to_off: |hours| {
-        format!(
-            "空闲会话将不再被自动登出；会话将一直可用，直到达到其固定有效期 — 本地登录为 {hours} 小时，目录或联合登录为 24 小时。"
-        )
+        format!("空闲会话将不再被自动登出；会话将在登录 {hours} 小时后结束。")
     },
     settings_security_idle_timeout_confirm_impact_longer: "未被操作的会话将可用更长时间。",
     settings_security_idle_timeout_confirm_scope_note: "此设置适用于此后的所有会话，包括已经打开的会话。",
