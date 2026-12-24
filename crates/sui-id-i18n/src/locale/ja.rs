@@ -187,6 +187,7 @@ pub static STRINGS_JA: Strings = Strings {
     login_federation_divider: "または",
     login_federation_button: "{name} でサインイン",
     login_reauth_notice: "{name} がもう一度サインインするよう求めています。",
+    login_not_saved_notice: "サインインしていなかったため、送信した内容は保存されていません。サインインしてから、もう一度操作してください。",
 
     // Setup wizard
     setup_step_welcome: "ようこそ",

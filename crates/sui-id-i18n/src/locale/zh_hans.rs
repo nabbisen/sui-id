@@ -190,6 +190,7 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     login_federation_divider: "或",
     login_federation_button: "使用 {name} 登录",
     login_reauth_notice: "{name} 要求您重新登录。",
+    login_not_saved_notice: "您当时未登录，因此提交的内容未保存。请登录后重新操作。",
 
     // Setup wizard
     setup_step_welcome: "欢迎",

@@ -188,6 +188,7 @@ pub static STRINGS_EN: Strings = Strings {
     login_federation_divider: "or",
     login_federation_button: "Sign in with {name}",
     login_reauth_notice: "{name} asks you to sign in again.",
+    login_not_saved_notice: "You were not signed in, so what you sent was not saved. Sign in, then do it again.",
 
     // Setup wizard
     setup_step_welcome: "Welcome",
