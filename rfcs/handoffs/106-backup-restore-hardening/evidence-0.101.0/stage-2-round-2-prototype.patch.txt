@@ -1,0 +1,117 @@
+diff --git a/crates/sui-id-store/src/backup/ops.rs b/crates/sui-id-store/src/backup/ops.rs
+index fdb5e67b..007eb69a 100644
+--- a/crates/sui-id-store/src/backup/ops.rs
++++ b/crates/sui-id-store/src/backup/ops.rs
+@@ -169,6 +169,11 @@ pub fn run_backup(
+         )
+         .map_err(BackupError::ReopenSnapshot)?;
+         match crate::migrations::read_stored_version(&conn) {
++            // Nothing was ever stored here: an archive of it would verify,
++            // and a restore of that archive would replace real data.
++            Ok(v) if v.number() == 0 => {
++                return Err(BackupError::NothingToBackUp(db_path.to_path_buf()));
++            }
+             Ok(v) => v.number(),
+             Err(crate::migrations::SchemaError::Read(e)) => {
+                 return Err(BackupError::ReopenSnapshot(e));
+@@ -368,8 +373,8 @@ fn stage_restore(
+         && same_target(target, db_path)
+     {
+         return Err(BackupError::SameTarget {
+-            a: target.clone(),
+-            b: db_path.to_path_buf(),
++            key: target.clone(),
++            database: db_path.to_path_buf(),
+         });
+     }
+ 
+@@ -506,7 +511,11 @@ fn is_damage(e: &BackupError) -> bool {
+     matches!(
+         e,
+         BackupError::OpenStagedSnapshot(_)
++            | BackupError::RunIntegrityCheck(_)
+             | BackupError::IntegrityCheckFailed(_)
++            | BackupError::ArchiveDatabaseEmpty
++            | BackupError::SchemaVersionUnreadable(_)
++            | BackupError::KeyEntryMalformed
+             | BackupError::TarEmpty
+             | BackupError::TarTruncatedEntry(_)
+             | BackupError::TarInvalidOctal
+@@ -592,6 +601,7 @@ fn open_staged_readonly(path: &Path) -> Result<rusqlite::Connection> {
+ 
+ fn check_schema_version(conn: &rusqlite::Connection) -> Result<()> {
+     let stored = match crate::migrations::read_stored_version(conn) {
++        Ok(v) if v.number() == 0 => return Err(BackupError::ArchiveDatabaseEmpty),
+         Ok(v) => v,
+         Err(crate::migrations::SchemaError::Read(e)) => {
+             return Err(BackupError::OpenStagedSnapshot(e));
+diff --git a/crates/sui-id-store/src/backup/types.rs b/crates/sui-id-store/src/backup/types.rs
+index 9fee4d57..f9df31bd 100644
+--- a/crates/sui-id-store/src/backup/types.rs
++++ b/crates/sui-id-store/src/backup/types.rs
+@@ -141,6 +141,10 @@ pub enum BackupError {
+     DestinationExists(std::path::PathBuf),
+     #[error("configured database does not exist at {}", .0.display())]
+     DatabaseMissing(std::path::PathBuf),
++    /// The configured database was never set up, so a backup of it would
++    /// hold nothing.
++    #[error("the configured database at {} is empty: there is nothing to back up", .0.display())]
++    NothingToBackUp(std::path::PathBuf),
+     #[error("configured key file does not exist at {}", .0.display())]
+     KeyFileMissing(std::path::PathBuf),
+     /// RFC 150 R0: the key came from `SUI_ID_MASTER_KEY`, and `--encrypt`
+@@ -192,6 +196,8 @@ pub enum BackupError {
+     ParseManifest(#[source] serde_json::Error),
+     #[error("backup is missing sui-id.sqlite entry")]
+     MissingDatabaseEntry,
++    #[error("its database is empty")]
++    ArchiveDatabaseEmpty,
+     #[error("backup is missing sui-id.key entry")]
+     MissingKeyEntry,
+     /// RFC 150 R0: the archive's own key entry is not the base64 text
+@@ -316,14 +322,18 @@ pub enum BackupError {
+         #[source]
+         source: std::io::Error,
+     },
+-    /// RFC 106 D4: a failed sync is an error, not a silently ignored
+-    /// `.ok()` — for the file written and for the directory it lives in.
+-    /// Two of a restore's targets are one file.
+-    #[error("{} and {} are the same file", .a.display(), .b.display())]
++    /// The key and the database would be written to one file.
++    #[error(
++        "the master key would be written to {}, which is the same file as the database, {}. \
++         Give the key a different path.",
++        .key.display(), .database.display()
++    )]
+     SameTarget {
+-        a: std::path::PathBuf,
+-        b: std::path::PathBuf,
++        key: std::path::PathBuf,
++        database: std::path::PathBuf,
+     },
++    /// RFC 106 D4: a failed sync is an error, not a silently ignored
++    /// `.ok()` — for the file written and for the directory it lives in.
+     #[error("syncing {}", .path.display())]
+     SyncFile {
+         path: std::path::PathBuf,
+@@ -355,7 +365,7 @@ pub enum BackupError {
+     // ---- verify / restore: the shared archive checks (RFC 106 D1) ----
+     #[error("staging snapshot for check")]
+     StageSnapshot(#[source] std::io::Error),
+-    #[error("opening staged snapshot for check")]
++    #[error("its database cannot be opened or read")]
+     OpenStagedSnapshot(#[source] rusqlite::Error),
+     #[error("running integrity_check")]
+     RunIntegrityCheck(#[source] rusqlite::Error),
+@@ -382,7 +392,10 @@ pub enum BackupError {
+     EnvelopeVersionUnsupported { found: u32, supported: u32 },
+     #[error("encrypted backup nonce has invalid length")]
+     EnvelopeNonceLength,
+-    #[error("could not decrypt backup — wrong passphrase, or the file has been tampered with")]
++    #[error(
++        "could not decrypt this backup: the passphrase is wrong, or the file is damaged. Check the \
++         passphrase; if it is right, try an earlier backup."
++    )]
+     Decrypt,
+     #[error("argon2 params: {0}")]
+     Argon2Params(String),
