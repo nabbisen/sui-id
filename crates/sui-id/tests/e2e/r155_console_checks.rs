@@ -344,76 +344,195 @@ async fn console_role_required_matches_the_consoles_own_forbidden_response() {
     );
 }
 
-// RFC 155 D7: `holds_second_factor_within_tx` and `holds_second_factor`
-// (`sui-id-store/src/repos/users.rs`) are the only two places allowed to
-// read whether an account holds a second factor. Every other copy --
-// `mfa::is_mfa_enabled`, `step_up::user_has_mfa`, `users::has_mfa`,
-// `users::count_admins_without_mfa`, `session_step_up_evidence_within_tx`
-// and `complete_step_up`'s two proof arms -- now calls one of the two,
-// named in each function's own doc comment. This walks every first-party
-// `.rs` file under `crates/*/src/` for the raw determination SQL; the one
-// file allowed to contain it is skipped outright, since its own two
-// functions are the rule, not a violation of it.
+/// RFC 155 D7: the functions in `sui-id-store/src/repos/users.rs` that may
+/// decide whether an account holds a second factor. Everything else calls
+/// one of them.
+const FACTOR_DEFINITION: [&str; 3] = [
+    "holds_a_factor",
+    "holds_second_factor_within_tx",
+    "holds_second_factor",
+];
+
+/// Each place in `source` that decides whether an account holds a second
+/// factor, as `(enclosing function, what was found)`. Three shapes, one for
+/// each way the copies RFC 155 replaced were written:
+///
+/// 1. a `SELECT` that reads `user_totp` with `enabled = 1`, however the
+///    statement is laid out or aliased;
+/// 2. a function returning `bool` that reads both `user_totp` and passkeys;
+/// 3. the two facts joined by `||`, as a page's own field initializer.
+fn factor_decisions(source: &str) -> Vec<(String, &'static str)> {
+    // Comments dropped, and whitespace (with a string's `\` line
+    // continuations) collapsed, so layout cannot hide a copy.
+    let code = source
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.starts_with("//"))
+        .map(|l| l.strip_suffix('\\').unwrap_or(l))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let code = code.split_whitespace().collect::<Vec<_>>().join(" ");
+
+    let mut found = Vec::new();
+    for item in code.split(" fn ").skip(1) {
+        let name: String = item
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        let (signature, body) = item.split_once('{').unwrap_or((item, ""));
+        for literal in body.split('"').skip(1).step_by(2) {
+            if literal.contains("SELECT")
+                && literal.contains("user_totp")
+                && literal.contains("enabled = 1")
+            {
+                found.push((name.clone(), "SQL that reads an enabled TOTP secret"));
+            }
+        }
+        let returns_bool =
+            signature.contains("Result<bool>") || signature.trim_end().ends_with("-> bool");
+        let reads_passkeys = body.contains("webauthn") || body.contains("passkey");
+        if returns_bool && body.contains("user_totp") && reads_passkeys {
+            found.push((name.clone(), "a bool read from TOTP and passkeys"));
+        }
+        for (left, right) in body
+            .match_indices("||")
+            .map(|(i, _)| (&body[..i], &body[i + 2..]))
+        {
+            let left = left.trim_end().rsplit([',', ';', '{', '(']).next();
+            let right = right.split([',', ';', '}', ')']).next();
+            let (left, right) = (left.unwrap_or(""), right.unwrap_or(""));
+            let passkey = |t: &str| t.contains("passkey") || t.contains("webauthn");
+            if (left.contains("totp") && passkey(right))
+                || (passkey(left) && right.contains("totp"))
+            {
+                found.push((name.clone(), "TOTP `||` passkeys"));
+            }
+        }
+    }
+    found
+}
+
+/// Walks every first-party `.rs` file under `crates/*/src/`, except test
+/// modules: a fixture that seeds or removes a factor decides nothing.
 #[test]
 fn no_factor_sql_outside_the_one_function() {
-    let crates_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../");
-    let crates_dir = crates_dir.canonicalize().expect("crates dir resolves");
-    let canonical_file = crates_dir.join("sui-id-store/src/repos/users.rs");
-    // The `enabled = 1` qualifier is what makes this the factor
-    // *determination* read, distinct from a plain row count or listing
-    // (`user_webauthn_credentials` has no `enabled` column at all, and
-    // a bare `user_webauthn_credentials`/`user_id` match alone would
-    // also catch narrower, pre-155 checks that ask a different
-    // question, such as "does this account have a WebAuthn credential
-    // in particular" for a ceremony precondition, not "does it hold a
-    // second factor" in general). Any duplicate of the combined
-    // TOTP-or-WebAuthn check must still read this half, so this one
-    // needle is enough.
-    let needles = ["FROM user_totp WHERE user_id = ?1 AND enabled = 1"];
+    let crates_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../")
+        .canonicalize()
+        .expect("crates dir resolves");
+    let definition_file = crates_dir.join("sui-id-store/src/repos/users.rs");
 
     let mut offenders = Vec::new();
+    let mut allowed = 0;
     let mut stack = vec![crates_dir.clone()];
     while let Some(dir) = stack.pop() {
         for entry in std::fs::read_dir(&dir).expect("readable crates dir") {
             let path = entry.expect("readable dir entry").path();
+            let relative = path.strip_prefix(&crates_dir).unwrap_or(&path);
+            let named = |n: &str| relative.components().any(|c| c.as_os_str() == n);
             if path.is_dir() {
-                if path.file_name().and_then(|n| n.to_str()) == Some("target") {
-                    continue;
+                if !named("target") && !named("tests") {
+                    stack.push(path);
                 }
-                stack.push(path);
                 continue;
             }
-            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+            if path.extension().and_then(|e| e.to_str()) != Some("rs")
+                || !named("src")
+                || named("tests.rs")
+            {
                 continue;
-            }
-            // Only `src/`, never `tests/` -- a test fixture that seeds
-            // or removes a factor directly is not a determination read,
-            // and is out of D7's own scope ("under `crates/*/src/`").
-            if !path.components().any(|c| c.as_os_str() == "src") {
-                continue;
-            }
-            if path == canonical_file {
-                continue; // the rule's own two functions.
             }
             let text = std::fs::read_to_string(&path).expect("readable source file");
-            for (lineno, line) in text.lines().enumerate() {
-                if needles.iter().any(|n| line.contains(n)) {
-                    let relative = path.strip_prefix(&crates_dir).unwrap_or(&path);
-                    offenders.push(format!(
-                        "{}:{}: {}",
-                        relative.display(),
-                        lineno + 1,
-                        line.trim()
-                    ));
+            for (function, what) in factor_decisions(&text) {
+                if path == definition_file && FACTOR_DEFINITION.contains(&function.as_str()) {
+                    allowed += 1;
+                } else {
+                    offenders.push(format!("{}: `{function}`: {what}", relative.display()));
                 }
             }
         }
     }
     assert!(
         offenders.is_empty(),
-        "factor-determination SQL outside holds_second_factor/holds_second_factor_within_tx:\n{}",
+        "decides on its own whether an account holds a second factor; call \
+         `users::holds_second_factor`, `holds_second_factor_within_tx` or `holds_a_factor`:\n{}",
         offenders.join("\n")
     );
+    assert!(allowed > 0, "the scan must see the definition itself");
+}
+
+/// The scan sees every copy RFC 155 replaced (§2's five, and the sixth its
+/// own series wrote on the account page), each in the shape it had.
+#[test]
+fn the_factor_scan_sees_each_copy_rfc_155_replaced() {
+    let copies = [
+        (
+            "is_mfa_enabled",
+            r#"pub async fn is_mfa_enabled(db: &Database, user_id: UserId) -> CoreResult<bool> {
+    let totp_on = user_totp::get(db, user_id).await?.map(|r| r.enabled).unwrap_or(false);
+    if totp_on {
+        return Ok(true);
+    }
+    crate::webauthn::has_credentials(db, user_id).await
+}"#,
+        ),
+        (
+            "user_has_mfa",
+            r#"pub async fn user_has_mfa(db: &Database, user_id: UserId) -> CoreResult<bool> {
+    let totp = user_totp::get(db, user_id).await?.map(|r| r.enabled).unwrap_or(false);
+    if totp {
+        return Ok(true);
+    }
+    let has_passkey = webauthn::has_credentials(db, user_id).await?;
+    Ok(has_passkey)
+}"#,
+        ),
+        (
+            "has_mfa",
+            r#"pub async fn has_mfa(db: &Database, user_id: &UserId) -> StoreResult<bool> {
+    let n: i64 = conn.prepare(
+        "SELECT \
+        (SELECT COUNT(*) FROM user_totp WHERE user_id = ?1 AND enabled = 1) \
+      + (SELECT COUNT(*) FROM user_webauthn_credentials WHERE user_id = ?1)",
+    )?;
+    Ok(n > 0)
+}"#,
+        ),
+        (
+            "count_admins_without_mfa",
+            r#"pub async fn count_admins_without_mfa(db: &Database) -> StoreResult<usize> {
+    conn.prepare(
+        "SELECT COUNT(*) FROM users u WHERE u.is_admin = 1 \
+           AND NOT EXISTS (\
+               SELECT 1 FROM user_totp t \
+               WHERE t.user_id = u.id AND t.enabled = 1\
+           )",
+    )?;
+}"#,
+        ),
+        (
+            "session_step_up_evidence_within_tx",
+            r#"pub(crate) fn session_step_up_evidence_within_tx(conn: &Connection) -> StoreResult<E> {
+    let has_second_factor: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM user_totp WHERE user_id = ?1 AND enabled = 1) \
+         OR EXISTS(SELECT 1 FROM user_webauthn_credentials WHERE user_id = ?1)",
+    )?;
+}"#,
+        ),
+        (
+            "security_overview_get",
+            r#"pub async fn security_overview_get() -> Result<Html<String>, HttpError> {
+    Ok(render(Data { holds_second_factor: totp_enabled || passkey_count > 0, lang }))
+}"#,
+        ),
+    ];
+    for (name, source) in copies {
+        let found = factor_decisions(source);
+        assert!(
+            found.iter().any(|(function, _)| function == name),
+            "the scan misses the copy `{name}` was: {found:?}"
+        );
+    }
 }
 
 async fn get_as(state: &AppState, path: &str, session: &str) -> StatusCode {
