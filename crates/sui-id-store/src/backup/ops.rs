@@ -169,6 +169,11 @@ pub fn run_backup(
         )
         .map_err(BackupError::ReopenSnapshot)?;
         match crate::migrations::read_stored_version(&conn) {
+            // Nothing was ever stored here: an archive of it would verify,
+            // and a restore of that archive would replace real data.
+            Ok(v) if v.number() == 0 => {
+                return Err(BackupError::NothingToBackUp(db_path.to_path_buf()));
+            }
             Ok(v) => v.number(),
             Err(crate::migrations::SchemaError::Read(e)) => {
                 return Err(BackupError::ReopenSnapshot(e));
@@ -368,8 +373,8 @@ fn stage_restore(
         && same_target(target, db_path)
     {
         return Err(BackupError::SameTarget {
-            a: target.clone(),
-            b: db_path.to_path_buf(),
+            key: target.clone(),
+            database: db_path.to_path_buf(),
         });
     }
 
@@ -506,7 +511,11 @@ fn is_damage(e: &BackupError) -> bool {
     matches!(
         e,
         BackupError::OpenStagedSnapshot(_)
+            | BackupError::RunIntegrityCheck(_)
             | BackupError::IntegrityCheckFailed(_)
+            | BackupError::ArchiveDatabaseEmpty
+            | BackupError::SchemaVersionUnreadable(_)
+            | BackupError::KeyEntryMalformed
             | BackupError::TarEmpty
             | BackupError::TarTruncatedEntry(_)
             | BackupError::TarInvalidOctal
@@ -592,6 +601,7 @@ fn open_staged_readonly(path: &Path) -> Result<rusqlite::Connection> {
 
 fn check_schema_version(conn: &rusqlite::Connection) -> Result<()> {
     let stored = match crate::migrations::read_stored_version(conn) {
+        Ok(v) if v.number() == 0 => return Err(BackupError::ArchiveDatabaseEmpty),
         Ok(v) => v,
         Err(crate::migrations::SchemaError::Read(e)) => {
             return Err(BackupError::OpenStagedSnapshot(e));

@@ -15,7 +15,9 @@ boundary; `backup verify` and `backup restore` now run the same checks, in the s
 backup that verifies also restores, and one that fails to verify is never installed; restoring
 right after a crash no longer corrupts the restored database; a failed write or directory sync
 during a backup or restore is now an error instead of being silently ignored; every refusal that
-means the backup's own content cannot be trusted now says so in one form, for both commands.
+means the backup's own content cannot be trusted now says so in one form, for both commands; an
+archive of a database that was never migrated is now refused by all three backup commands, rather
+than verifying cleanly and letting a forced restore silently replace real data with nothing.
 **Changed:** a signed-out visit to a bare `/` or an unauthenticated redirect now carries the page
 you asked for back to you; "admin console" and "two-factor authentication" are each named the same
 way everywhere; the 403 page and every unmatched or malformed request now answer truthfully for
@@ -86,12 +88,18 @@ mode 0700.
   too, not only when `--key-to-file` is given** — before, the key was written over the restored
   database (RFC 106 commit 2, fix round 1 F1).
 - **Every refusal that means the backup's own content cannot be trusted — a database that cannot be
-  opened or read, a failed integrity check, or an archive that is empty, cut off or malformed — now
-  says so in one form, in both commands**: *"This backup is damaged: \<what was found>. Try an
-  earlier backup."* Before, some of these (a corrupt database, in particular) surfaced as a bare
-  SQLite error with no indication of what to do about it (RFC 106 D7, fix round 1 F5).
+  opened or read, a garbled key entry, an unreadable or failed integrity check, or an archive that is
+  empty, cut off or malformed — now says so in one form, in both commands**: *"This backup is
+  damaged: \<what was found>. Try an earlier backup."* Before, some of these (a corrupt database, in
+  particular) surfaced as a bare SQLite error with no indication of what to do about it (RFC 106 D7,
+  fix round 1 F5, fix round 2 G2).
 - **A restore's refusal is no longer printed twice** — once as the message, once again under
   *Caused by* (RFC 106 fix round 1 F3).
+- **An archive of a database that was never migrated — version 0, nothing in it to back up — is now
+  refused by `backup create`, `backup verify` and `backup restore`.** Before, such an archive
+  verified cleanly, and a forced restore of it silently replaced a real database with an empty one;
+  a nightly backup job run against a database that failed to come up could keep "succeeding" while
+  the retention policy deleted the last good backups underneath it (RFC 106 fix round 2 G1).
 - Removed a check for a mismatched encrypted-envelope magic that could never be reached — the only
   caller already compares the same bytes beforehand (RFC 106 D6).
 

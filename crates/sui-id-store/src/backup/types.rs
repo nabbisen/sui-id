@@ -141,6 +141,10 @@ pub enum BackupError {
     DestinationExists(std::path::PathBuf),
     #[error("configured database does not exist at {}", .0.display())]
     DatabaseMissing(std::path::PathBuf),
+    /// The configured database was never set up, so a backup of it would
+    /// hold nothing.
+    #[error("the configured database at {} is empty: there is nothing to back up", .0.display())]
+    NothingToBackUp(std::path::PathBuf),
     #[error("configured key file does not exist at {}", .0.display())]
     KeyFileMissing(std::path::PathBuf),
     /// RFC 150 R0: the key came from `SUI_ID_MASTER_KEY`, and `--encrypt`
@@ -192,6 +196,8 @@ pub enum BackupError {
     ParseManifest(#[source] serde_json::Error),
     #[error("backup is missing sui-id.sqlite entry")]
     MissingDatabaseEntry,
+    #[error("its database is empty")]
+    ArchiveDatabaseEmpty,
     #[error("backup is missing sui-id.key entry")]
     MissingKeyEntry,
     /// RFC 150 R0: the archive's own key entry is not the base64 text
@@ -316,14 +322,18 @@ pub enum BackupError {
         #[source]
         source: std::io::Error,
     },
+    /// The key and the database would be written to one file.
+    #[error(
+        "the master key would be written to {}, which is the same file as the database, {}. \
+         Give the key a different path.",
+        .key.display(), .database.display()
+    )]
+    SameTarget {
+        key: std::path::PathBuf,
+        database: std::path::PathBuf,
+    },
     /// RFC 106 D4: a failed sync is an error, not a silently ignored
     /// `.ok()` — for the file written and for the directory it lives in.
-    /// Two of a restore's targets are one file.
-    #[error("{} and {} are the same file", .a.display(), .b.display())]
-    SameTarget {
-        a: std::path::PathBuf,
-        b: std::path::PathBuf,
-    },
     #[error("syncing {}", .path.display())]
     SyncFile {
         path: std::path::PathBuf,
@@ -355,7 +365,7 @@ pub enum BackupError {
     // ---- verify / restore: the shared archive checks (RFC 106 D1) ----
     #[error("staging snapshot for check")]
     StageSnapshot(#[source] std::io::Error),
-    #[error("opening staged snapshot for check")]
+    #[error("its database cannot be opened or read")]
     OpenStagedSnapshot(#[source] rusqlite::Error),
     #[error("running integrity_check")]
     RunIntegrityCheck(#[source] rusqlite::Error),
@@ -382,7 +392,10 @@ pub enum BackupError {
     EnvelopeVersionUnsupported { found: u32, supported: u32 },
     #[error("encrypted backup nonce has invalid length")]
     EnvelopeNonceLength,
-    #[error("could not decrypt backup — wrong passphrase, or the file has been tampered with")]
+    #[error(
+        "could not decrypt this backup: the passphrase is wrong, or the file is damaged. Check the \
+         passphrase; if it is right, try an earlier backup."
+    )]
     Decrypt,
     #[error("argon2 params: {0}")]
     Argon2Params(String),

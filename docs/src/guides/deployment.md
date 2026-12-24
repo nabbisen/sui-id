@@ -453,24 +453,38 @@ once the check has run. If this command fails, alert.
 
 A passing `verify` does not fully predict a passing `restore`: `verify`
 never looks at the destination, so it cannot see a database already at
-that path (`restore` refuses it without `--force`), and it checks the
-key already in the archive or your own passphrase, not a different key
-already set in `SUI_ID_MASTER_KEY` at restore time.
+that path (`restore` refuses it without `--force`). It checks the key in
+the archive, not a different one set in `SUI_ID_MASTER_KEY` when you
+restore.
 
 To restore onto a fresh host — nothing yet at the configured database
-or key file path — copy a tar to the new host and:
+or key file path — copy a tar to the new host, and make sure the
+`sui-id` account can read it: the archive is written at mode `0600`, so
+a plain `cp`/`scp` as another account (`root`, typically) leaves it
+owned by that account, unreadable to `sui-id`. For example:
+
+```bash
+install -o sui-id -g sui-id -m 0600 /tmp/sui-id-2026-04-15.tar /var/backups/sui-id/
+```
+
+Then, stopped, and as the `sui-id` account — the same way `sui-id setup`
+runs (§7) — not as `root`, or the restored database and key end up
+owned by `root` at mode `0600`, which the service (running as `sui-id`)
+then cannot open:
 
 ```bash
 systemctl stop sui-id
 
 # Plain
-sui-id backup restore --config /etc/sui-id/sui-id.toml \
-                       --from /tmp/sui-id-2026-04-15.tar
+sudo -u sui-id sui-id backup restore --config /etc/sui-id/sui-id.toml \
+                       --from /var/backups/sui-id/sui-id-2026-04-15.tar
 
 # Encrypted
-SUI_ID_BACKUP_PASSPHRASE="$(cat /etc/sui-id/backup.pass)" \
-  sui-id backup restore --config /etc/sui-id/sui-id.toml \
-                         --from /tmp/sui-id-2026-04-15.tar.enc --decrypt
+read -rs SUI_ID_BACKUP_PASSPHRASE && export SUI_ID_BACKUP_PASSPHRASE
+sudo -u sui-id --preserve-env=SUI_ID_BACKUP_PASSPHRASE sui-id backup restore \
+  --config /etc/sui-id/sui-id.toml \
+  --from /var/backups/sui-id/sui-id-2026-04-15.tar.enc --decrypt
+unset SUI_ID_BACKUP_PASSPHRASE
 
 systemctl start sui-id
 ```
