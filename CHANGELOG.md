@@ -17,6 +17,8 @@ backup that verifies also restores, and one that fails to verify is never instal
 you asked for back to you; "admin console" and "two-factor authentication" are each named the same
 way everywhere; the 403 page and every unmatched or malformed request now answer truthfully for
 who and what they are.
+**Security:** backup commands' temporary copies are created with mode 0600 in a directory with
+mode 0700.
 
 ### Fixed
 
@@ -65,6 +67,10 @@ who and what they are.
   the wrong path (RFC 106 D5).
 - Removed a check for a mismatched encrypted-envelope magic that could never be reached — the only
   caller already compares the same bytes beforehand (RFC 106 D6).
+
+### Security
+
+- **Backup commands' temporary copies are created with mode 0600 in a directory with mode 0700.**
 
 ### Changed
 
