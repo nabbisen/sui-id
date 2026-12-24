@@ -401,3 +401,23 @@ async fn a_correct_federated_totp_code_redirects_to_the_row_s_own_next_path() {
         "must redirect to the row's own next_path, not a hardcoded default"
     );
 }
+
+// ---------- RFC 102 `0.101.0`: every sign-in lasts 12 hours ----------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn session_length_federated_and_second_factor() {
+    let mut state = test_app();
+    complete_setup_and_login(&state).await;
+    let setup = drive_to_federated_mfa(&mut state).await;
+    let csrf = get_admin_csrf(&state, &setup).await;
+    let step = chrono::Utc::now().timestamp() / 30;
+    let code = sui_id_core::totp::code_for_step(&setup.totp_secret, step).await;
+    let resp = post_mfa_code(&state, &setup, &format!("{code:06}"), &csrf).await;
+    let session = extract_set_cookie(resp.headers(), "sui_id_session").expect("s");
+    super::common::assert_session_lifetime_is_the_constant(
+        &state,
+        "federated and second factor",
+        &session,
+    )
+    .await;
+}

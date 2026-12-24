@@ -569,6 +569,11 @@ pub struct AuthorizationCodeRow {
     pub auth_time: DateTime<Utc>,
 }
 
+/// How long a session lasts, whichever way the person signed in. The one
+/// definition: every place that opens a session reads it, and so does the
+/// text that states it.
+pub const SESSION_LIFETIME_HOURS: i64 = 12;
+
 #[derive(Debug, Clone)]
 pub struct SessionRow {
     pub id: SessionId,

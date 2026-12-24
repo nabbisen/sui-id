@@ -21,7 +21,8 @@ than verifying cleanly and letting a forced restore silently replace real data w
 **Changed:** a signed-out visit to a bare `/` or an unauthenticated redirect now carries the page
 you asked for back to you; "admin console" and "two-factor authentication" are each named the same
 way everywhere; the 403 page and every unmatched or malformed request now answer truthfully for
-who and what they are.
+who and what they are; a directory or federated sign-in without a second factor now lasts 12 hours,
+not 24.
 **Security:** backup commands' temporary copies are created with mode 0600 in a directory with
 mode 0700.
 
@@ -129,6 +130,9 @@ mode 0700.
   two-factor authentication alongside the name already used everywhere else.
 - The operator's guide gains a *Session policy* page (idle timeout, concurrent session cap), linked
   from the configuration reference's existing note on where session policy is actually set.
+- **A directory or federated sign-in without a second factor now lasts 12 hours, not 24.** Every
+  sign-in now lasts the same 12 hours regardless of how you signed in; previously, the sign-in with
+  *less* proof lasted longer. A session already open at the upgrade keeps the end it already had.
 
 ## [0.100.0] — 2026-12-22
 

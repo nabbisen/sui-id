@@ -271,3 +271,25 @@ async fn refresh_token_theft_detection_survives_gc() {
         "expected auth.refresh.theft_detected in audit log after GC + replay"
     );
 }
+
+// ---------- RFC 102 `0.101.0`: every sign-in lasts 12 hours ----------
+
+#[tokio::test]
+async fn session_length_local_password() {
+    let state = test_app();
+    let session = super::common::complete_setup_and_login_without_second_factor(&state).await;
+    super::common::assert_session_lifetime_is_the_constant(&state, "local password", &session)
+        .await;
+}
+
+#[tokio::test]
+async fn session_length_local_password_and_second_factor() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    super::common::assert_session_lifetime_is_the_constant(
+        &state,
+        "local password and second factor",
+        &session,
+    )
+    .await;
+}

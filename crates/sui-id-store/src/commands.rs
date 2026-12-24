@@ -4774,7 +4774,7 @@ fn promote(
     let session = crate::models::SessionRow {
         id: sui_id_shared::ids::SessionId::new(),
         user_id: row.user_id,
-        expires_at: now + chrono::Duration::hours(12),
+        expires_at: now + chrono::Duration::hours(crate::models::SESSION_LIFETIME_HOURS),
         created_at: now,
         revoked_at: None,
         auth_methods: vec![sui_id_shared::AuthMethod::Fed, method],

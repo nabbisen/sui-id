@@ -655,3 +655,35 @@ async fn d5_a_directory_console_account_is_refused_then_admitted_once_it_holds_a
         "now holding a factor, the same session reaches the console"
     );
 }
+
+// ---------- RFC 102 `0.101.0`: every sign-in lasts 12 hours ----------
+
+#[tokio::test]
+async fn session_length_directory_first() {
+    let (state, _calls) = app_with(&[("bob", BOB_ID)]).await;
+    let s = login(&state, "bob", BOB_PW).await.session.expect("s");
+    super::common::assert_session_lifetime_is_the_constant(&state, "directory, first", &s).await;
+}
+
+#[tokio::test]
+async fn session_length_directory_returning() {
+    let (state, _calls) = app_with(&[("bob", BOB_ID)]).await;
+    let _first = login(&state, "bob", BOB_PW).await;
+    let s = login(&state, "bob", BOB_PW).await.session.expect("s");
+    super::common::assert_session_lifetime_is_the_constant(&state, "directory, returning", &s)
+        .await;
+}
+
+#[tokio::test]
+async fn session_length_directory_and_second_factor() {
+    let (state, _calls) = app_with(&[("bob", BOB_ID)]).await;
+    let first = login(&state, "bob", BOB_PW).await.session.expect("s");
+    let (secret, _codes) = super::common::enroll_mfa_for(&state, &first).await;
+    let s = super::common::login_with_totp(&state, "bob", BOB_PW, &secret).await;
+    super::common::assert_session_lifetime_is_the_constant(
+        &state,
+        "directory and second factor",
+        &s,
+    )
+    .await;
+}

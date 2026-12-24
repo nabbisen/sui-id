@@ -1100,7 +1100,7 @@ pub static STRINGS_EN: Strings = Strings {
     settings_security_idle_timeout_confirm_identity: |old, new| format!("{old} \u{2192} {new}"),
     settings_security_idle_timeout_confirm_impact_to_off: |hours| {
         format!(
-            "Idle sessions are no longer signed out; a session then lasts until its fixed lifetime — {hours} hours for a local sign-in, or 24 hours for a directory or federated one."
+            "Idle sessions are no longer signed out; a session then ends {hours} hours after the sign-in."
         )
     },
     settings_security_idle_timeout_confirm_impact_longer: "An unattended session stays usable for longer.",

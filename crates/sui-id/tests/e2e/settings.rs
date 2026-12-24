@@ -222,19 +222,23 @@ async fn idle_timeout_confirm_body_en(state: &AppState, session: &str, secs: i64
     String::from_utf8_lossy(&read_body(resp.into_body()).await).into_owned()
 }
 
-/// `0.99.0` stage 1 §4: the to-off sentence states
+/// `0.99.0` stage 1 §4, restated for RFC 102's `0.101.0`
+/// ("every sign-in lasts 12 hours"): the to-off sentence states
 /// `SESSION_LIFETIME_HOURS` as the constant it is, not a number typed
 /// into the string -- this pins today's real value so a literal
 /// standing in for the constant at the call site would drift silently
-/// the next time the constant changes.
+/// the next time the constant changes. The sentence itself no longer
+/// names a second, directory-or-federated number at all -- one
+/// constant, one number, whichever way the person signed in.
 ///
 /// **Mutation** (§4): `idle_timeout_confirm_get` passing a literal `12`
 /// instead of `sui_id_core::session::SESSION_LIFETIME_HOURS` reads the
 /// same today, so this alone cannot catch it; the real guard is that
 /// `SESSION_LIFETIME_HOURS` has exactly one definition
-/// (`sui-id-core/src/authn/session.rs`) this call site reads, not a
-/// second copy. Confirmed by temporarily hardcoding `24` at the call
-/// site: this test fails because the page then says "24", not "12".
+/// (`sui-id-store/src/models.rs`, re-exported by `sui-id-core`) this
+/// call site reads, not a second copy. Confirmed by temporarily
+/// hardcoding `24` at the call site: this test fails because the page
+/// then says "24", not "12".
 #[tokio::test]
 async fn idle_timeout_confirm_to_off_states_the_real_session_lifetime() {
     let state = test_app();
@@ -243,7 +247,7 @@ async fn idle_timeout_confirm_to_off_states_the_real_session_lifetime() {
     let to_off = idle_timeout_confirm_body_en(&state, &session, 0).await;
     assert!(
         to_off.contains(&format!(
-            "{} hours for a local sign-in, or 24 hours for a directory or federated one",
+            "a session then ends {} hours after the sign-in.",
             sui_id_core::session::SESSION_LIFETIME_HOURS
         )),
         "{to_off}"

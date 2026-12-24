@@ -1269,3 +1269,34 @@ impl Captured {
             .collect()
     }
 }
+
+/// RFC 102 `0.101.0`: the length a session actually got, read back from
+/// its own row rather than asserted against the literal `12` the
+/// dispatch's own tests must not write.
+pub(super) async fn session_lifetime_hours(state: &AppState, session: &str) -> f64 {
+    let sql = format!(
+        "SELECT (julianday(expires_at) - julianday(created_at)) * 24 FROM sessions WHERE id = '{session}'"
+    );
+    state
+        .db
+        .with_conn(move |c| Ok(c.query_row(&sql, [], |r| r.get(0))?))
+        .await
+        .expect("session row")
+}
+
+/// Asserts `session`'s own length is the one constant, whichever way
+/// the person signed in (RFC 102 `0.101.0`: "every sign-in lasts 12
+/// hours" — the number lives in `SESSION_LIFETIME_HOURS`, never
+/// repeated here as a literal).
+pub(super) async fn assert_session_lifetime_is_the_constant(
+    state: &AppState,
+    label: &str,
+    session: &str,
+) {
+    let hours = session_lifetime_hours(state, session).await;
+    let want = sui_id_core::session::SESSION_LIFETIME_HOURS as f64;
+    assert!(
+        (hours - want).abs() < 0.01,
+        "{label}: expected {want} hours, got {hours}"
+    );
+}
