@@ -502,7 +502,7 @@ fn k26_refuses_wrong_passphrase() {
     let t = tempfile::tempdir().unwrap();
     let a = encrypted_backup(t.path());
     let e = err_text(backup::run_verify(&a, Some("wrong passphrase")));
-    assert!(e.contains("could not decrypt backup"), "{e}");
+    assert!(e.contains("could not decrypt this backup"), "{e}");
 }
 
 #[test]
@@ -514,7 +514,7 @@ fn k26b_refuses_tampered_ciphertext() {
     bytes[last] ^= 0x01;
     std::fs::write(&a, bytes).unwrap();
     let e = err_text(backup::run_verify(&a, Some(PASS)));
-    assert!(e.contains("could not decrypt backup"), "{e}");
+    assert!(e.contains("could not decrypt this backup"), "{e}");
 }
 
 // ── tar reader ───────────────────────────────────────────────────────

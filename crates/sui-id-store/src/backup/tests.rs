@@ -648,8 +648,11 @@ mod tests_inner {
         let src = archive(tmp.path(), Some(5), &std::fs::read(&p).unwrap());
         let (r, cfg) = restore_into(tmp.path(), &src);
         let r = r.map_err(unwrap_restore_err);
+        // RFC 106 fix round 2, G2: `SchemaVersionUnreadable` is folded into
+        // `BackupDamaged`, the one form both commands give for a refusal
+        // that means the archive's own content cannot be trusted.
         assert!(
-            matches!(r, Err(BackupError::SchemaVersionUnreadable(_))),
+            matches!(r, Err(BackupError::BackupDamaged(ref m)) if m.contains("schema version is unreadable")),
             "{r:?}"
         );
         assert!(!cfg.db.exists() && !cfg.key.exists());
@@ -658,7 +661,7 @@ mod tests_inner {
         let (r, _) = restore_into(tmp.path(), &src);
         let r = r.map_err(unwrap_restore_err);
         assert!(
-            matches!(r, Err(BackupError::SchemaVersionUnreadable(_))),
+            matches!(r, Err(BackupError::BackupDamaged(ref m)) if m.contains("schema version is unreadable")),
             "{r:?}"
         );
     }
@@ -723,8 +726,12 @@ mod tests_inner {
     }
 
     #[test]
-    fn backup_create_reads_a_fresh_database_as_version_zero() {
-        // A database with no application tables is fresh, which is 0 (D2).
+    fn backup_create_refuses_a_fresh_database_as_nothing_to_back_up() {
+        // A database with no application tables is fresh, which is 0 (D2);
+        // RFC 106 fix round 2, G1: an archive of it would verify and a
+        // restore of it would destroy real data at the destination, so
+        // `backup create` now refuses it outright rather than recording it
+        // truthfully as version 0.
         let tmp = TempDir::new().unwrap();
         let db = tmp.path().join("fresh.sqlite");
         let key = tmp.path().join("k.key");
@@ -733,10 +740,11 @@ mod tests_inner {
             .execute_batch("PRAGMA user_version = 0;")
             .unwrap();
         std::fs::write(&key, b"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=").unwrap();
-        let cfg = target(db, key, "https://x");
+        let cfg = target(db.clone(), key, "https://x");
         let dest = tmp.path().join("out.tar");
-        backup(&cfg, &dest, &BackupOptions::default()).expect("backup");
-        assert_eq!(run_verify_manifest_only(&dest), 0);
+        let err = backup(&cfg, &dest, &BackupOptions::default()).unwrap_err();
+        assert!(matches!(err, BackupError::NothingToBackUp(p) if p == db));
+        assert!(!dest.exists(), "no file is written");
     }
 
     /// RFC 142 stage 5 §5: `needed` is 2x the database's own size (one

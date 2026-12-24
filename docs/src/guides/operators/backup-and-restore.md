@@ -97,10 +97,9 @@ usable — try an earlier one.
 
 `verify` passing does not, by itself, guarantee `restore` will succeed:
 `verify` never looks at the destination, so it cannot see a database
-already there (`restore` refuses that without `--force`), and it checks
-the key already in the archive or the passphrase you gave it, not a
-different key already set in `SUI_ID_MASTER_KEY` when you come to
-restore.
+already there (`restore` refuses that without `--force`). It checks the
+key in the archive, not a different one set in `SUI_ID_MASTER_KEY` when
+you restore.
 
 ### Restoring
 
@@ -161,22 +160,26 @@ fresh backup with the new binary, which will write the manifest.
 
 The recommended migration sequence is:
 
-1. **On the old host**: `sui-id backup create --to /tmp/migration.tar.enc --encrypt`
-2. **Transfer the file** to the new host through whatever channel is
+1. **Stop the old host.** Anything it writes after this point —  a
+   renewed refresh token, a new session, a key rotation — is lost: the
+   backup taken in the next step cannot know about it, and the new host
+   would start from before it. Sign-in is unavailable from here until
+   step 6.
+2. **On the old host**: `sui-id backup create --to /tmp/migration.tar.enc --encrypt`
+3. **Transfer the file** to the new host through whatever channel is
    most convenient. Send the passphrase through a different channel.
-3. **On the new host**: install the same (or newer) sui-id version,
+4. **On the new host**: install the same (or newer) sui-id version,
    prepare `/etc/sui-id/sui-id.toml`, then run
    `sui-id backup verify --from /tmp/migration.tar.enc --decrypt`
    to confirm the file is intact and the schema version matches what
    the new binary expects.
-4. **Restore** with `sui-id backup restore --from /tmp/migration.tar.enc --decrypt`.
-5. **Start the new sui-id**. Migrations run automatically on first
+5. **Restore** with `sui-id backup restore --from /tmp/migration.tar.enc --decrypt`.
+6. **Start the new sui-id**. Migrations run automatically on first
    boot if the new binary is a newer version than the old one.
-6. **Cut DNS / load balancer** to the new host. The old refresh
+7. **Cut DNS / load balancer** to the new host. The old refresh
    tokens, sessions, and signing keys all carry over, so end users
    don't notice the move.
-7. **Stop the old host** and securely destroy the migration archive
-   on both sides.
+8. **Securely destroy the migration archive** on both sides.
 
 > **Be careful where the tarball ends up.** A plain backup contains
 > the master key. An encrypted backup contains nothing useful

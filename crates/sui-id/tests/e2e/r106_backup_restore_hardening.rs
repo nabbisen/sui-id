@@ -1500,3 +1500,106 @@ fn r1_database_own_schema_version_too_new_with_a_lying_manifest_refused_by_both(
         "{verify_err}"
     );
 }
+
+// ===================================================== fix round 2 ===
+//
+// G1-G5 against the stage-2 check, round 2
+// (`0.101.0-stage-2-check-round-2-2026-12-24.md`).
+
+/// Fix round 2, G1: an archive of a never-migrated database verified
+/// cleanly and a forced restore of it silently destroyed whatever was at
+/// the destination -- exactly what RFC 106 exists to prevent. Both
+/// commands now refuse it as damage, and a forced restore over a live
+/// destination leaves that destination's bytes untouched.
+#[test]
+fn g1_empty_database_archive_refused_by_both_commands_and_a_live_destination_is_untouched() {
+    let t = tempfile::tempdir().unwrap();
+    let (live, a) = plain_backup(t.path());
+
+    // A real, valid, but never-migrated SQLite file (no application
+    // tables, so its stored schema version is 0) swapped into the
+    // archive's database entry.
+    let fresh_db = t.path().join("fresh-for-swap.sqlite");
+    rusqlite::Connection::open(&fresh_db).unwrap();
+    rewrite_entry(&a, "sui-id.sqlite", std::fs::read(&fresh_db).unwrap());
+
+    let verify_err = err_text(backup::run_verify(&a, None));
+    assert!(
+        verify_err.contains("This backup is damaged"),
+        "{verify_err}"
+    );
+    assert!(verify_err.contains("its database is empty"), "{verify_err}");
+
+    // `live` already has a real, populated database at its own paths --
+    // restoring onto it, with --force, is the dangerous case the finding
+    // measured: a forced restore that "succeeded" by replacing real data
+    // with nothing.
+    let before = std::fs::read(&live.storage.db_path).unwrap();
+    let restore_err = err_text(backup::run_restore(&live, &a, &forced()));
+    assert!(
+        restore_err.contains("This backup is damaged"),
+        "{restore_err}"
+    );
+    assert!(
+        restore_err.contains("its database is empty"),
+        "{restore_err}"
+    );
+    let after = std::fs::read(&live.storage.db_path).unwrap();
+    assert_eq!(
+        before, after,
+        "a damaged archive refused even with --force must leave a live \
+         destination byte for byte unchanged"
+    );
+}
+
+/// Fix round 2, G1: `backup create` against a database that was never
+/// migrated refuses outright, rather than truthfully recording it as
+/// schema version 0 and letting the archive verify (and later restore)
+/// as if it held something.
+#[test]
+fn g1_backup_create_refuses_an_empty_database_via_the_real_binary() {
+    let t = tempfile::tempdir().unwrap();
+    let db = t.path().join("fresh.sqlite");
+    let key = t.path().join("fresh.key");
+    rusqlite::Connection::open(&db).unwrap();
+    std::fs::write(&key, MasterKey::generate().to_base64()).unwrap();
+    let cfg_path = sample_config(t.path(), &db, &key);
+    let dest = t.path().join("out.tar");
+
+    let out = Command::new(BIN)
+        .args(["backup", "create", "--to"])
+        .arg(&dest)
+        .arg("--config")
+        .arg(&cfg_path)
+        .output()
+        .expect("spawn sui-id");
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("there is nothing to back up"), "{stderr}");
+    assert!(!dest.exists(), "no file is written");
+}
+
+/// Fix round 2, G2: a garbled key entry is damage, in the one form both
+/// commands give for it -- before, it named what was wrong with no next
+/// step.
+#[test]
+fn g2_garbled_key_entry_is_damage_in_one_form_for_both_commands() {
+    let t = tempfile::tempdir().unwrap();
+    let (_src, a) = plain_backup(t.path());
+    rewrite_entry(&a, "sui-id.key", b"not a valid key".to_vec());
+
+    let verify_err = err_text(backup::run_verify(&a, None));
+    let restore_err = err_text(backup::run_restore(
+        &empty_target(t.path()),
+        &a,
+        &no_force(),
+    ));
+    for (name, e) in [("verify", &verify_err), ("restore", &restore_err)] {
+        assert!(e.contains("This backup is damaged"), "{name}: {e}");
+        assert!(
+            e.contains("backup's own key entry is not a valid master key"),
+            "{name}: {e}"
+        );
+        assert!(e.contains("Try an earlier backup"), "{name}: {e}");
+    }
+}
