@@ -76,7 +76,7 @@ use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce};
 use getrandom;
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 const ENTRY_MANIFEST: &str = "MANIFEST.json";
@@ -137,19 +137,23 @@ pub fn run_backup(
         )
     };
 
-    // Step 1: snapshot via VACUUM INTO.
-    let snapshot_dir = tempfile_dir()?;
-    let snapshot_path = snapshot_dir.join(ENTRY_DB);
+    // Step 1: snapshot via VACUUM INTO, into a staging area with mode 0700.
+    let staged = StagedFile::new(ENTRY_DB)?;
     {
         let conn = rusqlite::Connection::open(db_path).map_err(BackupError::OpenSourceDatabase)?;
-        let target = snapshot_path
+        let target = staged
+            .path()
             .to_str()
             .ok_or(BackupError::SnapshotPathNotUtf8)?;
         let quoted = target.replace('\'', "''");
         conn.execute_batch(&format!("VACUUM INTO '{quoted}'"))
             .map_err(BackupError::VacuumInto)?;
     }
-    let db_bytes = std::fs::read(&snapshot_path).map_err(BackupError::ReadSnapshot)?;
+    // `VACUUM INTO` creates the file itself, so its mode cannot be chosen at
+    // creation (unlike the files this module writes itself); set it here.
+    std::fs::set_permissions(staged.path(), std::fs::Permissions::from_mode(0o600))
+        .map_err(BackupError::StageSnapshot)?;
+    let db_bytes = std::fs::read(staged.path()).map_err(BackupError::ReadSnapshot)?;
 
     // Step 2: read schema_version from the snapshot for the manifest, with the
     // one reader every caller uses (RFC 112 D4). It used to be `unwrap_or(0)`
@@ -159,7 +163,7 @@ pub fn run_backup(
     // a backup of a database this binary cannot open is the operator's way out.
     let schema_version: i64 = {
         let conn = rusqlite::Connection::open_with_flags(
-            &snapshot_path,
+            staged.path(),
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
         )
         .map_err(BackupError::ReopenSnapshot)?;
@@ -191,8 +195,19 @@ pub fn run_backup(
     write_tar_entry(&mut tar_buf, ENTRY_DB, &db_bytes)?;
     write_tar_entry(&mut tar_buf, ENTRY_KEY, &key_bytes)?;
     write_tar_terminator(&mut tar_buf)?;
+    drop(db_bytes);
 
-    // Step 4: write to dest, encrypted or plain.
+    // Step 4: write to dest, encrypted or plain. `staged` (the snapshot) is
+    // dropped either way, which removes it.
+    write_backup_file(dest, &tar_buf, opts.passphrase.as_deref())
+}
+
+/// `dest`'s directory is created first, named with the system's reason if it
+/// cannot be (D5). The file is written, synced, and its directory synced
+/// (D4) — a failure at any of those three steps removes the file this call
+/// created, so a partial archive never survives to refuse the next attempt
+/// (commit 3).
+fn write_backup_file(dest: &Path, tar_buf: &[u8], passphrase: Option<&str>) -> Result<()> {
     ensure_parent_dir(dest)?;
     let mut out = OpenOptions::new()
         .create_new(true)
@@ -204,17 +219,28 @@ pub fn run_backup(
             source,
         })?;
 
-    if let Some(passphrase) = opts.passphrase.as_deref() {
-        let envelope = encrypt_envelope(passphrase, &tar_buf)?;
-        out.write_all(&envelope)?;
-    } else {
-        out.write_all(&tar_buf)?;
-    }
-    out.sync_all().ok();
+    let write_result = (|| -> Result<()> {
+        if let Some(passphrase) = passphrase {
+            let envelope = encrypt_envelope(passphrase, tar_buf)?;
+            out.write_all(&envelope)?;
+        } else {
+            out.write_all(tar_buf)?;
+        }
+        sync_file_checked(&out, "backup.file", dest)
+    })();
+    drop(out);
 
-    // Best-effort cleanup.
-    let _ = std::fs::remove_file(&snapshot_path);
-    let _ = std::fs::remove_dir(&snapshot_dir);
+    if let Err(e) = write_result {
+        let _ = std::fs::remove_file(dest);
+        return Err(e);
+    }
+
+    if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty())
+        && let Err(e) = sync_dir_checked(parent, "backup.dir")
+    {
+        let _ = std::fs::remove_file(dest);
+        return Err(e);
+    }
 
     Ok(())
 }
@@ -387,28 +413,6 @@ fn commit_restore(s: StagedRestore) -> Result<RestoreReport> {
     })
 }
 
-/// D5: `path`'s parent is created, named with the system's reason if it
-/// cannot be. Replaces three identical `create_dir_all(...).ok()` calls
-/// that silently discarded the one case any of them existed to catch (B5:
-/// *"creating temp file … Not a directory"*, naming the wrong path for the
-/// wrong reason).
-fn ensure_parent_dir(path: &Path) -> Result<()> {
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent).map_err(|source| BackupError::CreateDirectory {
-            path: parent.to_path_buf(),
-            source,
-        })?;
-    }
-    Ok(())
-}
-
-/// The archive's own `sui-id.key` entry, parsed back into a key — the
-/// same base64 text form [`run_backup`] wrote it in, whichever origin.
-fn parse_key_bytes(key_bytes: &[u8]) -> Result<MasterKey> {
-    let s = std::str::from_utf8(key_bytes).map_err(|_| BackupError::KeyEntryMalformed)?;
-    MasterKey::from_base64(s.trim()).map_err(|_| BackupError::KeyEntryMalformed)
-}
-
 /// Read a backup file and report what's inside, without writing
 /// anything. Useful before a real restore — see `sui-id verify-backup`.
 pub fn run_verify(src: &Path, passphrase: Option<&str>) -> Result<VerifyReport> {
@@ -572,6 +576,13 @@ fn run_integrity_check(conn: &rusqlite::Connection) -> Result<()> {
     }
 }
 
+/// The archive's own `sui-id.key` entry, parsed back into a key — the
+/// same base64 text form [`run_backup`] wrote it in, whichever origin.
+fn parse_key_bytes(key_bytes: &[u8]) -> Result<MasterKey> {
+    let s = std::str::from_utf8(key_bytes).map_err(|_| BackupError::KeyEntryMalformed)?;
+    MasterKey::from_base64(s.trim()).map_err(|_| BackupError::KeyEntryMalformed)
+}
+
 // ---------- RFC 142 stage 5: the automatic pre-migration backup ---
 
 /// Free-space measurement for the pre-migration snapshot (§5). `needed` is
@@ -687,6 +698,13 @@ pub fn pre_migration_snapshot_path_at(
 /// overwritten: this returns an error instead, and the caller removes
 /// nothing (the existing file was never touched).
 ///
+/// RFC 106 commit 3: this call needs no change for D4. `VACUUM INTO`
+/// already syncs the file it writes (traced against SQLite's own source:
+/// it is implemented as an ordinary `sqlite3_backup` into a database opened
+/// without `PRAGMA synchronous=off`, so the destination's own commit is
+/// durable before the statement returns) — there is no separate "sync"
+/// step here to forget.
+///
 /// On a failure *after* creation (the `VACUUM INTO` itself), the partial
 /// file this call created is removed before returning.
 pub fn pre_migration_snapshot(db_path: &Path, from: i64, to: i32) -> Result<PathBuf> {
@@ -725,7 +743,6 @@ fn vacuum_into(db_path: &Path, dest: &Path) -> Result<()> {
 /// it), so the file is created with the platform's own default permissions.
 #[cfg(unix)]
 fn create_snapshot_file(dest: &Path) -> Result<()> {
-    use std::os::unix::fs::OpenOptionsExt as _;
     OpenOptions::new()
         .create_new(true)
         .write(true)
@@ -919,6 +936,21 @@ fn hostname_or_unknown() -> String {
         })
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "<unknown>".into())
+}
+
+/// D5: `path`'s parent is created, named with the system's reason if it
+/// cannot be. Replaces three identical `create_dir_all(...).ok()` calls
+/// that silently discarded the one case any of them existed to catch (B5:
+/// *"creating temp file … Not a directory"*, naming the wrong path for the
+/// wrong reason).
+fn ensure_parent_dir(path: &Path) -> Result<()> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|source| BackupError::CreateDirectory {
+            path: parent.to_path_buf(),
+            source,
+        })?;
+    }
+    Ok(())
 }
 
 /// The name [`stage_bytes`] stages `target` under, beside it. Appends to
@@ -1186,7 +1218,6 @@ fn tempfile_dir() -> Result<PathBuf> {
 #[allow(clippy::unwrap_used)]
 mod staging_mode_tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     fn mode_of(path: &Path) -> u32 {
         std::fs::metadata(path).unwrap().permissions().mode() & 0o777

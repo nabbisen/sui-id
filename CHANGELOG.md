@@ -13,7 +13,8 @@ offer that could not work on an IP-address issuer is now refused with a plain er
 that could not run is now recorded as such; a stored SMTP error text is shortened at a character
 boundary; `backup verify` and `backup restore` now run the same checks, in the same order, so a
 backup that verifies also restores, and one that fails to verify is never installed; restoring
-right after a crash no longer corrupts the restored database.
+right after a crash no longer corrupts the restored database; a failed write or directory sync
+during a backup or restore is now an error instead of being silently ignored.
 **Changed:** a signed-out visit to a bare `/` or an unauthenticated redirect now carries the page
 you asked for back to you; "admin console" and "two-factor authentication" are each named the same
 way everywhere; the 403 page and every unmatched or malformed request now answer truthfully for
@@ -63,19 +64,23 @@ mode 0700.
   `restore` would install a damaged database that `verify` would have refused (RFC 106 D1).
   `verify` now also prints a tick for the key only once it has actually been checked against a
   sentinel, the same as `restore` already reported.
-- **A directory that cannot be created during a backup or restore now names the directory and the
-  system's own reason**, rather than surfacing as an unrelated "creating temp file" error naming
-  the wrong path (RFC 106 D5).
-- Removed a check for a mismatched encrypted-envelope magic that could never be reached — the only
-  caller already compares the same bytes beforehand (RFC 106 D6).
 - **Restoring right after a crash no longer corrupts the restored database.** The destination
   directory's old `-wal`, `-shm` and `-journal` files are now removed before the restored database
   takes their place — before this fix, SQLite would replay the *old* database's unfinished writes
   onto the *new* one (RFC 106 D3). Without `--force`, one of these files with no database beside it
   is now also refused, rather than silently left for the next SQLite connection to apply.
+- **A failed write or directory sync during `backup create` or `backup restore` is now an error.**
+  Before, `sync_all()`'s result was discarded, and neither command ever synced the directory it
+  wrote into — both could report success with data that was never durable. A partial file left by
+  a failed `backup create` is now removed, so it does not block the next attempt (RFC 106 D4).
+- **A directory that cannot be created during a backup or restore now names the directory and the
+  system's own reason**, rather than surfacing as an unrelated "creating temp file" error naming
+  the wrong path (RFC 106 D5).
 - **`--key-to-file` naming the restore's own database or key file is now refused**, even with
   `--force` — before, staging both under the same name could have had one replace the other (RFC
   106 commit 2).
+- Removed a check for a mismatched encrypted-envelope magic that could never be reached — the only
+  caller already compares the same bytes beforehand (RFC 106 D6).
 
 ### Security
 

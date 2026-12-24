@@ -393,14 +393,15 @@ host), the plain form is fine:
 
 `/etc/cron.d/sui-id-backup` (local-only retention):
 
+A crontab has no line continuation — each entry below is one physical
+line, however it wraps on this page:
+
 ```
 SHELL=/bin/sh
 PATH=/usr/local/bin:/usr/bin:/bin
 
 # Daily at 03:17. Keep 30 days.
-17 3 * * * sui-id /usr/local/bin/sui-id backup \
-    --config /etc/sui-id/sui-id.toml \
-    --to /var/backups/sui-id/sui-id-$(date +\%Y-\%m-\%d).tar
+17 3 * * * sui-id /usr/local/bin/sui-id backup create --config /etc/sui-id/sui-id.toml --to /var/backups/sui-id/sui-id-$(date +\%Y-\%m-\%d).tar
 27 3 * * * sui-id find /var/backups/sui-id -name 'sui-id-*.tar' -mtime +30 -delete
 ```
 
@@ -415,11 +416,7 @@ key file — use `--encrypt`:
 
 ```
 # Daily at 03:17. Encrypted with a passphrase from a sealed file.
-17 3 * * * sui-id SUI_ID_BACKUP_PASSPHRASE="$(cat /etc/sui-id/backup.pass)" \
-    /usr/local/bin/sui-id backup \
-    --config /etc/sui-id/sui-id.toml \
-    --to /var/backups/sui-id/sui-id-$(date +\%Y-\%m-\%d).tar.enc \
-    --encrypt
+17 3 * * * sui-id SUI_ID_BACKUP_PASSPHRASE="$(cat /etc/sui-id/backup.pass)" /usr/local/bin/sui-id backup create --config /etc/sui-id/sui-id.toml --to /var/backups/sui-id/sui-id-$(date +\%Y-\%m-\%d).tar.enc --encrypt
 ```
 
 The passphrase file (`/etc/sui-id/backup.pass`, mode `0600`, owned
@@ -431,17 +428,13 @@ encrypted backups unrecoverable.
 A trivial off-host shipper for the encrypted form:
 
 ```
-37 3 * * * sui-id rsync -a --delete \
-    /var/backups/sui-id/ backup-host:/srv/backups/sui-id/
+37 3 * * * sui-id rsync -a --delete /var/backups/sui-id/ backup-host:/srv/backups/sui-id/
 ```
 
 Before relying on a backup, verify it. A daily smoke test:
 
 ```
-47 3 * * * sui-id SUI_ID_BACKUP_PASSPHRASE="$(cat /etc/sui-id/backup.pass)" \
-    /usr/local/bin/sui-id backup verify \
-    --from /var/backups/sui-id/sui-id-$(date +\%Y-\%m-\%d).tar.enc \
-    --decrypt > /var/log/sui-id-backup-verify.log 2>&1
+47 3 * * * sui-id SUI_ID_BACKUP_PASSPHRASE="$(cat /etc/sui-id/backup.pass)" /usr/local/bin/sui-id backup verify --from /var/backups/sui-id/sui-id-$(date +\%Y-\%m-\%d).tar.enc --decrypt > /var/log/sui-id-backup-verify.log 2>&1
 ```
 
 `backup verify` reads the file, runs a SQLite integrity check on
@@ -457,13 +450,13 @@ To restore, copy a tar to the new host and:
 systemctl stop sui-id
 
 # Plain
-sui-id restore --config /etc/sui-id/sui-id.toml \
-              --from /tmp/sui-id-2026-04-15.tar
+sui-id backup restore --config /etc/sui-id/sui-id.toml \
+                       --from /tmp/sui-id-2026-04-15.tar --force
 
 # Encrypted
 SUI_ID_BACKUP_PASSPHRASE="$(cat /etc/sui-id/backup.pass)" \
-  sui-id restore --config /etc/sui-id/sui-id.toml \
-                 --from /tmp/sui-id-2026-04-15.tar.enc --decrypt
+  sui-id backup restore --config /etc/sui-id/sui-id.toml \
+                         --from /tmp/sui-id-2026-04-15.tar.enc --decrypt --force
 
 systemctl start sui-id
 ```
