@@ -254,7 +254,7 @@ pub(crate) fn run_verify_backup(from: &Path, decrypt: bool) -> Result<()> {
         println!("✓ Decrypted with provided passphrase");
     }
     if report.sentinel_checked {
-        println!("✓ Master key opens this backup's own sentinel");
+        println!("✓ The master key in this backup opens its database");
     } else {
         println!(
             "  (this backup predates the master-key sentinel, so the key could not be checked here)"

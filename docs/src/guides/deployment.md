@@ -431,10 +431,17 @@ A trivial off-host shipper for the encrypted form:
 37 3 * * * sui-id rsync -a --delete /var/backups/sui-id/ backup-host:/srv/backups/sui-id/
 ```
 
-Before relying on a backup, verify it. A daily smoke test:
+Before relying on a backup, verify it. A daily smoke test for each form
+you produce — `/var/log/sui-id` is already there and writable by the
+`sui-id` user (§2); `/var/log` itself is not, so the log path is under
+it. Only stdout is redirected to the file; a failure's own error text
+is left to go to cron's mail, the way cron already notifies you of a
+job that printed something — redirecting it into the file too would
+leave a failure sitting unread in a log nobody watches:
 
 ```
-47 3 * * * sui-id SUI_ID_BACKUP_PASSPHRASE="$(cat /etc/sui-id/backup.pass)" /usr/local/bin/sui-id backup verify --from /var/backups/sui-id/sui-id-$(date +\%Y-\%m-\%d).tar.enc --decrypt > /var/log/sui-id-backup-verify.log 2>&1
+46 3 * * * sui-id /usr/local/bin/sui-id backup verify --from /var/backups/sui-id/sui-id-$(date +\%Y-\%m-\%d).tar >> /var/log/sui-id/backup-verify.log
+47 3 * * * sui-id SUI_ID_BACKUP_PASSPHRASE="$(cat /etc/sui-id/backup.pass)" /usr/local/bin/sui-id backup verify --from /var/backups/sui-id/sui-id-$(date +\%Y-\%m-\%d).tar.enc --decrypt >> /var/log/sui-id/backup-verify.log
 ```
 
 `backup verify` reads the file, runs a SQLite integrity check on
@@ -444,22 +451,34 @@ creates is a temporary copy of the snapshot, under the system
 temporary directory, for the integrity check. It removes that copy
 once the check has run. If this command fails, alert.
 
-To restore, copy a tar to the new host and:
+A passing `verify` does not fully predict a passing `restore`: `verify`
+never looks at the destination, so it cannot see a database already at
+that path (`restore` refuses it without `--force`), and it checks the
+key already in the archive or your own passphrase, not a different key
+already set in `SUI_ID_MASTER_KEY` at restore time.
+
+To restore onto a fresh host — nothing yet at the configured database
+or key file path — copy a tar to the new host and:
 
 ```bash
 systemctl stop sui-id
 
 # Plain
 sui-id backup restore --config /etc/sui-id/sui-id.toml \
-                       --from /tmp/sui-id-2026-04-15.tar --force
+                       --from /tmp/sui-id-2026-04-15.tar
 
 # Encrypted
 SUI_ID_BACKUP_PASSPHRASE="$(cat /etc/sui-id/backup.pass)" \
   sui-id backup restore --config /etc/sui-id/sui-id.toml \
-                         --from /tmp/sui-id-2026-04-15.tar.enc --decrypt --force
+                         --from /tmp/sui-id-2026-04-15.tar.enc --decrypt
 
 systemctl start sui-id
 ```
+
+Add `--force` only when the destination already has a database or key
+file you mean to replace (recovering past the point you took this
+backup, say) — it switches off the refusal that exists to protect
+them. On a fresh host there is nothing there to protect.
 
 ## 10. Health checks and monitoring
 

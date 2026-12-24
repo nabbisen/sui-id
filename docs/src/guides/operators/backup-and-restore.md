@@ -89,12 +89,18 @@ test from cron against the latest backup.
 
 `backup verify` and `backup restore` run the same checks on the archive
 (format, schema, the key's own form, the key against the database's own
-sentinel, and a SQLite integrity check) — if `verify` passes, `restore`
-works. Concretely: a damaged archive is refused by both, with the same
-message, before `restore` would have written anything. There is no way
-to make `restore` install a damaged database; if `verify` reports a
-failed integrity check, the backup itself is not usable — try an earlier
-one.
+sentinel, and a SQLite integrity check) — a damaged archive is refused
+by both, with the same message, before `restore` would have written
+anything. There is no way to make `restore` install a damaged database;
+if `verify` reports a failed integrity check, the backup itself is not
+usable — try an earlier one.
+
+`verify` passing does not, by itself, guarantee `restore` will succeed:
+`verify` never looks at the destination, so it cannot see a database
+already there (`restore` refuses that without `--force`), and it checks
+the key already in the archive or the passphrase you gave it, not a
+different key already set in `SUI_ID_MASTER_KEY` when you come to
+restore.
 
 ### Restoring
 
@@ -143,9 +149,13 @@ database file present but a `-wal`/`-shm`/`-journal` left over, is
 refused rather than silently proceeding onto an unrelated log.
 
 Backups produced by sui-id v0.12.x and earlier (no `MANIFEST.json`)
-are still accepted by v0.13+ restore — the manifest checks are
-skipped in that case. Upgrade-time recommendation: take a fresh
-backup with the new binary, which will write the manifest.
+are still accepted by v0.13+ restore — the manifest checks (format and
+schema version, as the manifest itself claims them) are skipped in
+that case, since there is no manifest to claim anything. The database's
+own recorded schema version, the key's own form, the key against the
+database's own sentinel, and the SQLite integrity check are not
+manifest checks and still run. Upgrade-time recommendation: take a
+fresh backup with the new binary, which will write the manifest.
 
 ### Migrating to a new host
 
