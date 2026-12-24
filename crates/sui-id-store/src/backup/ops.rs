@@ -69,7 +69,7 @@ use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce};
 use getrandom;
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 const ENTRY_MANIFEST: &str = "MANIFEST.json";
@@ -383,6 +383,10 @@ struct Checked {
 /// caller has a check of its own about the archive; what only `restore` can
 /// know (destinations, an environment key) is checked by its own caller,
 /// after this returns.
+///
+/// Every staged read goes through one file: its directory is mode 0700
+/// and the file mode 0600, both removed when the guard drops, so an early
+/// return — any `?` below — still cleans up.
 fn check_archive(
     bytes: &[u8],
     passphrase: Option<&str>,
@@ -391,40 +395,32 @@ fn check_archive(
     let (tar_bytes_len, manifest, db_bytes, key_bytes) = parse_backup(bytes, passphrase)?;
     check_manifest_compatibility(&manifest)?;
 
-    let dir = tempfile_dir()?;
-    let temp_db = dir.join("archive-check.sqlite");
-    let result = (|| -> Result<(String, bool)> {
-        std::fs::write(&temp_db, &db_bytes).map_err(BackupError::StageSnapshot)?;
+    let staged = StagedFile::new("archive-check.sqlite")?;
+    write_staged(staged.path(), &db_bytes)?;
 
-        {
-            let conn = open_staged_readonly(&temp_db)?;
-            check_schema_version(&conn)?;
-        }
+    {
+        let conn = open_staged_readonly(staged.path())?;
+        check_schema_version(&conn)?;
+    }
 
-        let backup_key = parse_key_bytes(&key_bytes)?;
-        let (candidate, candidate_source): (&MasterKey, &'static str) = match key_to_judge {
-            KeyToJudge::Archive => (&backup_key, "the backup's own key"),
-            KeyToJudge::Effective(Some(env)) => (env, "the key in SUI_ID_MASTER_KEY"),
-            KeyToJudge::Effective(None) => (&backup_key, "the backup's own key"),
-        };
-        let sentinel_checked = {
-            let conn = open_staged_readonly(&temp_db)?;
-            check_key_against_sentinel(&conn, candidate, candidate_source)?
-        };
+    let backup_key = parse_key_bytes(&key_bytes)?;
+    let (candidate, candidate_source): (&MasterKey, &'static str) = match key_to_judge {
+        KeyToJudge::Archive => (&backup_key, "the backup's own key"),
+        KeyToJudge::Effective(Some(env)) => (env, "the key in SUI_ID_MASTER_KEY"),
+        KeyToJudge::Effective(None) => (&backup_key, "the backup's own key"),
+    };
+    let sentinel_checked = {
+        let conn = open_staged_readonly(staged.path())?;
+        check_key_against_sentinel(&conn, candidate, candidate_source)?
+    };
 
-        {
-            let conn = open_staged_readonly(&temp_db)?;
-            run_integrity_check(&conn)?;
-        }
-
-        Ok((crate::crypto::fingerprint(candidate), sentinel_checked))
-    })();
-    let _ = std::fs::remove_file(&temp_db);
-    let _ = std::fs::remove_dir(&dir);
-    let (key_fingerprint, sentinel_checked) = result?;
+    {
+        let conn = open_staged_readonly(staged.path())?;
+        run_integrity_check(&conn)?;
+    }
 
     Ok(Checked {
-        key_fingerprint,
+        key_fingerprint: crate::crypto::fingerprint(candidate),
         manifest,
         db_bytes,
         key_bytes,
@@ -868,12 +864,61 @@ fn write_atomic(target: &Path, bytes: &[u8], mode: u32) -> Result<()> {
     Ok(())
 }
 
+/// A place to stage archive bytes for a read-only check, or a database
+/// snapshot for `backup create` — never beside the real files, since
+/// SQLite can create a log next to what it opens. The directory is mode
+/// `0700` (created, not `create_dir_all` — an existing directory of this
+/// exact name is a real error, never silently reused or `chmod`'d);
+/// callers that write into it set mode `0600` on the file themselves.
+/// Dropping this value removes the file (if it was ever created) and the
+/// directory, so every early return — any `?` after [`StagedFile::new`]
+/// — still cleans up.
+struct StagedFile {
+    dir: PathBuf,
+    path: PathBuf,
+}
+
+impl StagedFile {
+    /// `name` is the file this call site intends to write at
+    /// [`StagedFile::path`]; the directory alone is created here.
+    fn new(name: &str) -> Result<Self> {
+        let dir = tempfile_dir()?;
+        let path = dir.join(name);
+        Ok(Self { dir, path })
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for StagedFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+        let _ = std::fs::remove_dir(&self.dir);
+    }
+}
+
+/// Write `bytes` to `path` (inside a [`StagedFile`]'s directory) at mode
+/// `0600`. `path` is always a fresh name under a just-created directory, so
+/// `create_new` is also a correctness check, not only a safety margin.
+fn write_staged(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut f = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(path)
+        .map_err(BackupError::StageSnapshot)?;
+    f.write_all(bytes).map_err(BackupError::StageSnapshot)
+}
+
+/// A fresh, private staging directory: process id + nanosecond timestamp +
+/// a tiny bit of randomness, so concurrent callers (cron + manual run, or
+/// parallel test threads) never share one. Mode `0700` at creation
+/// (`DirBuilder::mode` + `create`, not `create_dir_all`): an existing
+/// directory of this exact name is a real error, surfaced as one, never
+/// quietly reused at whatever mode it already had.
 fn tempfile_dir() -> Result<PathBuf> {
-    // Per-call directory: process id + nanosecond timestamp + a tiny
-    // bit of randomness. Concurrent callers (cron + manual run, or
-    // parallel test threads) must not share a directory because the
-    // snapshot filename inside is fixed; collision = VACUUM INTO
-    // refuses to write into an existing file.
     use std::time::{SystemTime, UNIX_EPOCH};
 
     let base = std::env::temp_dir();
@@ -894,7 +939,75 @@ fn tempfile_dir() -> Result<PathBuf> {
         nanos,
         suffix
     );
+    // Ensure the base (ordinarily already there -- the system temp
+    // directory) exists, the same as `create_dir_all` always did. Only the
+    // unique directory below gets the non-recursive, collision-as-error
+    // treatment and the 0700 mode.
+    std::fs::create_dir_all(&base).map_err(BackupError::CreateTempDir)?;
     let dir = base.join(unique);
-    std::fs::create_dir_all(&dir).map_err(BackupError::CreateTempDir)?;
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&dir)
+        .map_err(BackupError::CreateTempDir)?;
     Ok(dir)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod staging_mode_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn mode_of(path: &Path) -> u32 {
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn tempfile_dir_is_mode_0700_while_it_exists() {
+        let dir = tempfile_dir().unwrap();
+        assert_eq!(mode_of(&dir), 0o700);
+        std::fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn staged_file_is_mode_0600_in_a_mode_0700_directory_while_it_exists() {
+        let staged = StagedFile::new("probe.sqlite").unwrap();
+        write_staged(staged.path(), b"hello").unwrap();
+        assert_eq!(mode_of(staged.path()), 0o600);
+        assert_eq!(mode_of(&staged.dir), 0o700);
+    }
+
+    #[test]
+    fn staged_file_drop_removes_both_the_file_and_the_directory() {
+        let path;
+        let dir;
+        {
+            let staged = StagedFile::new("probe.sqlite").unwrap();
+            write_staged(staged.path(), b"hello").unwrap();
+            path = staged.path().to_path_buf();
+            dir = staged.dir.clone();
+        }
+        assert!(
+            !path.exists(),
+            "the staged file must be gone once its guard drops"
+        );
+        assert!(
+            !dir.exists(),
+            "the staging directory must be gone once its guard drops"
+        );
+    }
+
+    #[test]
+    fn staged_file_drop_removes_the_directory_even_when_nothing_was_ever_written() {
+        let dir;
+        {
+            let staged = StagedFile::new("probe.sqlite").unwrap();
+            dir = staged.dir.clone();
+            assert_eq!(mode_of(&dir), 0o700);
+        }
+        assert!(
+            !dir.exists(),
+            "an early return before any write still cleans up"
+        );
+    }
 }
