@@ -1,7 +1,7 @@
 //! RFC 106 stage 2: `verify` and `restore` share one set of checks (D1),
-//! and nothing real is replaced until everything is staged and synced
-//! (D2-D4-for-restore). RFC 106 §4's R1-R3 are this file's closure rows
-//! so far.
+//! nothing real is replaced until everything is staged and synced (D2-D4),
+//! and every refusal says what was found (D7). RFC 106 §4 (R1-R5) is the
+//! closure list this file holds.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -598,10 +598,32 @@ fn sample_config(dir: &Path, db: &Path, key: &Path) -> PathBuf {
 }
 
 fn unlock_nobody(cfg_path: &Path) -> Output {
+    unlock_nobody_with_env(cfg_path, &[])
+}
+
+fn unlock_nobody_with_env(cfg_path: &Path, env: &[(&str, &str)]) -> Output {
     let mut cmd = Command::new(BIN);
     cmd.args(["admin", "unlock-user", "--username", "nobody", "--config"])
         .arg(cfg_path);
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
     cmd.output().expect("spawn sui-id admin unlock-user")
+}
+
+/// The real server start (not a parsed report) accepts what restore
+/// left behind: `admin unlock-user` on a user that does not exist gets
+/// past every key/sentinel check and fails only on "no such user",
+/// exit code 1 -- the same signal `r150_r0_backup_env_key.rs`'s own
+/// `bootstrap` relies on.
+fn assert_server_accepts(cfg_path: &Path, env: &[(&str, &str)]) {
+    let out = unlock_nobody_with_env(cfg_path, env);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "server's own start must accept the restored database and key: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 #[test]
@@ -666,9 +688,108 @@ fn trap_c_a_restore_interrupted_after_replacing_the_database_resumes_on_rerun() 
     assert!(report.wrote_key_file);
 }
 
-// =========================================== ordering (D3) ===========
+// ============================================================ R4 ====
+//
+// A sync failure at any of the fault-injection points `sui-id-store`'s
+// backup module exposes under `test-support` makes both `backup create`
+// and `backup restore` exit non-zero, naming the right point. Driven as
+// a subprocess, `SUI_ID_BACKUP_FAILPOINT` set on the *child*'s own
+// environment only (the same pattern `key_rotation.rs` and
+// `r150_r0_backup_env_key.rs` use for their own failpoint env vars).
 
 const FAILPOINT_VAR: &str = "SUI_ID_BACKUP_FAILPOINT";
+
+/// The child's own pid, so a
+/// caller can confirm its staging directory (named
+/// `sui-id-backup-<pid>-...`, held by a `Drop` guard) is gone once it
+/// exits -- held-finding tests in `ops.rs` itself cover the directory's
+/// and file's modes directly; this is the cleanup half, exercised
+/// end to end.
+fn run_with_failpoint_checked(args: &[&str], cfg_path: &Path, point: &str) -> (Output, u32) {
+    let child = Command::new(BIN)
+        .args(args)
+        .arg(cfg_path)
+        .env(FAILPOINT_VAR, point)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn sui-id");
+    let pid = child.id();
+    let out = child.wait_with_output().expect("wait for sui-id");
+    (out, pid)
+}
+
+fn assert_no_leftover_staging_dir(pid: u32) {
+    let base = std::env::temp_dir();
+    let prefix = format!("sui-id-backup-{pid}-");
+    let leftover: Vec<_> = std::fs::read_dir(&base)
+        .expect("read temp dir")
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with(&prefix))
+        .collect();
+    assert!(leftover.is_empty(), "left behind: {leftover:?}");
+}
+
+#[test]
+fn r4_backup_create_file_sync_failure_is_reported_and_leaves_no_partial_file() {
+    let t = tempfile::tempdir().unwrap();
+    let db = t.path().join("t.sqlite");
+    let key = t.path().join("t.key");
+    let cfg_path = sample_config(t.path(), &db, &key);
+    unlock_nobody(&cfg_path);
+
+    let archive = t.path().join("out.tar");
+    let (out, pid) = run_with_failpoint_checked(
+        &[
+            "backup",
+            "create",
+            "--to",
+            archive.to_str().unwrap(),
+            "--config",
+        ],
+        &cfg_path,
+        "backup.file",
+    );
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("syncing"), "{stderr}");
+    assert!(
+        !archive.exists(),
+        "the partial backup file must not be left in place"
+    );
+    assert_no_leftover_staging_dir(pid);
+}
+
+#[test]
+fn r4_backup_create_dir_sync_failure_is_reported() {
+    let t = tempfile::tempdir().unwrap();
+    let db = t.path().join("t.sqlite");
+    let key = t.path().join("t.key");
+    let cfg_path = sample_config(t.path(), &db, &key);
+    unlock_nobody(&cfg_path);
+
+    let archive = t.path().join("out.tar");
+    let (out, pid) = run_with_failpoint_checked(
+        &[
+            "backup",
+            "create",
+            "--to",
+            archive.to_str().unwrap(),
+            "--config",
+        ],
+        &cfg_path,
+        "backup.dir",
+    );
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("syncing"), "{stderr}");
+    assert!(
+        !archive.exists(),
+        "the partial backup file must not be left in place"
+    );
+    assert_no_leftover_staging_dir(pid);
+}
 
 fn bootstrap_and_backup(t: &Path) -> (PathBuf, PathBuf) {
     let db = t.join("t.sqlite");
@@ -694,6 +815,454 @@ fn bootstrap_and_backup(t: &Path) -> (PathBuf, PathBuf) {
     );
     (cfg_path, archive)
 }
+
+#[test]
+fn r4_restore_stage_db_sync_failure_is_reported() {
+    let t = tempfile::tempdir().unwrap();
+    let (_cfg_path, archive) = bootstrap_and_backup(t.path());
+    // A fresh destination, never bootstrapped: nothing exists yet, so
+    // step 2's staging is what the failpoint interrupts.
+    let dst_db = t.path().join("dst.sqlite");
+    let dst_key = t.path().join("dst.key");
+    let dst_cfgdir = t.path().join("dst_cfgdir");
+    std::fs::create_dir_all(&dst_cfgdir).unwrap();
+    let dst_cfg = sample_config(&dst_cfgdir, &dst_db, &dst_key);
+
+    let (out, pid) = run_with_failpoint_checked(
+        &[
+            "backup",
+            "restore",
+            "--from",
+            archive.to_str().unwrap(),
+            "--config",
+        ],
+        &dst_cfg,
+        "restore.stage_db",
+    );
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("syncing") || stderr.contains("writing"),
+        "{stderr}"
+    );
+    assert!(!dst_db.exists(), "nothing was changed");
+    assert_no_leftover_staging_dir(pid);
+}
+
+#[test]
+fn r4_restore_wal_dir_sync_failure_is_reported() {
+    let t = tempfile::tempdir().unwrap();
+    let (_cfg_path, archive) = bootstrap_and_backup(t.path());
+    let dst_db = t.path().join("dst.sqlite");
+    let dst_key = t.path().join("dst.key");
+    let dst_cfg = sample_config(t.path(), &dst_db, &dst_key);
+
+    let (out, pid) = run_with_failpoint_checked(
+        &[
+            "backup",
+            "restore",
+            "--from",
+            archive.to_str().unwrap(),
+            "--config",
+        ],
+        &dst_cfg,
+        "restore.wal_dir",
+    );
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("syncing"), "{stderr}");
+    assert!(
+        stderr.contains("interrupted") || stderr.contains("resumes"),
+        "a failure past staging is 'partially replaced', not 'nothing was changed': {stderr}"
+    );
+    assert_no_leftover_staging_dir(pid);
+}
+
+#[test]
+fn r4_restore_db_dir_sync_failure_is_reported() {
+    let t = tempfile::tempdir().unwrap();
+    let (_cfg_path, archive) = bootstrap_and_backup(t.path());
+    let dst_db = t.path().join("dst.sqlite");
+    let dst_key = t.path().join("dst.key");
+    let dst_cfg = sample_config(t.path(), &dst_db, &dst_key);
+
+    let (out, pid) = run_with_failpoint_checked(
+        &[
+            "backup",
+            "restore",
+            "--from",
+            archive.to_str().unwrap(),
+            "--config",
+        ],
+        &dst_cfg,
+        "restore.db_dir",
+    );
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("syncing"), "{stderr}");
+    assert_no_leftover_staging_dir(pid);
+}
+
+#[test]
+fn r4_restore_key_dir_sync_failure_is_reported() {
+    let t = tempfile::tempdir().unwrap();
+    let (_cfg_path, archive) = bootstrap_and_backup(t.path());
+    let dst_db = t.path().join("dst.sqlite");
+    let dst_key = t.path().join("dst.key");
+    let dst_cfg = sample_config(t.path(), &dst_db, &dst_key);
+
+    let (out, pid) = run_with_failpoint_checked(
+        &[
+            "backup",
+            "restore",
+            "--from",
+            archive.to_str().unwrap(),
+            "--config",
+        ],
+        &dst_cfg,
+        "restore.key_dir",
+    );
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("syncing"), "{stderr}");
+    assert_no_leftover_staging_dir(pid);
+}
+
+#[test]
+fn r4_restore_stage_key_sync_failure_is_reported() {
+    let t = tempfile::tempdir().unwrap();
+    let (_cfg_path, archive) = bootstrap_and_backup(t.path());
+    let dst_db = t.path().join("dst.sqlite");
+    let dst_key = t.path().join("dst.key");
+    let dst_cfgdir = t.path().join("dst_cfgdir2");
+    std::fs::create_dir_all(&dst_cfgdir).unwrap();
+    let dst_cfg = sample_config(&dst_cfgdir, &dst_db, &dst_key);
+
+    let (out, pid) = run_with_failpoint_checked(
+        &[
+            "backup",
+            "restore",
+            "--from",
+            archive.to_str().unwrap(),
+            "--config",
+        ],
+        &dst_cfg,
+        "restore.stage_key",
+    );
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("syncing") || stderr.contains("writing"),
+        "{stderr}"
+    );
+    assert!(
+        !dst_db.exists(),
+        "nothing was changed: the db is only staged, never committed"
+    );
+    assert_no_leftover_staging_dir(pid);
+}
+
+// ============================================================ R5 ====
+//
+// Every archive kind restores, and the server's own start accepts the
+// result: plain, encrypted, no-manifest (pre-0.13), key-to-file (an
+// environment-origin backup, recreating a key file on restore) and
+// key-in-environment (an environment-origin backup, restored and opened
+// with no key file at all).
+
+fn fresh_dst(t: &Path, name: &str) -> (PathBuf, PathBuf) {
+    let dir = t.join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    (dir.join("dst.sqlite"), dir.join("dst.key"))
+}
+
+#[test]
+fn r5_plain_archive_restores_and_the_server_accepts_it() {
+    let t = tempfile::tempdir().unwrap();
+    let src_db = t.path().join("src.sqlite");
+    let src_key = t.path().join("src.key");
+    let src_cfg = sample_config(t.path(), &src_db, &src_key);
+    unlock_nobody(&src_cfg);
+
+    let archive = t.path().join("plain.tar");
+    let out = Command::new(BIN)
+        .args([
+            "backup",
+            "create",
+            "--to",
+            archive.to_str().unwrap(),
+            "--config",
+        ])
+        .arg(&src_cfg)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let (dst_db, dst_key) = fresh_dst(t.path(), "dst");
+    let dst_cfg = sample_config(dst_db.parent().unwrap(), &dst_db, &dst_key);
+    let out = Command::new(BIN)
+        .args([
+            "backup",
+            "restore",
+            "--from",
+            archive.to_str().unwrap(),
+            "--config",
+        ])
+        .arg(&dst_cfg)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_server_accepts(&dst_cfg, &[]);
+}
+
+#[test]
+fn r5_encrypted_archive_restores_and_the_server_accepts_it() {
+    let t = tempfile::tempdir().unwrap();
+    let src_db = t.path().join("src.sqlite");
+    let src_key = t.path().join("src.key");
+    let src_cfg = sample_config(t.path(), &src_db, &src_key);
+    unlock_nobody(&src_cfg);
+
+    let archive = t.path().join("enc.tar");
+    let out = Command::new(BIN)
+        .args([
+            "backup",
+            "create",
+            "--to",
+            archive.to_str().unwrap(),
+            "--encrypt",
+            "--config",
+        ])
+        .arg(&src_cfg)
+        .env("SUI_ID_BACKUP_PASSPHRASE", PASS)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let (dst_db, dst_key) = fresh_dst(t.path(), "dst");
+    let dst_cfg = sample_config(dst_db.parent().unwrap(), &dst_db, &dst_key);
+    let out = Command::new(BIN)
+        .args([
+            "backup",
+            "restore",
+            "--from",
+            archive.to_str().unwrap(),
+            "--decrypt",
+            "--config",
+        ])
+        .arg(&dst_cfg)
+        .env("SUI_ID_BACKUP_PASSPHRASE", PASS)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_server_accepts(&dst_cfg, &[]);
+}
+
+#[test]
+fn r5_manifest_less_archive_restores_and_the_server_accepts_it() {
+    let t = tempfile::tempdir().unwrap();
+    let src_db = t.path().join("src.sqlite");
+    let src_key = t.path().join("src.key");
+    let src_cfg = sample_config(t.path(), &src_db, &src_key);
+    unlock_nobody(&src_cfg);
+
+    let archive = t.path().join("plain.tar");
+    let out = Command::new(BIN)
+        .args([
+            "backup",
+            "create",
+            "--to",
+            archive.to_str().unwrap(),
+            "--config",
+        ])
+        .arg(&src_cfg)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // Drop MANIFEST.json -- a pre-0.13 archive, before RFC 106 D1's
+    // shared checks ever had one to read.
+    let entries: Vec<_> = read_tar_entries(&archive)
+        .into_iter()
+        .filter(|(n, _)| n != "MANIFEST.json")
+        .collect();
+    std::fs::write(&archive, write_plain_tar(&entries)).unwrap();
+
+    let (dst_db, dst_key) = fresh_dst(t.path(), "dst");
+    let dst_cfg = sample_config(dst_db.parent().unwrap(), &dst_db, &dst_key);
+    let out = Command::new(BIN)
+        .args([
+            "backup",
+            "restore",
+            "--from",
+            archive.to_str().unwrap(),
+            "--config",
+        ])
+        .arg(&dst_cfg)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_server_accepts(&dst_cfg, &[]);
+}
+
+#[test]
+fn r5_key_to_file_recreates_a_key_file_from_an_environment_origin_backup() {
+    let t = tempfile::tempdir().unwrap();
+    let src_db = t.path().join("src.sqlite");
+    let src_key = t.path().join("src.key");
+    let src_cfg = sample_config(t.path(), &src_db, &src_key);
+    unlock_nobody(&src_cfg);
+    let real_key = std::fs::read_to_string(&src_key).unwrap();
+
+    let archive = t.path().join("env.tar");
+    let out = Command::new(BIN)
+        .args([
+            "backup",
+            "create",
+            "--to",
+            archive.to_str().unwrap(),
+            "--encrypt",
+            "--config",
+        ])
+        .arg(&src_cfg)
+        .env("SUI_ID_MASTER_KEY", real_key.trim())
+        .env("SUI_ID_BACKUP_PASSPHRASE", PASS)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let (dst_db, dst_key) = fresh_dst(t.path(), "dst");
+    let dst_dir = dst_db.parent().unwrap().to_path_buf();
+    let dst_cfg = sample_config(&dst_dir, &dst_db, &dst_key);
+    // `--key-to-file` naming this restore's own configured key file is
+    // refused even with `--force` (RFC 106 commit 2, trap b) -- a
+    // design question worth raising on its own (see the return), so
+    // this test recreates the key at a *different* path and points a
+    // second config at it, rather than leaning on that refusal either
+    // way.
+    let recovered_key = dst_dir.join("recovered.key");
+    let out = Command::new(BIN)
+        .args([
+            "backup",
+            "restore",
+            "--from",
+            archive.to_str().unwrap(),
+            "--decrypt",
+            "--key-to-file",
+            recovered_key.to_str().unwrap(),
+            "--config",
+        ])
+        .arg(&dst_cfg)
+        .env("SUI_ID_BACKUP_PASSPHRASE", PASS)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        recovered_key.exists(),
+        "the key file was recreated by --key-to-file"
+    );
+    assert!(
+        !dst_key.exists(),
+        "nothing was written at the configured key_file path"
+    );
+
+    let cfg2_dir = dst_dir.join("cfg2");
+    std::fs::create_dir_all(&cfg2_dir).unwrap();
+    let dst_cfg2 = sample_config(&cfg2_dir, &dst_db, &recovered_key);
+    assert_server_accepts(&dst_cfg2, &[]);
+}
+
+#[test]
+fn r5_key_in_environment_only_restores_with_no_key_file_ever_written() {
+    let t = tempfile::tempdir().unwrap();
+    let src_db = t.path().join("src.sqlite");
+    let src_key = t.path().join("src.key");
+    let src_cfg = sample_config(t.path(), &src_db, &src_key);
+    unlock_nobody(&src_cfg);
+    let real_key = std::fs::read_to_string(&src_key).unwrap();
+
+    let archive = t.path().join("env.tar");
+    let out = Command::new(BIN)
+        .args([
+            "backup",
+            "create",
+            "--to",
+            archive.to_str().unwrap(),
+            "--encrypt",
+            "--config",
+        ])
+        .arg(&src_cfg)
+        .env("SUI_ID_MASTER_KEY", real_key.trim())
+        .env("SUI_ID_BACKUP_PASSPHRASE", PASS)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let (dst_db, dst_key) = fresh_dst(t.path(), "dst");
+    let dst_cfg = sample_config(dst_db.parent().unwrap(), &dst_db, &dst_key);
+    let out = Command::new(BIN)
+        .args([
+            "backup",
+            "restore",
+            "--from",
+            archive.to_str().unwrap(),
+            "--decrypt",
+            "--config",
+        ])
+        .arg(&dst_cfg)
+        .env("SUI_ID_MASTER_KEY", real_key.trim())
+        .env("SUI_ID_BACKUP_PASSPHRASE", PASS)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !dst_key.exists(),
+        "no key file for an environment-origin restore with no --key-to-file"
+    );
+    assert_server_accepts(&dst_cfg, &[("SUI_ID_MASTER_KEY", real_key.trim())]);
+}
+
+// =========================================== ordering (D3) ===========
 
 #[test]
 fn trap_wal_must_be_removed_before_the_database_is_committed() {

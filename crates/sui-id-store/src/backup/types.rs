@@ -306,7 +306,6 @@ pub enum BackupError {
         #[source]
         source: std::io::Error,
     },
-
     /// RFC 106 D5: a directory that could not be created, named with the
     /// system's own reason (B5: this used to surface as "creating temp
     /// file … Not a directory", naming the wrong path for the wrong
@@ -357,7 +356,12 @@ pub enum BackupError {
     OpenStagedSnapshot(#[source] rusqlite::Error),
     #[error("running integrity_check")]
     RunIntegrityCheck(#[source] rusqlite::Error),
-    #[error("SQLite integrity_check failed: {0}")]
+    /// RFC 106 D7: states the next step — there is no option to install a
+    /// damaged database; an earlier backup is the only way forward.
+    #[error(
+        "SQLite integrity_check failed: {0}; there is no way to install a damaged database — \
+         try restoring from an earlier backup."
+    )]
     IntegrityCheckFailed(String),
 
     // ---- encrypted envelope ----
