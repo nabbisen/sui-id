@@ -160,11 +160,10 @@ fresh backup with the new binary, which will write the manifest.
 
 The recommended migration sequence is:
 
-1. **Stop the old host.** Anything it writes after this point —  a
-   renewed refresh token, a new session, a key rotation — is lost: the
-   backup taken in the next step cannot know about it, and the new host
-   would start from before it. Sign-in is unavailable from here until
-   step 6.
+1. **Stop sui-id on the old host**, and do not start it there again.
+   Anything it wrote after the backup in step 2, such as a new session
+   or a renewed refresh token, would be missing on the new host. Sign-in
+   is unavailable from here until step 7 is done.
 2. **On the old host**: `sui-id backup create --to /tmp/migration.tar.enc --encrypt`
 3. **Transfer the file** to the new host through whatever channel is
    most convenient. Send the passphrase through a different channel.
@@ -173,12 +172,15 @@ The recommended migration sequence is:
    `sui-id backup verify --from /tmp/migration.tar.enc --decrypt`
    to confirm the file is intact and the schema version matches what
    the new binary expects.
-5. **Restore** with `sui-id backup restore --from /tmp/migration.tar.enc --decrypt`.
+5. **Restore** with `sui-id backup restore --from /tmp/migration.tar.enc --decrypt`,
+   run as the account the service runs as. Restored files belong to
+   whoever ran the command, and nobody else can open them. The
+   [deployment guide](../deployment.md#9-backups) shows the commands.
 6. **Start the new sui-id**. Migrations run automatically on first
    boot if the new binary is a newer version than the old one.
 7. **Cut DNS / load balancer** to the new host. The old refresh
-   tokens, sessions, and signing keys all carry over, so end users
-   don't notice the move.
+   tokens, sessions, and signing keys all carry over, so nobody has to
+   sign in again because of the move.
 8. **Securely destroy the migration archive** on both sides.
 
 > **Be careful where the tarball ends up.** A plain backup contains
