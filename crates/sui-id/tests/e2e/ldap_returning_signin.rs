@@ -9,9 +9,8 @@
 use super::common::*;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
-use std::io::Write;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use sui_id::{AppState, build_router};
 use sui_id_shared::ids::UserId;
 use sui_id_store::user_source::{
@@ -176,6 +175,7 @@ struct Login {
     location: Option<String>,
     session: Option<String>,
     pending: Option<String>,
+    request_id: String,
 }
 
 async fn login(state: &AppState, username: &str, password: &str) -> Login {
@@ -203,6 +203,7 @@ async fn login(state: &AppState, username: &str, password: &str) -> Login {
             .map(str::to_owned),
         session: extract_set_cookie(resp.headers(), "sui_id_session").filter(|v| !v.is_empty()),
         pending: extract_set_cookie(resp.headers(), "sui_id_pending_mfa").filter(|v| !v.is_empty()),
+        request_id: request_id_of(resp.headers()),
     }
 }
 
@@ -330,40 +331,21 @@ async fn ldap_disabled_shadow_user_is_refused_without_asking_the_directory() {
     );
 }
 
-#[derive(Clone, Default)]
-struct Captured(Arc<Mutex<Vec<u8>>>);
-
-impl Write for Captured {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().expect("lock").extend_from_slice(buf);
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 #[tokio::test]
 async fn ldap_lookup_error_is_refused_logged_and_never_reaches_the_directory() {
     let (state, calls) = app_with(&[("bob", BOB_ID)]).await;
     // The username lookup fails with a storage error, not NotFound.
     exec(&state, "ALTER TABLE users RENAME TO users_gone".into()).await;
 
-    let captured = Captured::default();
-    let writer = captured.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_max_level(tracing::Level::INFO)
-        .with_writer(move || writer.clone())
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
-    tracing::callsite::rebuild_interest_cache();
+    let captured = Captured::install();
 
     let r = login(&state, "bob", BOB_PW).await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
     assert!(r.session.is_none());
     assert_eq!(calls.load(Ordering::SeqCst), 0, "directory not consulted");
-    let logged = String::from_utf8_lossy(&captured.0.lock().expect("lock")).into_owned();
+    // Filtered to this request's own id: the shared sink (RFC 109 D5)
+    // also holds whatever a sibling test running at the same time wrote.
+    let logged = captured.lines_for(&r.request_id).join("\n");
     let line = logged
         .lines()
         .find(|l| l.contains("other than invalid credentials"))

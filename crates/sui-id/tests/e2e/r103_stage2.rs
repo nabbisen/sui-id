@@ -4,28 +4,10 @@
 
 use super::common::*;
 use super::r103_stage1::{
-    Captured, Resp, complete, csrf_from, exec, get, is_invalid_link_page, issue_token, reset_app,
-    send,
+    Resp, complete, csrf_from, exec, get, is_invalid_link_page, issue_token, reset_app, send,
 };
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
-
-fn capture_logs() -> (Captured, tracing::subscriber::DefaultGuard) {
-    let captured = Captured::default();
-    let writer = captured.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_max_level(tracing::Level::TRACE)
-        .with_writer(move || writer.clone())
-        .finish();
-    let guard = tracing::subscriber::set_default(subscriber);
-    tracing::callsite::rebuild_interest_cache();
-    (captured, guard)
-}
-
-fn text(captured: &Captured) -> String {
-    String::from_utf8_lossy(&captured.0.lock().expect("lock")).into_owned()
-}
 
 #[tokio::test]
 async fn r103_s2_storage_failure_on_completion_is_logged_at_error() {
@@ -41,17 +23,19 @@ async fn r103_s2_storage_failure_on_completion_is_logged_at_error() {
     )
     .await;
 
-    let (captured, _guard) = capture_logs();
-    tracing::callsite::rebuild_interest_cache();
+    let captured = Captured::install();
     let r = complete(&state, &token).await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
     assert!(is_invalid_link_page(&r), "the uniform invalid-link page");
 
-    let logged = text(&captured);
-    let line = logged
+    // Filtered to this request's own id: the shared sink (RFC 109 D5)
+    // also holds whatever a sibling test running at the same time wrote.
+    let rid = request_id_of(&r.headers);
+    let mine = captured.lines_for(&rid).join("\n");
+    let line = mine
         .lines()
         .find(|l| l.contains("password reset completion refused"))
-        .unwrap_or_else(|| panic!("no log line for the storage failure:\n{logged}"));
+        .unwrap_or_else(|| panic!("no log line for the storage failure:\n{mine}"));
     assert!(line.contains(" ERROR "), "wrong level: {line}");
     assert!(line.contains("request_id="), "no request id: {line}");
     assert!(
@@ -59,33 +43,30 @@ async fn r103_s2_storage_failure_on_completion_is_logged_at_error() {
         "cause missing: {line}"
     );
     assert!(
-        !logged.contains("unknown, used or expired"),
+        !mine.contains("unknown, used or expired"),
         "a storage failure is not reported as an unusable link"
     );
-    assert!(!logged.contains(&token), "the token leaked into the log");
+    assert!(!mine.contains(&token), "the token leaked into the log");
 }
 
 #[tokio::test]
 async fn r103_s2_unknown_token_is_logged_at_info() {
     let (state, _mailer, _admin) = reset_app().await;
-    let (captured, _guard) = capture_logs();
-    tracing::callsite::rebuild_interest_cache();
+    let captured = Captured::install();
     let r = complete(&state, "no-such-token-anywhere").await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
     assert!(is_invalid_link_page(&r));
 
-    let logged = text(&captured);
-    let line = logged
+    let rid = request_id_of(&r.headers);
+    let mine = captured.lines_for(&rid).join("\n");
+    let line = mine
         .lines()
         .find(|l| l.contains("password reset completion refused"))
-        .unwrap_or_else(|| panic!("no log line for the unknown token:\n{logged}"));
+        .unwrap_or_else(|| panic!("no log line for the unknown token:\n{mine}"));
     assert!(line.contains(" INFO "), "wrong level: {line}");
     assert!(line.contains("request_id="), "no request id: {line}");
-    assert!(!logged.contains(" ERROR "), "no error line:\n{logged}");
-    assert!(
-        !logged.contains("no-such-token-anywhere"),
-        "the token leaked"
-    );
+    assert!(!mine.contains(" ERROR "), "no error line:\n{mine}");
+    assert!(!mine.contains("no-such-token-anywhere"), "the token leaked");
 }
 
 fn assert_no_store(label: &str, r: &Resp) {

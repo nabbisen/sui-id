@@ -7,8 +7,6 @@
 
 use super::common::*;
 use super::r102_stage1::{post, totp_user};
-use std::io::Write;
-use std::sync::{Arc, Mutex};
 use sui_id::AppState;
 use sui_id_core::errors::CoreError;
 use sui_id_shared::ids::{SessionId, UserId, WebauthnPendingId};
@@ -156,19 +154,6 @@ fn normalise_csrf(body: &str) -> String {
     }
     out.push_str(rest);
     out
-}
-
-#[derive(Clone, Default)]
-struct Captured(Arc<Mutex<Vec<u8>>>);
-
-impl Write for Captured {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().expect("lock").extend_from_slice(buf);
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
 }
 
 // ── Happy paths ──────────────────────────────────────────────────────
@@ -335,39 +320,23 @@ async fn r102_l05_append_failure_changes_nothing_and_looks_like_a_wrong_code() {
     )
     .await;
 
-    let captured = Captured::default();
-    let writer = captured.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_max_level(tracing::Level::INFO)
-        .with_writer(move || writer.clone())
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
-    tracing::callsite::rebuild_interest_cache();
+    let captured = Captured::install();
 
-    // TOTP through the handler. The refused step-up writes nothing, so it
-    // can be repeated until the capturing subscriber has seen the line
-    // (parallel tests race tracing's callsite interest cache).
+    // TOTP through the handler.
     let body = format!(
         "code={}&return_to={GATE}",
         code_at(&secret, step_now()).await
     );
-    let mut r = post(&state, "/me/security/step-up", &session, &body).await;
-    for _ in 0..4 {
-        let logged = String::from_utf8_lossy(&captured.0.lock().expect("lock")).into_owned();
-        if logged.contains("other than a wrong code") {
-            break;
-        }
-        tracing::callsite::rebuild_interest_cache();
-        r = post(&state, "/me/security/step-up", &session, &body).await;
-    }
+    let r = post(&state, "/me/security/step-up", &session, &body).await;
     assert_eq!(r.status.as_u16(), 400, "the uniform step-up response");
     assert_eq!(
         normalise_csrf(&r.body),
         normalise_csrf(&ordinary.body),
         "byte-identical to a wrong code"
     );
-    let logged = String::from_utf8_lossy(&captured.0.lock().expect("lock")).into_owned();
+    // Filtered to this request's own id: the shared sink (RFC 109 D5)
+    // also holds whatever a sibling test running at the same time wrote.
+    let logged = captured.lines_for(&r.request_id).join("\n");
     let line = logged
         .lines()
         .find(|l| l.contains("other than a wrong code"))

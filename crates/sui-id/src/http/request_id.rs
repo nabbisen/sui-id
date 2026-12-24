@@ -26,6 +26,7 @@ use axum::http::{HeaderName, HeaderValue};
 use axum::middleware::Next;
 use axum::response::Response;
 use std::time::Instant;
+use tracing::Instrument;
 use uuid::Uuid;
 
 pub const REQUEST_ID_HEADER: HeaderName = HeaderName::from_static("x-request-id");
@@ -38,6 +39,22 @@ const MAX_LEN: usize = 64;
 /// Extension type so handlers can extract the id with `Extension(RequestId)`.
 #[derive(Debug, Clone)]
 pub struct RequestId(pub String);
+
+tokio::task_local! {
+    /// The ID of the request this task is answering. Set by [`middleware`]
+    /// around the handler, so an error built anywhere below it names the
+    /// same request without every handler passing the ID along.
+    static CURRENT: RequestId;
+}
+
+/// The current request's own ID, as the header and the log carry it. A
+/// fresh one only where no request is being answered (a unit test that
+/// builds a response directly).
+pub(crate) fn current() -> String {
+    CURRENT
+        .try_with(|id| id.0.clone())
+        .unwrap_or_else(|_| Uuid::new_v4().to_string())
+}
 
 pub async fn middleware(mut req: Request, next: Next) -> Response {
     let id = req
@@ -61,16 +78,15 @@ pub async fn middleware(mut req: Request, next: Next) -> Response {
         method = %method,
         path = %uri.path(),
     );
-    let _enter = span.enter();
-
-    tracing::info!("request received");
+    // Attached to the future, not entered around it: a guard held across an
+    // await stays entered on the thread while other requests run there
+    // (RFC 109 D1).
+    span.in_scope(|| tracing::info!("request received"));
     let started = Instant::now();
-    drop(_enter);
-
-    let mut resp = {
-        let _enter = span.enter();
-        next.run(req).await
-    };
+    let mut resp = CURRENT
+        .scope(RequestId(id.clone()), next.run(req))
+        .instrument(span.clone())
+        .await;
 
     let _enter = span.enter();
     let status = resp.status().as_u16();

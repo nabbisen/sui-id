@@ -46,9 +46,9 @@ impl Outcome {
 /// audit-log row in one go.
 ///
 /// Each variant carries the fields specific to that event. Fields
-/// shared across all variants — `actor`, `request_id`, `client_ip` —
-/// are not on the variant; they go in [`Context`] which the caller
-/// wraps around the event.
+/// shared across all variants — `actor`, `client_ip` — are not on the
+/// variant; they go in [`Context`] which the caller wraps around the
+/// event.
 #[derive(Debug, Clone)]
 pub enum SecurityEvent {
     /// `POST /forgot-password` was received and processed. Emitted
@@ -275,8 +275,6 @@ pub struct Context {
     pub actor: Option<UserId>,
     /// Best-effort client IP, post-`trusted_proxies` resolution.
     pub client_ip: Option<String>,
-    /// X-Request-Id, propagated from middleware.
-    pub request_id: Option<String>,
 }
 
 impl Context {
@@ -318,7 +316,6 @@ pub async fn emit(db: &Database, clock: &SharedClock, ctx: &Context, event: Secu
     let actor_str = actor.map(|a| a.to_string()).unwrap_or_else(|| "-".into());
     let target_str = target.clone().unwrap_or_else(|| "-".into());
     let note_str = note.clone().unwrap_or_default();
-    let request_id = ctx.request_id.clone().unwrap_or_default();
     let client_ip = ctx.client_ip.clone().unwrap_or_default();
     match outcome {
         Outcome::Failure => {
@@ -328,7 +325,6 @@ pub async fn emit(db: &Database, clock: &SharedClock, ctx: &Context, event: Secu
                 target = %target_str,
                 result = outcome.as_str(),
                 note = %note_str,
-                request_id = %request_id,
                 client_ip = %client_ip,
                 "security event"
             );
@@ -340,7 +336,6 @@ pub async fn emit(db: &Database, clock: &SharedClock, ctx: &Context, event: Secu
                 target = %target_str,
                 result = outcome.as_str(),
                 note = %note_str,
-                request_id = %request_id,
                 client_ip = %client_ip,
                 "security event"
             );

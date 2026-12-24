@@ -15,8 +15,6 @@
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
-use std::io::Write;
-use std::sync::{Arc, Mutex};
 use sui_id::{AppState, build_router};
 
 use super::common::*;
@@ -39,39 +37,6 @@ async fn break_audit_log(state: &AppState) {
             .into(),
     )
     .await;
-}
-
-// ── Log capture -- same shape as `r096_b1_stage6b.rs`'s own `capture()`,
-// thread-local so the handler runs on the capturing subscriber's thread. ──
-
-#[derive(Clone, Default)]
-struct Captured(Arc<Mutex<Vec<u8>>>);
-
-impl Write for Captured {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().expect("lock").extend_from_slice(buf);
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-fn capture() -> (Captured, tracing::subscriber::DefaultGuard) {
-    let captured = Captured::default();
-    let writer = captured.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_max_level(tracing::Level::INFO)
-        .with_writer(move || writer.clone())
-        .finish();
-    let guard = tracing::subscriber::set_default(subscriber);
-    tracing::callsite::rebuild_interest_cache();
-    (captured, guard)
-}
-
-fn logged(captured: &Captured) -> String {
-    String::from_utf8_lossy(&captured.0.lock().expect("lock")).into_owned()
 }
 
 /// Full setup -> authorize -> token, returning (client_id, client_secret,
@@ -128,7 +93,7 @@ async fn post_revoke(
     client_id: &str,
     client_secret: &str,
     token: &str,
-) -> StatusCode {
+) -> (StatusCode, String) {
     let body = format!("token={token}&client_id={client_id}&client_secret={client_secret}");
     let router = build_router(state.clone());
     let req = Request::builder()
@@ -137,7 +102,9 @@ async fn post_revoke(
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
         .body(Body::from(body))
         .expect("req");
-    router.oneshot(req).await.expect("revoke").status()
+    let resp = router.oneshot(req).await.expect("revoke");
+    let rid = request_id_of(resp.headers());
+    (resp.status(), rid)
 }
 
 async fn post_introspect(
@@ -171,9 +138,9 @@ async fn revoke_still_revokes_and_logs_when_the_audit_append_fails() {
     let state = test_app();
     let (client_id, client_secret, access) = obtain_access_token(&state).await;
     break_audit_log(&state).await;
-    let (captured, _guard) = capture();
+    let captured = Captured::install();
 
-    let status = post_revoke(&state, &client_id, &client_secret, &access).await;
+    let (status, rid) = post_revoke(&state, &client_id, &client_secret, &access).await;
     assert_eq!(
         status,
         StatusCode::OK,
@@ -186,7 +153,9 @@ async fn revoke_still_revokes_and_logs_when_the_audit_append_fails() {
         "the revocation itself must take effect even though its audit row did not"
     );
 
-    let log = logged(&captured);
+    // Filtered to this request's own id: the shared sink (RFC 109 D5)
+    // also holds whatever a sibling test running at the same time wrote.
+    let log = captured.lines_for(&rid).join("\n");
     assert!(
         log.contains("must-attempt emission: audit append failed"),
         "no telemetry line in captured log:\n{log}"
@@ -204,7 +173,7 @@ async fn revoke_records_the_event_when_nothing_is_broken() {
     let state = test_app();
     let (client_id, client_secret, access) = obtain_access_token(&state).await;
 
-    let status = post_revoke(&state, &client_id, &client_secret, &access).await;
+    let (status, _rid) = post_revoke(&state, &client_id, &client_secret, &access).await;
     assert_eq!(status, StatusCode::OK);
 
     let rows: i64 = state

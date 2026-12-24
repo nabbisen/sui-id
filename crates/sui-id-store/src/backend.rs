@@ -164,7 +164,9 @@ impl Backend for SqliteBackend {
     ) -> BoxFuture<'a, StoreResult<Box<dyn Any + Send>>> {
         let conn = self.conn.clone();
         Box::pin(async move {
+            let span = tracing::Span::current();
             tokio::task::spawn_blocking(move || {
+                let _span = span.entered();
                 #[allow(clippy::expect_used)]
                 let guard = conn.lock().expect("database mutex poisoned");
                 Ok(f(&guard))
@@ -177,7 +179,9 @@ impl Backend for SqliteBackend {
     fn with_tx_erased<'a>(&'a self, f: TxFn) -> BoxFuture<'a, StoreResult<Box<dyn Any + Send>>> {
         let conn = self.conn.clone();
         Box::pin(async move {
+            let span = tracing::Span::current();
             tokio::task::spawn_blocking(move || {
+                let _span = span.entered();
                 #[allow(clippy::expect_used)]
                 let mut guard = conn.lock().expect("database mutex poisoned");
                 let tx = guard.transaction().map_err(StoreError::from)?;
@@ -196,7 +200,9 @@ impl Backend for SqliteBackend {
     ) -> BoxFuture<'a, StoreResult<Box<dyn Any + Send>>> {
         let conn = self.conn.clone();
         Box::pin(async move {
+            let span = tracing::Span::current();
             tokio::task::spawn_blocking(move || {
+                let _span = span.entered();
                 #[allow(clippy::expect_used)]
                 let mut guard = conn.lock().expect("database mutex poisoned");
                 let tx = guard

@@ -16,8 +16,6 @@ use axum::body::Body;
 use axum::http::{Method, Request, header};
 use base64ct::{Base64, Encoding};
 use jsonwebtoken::{EncodingKey, Header as JwtHeader, encode};
-use std::io::Write;
-use std::sync::{Arc, Mutex};
 use sui_id::{AppState, build_router};
 use sui_id_store::models::{Role, UserRow, UserSource};
 use tower::ServiceExt;
@@ -194,7 +192,7 @@ async fn start(state: &AppState, slot: &super::federation_fail_closed::NonceSlot
     }
 }
 
-async fn callback(state: &AppState, started: &Started) -> String {
+async fn callback(state: &AppState, started: &Started) -> (String, String) {
     let resp = build_router(state.clone())
         .oneshot(
             Request::builder()
@@ -220,11 +218,13 @@ async fn callback(state: &AppState, started: &Started) -> String {
         "callback: {}",
         resp.status()
     );
-    resp.headers()
+    let location = resp
+        .headers()
         .get(header::LOCATION)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
-        .to_owned()
+        .to_owned();
+    (location, request_id_of(resp.headers()))
 }
 
 async fn base_state() -> AppState {
@@ -294,42 +294,6 @@ async fn mock_upstream_for(
     (issuer, slot)
 }
 
-// ── Log capture — thread-local, so the test runs on the default,
-// current-thread `#[tokio::test]` runtime (no `flavor = "multi_thread"`):
-// the handler must run on *this* thread for the capturing subscriber to
-// see its log line. Same reasoning and same shape as
-// `tests/e2e/r102_stage4.rs`'s own `capture()`. ──────────────────────────
-
-#[derive(Clone, Default)]
-struct Captured(Arc<Mutex<Vec<u8>>>);
-
-impl Write for Captured {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().expect("lock").extend_from_slice(buf);
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-fn capture() -> (Captured, tracing::subscriber::DefaultGuard) {
-    let captured = Captured::default();
-    let writer = captured.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_max_level(tracing::Level::INFO)
-        .with_writer(move || writer.clone())
-        .finish();
-    let guard = tracing::subscriber::set_default(subscriber);
-    tracing::callsite::rebuild_interest_cache();
-    (captured, guard)
-}
-
-fn logged(captured: &Captured) -> String {
-    String::from_utf8_lossy(&captured.0.lock().expect("lock")).into_owned()
-}
-
 /// RFC 094 A6 (`:120`), driven end to end: the audit log is broken before
 /// the request, so `emit_must_attempt`'s own `audit::append` call fails
 /// for real. The denial must still happen — the point of building this on
@@ -345,16 +309,18 @@ async fn the_denial_still_happens_and_the_failure_is_logged_when_the_emission_fa
     seed_provider_row(&state, &issuer, "provision_on_first_login").await;
     seed_unlinked_local_user_with_email(&state, "Collides@Example.com").await;
     break_audit_log(&state).await;
-    let (captured, _guard) = capture();
+    let captured = Captured::install();
 
     let started = start(&state, &slot).await;
-    let location = callback(&state, &started).await;
+    let (location, rid) = callback(&state, &started).await;
 
     assert_eq!(
         location, "/admin/login?fed_error=email_collision",
         "A6: a failed audit emission must never suppress the denial"
     );
-    let log = logged(&captured);
+    // Filtered to this request's own id: the shared sink (RFC 109 D5)
+    // also holds whatever a sibling test running at the same time wrote.
+    let log = captured.lines_for(&rid).join("\n");
     assert!(
         log.contains("must-attempt emission: audit append failed"),
         "no telemetry line in captured log:\n{log}"
@@ -378,7 +344,7 @@ async fn the_denial_happens_and_the_event_is_recorded_when_nothing_is_broken() {
     seed_unlinked_local_user_with_email(&state, "Collides2@Example.com").await;
 
     let started = start(&state, &slot).await;
-    let location = callback(&state, &started).await;
+    let (location, _rid) = callback(&state, &started).await;
 
     assert_eq!(location, "/admin/login?fed_error=email_collision");
 

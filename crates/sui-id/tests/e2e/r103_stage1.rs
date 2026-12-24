@@ -7,8 +7,7 @@ use super::common::*;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use sha2::{Digest, Sha256};
-use std::io::Write;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use sui_id::{AppState, build_router};
 use sui_id_shared::ids::{PasswordResetTokenId, UserId};
 use tower::ServiceExt;
@@ -448,113 +447,10 @@ async fn r103_the_command_consumes_a_token_only_once() {
 }
 
 // ── D10: the token stays out of URLs and logs ────────────────────────
-
-#[derive(Clone, Default)]
-pub(super) struct Captured(pub(super) Arc<Mutex<Vec<u8>>>);
-
-impl Write for Captured {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().expect("lock").extend_from_slice(buf);
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-thread_local! {
-    /// The current test's own capture target, read by [`ThreadLocalWriter`]
-    /// at write time. Set only while a [`ThreadLocalCapture`] guard for
-    /// *this* thread is alive.
-    static CAPTURE_TARGET: std::cell::RefCell<Option<Arc<Mutex<Vec<u8>>>>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-/// A `MakeWriter` factory whose instances read [`CAPTURE_TARGET`] on
-/// whichever thread they are invoked from. Zero-sized, so creating one is
-/// free — `tracing_subscriber`'s fmt layer calls the factory once per
-/// event, the same way the existing `Captured`-style helpers clone an
-/// `Arc` once per event.
-#[derive(Clone, Copy, Default)]
-struct ThreadLocalWriter;
-
-impl Write for ThreadLocalWriter {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        CAPTURE_TARGET.with(|t| {
-            if let Some(sink) = t.borrow().as_ref() {
-                sink.lock().expect("lock").extend_from_slice(buf);
-            }
-        });
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-/// Capture every `TRACE`-level event emitted on *this* thread while the
-/// guard is alive — via a subscriber installed as the process's global
-/// default exactly once (`OnceLock`), not per test as
-/// `tracing::subscriber::set_default` does.
-///
-/// Unlike `set_default` layered under a process-global
-/// `tracing::callsite::rebuild_interest_cache()` (the pattern this
-/// replaces, used by several sibling e2e modules — see those for the
-/// pattern this test no longer needs), this needs no rebuild and cannot
-/// race another test's own thread: the interest-cache decision for a
-/// given callsite is computed once, process-wide, against this one
-/// globally-installed subscriber (which answers `TRACE` to everything),
-/// and every thread's event still reaches only *its own* thread-local
-/// sink — a thread with no `ThreadLocalCapture` guard alive writes to no
-/// sink at all. The race the sibling modules' comments describe (a
-/// callsite's interest cached against whichever thread's *own*,
-/// differently-scoped subscriber happened to compute it first) cannot
-/// happen here, because there is only ever one subscriber, process-wide.
-struct ThreadLocalCapture {
-    buf: Arc<Mutex<Vec<u8>>>,
-}
-
-impl ThreadLocalCapture {
-    fn install() -> Self {
-        static INSTALLED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
-        INSTALLED.get_or_init(|| {
-            let subscriber = tracing_subscriber::fmt()
-                .with_ansi(false)
-                .with_max_level(tracing::Level::TRACE)
-                .with_writer(|| ThreadLocalWriter)
-                .finish();
-            // `set_global_default` can only succeed once per process;
-            // `OnceLock` already makes this call run at most once, so an
-            // `Err` here would mean something else installed a global
-            // default first, which this test treats the same as success
-            // (there is nothing left for it to do either way).
-            let _ = tracing::subscriber::set_global_default(subscriber);
-            // Added in review: `set_global_default` does **not** rebuild the
-            // interest cache — `tracing-core-0.1.36`'s `dispatcher.rs:299-331`
-            // sets `GLOBAL_DISPATCH` and the two flags, and returns. So a
-            // callsite already registered while no global existed, by a test
-            // with no subscriber of its own, can still be cached as disabled,
-            // and this test would miss its own lines: the original flake,
-            // moved rather than removed. One rebuild here, once per process,
-            // makes the decision against the subscriber above and removes the
-            // dependence on whatever happened to rebuild last.
-            tracing::callsite::rebuild_interest_cache();
-        });
-        let buf = Arc::new(Mutex::new(Vec::new()));
-        CAPTURE_TARGET.with(|t| *t.borrow_mut() = Some(buf.clone()));
-        Self { buf }
-    }
-
-    fn contents(&self) -> String {
-        String::from_utf8_lossy(&self.buf.lock().expect("lock")).into_owned()
-    }
-}
-
-impl Drop for ThreadLocalCapture {
-    fn drop(&mut self) {
-        CAPTURE_TARGET.with(|t| *t.borrow_mut() = None);
-    }
-}
+//
+// `Captured`, the capture helper every sibling module here used to
+// define for itself, now lives in `common.rs` (RFC 109 D5) and is
+// already in scope via this file's `use super::common::*;`.
 
 #[tokio::test]
 async fn r103_token_appears_in_no_log_line_and_no_request_uri() {
@@ -563,7 +459,7 @@ async fn r103_token_appears_in_no_log_line_and_no_request_uri() {
     config.log.access_log = true;
     state.config = Arc::new(config);
 
-    let captured = ThreadLocalCapture::install();
+    let captured = Captured::install();
 
     let (token, _) = issue_token(&state, &mailer).await;
     let page = get(&state, "/reset-password").await;
@@ -578,7 +474,15 @@ async fn r103_token_appears_in_no_log_line_and_no_request_uri() {
     assert_eq!(replay.status, StatusCode::BAD_REQUEST);
     assert!(is_invalid_link_page(&replay));
 
-    let logged = captured.contents();
+    // Filtered to this test's own three requests: the shared sink (RFC
+    // 109 D5) also holds whatever a sibling test running at the same
+    // time wrote, and this test's own checks below need to see no
+    // error line and no leaked token among *its* lines specifically.
+    let mine: Vec<String> = [&page.headers, &ok.headers, &replay.headers]
+        .into_iter()
+        .flat_map(|h| captured.lines_for(&request_id_of(h)))
+        .collect();
+    let logged = mine.join("\n");
     assert!(
         logged.contains("uri=/reset-password"),
         "the access log is active:\n{logged}"

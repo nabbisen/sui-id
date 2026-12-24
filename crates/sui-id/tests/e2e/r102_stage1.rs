@@ -18,6 +18,7 @@ pub(super) struct Resp {
     pub(super) status: StatusCode,
     pub(super) location: Option<String>,
     pub(super) body: String,
+    pub(super) request_id: String,
 }
 
 /// A CSRF token from a self-service page, which any signed-in user (not
@@ -65,11 +66,13 @@ pub(super) async fn post(state: &AppState, path: &str, session: &str, body: &str
         .get(header::LOCATION)
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned);
+    let request_id = request_id_of(resp.headers());
     let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).into_owned();
     Resp {
         status,
         location,
         body,
+        request_id,
     }
 }
 
@@ -91,11 +94,13 @@ async fn get(state: &AppState, path: &str, session: &str) -> Resp {
         .get(header::LOCATION)
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned);
+    let request_id = request_id_of(resp.headers());
     let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).into_owned();
     Resp {
         status,
         location,
         body,
+        request_id,
     }
 }
 

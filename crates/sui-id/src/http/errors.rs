@@ -1,7 +1,7 @@
 //! HTTP error response helpers.
 //!
 //! The pattern: handlers return `Result<R, HttpError>`. `HttpError` carries a
-//! [`CoreError`] plus the request id. On `IntoResponse`, we map to either a
+//! [`CoreError`]; the request's own ID is read when the response is built. On `IntoResponse`, we map to either a
 //! JSON body (for API endpoints), a rendered HTML error page (for browser
 //! endpoints), or an RFC 6749 wire-format body (for OAuth protocol endpoints).
 //!
@@ -18,12 +18,10 @@ use axum::response::{Html, IntoResponse, Redirect, Response};
 use serde::Serialize;
 use sui_id_core::errors::{CoreError, ProtocolError};
 use sui_id_shared::errors::{ApiError, ApiErrorCode};
-use uuid::Uuid;
 
 #[derive(Debug)]
 pub struct HttpError {
     inner: CoreError,
-    request_id: String,
     representation: ErrorRepresentation,
     forced_status: Option<StatusCode>,
     retry_after_secs: Option<i64>,
@@ -74,7 +72,6 @@ impl HttpError {
     pub fn api(err: CoreError) -> Self {
         Self {
             inner: err,
-            request_id: new_req_id(),
             representation: ErrorRepresentation::Json,
             forced_status: None,
             retry_after_secs: None,
@@ -85,7 +82,6 @@ impl HttpError {
     pub fn html(err: CoreError) -> Self {
         Self {
             inner: err,
-            request_id: new_req_id(),
             representation: ErrorRepresentation::Html,
             forced_status: None,
             retry_after_secs: None,
@@ -107,7 +103,6 @@ impl HttpError {
     pub fn html_403_auditor() -> Self {
         Self {
             inner: CoreError::Forbidden,
-            request_id: new_req_id(),
             representation: ErrorRepresentation::Html,
             forced_status: Some(StatusCode::FORBIDDEN),
             retry_after_secs: None,
@@ -132,7 +127,6 @@ impl HttpError {
     pub fn oauth(err: CoreError) -> Self {
         Self {
             inner: err,
-            request_id: new_req_id(),
             representation: ErrorRepresentation::OAuth,
             forced_status: None,
             retry_after_secs: None,
@@ -149,10 +143,6 @@ impl HttpError {
         e
     }
 
-    pub fn request_id(&self) -> &str {
-        &self.request_id
-    }
-
     pub fn inner(&self) -> &CoreError {
         &self.inner
     }
@@ -166,16 +156,12 @@ impl HttpError {
     }
 }
 
-fn new_req_id() -> String {
-    Uuid::new_v4().simple().to_string()
-}
-
 impl IntoResponse for HttpError {
     fn into_response(self) -> Response {
         // Always log the internal cause; never put it in the response body.
         let code = self.inner.api_code();
         tracing::warn!(
-            request_id = %self.request_id,
+            request_id = %crate::request_id::current(),
             code = ?code,
             error = %self.inner,
             "request failed"
@@ -247,7 +233,7 @@ fn json_error_response(e: HttpError, code: ApiErrorCode) -> Response {
     let status = e.forced_status.unwrap_or_else(|| {
         StatusCode::from_u16(code.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
     });
-    let payload = build_api_error(&e.inner, &e.request_id, code);
+    let payload = build_api_error(&e.inner, &crate::request_id::current(), code);
     let mut resp = (status, Json(payload)).into_response();
     if let Some(secs) = e.retry_after_secs
         && let Ok(value) = axum::http::HeaderValue::from_str(&secs.to_string())
@@ -315,16 +301,17 @@ fn html_error_response(e: HttpError, code: ApiErrorCode) -> Response {
     // Rendered in the default language here; the response edge
     // ([`crate::error_locale::middleware`]) renders it again in the
     // person's own, which only the request can tell.
+    let request_id = crate::request_id::current();
     let body = sui_id_web::render_error(
         status_u16,
-        &e.request_id,
+        &request_id,
         Default::default(),
         e.forbidden_reason,
     );
     let mut resp = (status, Html(body)).into_response();
     resp.extensions_mut().insert(ErrorPageToLocalize {
         status: status_u16,
-        request_id: e.request_id.clone(),
+        request_id,
         forbidden_reason: e.forbidden_reason,
     });
     if let Some(secs) = e.retry_after_secs

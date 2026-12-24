@@ -618,10 +618,7 @@ fn with_common_layers(router: Router<AppState>, app: AppState) -> Router {
                 enable_hsts: hsts_enabled,
             },
             crate::security_headers::middleware,
-        ))
-        // request-id middleware runs first (outermost) so the id is
-        // attached before TraceLayer's span is opened.
-        .layer(axum::middleware::from_fn(crate::request_id::middleware));
+        ));
 
     // RFC 016: mount TraceLayer only when access_log is enabled.
     // In dev mode the binary sets access_log = true so every request
@@ -636,6 +633,9 @@ fn with_common_layers(router: Router<AppState>, app: AppState) -> Router {
     } else {
         router
     };
+
+    // Outside TraceLayer, so its lines carry the ID too (RFC 109).
+    let router = router.layer(axum::middleware::from_fn(crate::request_id::middleware));
 
     // RFC 006 A2: the outermost layer of all, so the status it reads
     // back from `next.run` is exactly what the client receives — every

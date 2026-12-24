@@ -6,8 +6,6 @@
 use super::common::*;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
-use std::io::Write;
-use std::sync::{Arc, Mutex};
 use sui_id::{AppState, build_router};
 use sui_id_shared::ids::{SessionId, UserId};
 use sui_id_store::models::{CredentialRow, Role, SessionRow, UserRow, UserSource};
@@ -23,6 +21,7 @@ struct Login {
     location: Option<String>,
     session: Option<String>,
     body: Vec<u8>,
+    request_id: String,
 }
 
 async fn post_login(state: &AppState, username: &str, password: &str, next: &str) -> Login {
@@ -49,12 +48,14 @@ async fn post_login(state: &AppState, username: &str, password: &str, next: &str
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned);
     let session = extract_set_cookie(resp.headers(), "sui_id_session");
+    let request_id = request_id_of(resp.headers());
     let body = read_body(resp.into_body()).await.to_vec();
     Login {
         status,
         location,
         session,
         body,
+        request_id,
     }
 }
 
@@ -185,19 +186,6 @@ async fn old_session(state: &AppState, user: UserId) -> SessionId {
     row.id
 }
 
-#[derive(Clone, Default)]
-struct Captured(Arc<Mutex<Vec<u8>>>);
-
-impl Write for Captured {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().expect("lock").extend_from_slice(buf);
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 // ── Happy path ───────────────────────────────────────────────────────
 
 #[tokio::test]
@@ -310,18 +298,9 @@ async fn r102_l01_append_failure_commits_nothing_and_looks_like_any_failure() {
     )
     .await;
 
-    let captured = Captured::default();
-    let writer = captured.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_max_level(tracing::Level::INFO)
-        .with_writer(move || writer.clone())
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
-    tracing::callsite::rebuild_interest_cache();
+    let captured = Captured::install();
 
     let unknown = post_login(&state, "nobody-here", WRONG, "/me/security").await;
-    tracing::callsite::rebuild_interest_cache();
     let correct = post_login(&state, BOB, BOB_PASSWORD, "/me/security").await;
 
     assert_eq!(correct.status, StatusCode::UNAUTHORIZED);
@@ -375,7 +354,9 @@ async fn r102_l01_append_failure_commits_nothing_and_looks_like_any_failure() {
         "last_login_at unchanged"
     );
 
-    let logged = String::from_utf8_lossy(&captured.0.lock().expect("lock")).into_owned();
+    // Filtered to this request's own id: the shared sink (RFC 109 D5)
+    // also holds whatever a sibling test running at the same time wrote.
+    let logged = captured.lines_for(&correct.request_id).join("\n");
     let line = logged
         .lines()
         .find(|l| l.contains("other than invalid credentials"))
