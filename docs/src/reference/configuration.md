@@ -80,7 +80,7 @@ Logging configuration via the [`tracing`](https://docs.rs/tracing) crate.
 |---|---|---|---|---|---|
 | `format` | string | no | `"fmt"` | `"fmt"`, `"json"` | `"fmt"` — human-readable lines. `"json"` — one JSON object per line, for ELK, Loki, Datadog, etc. |
 | `filter` | string | no | `"info,sui_id=info,sui_id_core=info,sui_id_store=info"` | [`tracing-subscriber` env-filter](https://docs.rs/tracing-subscriber/latest/tracing_subscriber/filter/struct.EnvFilter.html) expression | Verbosity per module. For debug output: `"debug,h2=warn,hyper=warn,reqwest=warn"`. |
-| `access_log` | bool | no | `false` | — | When `true`, emit one `INFO` line per request: method, path, status, and request ID. Also enabled by `sui-id dev`. |
+| `access_log` | bool | no | `false` | — | *Request received* and *request completed* are written at `INFO` either way. When `true`, this also mounts `tower-http`'s own line for each request, at `DEBUG` — add `tower_http=debug` to `filter` to see it. Also enabled by `sui-id dev`. |
 | `file` | path or absent | no | absent (stderr only) | — | When set, write logs to daily-rotated files in this directory **in addition to** stderr. Files are named `sui-id.YYYY-MM-DD.log`. The directory must exist and be writable. |
 
 ---
@@ -187,7 +187,7 @@ refresh_lifetime_secs = 86400  # 24 h — tighter than the 14-day default.
 [log]
 format     = "json"            # Structured log aggregation.
 filter     = "info,h2=warn,hyper=warn,reqwest=warn"
-access_log = true              # One INFO line per request.
+access_log = true              # Also tower-http's own line per request, at DEBUG.
 file       = "/var/log/sui-id" # Daily-rotated files in addition to journald.
 
 [security]

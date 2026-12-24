@@ -119,8 +119,9 @@ format = "json"
 # crates at info level and stays quiet about upstream chatter.
 filter = "info,sui_id=info,sui_id_core=info,sui_id_store=info"
 
-# Emit one INFO line per HTTP request (method, path, status, request-id).
-# Defaults to false in production.
+# "request received" and "request completed" are written at INFO either way.
+# When true, also mounts tower-http's own line per request, at DEBUG — add
+# tower_http=debug to filter above to see it. Defaults to false in production.
 #access_log = false
 
 # ----- security policy ---------------------------------------------------

@@ -692,6 +692,7 @@ pub async fn federated_start(
             // redirect; `emit_must_attempt` itself now reports its own
             // failure via `tracing::error!`, which the old fire-and-forget
             // `emit_audit_soon`/bare `audit::append` could not.
+            use tracing::Instrument as _;
             let db = app.db.clone();
             let at = app.clock.now();
             let provider_id = provider.id;
@@ -711,7 +712,7 @@ pub async fn federated_start(
                     attributes,
                 )
                 .await;
-            });
+            }.instrument(tracing::Span::current()));
             return Ok(Redirect::to("/admin/login?fed_error=discovery_origin").into_response());
         }
         Err(e) => {

@@ -94,7 +94,7 @@ pub async fn middleware(State(app): State<AppState>, req: Request, next: Next) -
     {
         let status = resp.status();
         let lang = crate::handlers::resolve_request_locale(&app, &headers).await;
-        let request_id = uuid::Uuid::new_v4().simple().to_string();
+        let request_id = crate::request_id::current();
         *resp.body_mut() = Body::from(sui_id_web::render_error(
             status.as_u16(),
             &request_id,

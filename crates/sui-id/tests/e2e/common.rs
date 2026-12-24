@@ -12,6 +12,8 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode, header};
 use base64ct::{Base64UrlUnpadded, Encoding};
 use sha2::{Digest, Sha256};
+use std::io::Write;
+use std::sync::{Arc, Mutex, OnceLock};
 use sui_id::config::{Config, LogConfig, ServerConfig, StorageConfig, TokensConfig};
 use sui_id::{AppState, build_router};
 use sui_id_core::actor::{Actor, AdminActor};
@@ -1164,4 +1166,106 @@ pub async fn a_code_no_window_accepts(state: &AppState, secret: &[u8]) -> String
         .find(|c| !accepted.contains(c))
         .map(|c| format!("{c:06}"))
         .expect("four accepted codes cannot cover ten candidates")
+}
+
+/// The `X-Request-Id` a response carries — every response has one,
+/// whether the caller sent its own or the server generated one. Use
+/// this to pick a request's own lines out of [`Captured`]'s shared
+/// sink (RFC 109 D5).
+pub(super) fn request_id_of(headers: &axum::http::HeaderMap) -> String {
+    headers
+        .get("x-request-id")
+        .and_then(|v| v.to_str().ok())
+        .expect("every response carries X-Request-Id")
+        .to_owned()
+}
+
+static CAPTURE_SINK: OnceLock<Arc<Mutex<Vec<u8>>>> = OnceLock::new();
+
+#[derive(Clone, Copy, Default)]
+struct CaptureWriter;
+
+impl Write for CaptureWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if let Some(sink) = CAPTURE_SINK.get() {
+            sink.lock().expect("lock").extend_from_slice(buf);
+        }
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Captures every `TRACE`-level event emitted anywhere in the process —
+/// any thread, any task — from the moment [`Captured::install`] is
+/// called (RFC 109 D5).
+///
+/// One subscriber is installed as the process's global default, once
+/// per binary (`OnceLock`), rather than the per-test
+/// `tracing::subscriber::set_default` pattern this replaces. That
+/// pattern needed a `tracing::callsite::rebuild_interest_cache()` call
+/// (and, run alongside a sibling test doing the same, sometimes a retry
+/// loop) every time, because the interest-cache decision for a given
+/// callsite could be cached against whichever test's own,
+/// differently-scoped subscriber happened to compute it first. With
+/// only one subscriber, ever, installed before any test's first line,
+/// that race cannot happen, and no retry is needed.
+///
+/// It also replaces an earlier, thread-local-scoped version of this
+/// same idea: that one swapped a thread-local sink in and out around
+/// each guard, so it saw only its own thread's lines — missing a
+/// `spawn_blocking` worker's lines, and anything scheduled onto another
+/// worker thread by a multi-thread runtime. This one sink, written by
+/// every thread unconditionally, has neither limit; because many
+/// tests' lines land in the one shared sink, a line is best picked out
+/// by the request ID the test itself sent, not by assuming every line
+/// since `install()` is this test's own.
+pub(super) struct Captured {
+    mark: usize,
+}
+
+impl Captured {
+    pub(super) fn install() -> Self {
+        static INSTALLED: OnceLock<()> = OnceLock::new();
+        INSTALLED.get_or_init(|| {
+            CAPTURE_SINK
+                .set(Arc::new(Mutex::new(Vec::new())))
+                .expect("set once");
+            let subscriber = tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_max_level(tracing::Level::TRACE)
+                .with_writer(|| CaptureWriter)
+                .finish();
+            // `set_global_default` can only succeed once per process; an
+            // `Err` here means something else installed a global default
+            // first, which this helper treats the same as success (there
+            // is nothing left for it to do either way).
+            let _ = tracing::subscriber::set_global_default(subscriber);
+            tracing::callsite::rebuild_interest_cache();
+        });
+        let mark = CAPTURE_SINK
+            .get()
+            .expect("installed above")
+            .lock()
+            .expect("lock")
+            .len();
+        Self { mark }
+    }
+
+    /// Everything written to the shared sink since this guard was made.
+    pub(super) fn contents(&self) -> String {
+        let buf = CAPTURE_SINK.get().expect("installed").lock().expect("lock");
+        String::from_utf8_lossy(&buf[self.mark..]).into_owned()
+    }
+
+    /// Only the lines carrying this id — a test's own, picked out of
+    /// whatever else landed in the shared sink meanwhile.
+    pub(super) fn lines_for(&self, id: &str) -> Vec<String> {
+        self.contents()
+            .lines()
+            .filter(|l| l.contains(id))
+            .map(str::to_owned)
+            .collect()
+    }
 }

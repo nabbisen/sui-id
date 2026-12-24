@@ -9,7 +9,7 @@ use super::common::*;
 use super::r102_stage1::sign_in;
 use super::r102_stage7::SteppingClock;
 use super::r103_stage1::{
-    Captured, NEW_PASSWORD, Resp, complete, events, exec, get, is_invalid_link_page, send,
+    NEW_PASSWORD, Resp, complete, events, exec, get, is_invalid_link_page, send,
 };
 use super::r103_stage3::{Admin, admin, stepped_up, target_user};
 use axum::body::Body;
@@ -698,15 +698,7 @@ async fn r103_s4_each_refusal_has_its_own_message_and_writes_nothing() {
 async fn r103_s4_the_sixth_issuance_in_an_hour_is_refused_and_logged_at_warn_without_the_token() {
     let a = admin().await;
     let bob = target_user(&a, "bob").await;
-    let captured = Captured::default();
-    let writer = captured.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_max_level(tracing::Level::TRACE)
-        .with_writer(move || writer.clone())
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
-    tracing::callsite::rebuild_interest_cache();
+    let captured = Captured::install();
 
     let mut tokens = Vec::new();
     for i in 0..5 {
@@ -714,18 +706,23 @@ async fn r103_s4_the_sixth_issuance_in_an_hour_is_refused_and_logged_at_warn_wit
         assert_eq!(r.status, StatusCode::OK, "issuance {i}");
         tokens.push(token_on_page(&r.body));
     }
-    tracing::callsite::rebuild_interest_cache();
     let sixth = issue(&a, bob).await;
     assert_eq!(sixth.status, StatusCode::TOO_MANY_REQUESTS);
     assert!(shows(&sixth.body, |t| t.recovery_refused_throttled));
     assert!(!sixth.body.contains("/reset-password#t="));
     assert_eq!(events(&a.state, "user.recovery_link.issued").await, 5);
 
-    let logged = String::from_utf8_lossy(&captured.0.lock().expect("lock")).into_owned();
-    let line = logged
+    let logged = captured.contents();
+    // Filtered to the sixth (refused) request's own id for the `.find()`
+    // below: the shared sink (RFC 109 D5) also holds whatever a sibling
+    // test running at the same time wrote.
+    let mine = captured
+        .lines_for(&request_id_of(&sixth.headers))
+        .join("\n");
+    let line = mine
         .lines()
         .find(|l| l.contains("recovery link refused: the hourly limit was reached"))
-        .unwrap_or_else(|| panic!("no warn line for the throttle:\n{logged}"));
+        .unwrap_or_else(|| panic!("no warn line for the throttle:\n{mine}"));
     assert!(line.contains(" WARN "), "{line}");
     assert!(line.contains("request_id="), "{line}");
     assert!(line.contains("U37"), "{line}");
@@ -748,15 +745,7 @@ async fn r103_s4_the_token_is_in_no_log_line_at_any_level_and_in_no_request_uri(
     a.state.config = std::sync::Arc::new(config);
     let bob = target_user(&a, "bob").await;
 
-    let captured = Captured::default();
-    let writer = captured.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_max_level(tracing::Level::TRACE)
-        .with_writer(move || writer.clone())
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
-    tracing::callsite::rebuild_interest_cache();
+    let captured = Captured::install();
 
     let confirm = get_as(&a, &format!("/admin/users/{bob}/recovery-link-confirm")).await;
     assert_eq!(confirm.status, StatusCode::OK);
@@ -767,11 +756,10 @@ async fn r103_s4_the_token_is_in_no_log_line_at_any_level_and_in_no_request_uri(
     assert_eq!(page.status, StatusCode::OK);
     let done = complete(&a.state, &token).await;
     assert!(done.completed());
-    tracing::callsite::rebuild_interest_cache();
     let replay = complete(&a.state, &token).await;
     assert_eq!(replay.status, StatusCode::BAD_REQUEST);
 
-    let logged = String::from_utf8_lossy(&captured.0.lock().expect("lock")).into_owned();
+    let logged = captured.contents();
     assert!(
         logged.contains(&format!("uri=/admin/users/{bob}/recovery-link")),
         "the access log is active and saw the issuance:\n{logged}"

@@ -46,6 +46,10 @@ and `latency_ms`). Anything that happens in between — security
 events, internal warnings — picks up the same request_id from the
 ambient span.
 
+A person reporting an error can quote the ID shown on the error page;
+it is this request's own ID, so it finds that request's lines in the
+log.
+
 To correlate across a reverse proxy, configure the proxy to
 generate or forward an `X-Request-Id`. Caddy:
 
@@ -62,8 +66,10 @@ proxy_set_header X-Request-Id $request_id;
 ### Security events
 
 A small number of events are *security-relevant*. The `audit_log`
-table is their record: none of them is written to the application log,
-so query the table rather than filtering log output.
+table is their record. Most of them are not written to the application
+log at all; the account e-mail events (password reset, e-mail change
+and verification) are the exception, each writing its own `tracing`
+line too. Query the table rather than filtering log output.
 
 Every canonical event name, what it means, and its note fields are in the
 [audit event reference](../../reference/audit-events.md) — this page

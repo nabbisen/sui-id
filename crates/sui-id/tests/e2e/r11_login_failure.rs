@@ -13,8 +13,6 @@
 use super::common::*;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
-use std::io::Write;
-use std::sync::{Arc, Mutex};
 use sui_id::{AppState, build_router};
 use sui_id_shared::ids::UserId;
 use sui_id_store::metrics::{Metrics, signin_result};
@@ -43,7 +41,7 @@ async fn post_login(
     state: &AppState,
     username: &str,
     password: &str,
-) -> (StatusCode, Vec<u8>, bool) {
+) -> (StatusCode, Vec<u8>, bool, String) {
     let router = build_router(state.clone());
     let body = format!(
         "username={}&password={}&next=",
@@ -59,8 +57,9 @@ async fn post_login(
     let resp = router.oneshot(req).await.expect("login");
     let status = resp.status();
     let has_session = extract_set_cookie(resp.headers(), "sui_id_session").is_some();
+    let request_id = request_id_of(resp.headers());
     let bytes = read_body(resp.into_body()).await;
-    (status, bytes, has_session)
+    (status, bytes, has_session, request_id)
 }
 
 /// A local user with a password, optionally disabled or locked.
@@ -148,7 +147,7 @@ async fn r11_1a_audit_outage_known_user_wrong_password() {
     // Control: with the audit log working, a wrong password is counted.
     let control = test_app();
     complete_setup_and_login(&control).await;
-    let (status, _, _) = post_login(&control, USERNAME, WRONG).await;
+    let (status, _, _, _) = post_login(&control, USERNAME, WRONG).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(failed_login_count(&control, USERNAME).await, 1);
 
@@ -161,8 +160,8 @@ async fn r11_1a_audit_outage_known_user_wrong_password() {
     complete_setup_and_login_without_second_factor(&state).await;
     break_audit_log(&state).await;
 
-    let (unknown_status, unknown_body, _) = post_login(&state, "nobody-here", WRONG).await;
-    let (known_status, known_body, _) = post_login(&state, USERNAME, WRONG).await;
+    let (unknown_status, unknown_body, _, _) = post_login(&state, "nobody-here", WRONG).await;
+    let (known_status, known_body, _, _) = post_login(&state, USERNAME, WRONG).await;
     assert_eq!(unknown_status, StatusCode::UNAUTHORIZED);
     assert_eq!(known_status, StatusCode::UNAUTHORIZED);
     assert_eq!(
@@ -177,7 +176,7 @@ async fn r11_1a_audit_outage_known_user_wrong_password() {
 
     // RFC 102 L01: no unaudited session. A correct password gets the
     // uniform failure, and is not counted as a wrong one (A9).
-    let (ok_status, ok_body, has_session) = post_login(&state, USERNAME, PASSWORD).await;
+    let (ok_status, ok_body, has_session, _) = post_login(&state, USERNAME, PASSWORD).await;
     assert_eq!(ok_status, StatusCode::UNAUTHORIZED);
     assert!(
         !has_session,
@@ -189,55 +188,27 @@ async fn r11_1a_audit_outage_known_user_wrong_password() {
 
 // ── 1b ────────────────────────────────────────────────────────────────
 
-#[derive(Clone, Default)]
-struct Captured(Arc<Mutex<Vec<u8>>>);
-
-impl Write for Captured {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().expect("lock").extend_from_slice(buf);
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-impl Captured {
-    fn text(&self) -> String {
-        String::from_utf8_lossy(&self.0.lock().expect("lock")).into_owned()
-    }
-    fn clear(&self) {
-        self.0.lock().expect("lock").clear();
-    }
-}
-
 #[tokio::test]
 async fn r11_1b_non_credential_failure_is_logged_without_password() {
     let state = test_app();
     complete_setup_and_login(&state).await;
     break_audit_log(&state).await;
 
-    let captured = Captured::default();
-    let writer = captured.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_max_level(tracing::Level::INFO)
-        .with_writer(move || writer.clone())
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
+    let captured = Captured::install();
 
     // Ordinary credential failure: no error line.
-    post_login(&state, "nobody-here", WRONG).await;
-    let ordinary = captured.text();
+    let (_, _, _, ordinary_rid) = post_login(&state, "nobody-here", WRONG).await;
+    // Filtered to this request's own id: the shared sink (RFC 109 D5)
+    // also holds whatever a sibling test running at the same time wrote.
+    let ordinary = captured.lines_for(&ordinary_rid).join("\n");
     assert!(
         !ordinary.contains("other than invalid credentials"),
         "an ordinary credential failure must not be logged as an error:\n{ordinary}"
     );
-    captured.clear();
 
     // Store failure from U22: one error line, carrying the request id.
-    post_login(&state, USERNAME, WRONG).await;
-    let logged = captured.text();
+    let (_, _, _, rid) = post_login(&state, USERNAME, WRONG).await;
+    let logged = captured.lines_for(&rid).join("\n");
     let line = logged
         .lines()
         .find(|l| l.contains("other than invalid credentials"))
@@ -305,7 +276,7 @@ async fn r11_1c_every_failure_branch_is_identical() {
     let mut reference: Option<(StatusCode, Vec<u8>)> = None;
     for (name, app, user, pw) in branches {
         let before = wrong_password_count(app);
-        let (status, body, has_session) = post_login(app, user, pw).await;
+        let (status, body, has_session, _) = post_login(app, user, pw).await;
         let after = wrong_password_count(app);
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{name}: status");
         assert!(!has_session, "{name}: no session cookie");
@@ -344,20 +315,15 @@ async fn r11_1d_the_failure_append_itself_is_logged() {
     complete_setup_and_login(&state).await;
     break_audit_log(&state).await;
 
-    let captured = Captured::default();
-    let writer = captured.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_max_level(tracing::Level::INFO)
-        .with_writer(move || writer.clone())
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
+    let captured = Captured::install();
 
-    let (status, _, has_session) = post_login(&state, "nobody-here", WRONG).await;
+    let (status, _, has_session, rid) = post_login(&state, "nobody-here", WRONG).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "the denial is unchanged");
     assert!(!has_session);
 
-    let logged = captured.text();
+    // Filtered to this request's own id: the shared sink (RFC 109 D5)
+    // also holds whatever a sibling test running at the same time wrote.
+    let logged = captured.lines_for(&rid).join("\n");
     let line = logged
         .lines()
         .find(|l| l.contains("best-effort audit append failed"))

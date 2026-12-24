@@ -614,8 +614,10 @@ admin/management endpoints:
 ```
 
 The `request_id` is the value to mention when filing an operator support
-ticket: it correlates to a specific log line on the server side without
-exposing the underlying cause to the caller.
+ticket: it is the value of the `X-Request-Id` header, and it is on every
+log line of that request. The RFC 6749 errors at `/token` and
+`/authorize` have no `request_id` field in their body — use the
+`X-Request-Id` response header there instead.
 
 ## What sui-id does not do (yet)
 

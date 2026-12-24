@@ -10,8 +10,7 @@ use super::federation_fail_closed::{
 };
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
-use std::io::Write;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use sui_id::{AppState, build_router};
 use sui_id_shared::ids::{SessionId, UserId};
 use sui_id_store::user_source::InMemoryUserSource;
@@ -48,6 +47,7 @@ struct Login {
     status: StatusCode,
     session: Option<String>,
     body: Vec<u8>,
+    request_id: String,
 }
 
 async fn login(state: &AppState, username: &str, password: &str, next: &str) -> Login {
@@ -67,10 +67,12 @@ async fn login(state: &AppState, username: &str, password: &str, next: &str) -> 
         )
         .await
         .expect("login");
+    let request_id = request_id_of(resp.headers());
     Login {
         status: resp.status(),
         session: extract_set_cookie(resp.headers(), "sui_id_session").filter(|v| !v.is_empty()),
         body: read_body(resp.into_body()).await.to_vec(),
+        request_id,
     }
 }
 
@@ -154,36 +156,6 @@ async fn break_audit_log(state: &AppState) {
     .await;
 }
 
-#[derive(Clone, Default)]
-struct Captured(Arc<Mutex<Vec<u8>>>);
-
-impl Write for Captured {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().expect("lock").extend_from_slice(buf);
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-fn capture() -> (Captured, tracing::subscriber::DefaultGuard) {
-    let captured = Captured::default();
-    let writer = captured.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_max_level(tracing::Level::INFO)
-        .with_writer(move || writer.clone())
-        .finish();
-    let guard = tracing::subscriber::set_default(subscriber);
-    tracing::callsite::rebuild_interest_cache();
-    (captured, guard)
-}
-
-fn logged(captured: &Captured) -> String {
-    String::from_utf8_lossy(&captured.0.lock().expect("lock")).into_owned()
-}
-
 // ── L03 ──────────────────────────────────────────────────────────────
 
 #[tokio::test]
@@ -256,19 +228,9 @@ async fn r102_l03_append_failure_commits_nothing_and_looks_like_any_failure() {
     let state = directory_app().await;
     let sessions_before = scalar(&state, "SELECT COUNT(*) FROM sessions".into()).await;
     break_audit_log(&state).await;
-    let (captured, _guard) = capture();
+    let captured = Captured::install();
     let unknown = login(&state, "nobody-here", "wrong-password-x", "/me/security").await;
-    // The refused sign-in writes nothing, so it can be repeated until the
-    // capturing subscriber has seen its line: tests running in parallel
-    // without a subscriber can race tracing's callsite interest cache.
-    let mut r = login(&state, "bob", BOB_PW, "/me/security").await;
-    for _ in 0..4 {
-        if logged(&captured).contains("other than invalid credentials") {
-            break;
-        }
-        tracing::callsite::rebuild_interest_cache();
-        r = login(&state, "bob", BOB_PW, "/me/security").await;
-    }
+    let r = login(&state, "bob", BOB_PW, "/me/security").await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
     assert!(r.session.is_none());
     assert_eq!(r.body, unknown.body, "the uniform 401 body");
@@ -278,7 +240,9 @@ async fn r102_l03_append_failure_commits_nothing_and_looks_like_any_failure() {
         sessions_before,
         "no session"
     );
-    let log = logged(&captured);
+    // Filtered to this request's own id: the shared sink (RFC 109 D5)
+    // also holds whatever a sibling test running at the same time wrote.
+    let log = captured.lines_for(&r.request_id).join("\n");
     let line = log
         .lines()
         .find(|l| l.contains("other than invalid credentials"))
@@ -524,22 +488,12 @@ async fn r102_l04_federated_sign_in_commits_session_event_and_last_login() {
     );
 }
 
-// Current-thread runtime: the handler runs on this thread, so the
-// thread-local capturing subscriber sees its log line.
 #[tokio::test]
 async fn r102_l04_append_failure_commits_nothing_and_redirects_uniformly() {
     let (state, user, nonce_slot) = federation_app().await;
     break_audit_log(&state).await;
-    let (captured, _guard) = capture();
-    // Repeatable for the same reason as the L03 case: nothing is written.
-    let mut o = federated_signin(&state, &nonce_slot).await;
-    for _ in 0..4 {
-        if logged(&captured).contains("federation: sign-in transaction failed") {
-            break;
-        }
-        tracing::callsite::rebuild_interest_cache();
-        o = federated_signin(&state, &nonce_slot).await;
-    }
+    let captured = Captured::install();
+    let o = federated_signin(&state, &nonce_slot).await;
     assert!(o.status.is_redirection());
     assert_eq!(o.location, "/admin/login?fed_error=signin_failed");
     assert!(o.session_cookie.is_none());
@@ -554,7 +508,9 @@ async fn r102_l04_append_failure_commits_nothing_and_redirects_uniformly() {
         1,
         "last_login_at unchanged"
     );
-    let log = logged(&captured);
+    // Filtered to this request's own id: the shared sink (RFC 109 D5)
+    // also holds whatever a sibling test running at the same time wrote.
+    let log = captured.lines_for(&request_id_of(&o.headers)).join("\n");
     let line = log
         .lines()
         .find(|l| l.contains("federation: sign-in transaction failed"))
