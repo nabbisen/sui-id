@@ -15,7 +15,7 @@ gate.
 
 ---
 
-## Now, 2026-12-23
+## Now, 2026-12-24
 
 - **Released:** `0.100.0`, published 2026-12-22 ([record](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-released-2026-12-23.md)). Its scope is the [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md)'s.
 - **Next:** `0.101.0`, decided 2026-12-23 ([scope](rfcs/handoffs/108-client-confirm-screens/cycle-and-0.101.0-scope-2026-12-23.md)): every control sui-id offers works, a verified backup restores, and
@@ -26,6 +26,7 @@ gate.
 | **1. [RFC 108](rfcs/accepted/108-client-confirm-screens.md)**: what is offered, works | landed 2026-12-23 (`152b8e8a`), after [three fix rounds](rfcs/handoffs/108-client-confirm-screens/README.md) |
 | **2. [RFC 106](rfcs/accepted/106-backup-restore-hardening.md)**: a verified backup restores | [landed](rfcs/handoffs/106-backup-restore-hardening/0.101.0-stage-2-accepted-2026-12-24.md) 2026-12-24, after two fix rounds |
 | **3. [RFC 109](rfcs/accepted/109-request-id-span.md)**: one request, one ID | [dispatched](rfcs/handoffs/109-request-id-span/0.101.0-stage-3-dispatch-2026-12-24.md) 2026-12-24, with [every sign-in lasts 12 hours](rfcs/handoffs/102-authentication-fails-closed/0.101.0-session-length-2026-12-24.md) and [the "not saved" notice](rfcs/handoffs/108-client-confirm-screens/0.101.0-not-saved-notice-2026-12-24.md) (decided 2026-12-24) |
+| **4, proposed. [Closure repairs](rfcs/handoffs/144-legible-to-older-eyes/0.101.0-closure-repairs-2026-12-24.md)**: two dead ends, two measured misses of RFC 144, the tests that missed them, and outdated words | written 2026-12-24; waits for a decision |
 
 What `0.100.0` carried:
 
@@ -41,7 +42,8 @@ What `0.100.0` carried:
 
 **Whose turn it is:**
 - **The implementation role's:** `0.101.0` stage 3.
-- **The architect's:** the closure assessments of RFCs 139, 140, 144 and 147.
+- **The architect's:** nothing due. RFCs [139](rfcs/handoffs/139-getting-started-leaves-its-warnings-elsewhere/closure-assessment-2026-12-24.md), [140](rfcs/handoffs/140-application-identity-the-operator-vouches-for/closure-assessment-2026-12-24.md), [144](rfcs/handoffs/144-legible-to-older-eyes/closure-assessment-2026-12-24.md) and [147](rfcs/handoffs/147-what-exists-can-be-found/closure-assessment-2026-12-24.md) were assessed 2026-12-24; none can close yet.
+- **Waiting for a decision:** whether stage 4 joins `0.101.0`.
 - **Decided:** P1 joined `0.100.0` on 2026-12-19
   ([dispatch](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-error-page-language-2026-12-19.md)). The setup wizard's first-run steps were decided as C on 2026-12-16
   ([record](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-rfc-155-option-c-2026-12-16.md)).
@@ -57,6 +59,7 @@ Versions are given only to a release whose scope is decided. The order below is 
 | **Cycle S** | RFC 009 stage 1: the database-neutral store, holding one tenant | Phase A | [three-themes plan](rfcs/handoffs/009-sql-backends/three-themes-plan-2026-11-28.md) §4 |
 | **Cycle T** | tenancy's core (RFC 025) | S; its own freeze exception, not yet granted | [three-themes plan](rfcs/handoffs/009-sql-backends/three-themes-plan-2026-11-28.md) §4 |
 | **Cycles U and V** | PostgreSQL (RFC 009 stage 3), then the operator's side (stage 4), in one release | T | [three-themes plan](rfcs/handoffs/009-sql-backends/three-themes-plan-2026-11-28.md) §4, §7 |
+| **RFC 140 stage 2** | an app's logo, uploaded by an administrator | the feature freeze: it is a new capability, with no exception granted | [assessment](rfcs/handoffs/140-application-identity-the-operator-vouches-for/closure-assessment-2026-12-24.md) |
 | **M6** | release-assurance closure and soak entry | M5 | [RFC 099](rfcs/proposed/099-operational-hardening-soak-readiness.md) |
 | **M7** | the real-environment soak | M6 | [history](docs/roadmap-history.md), *M7 soak workload and reset rules* |
 

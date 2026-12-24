@@ -1,7 +1,7 @@
 # RFC 147 — handoff
 
 **RFC.** [`../../accepted/147-what-exists-can-be-found.md`](../../accepted/147-what-exists-can-be-found.md)
-**Status.** **Accepted 2026-11-15** ([design review record](design-review-2026-11-15.md)). Not yet dispatched: its build is scheduled in the ROADMAP's cycles N–P, authorized 2026-11-15.
+**Status.** **Accepted 2026-11-15** ([design review record](design-review-2026-11-15.md)). Built in `0.92.0`. [Assessed for closure 2026-12-24](closure-assessment-2026-12-24.md): it closes when three of its tests are widened.
 
 ## Where it came from
 

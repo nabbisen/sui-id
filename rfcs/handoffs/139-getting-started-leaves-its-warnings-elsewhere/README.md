@@ -8,12 +8,12 @@ Documentation only. No code, no schema, no crate's public surface. The one code
 defect the review found belongs to [RFC 107](../../done/107-cli-help-completeness.md)
 and is a non-goal here.
 
-**Updated 2026-10-14.** One dispatch open.
+**Updated 2026-12-24.** The dispatch below landed on 2026-10-15 (`d6563739`). [Assessed for closure](closure-assessment-2026-12-24.md): two steps and one picture are out of date, so the RFC stays open.
 
-### Dispatched and open
+### Dispatched
 
 - [`the-newcomers-path-2026-10-14.md`](the-newcomers-path-2026-10-14.md) —
-  **DISPATCHED, this is the open work.** The five decisions D1–D5: one maturity
+  landed 2026-10-15. The five decisions D1–D5: one maturity
   statement with two pointers, prerequisites on both install commands, no
   instruction into a permission error, a worked first-client example to end the
   page, and the two screenshots. **D4 first** — it is the gap; the other four

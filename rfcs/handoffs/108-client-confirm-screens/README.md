@@ -5,6 +5,7 @@
 
 | `0.101.0` record | What it is |
 |---|---|
+| [Two dead ends found after stage 1](../144-legible-to-older-eyes/0.101.0-closure-repairs-2026-12-24.md) (part B) | proposed 2026-12-24 for a stage 4, not due yet |
 | Stage 1 | **landed 2026-12-23 as `152b8e8a`** |
 | [The sign-in page says when a form was not saved](0.101.0-not-saved-notice-2026-12-24.md) | decided 2026-12-24; with `0.101.0` stage 3, not due yet |
 | [Stage 1 check, one test left](0.101.0-stage-1-check-3-2026-12-23.md) | returned and checked 2026-12-23 |
