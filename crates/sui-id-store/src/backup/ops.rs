@@ -76,7 +76,7 @@ use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce};
 use getrandom;
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 const ENTRY_MANIFEST: &str = "MANIFEST.json";
@@ -138,7 +138,12 @@ pub fn run_backup(
     };
 
     // Step 1: snapshot via VACUUM INTO, into a staging area with mode 0700.
+    // `create_snapshot_file` creates the destination empty, at mode 0600,
+    // before `VACUUM INTO` ever writes to it — `VACUUM INTO` keeps a
+    // pre-existing file's own mode, so there is no later `set_permissions`
+    // call to forget (fix round 1, H1).
     let staged = StagedFile::new(ENTRY_DB)?;
+    create_snapshot_file(staged.path())?;
     {
         let conn = rusqlite::Connection::open(db_path).map_err(BackupError::OpenSourceDatabase)?;
         let target = staged
@@ -149,10 +154,6 @@ pub fn run_backup(
         conn.execute_batch(&format!("VACUUM INTO '{quoted}'"))
             .map_err(BackupError::VacuumInto)?;
     }
-    // `VACUUM INTO` creates the file itself, so its mode cannot be chosen at
-    // creation (unlike the files this module writes itself); set it here.
-    std::fs::set_permissions(staged.path(), std::fs::Permissions::from_mode(0o600))
-        .map_err(BackupError::StageSnapshot)?;
     let db_bytes = std::fs::read(staged.path()).map_err(BackupError::ReadSnapshot)?;
 
     // Step 2: read schema_version from the snapshot for the manifest, with the
@@ -1249,8 +1250,12 @@ impl StagedFile {
 
 impl Drop for StagedFile {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-        let _ = std::fs::remove_dir(&self.dir);
+        // Fix round 1, H2: opening the staged copy can leave its own
+        // `-wal`/`-shm` beside it (measured: `verify` on a WAL-mode
+        // database). `remove_dir` would refuse a directory that is not
+        // empty and leave all of it behind; remove it with whatever is
+        // in it.
+        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

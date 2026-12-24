@@ -784,7 +784,7 @@ mod tests_inner {
 /// RFC 106 fix round 1, F6: moved from `ops.rs`, where G21 (inline test
 /// placement) refused it.
 mod staging_mode_tests {
-    use super::ops::{StagedFile, tempfile_dir, write_staged};
+    use super::ops::{StagedFile, create_snapshot_file, tempfile_dir, write_staged};
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
 
@@ -839,5 +839,40 @@ mod staging_mode_tests {
             !dir.exists(),
             "an early return before any write still cleans up"
         );
+    }
+
+    /// Fix round 1, H3: the existing tests above hold `write_staged`, the
+    /// helper — but `backup create`'s own snapshot goes through
+    /// `create_snapshot_file` instead (H1: pre-created empty, at mode
+    /// `0600`, so `VACUUM INTO` keeps that mode rather than needing a
+    /// later `set_permissions`). This holds the function `run_backup`
+    /// actually calls, not only `write_staged`.
+    #[test]
+    fn create_snapshot_file_is_mode_0600_while_it_exists() {
+        let staged = StagedFile::new("probe.sqlite").unwrap();
+        create_snapshot_file(staged.path()).unwrap();
+        assert_eq!(mode_of(staged.path()), 0o600);
+    }
+
+    /// Fix round 1, H2: a sidecar left beside the staged copy (what a
+    /// WAL-mode database leaves when `verify`/`restore` open it for a
+    /// check) must not survive the guard either.
+    #[test]
+    fn staged_file_drop_removes_a_sidecar_left_beside_it() {
+        let dir;
+        let sidecar;
+        {
+            let staged = StagedFile::new("probe.sqlite").unwrap();
+            write_staged(staged.path(), b"hello").unwrap();
+            sidecar = staged.path().with_extension("sqlite-wal");
+            std::fs::write(&sidecar, b"wal content").unwrap();
+            dir = staged.dir.clone();
+        }
+        assert!(
+            !sidecar.exists(),
+            "a sidecar beside the staged copy must be gone once its guard drops, \
+             the same as the copy itself"
+        );
+        assert!(!dir.exists(), "the staging directory must be gone too");
     }
 }
