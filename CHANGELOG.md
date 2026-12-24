@@ -14,7 +14,8 @@ that could not run is now recorded as such; a stored SMTP error text is shortene
 boundary; `backup verify` and `backup restore` now run the same checks, in the same order, so a
 backup that verifies also restores, and one that fails to verify is never installed; restoring
 right after a crash no longer corrupts the restored database; a failed write or directory sync
-during a backup or restore is now an error instead of being silently ignored.
+during a backup or restore is now an error instead of being silently ignored; every refusal that
+means the backup's own content cannot be trusted now says so in one form, for both commands.
 **Changed:** a signed-out visit to a bare `/` or an unauthenticated redirect now carries the page
 you asked for back to you; "admin console" and "two-factor authentication" are each named the same
 way everywhere; the 403 page and every unmatched or malformed request now answer truthfully for
@@ -72,13 +73,25 @@ mode 0700.
 - **A failed write or directory sync during `backup create` or `backup restore` is now an error.**
   Before, `sync_all()`'s result was discarded, and neither command ever synced the directory it
   wrote into — both could report success with data that was never durable. A partial file left by
-  a failed `backup create` is now removed, so it does not block the next attempt (RFC 106 D4).
+  a failed `backup create` is now removed, so it does not block the next attempt; `backup create
+  --to` with a bare file name (no directory part) now syncs the current directory too, rather than
+  skipping that sync entirely; and a `restore` that staged a database before failing to stage the
+  key now removes the database it already staged, rather than leaving it beside the destination
+  (RFC 106 D4).
 - **A directory that cannot be created during a backup or restore now names the directory and the
   system's own reason**, rather than surfacing as an unrelated "creating temp file" error naming
   the wrong path (RFC 106 D5).
-- **`--key-to-file` naming the restore's own database or key file is now refused**, even with
-  `--force` — before, staging both under the same name could have had one replace the other (RFC
-  106 commit 2).
+- **The restore's own database and key file are refused as `--key-to-file`'s target even when it is
+  spelled differently from either, and a configuration that names the same file for both is refused
+  too, not only when `--key-to-file` is given** — before, the key was written over the restored
+  database (RFC 106 commit 2, fix round 1 F1).
+- **Every refusal that means the backup's own content cannot be trusted — a database that cannot be
+  opened or read, a failed integrity check, or an archive that is empty, cut off or malformed — now
+  says so in one form, in both commands**: *"This backup is damaged: \<what was found>. Try an
+  earlier backup."* Before, some of these (a corrupt database, in particular) surfaced as a bare
+  SQLite error with no indication of what to do about it (RFC 106 D7, fix round 1 F5).
+- **A restore's refusal is no longer printed twice** — once as the message, once again under
+  *Caused by* (RFC 106 fix round 1 F3).
 - Removed a check for a mismatched encrypted-envelope magic that could never be reached — the only
   caller already compares the same bytes beforehand (RFC 106 D6).
 

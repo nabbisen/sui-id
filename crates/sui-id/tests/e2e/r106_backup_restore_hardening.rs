@@ -1,7 +1,7 @@
 //! RFC 106 stage 2: `verify` and `restore` share one set of checks (D1),
 //! nothing real is replaced until everything is staged and synced (D2-D4),
 //! and every refusal says what was found (D7). RFC 106 §4 (R1-R5) is the
-//! closure list this file holds.
+//! closure list this file holds. Fix round 1 (F1-F8) is below R5.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -875,6 +875,13 @@ fn r4_restore_wal_dir_sync_failure_is_reported() {
         stderr.contains("interrupted") || stderr.contains("resumes"),
         "a failure past staging is 'partially replaced', not 'nothing was changed': {stderr}"
     );
+    // Fix round 1, F8: `restore.wal_dir`, `restore.db_dir` and
+    // `restore.key_dir` all sync the same directory in this fixture
+    // (every target is a sibling under `t.path()`), so the "syncing"
+    // check above would pass the same way if a different one of the
+    // three had fired instead. The failpoint's own text names the point
+    // it fired at; assert that, not only that *a* sync failed.
+    assert!(stderr.contains("restore.wal_dir"), "{stderr}");
     assert_no_leftover_staging_dir(pid);
 }
 
@@ -900,6 +907,8 @@ fn r4_restore_db_dir_sync_failure_is_reported() {
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("syncing"), "{stderr}");
+    // Fix round 1, F8: see `r4_restore_wal_dir_sync_failure_is_reported`.
+    assert!(stderr.contains("restore.db_dir"), "{stderr}");
     assert_no_leftover_staging_dir(pid);
 }
 
@@ -925,6 +934,8 @@ fn r4_restore_key_dir_sync_failure_is_reported() {
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("syncing"), "{stderr}");
+    // Fix round 1, F8: see `r4_restore_wal_dir_sync_failure_is_reported`.
+    assert!(stderr.contains("restore.key_dir"), "{stderr}");
     assert_no_leftover_staging_dir(pid);
 }
 
@@ -958,6 +969,15 @@ fn r4_restore_stage_key_sync_failure_is_reported() {
     assert!(
         !dst_db.exists(),
         "nothing was changed: the db is only staged, never committed"
+    );
+    // Fix round 1, F2: the database was already staged (beside `dst_db`,
+    // as `dst.sqlite.restoring`) before this failpoint fired on the key.
+    // Before the fix, nothing removed it on this path: a staged database
+    // on a disk that is already full stayed there.
+    assert!(
+        !dst_db.with_file_name("dst.sqlite.restoring").exists(),
+        "the database already staged before the key's own staging failed \
+         must not be left behind"
     );
     assert_no_leftover_staging_dir(pid);
 }
@@ -1299,5 +1319,184 @@ fn trap_wal_must_be_removed_before_the_database_is_committed() {
         !wal_path(&dst_db).exists(),
         "D3: the old -wal must be removed before the database is committed, \
          not left to coexist with the new one even for an instant"
+    );
+}
+
+// ===================================================== fix round 1 ===
+//
+// F1-F8 against the stage-2 check (`0.101.0-stage-2-check-2026-12-24.md`).
+// F6's two halves (G21, the unused `point` parameter) and most of F2-F4
+// (the prototype's `Staged`/`same_target`/`dir_of`) are code fixes with no
+// test of their own beyond what already holds; this section is the new
+// test coverage F8 asks for.
+
+#[test]
+fn f1_key_to_file_spelled_another_way_is_still_refused() {
+    let t = tempfile::tempdir().unwrap();
+    let (_src, a) = env_key_backup(t.path());
+    let dst_dir = t.path().join("dst");
+    std::fs::create_dir_all(&dst_dir).unwrap();
+    let dst_db = dst_dir.join("sui-id.sqlite");
+    let dst_key = dst_dir.join("sui-id.key");
+    let dst_cfg = cfg(dst_db.clone(), dst_key);
+    // The same file as `dst_db`, spelled through `dst`'s own parent and
+    // back -- `Path`'s `PartialEq` does not normalize `..` away (unlike
+    // `.`, which it does), so `same_file`'s textual check sees a
+    // different path; the file does not exist yet, so there is no inode
+    // for its fallback to compare either. `same_target` resolves the
+    // parent directory through the real filesystem instead.
+    let spelled_another_way = dst_dir.join("..").join("dst").join("sui-id.sqlite");
+
+    let err = err_text(backup::run_restore(
+        &dst_cfg,
+        &a,
+        &RestoreOptions {
+            key_to_file: Some(spelled_another_way),
+            passphrase: Some(PASS.into()),
+            ..forced()
+        },
+    ));
+    assert!(err.contains("same file"), "{err}");
+    assert!(
+        err.contains("sui-id.sqlite"),
+        "the refusal names both paths: {err}"
+    );
+    assert!(!dst_db.exists(), "nothing was changed");
+}
+
+#[test]
+fn f1_a_configuration_naming_one_file_for_both_is_refused() {
+    let t = tempfile::tempdir().unwrap();
+    let (_src, a) = plain_backup(t.path());
+    let one_path = t.path().join("one-file");
+    let dst_cfg = cfg(one_path.clone(), one_path.clone());
+
+    let err = err_text(backup::run_restore(&dst_cfg, &a, &forced()));
+    assert!(err.contains("same file"), "{err}");
+    assert!(!one_path.exists(), "nothing was changed");
+}
+
+#[test]
+fn f3_a_refused_restores_message_is_not_also_printed_as_its_own_cause() {
+    let t = tempfile::tempdir().unwrap();
+    let (_cfg_path, archive) = bootstrap_and_backup(t.path());
+    bump_manifest_format_version(&archive, 99999);
+    let dst_db = t.path().join("dst.sqlite");
+    let dst_key = t.path().join("dst.key");
+    let dst_cfg = sample_config(t.path(), &dst_db, &dst_key);
+
+    let out = Command::new(BIN)
+        .args([
+            "backup",
+            "restore",
+            "--from",
+            archive.to_str().unwrap(),
+            "--config",
+        ])
+        .arg(&dst_cfg)
+        .output()
+        .expect("spawn sui-id");
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let occurrences = stderr.matches("format_version 99999 is newer").count();
+    assert_eq!(
+        occurrences, 1,
+        "the refusal's own text must not also be printed again as its own \
+         cause, under Caused by: {stderr}"
+    );
+}
+
+#[test]
+fn f4_backup_create_with_a_bare_to_still_syncs_the_current_directory() {
+    let t = tempfile::tempdir().unwrap();
+    let db = t.path().join("t.sqlite");
+    let key = t.path().join("t.key");
+    let cfg_path = sample_config(t.path(), &db, &key);
+    unlock_nobody(&cfg_path);
+
+    let out = Command::new(BIN)
+        .args(["backup", "create", "--to", "bare.tar", "--config"])
+        .arg(&cfg_path)
+        .env(FAILPOINT_VAR, "backup.dir")
+        .current_dir(t.path())
+        .output()
+        .expect("spawn sui-id");
+    assert!(
+        !out.status.success(),
+        "a bare --to (no directory part) must still sync its directory -- \
+         before the fix, the directory sync was skipped entirely for it, \
+         so this failpoint was never reached and the command exited 0"
+    );
+    assert!(
+        !t.path().join("bare.tar").exists(),
+        "the partial backup file must not be left in place"
+    );
+}
+
+#[test]
+fn f5_an_archive_cut_off_mid_entry_is_damage_in_one_form_for_both_commands() {
+    let t = tempfile::tempdir().unwrap();
+    let (_src, a) = plain_backup(t.path());
+    let bytes = std::fs::read(&a).unwrap();
+    std::fs::write(&a, &bytes[..bytes.len() / 2]).unwrap();
+
+    let restore_err = err_text(backup::run_restore(
+        &empty_target(t.path()),
+        &a,
+        &no_force(),
+    ));
+    let verify_err = err_text(backup::run_verify(&a, None));
+    for (name, e) in [("restore", &restore_err), ("verify", &verify_err)] {
+        assert!(e.contains("This backup is damaged"), "{name}: {e}");
+        assert!(e.contains("Try an earlier backup"), "{name}: {e}");
+    }
+}
+
+/// Fix round 1, F8: "the database's own version, with a manifest that
+/// lies, joins R1 and is given to both commands" -- `check_schema_version`
+/// (the database's *own* recorded version, read after staging) had no e2e
+/// row of its own; only `check_manifest_compatibility`'s cheaper check on
+/// the manifest's own claim did (`r1_manifest_schema_version_too_new...`
+/// above). `sui_meta` is the real table `sui-id-store`'s migrations module
+/// reads (`crate::migrations`, `META_KEY_SCHEMA_VERSION`); this writes it
+/// directly in a real, already-migrated database's own copy, with the
+/// manifest kept at its true (low) version -- the manifest lies by
+/// omission, not by being wrong about what it was told.
+#[test]
+fn r1_database_own_schema_version_too_new_with_a_lying_manifest_refused_by_both() {
+    let t = tempfile::tempdir().unwrap();
+    let (_src, a) = plain_backup(t.path());
+    let entries = read_tar_entries(&a);
+    let db_bytes = entries
+        .iter()
+        .find(|(n, _)| n == "sui-id.sqlite")
+        .unwrap()
+        .1
+        .clone();
+    let db_path = t.path().join("doctored.sqlite");
+    std::fs::write(&db_path, &db_bytes).unwrap();
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute(
+            "UPDATE sui_meta SET value = '9999999' WHERE key = 'schema_version'",
+            [],
+        )
+        .unwrap();
+    }
+    rewrite_entry(&a, "sui-id.sqlite", std::fs::read(&db_path).unwrap());
+
+    let restore_err = err_text(backup::run_restore(
+        &empty_target(t.path()),
+        &a,
+        &no_force(),
+    ));
+    let verify_err = err_text(backup::run_verify(&a, None));
+    assert!(
+        restore_err.contains("schema_version 9999999 is newer"),
+        "{restore_err}"
+    );
+    assert!(
+        verify_err.contains("schema_version 9999999 is newer"),
+        "{verify_err}"
     );
 }

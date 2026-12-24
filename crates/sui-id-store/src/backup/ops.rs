@@ -235,9 +235,7 @@ fn write_backup_file(dest: &Path, tar_buf: &[u8], passphrase: Option<&str>) -> R
         return Err(e);
     }
 
-    if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty())
-        && let Err(e) = sync_dir_checked(parent, "backup.dir")
-    {
+    if let Err(e) = sync_dir_checked(dir_of(dest), "backup.dir") {
         let _ = std::fs::remove_file(dest);
         return Err(e);
     }
@@ -262,8 +260,9 @@ pub fn run_restore(
     opts: &RestoreOptions,
 ) -> Result<RestoreReport> {
     let staged = stage_restore(db_path, key_file, src, opts)
-        .map_err(|e| BackupError::NothingWasChanged(Box::new(e)))?;
-    commit_restore(staged).map_err(|e| BackupError::PartiallyReplaced(Box::new(e)))
+        .map_err(|e| BackupError::NothingWasChanged(super::types::Unchanged(Box::new(e))))?;
+    commit_restore(staged)
+        .map_err(|e| BackupError::PartiallyReplaced(super::types::Interrupted(Box::new(e))))
 }
 
 /// What [`stage_restore`] leaves ready for [`commit_restore`]: the new
@@ -272,9 +271,9 @@ pub fn run_restore(
 /// been touched — a staged file lives under a name nothing else reads.
 struct StagedRestore {
     db_path: PathBuf,
-    staged_db: PathBuf,
+    staged_db: Staged,
     key_target: Option<PathBuf>,
-    staged_key: Option<PathBuf>,
+    staged_key: Option<Staged>,
     backup_key_origin: BackupKeyOrigin,
     key_fingerprint: String,
     sentinel_checked: bool,
@@ -362,6 +361,17 @@ fn stage_restore(
             }
         };
 
+    // Whatever the paths are called, the key must not land on the database.
+    // Judged here, where every directory exists and can be resolved.
+    if let Some(target) = &key_target
+        && same_target(target, db_path)
+    {
+        return Err(BackupError::SameTarget {
+            a: target.clone(),
+            b: db_path.to_path_buf(),
+        });
+    }
+
     // Step 2 (D2): stage the database, and the key if any, beside their
     // targets — written and synced.
     let staged_db = stage_bytes(db_path, &checked.db_bytes, "restore.stage_db")?;
@@ -400,9 +410,9 @@ fn commit_restore(s: StagedRestore) -> Result<RestoreReport> {
     // (d); held by
     // `restore_leaves_a_refusable_pair_if_interrupted_between_the_two_renames`
     // in the e2e suite).
-    commit_staged(&s.staged_db, &s.db_path, "restore.db_dir")?;
+    commit_staged(&s.staged_db.0, &s.db_path, "restore.db_dir")?;
     if let (Some(staged), Some(target)) = (&s.staged_key, &s.key_target) {
-        commit_staged(staged, target, "restore.key_dir")?;
+        commit_staged(&staged.0, target, "restore.key_dir")?;
     }
 
     Ok(RestoreReport {
@@ -473,7 +483,66 @@ struct Checked {
 /// Every staged read goes through one file: its directory is mode 0700
 /// and the file mode 0600, both removed when the guard drops, so an early
 /// return — any `?` below — still cleans up.
+///
+/// RFC 106 fix round 1, F5: every refusal this call (or anything it calls)
+/// raises about the archive's own content, rather than about this
+/// machine, is folded into [`BackupError::BackupDamaged`], so both
+/// commands say the same thing about it, in the same words.
 fn check_archive(
+    bytes: &[u8],
+    passphrase: Option<&str>,
+    key_to_judge: KeyToJudge,
+) -> Result<Checked> {
+    check_archive_inner(bytes, passphrase, key_to_judge).map_err(wrap_if_damaged)
+}
+
+/// `true` for a refusal that means the archive's own content cannot be
+/// trusted — never for one about this machine (a failed write of the
+/// temporary copy, or a destination that already exists) and never for
+/// one that already names its own next step (a format or schema version
+/// newer than this build, or a passphrase problem).
+fn is_damage(e: &BackupError) -> bool {
+    matches!(
+        e,
+        BackupError::OpenStagedSnapshot(_)
+            | BackupError::IntegrityCheckFailed(_)
+            | BackupError::TarEmpty
+            | BackupError::TarTruncatedEntry(_)
+            | BackupError::TarInvalidOctal
+            | BackupError::TarNameTooLong(_)
+            | BackupError::TarNameNotUtf8(_)
+            | BackupError::MissingDatabaseEntry
+            | BackupError::MissingKeyEntry
+            | BackupError::ParseManifest(_)
+            | BackupError::EnvelopeTruncated
+            | BackupError::EnvelopeNonceLength
+    )
+}
+
+fn wrap_if_damaged(e: BackupError) -> BackupError {
+    if is_damage(&e) {
+        BackupError::BackupDamaged(error_chain_text(&e))
+    } else {
+        e
+    }
+}
+
+/// `e`'s own message, followed by each cause in its `source()` chain —
+/// the text an `anyhow` report (`{:#}`) would print, joined into one
+/// line rather than split across "Caused by:" paragraphs, since
+/// [`BackupError::BackupDamaged`] is the one line both commands print.
+fn error_chain_text(e: &dyn std::error::Error) -> String {
+    let mut s = e.to_string();
+    let mut cause = e.source();
+    while let Some(c) = cause {
+        s.push_str(": ");
+        s.push_str(&c.to_string());
+        cause = c.source();
+    }
+    s
+}
+
+fn check_archive_inner(
     bytes: &[u8],
     passphrase: Option<&str>,
     key_to_judge: KeyToJudge,
@@ -742,7 +811,7 @@ fn vacuum_into(db_path: &Path, dest: &Path) -> Result<()> {
 /// it just cannot also set the mode here (no safe, already-locked API for
 /// it), so the file is created with the platform's own default permissions.
 #[cfg(unix)]
-fn create_snapshot_file(dest: &Path) -> Result<()> {
+pub(crate) fn create_snapshot_file(dest: &Path) -> Result<()> {
     OpenOptions::new()
         .create_new(true)
         .write(true)
@@ -756,7 +825,7 @@ fn create_snapshot_file(dest: &Path) -> Result<()> {
 }
 
 #[cfg(not(unix))]
-fn create_snapshot_file(dest: &Path) -> Result<()> {
+pub(crate) fn create_snapshot_file(dest: &Path) -> Result<()> {
     OpenOptions::new()
         .create_new(true)
         .write(true)
@@ -953,6 +1022,13 @@ fn ensure_parent_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The directory `path` is in: `.` for a bare file name.
+fn dir_of(path: &Path) -> &Path {
+    path.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+}
+
 /// The name [`stage_bytes`] stages `target` under, beside it. Appends to
 /// the whole file name, rather than replacing the extension
 /// (`Path::with_extension`) — `sui-id.sqlite` and `sui-id.key` both end in
@@ -970,7 +1046,7 @@ fn staging_path(target: &Path) -> Result<PathBuf> {
 /// Stage `bytes` beside `target` (never at `target` itself), mode `0600`,
 /// written and synced (D2, D4). A stale staged file from an interrupted
 /// restore is cleared first — `create_new` would otherwise refuse it.
-fn stage_bytes(target: &Path, bytes: &[u8], sync_point: &str) -> Result<PathBuf> {
+fn stage_bytes(target: &Path, bytes: &[u8], sync_point: &str) -> Result<Staged> {
     let staged = staging_path(target)?;
     if staged.exists() {
         std::fs::remove_file(&staged).ok();
@@ -984,13 +1060,26 @@ fn stage_bytes(target: &Path, bytes: &[u8], sync_point: &str) -> Result<PathBuf>
             path: staged.clone(),
             source,
         })?;
+    // From here the file is this call's own: a failure removes it.
+    let guard = Staged(staged.clone());
     f.write_all(bytes)
         .map_err(|source| BackupError::WriteTempFile {
             path: staged.clone(),
             source,
         })?;
     sync_file_checked(&f, sync_point, &staged)?;
-    Ok(staged)
+    Ok(guard)
+}
+
+/// A file staged beside its target. Dropped before it is renamed, it is
+/// removed: a restore that changed nothing leaves nothing. After the
+/// rename there is nothing under this name.
+struct Staged(PathBuf);
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 /// Rename `staged` into `target`, then sync `target`'s directory (D2, D3,
@@ -1000,12 +1089,7 @@ fn commit_staged(staged: &Path, target: &Path, sync_point: &str) -> Result<()> {
         path: target.to_path_buf(),
         source,
     })?;
-    let dir = target
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| PathBuf::from("."));
-    sync_dir_checked(&dir, sync_point)
+    sync_dir_checked(dir_of(target), sync_point)
 }
 
 /// `db_path`'s `-wal`, `-shm` and `-journal`, each path, whether or not it
@@ -1053,12 +1137,17 @@ fn remove_wal_family(db_path: &Path, sync_point: &str) -> Result<()> {
             }
         }
     }
-    let dir = db_path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| PathBuf::from("."));
-    sync_dir_checked(&dir, sync_point)
+    sync_dir_checked(dir_of(db_path), sync_point)
+}
+
+/// `true` when `a` and `b` name one directory entry, however each is
+/// spelled. Neither file need exist; both directories must.
+fn same_target(a: &Path, b: &Path) -> bool {
+    a.file_name() == b.file_name()
+        && match (dir_of(a).canonicalize(), dir_of(b).canonicalize()) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => false,
+        }
 }
 
 /// `true` when `a` and `b` are the same path textually, or — if both exist
@@ -1078,6 +1167,8 @@ fn same_file(a: &Path, b: &Path) -> bool {
 }
 
 fn sync_file_checked(f: &std::fs::File, point: &str, path: &Path) -> Result<()> {
+    #[cfg(not(feature = "test-support"))]
+    let _ = point;
     #[cfg(feature = "test-support")]
     if failpoint::fire(point) {
         return Err(BackupError::SyncFile {
@@ -1092,6 +1183,8 @@ fn sync_file_checked(f: &std::fs::File, point: &str, path: &Path) -> Result<()> 
 }
 
 fn sync_dir_checked(dir: &Path, point: &str) -> Result<()> {
+    #[cfg(not(feature = "test-support"))]
+    let _ = point;
     #[cfg(feature = "test-support")]
     if failpoint::fire(point) {
         return Err(BackupError::SyncDirectory {
@@ -1135,21 +1228,21 @@ mod failpoint {
 /// Dropping this value removes the file (if it was ever created) and the
 /// directory, so every early return — any `?` after [`StagedFile::new`]
 /// — still cleans up.
-struct StagedFile {
-    dir: PathBuf,
+pub(crate) struct StagedFile {
+    pub(crate) dir: PathBuf,
     path: PathBuf,
 }
 
 impl StagedFile {
     /// `name` is the file this call site intends to write at
     /// [`StagedFile::path`]; the directory alone is created here.
-    fn new(name: &str) -> Result<Self> {
+    pub(crate) fn new(name: &str) -> Result<Self> {
         let dir = tempfile_dir()?;
         let path = dir.join(name);
         Ok(Self { dir, path })
     }
 
-    fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.path
     }
 }
@@ -1164,7 +1257,7 @@ impl Drop for StagedFile {
 /// Write `bytes` to `path` (inside a [`StagedFile`]'s directory) at mode
 /// `0600`. `path` is always a fresh name under a just-created directory, so
 /// `create_new` is also a correctness check, not only a safety margin.
-fn write_staged(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_staged(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut f = OpenOptions::new()
         .create_new(true)
         .write(true)
@@ -1180,7 +1273,7 @@ fn write_staged(path: &Path, bytes: &[u8]) -> Result<()> {
 /// (`DirBuilder::mode` + `create`, not `create_dir_all`): an existing
 /// directory of this exact name is a real error, surfaced as one, never
 /// quietly reused at whatever mode it already had.
-fn tempfile_dir() -> Result<PathBuf> {
+pub(crate) fn tempfile_dir() -> Result<PathBuf> {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     let base = std::env::temp_dir();
@@ -1212,63 +1305,4 @@ fn tempfile_dir() -> Result<PathBuf> {
         .create(&dir)
         .map_err(BackupError::CreateTempDir)?;
     Ok(dir)
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod staging_mode_tests {
-    use super::*;
-
-    fn mode_of(path: &Path) -> u32 {
-        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
-    }
-
-    #[test]
-    fn tempfile_dir_is_mode_0700_while_it_exists() {
-        let dir = tempfile_dir().unwrap();
-        assert_eq!(mode_of(&dir), 0o700);
-        std::fs::remove_dir(&dir).unwrap();
-    }
-
-    #[test]
-    fn staged_file_is_mode_0600_in_a_mode_0700_directory_while_it_exists() {
-        let staged = StagedFile::new("probe.sqlite").unwrap();
-        write_staged(staged.path(), b"hello").unwrap();
-        assert_eq!(mode_of(staged.path()), 0o600);
-        assert_eq!(mode_of(&staged.dir), 0o700);
-    }
-
-    #[test]
-    fn staged_file_drop_removes_both_the_file_and_the_directory() {
-        let path;
-        let dir;
-        {
-            let staged = StagedFile::new("probe.sqlite").unwrap();
-            write_staged(staged.path(), b"hello").unwrap();
-            path = staged.path().to_path_buf();
-            dir = staged.dir.clone();
-        }
-        assert!(
-            !path.exists(),
-            "the staged file must be gone once its guard drops"
-        );
-        assert!(
-            !dir.exists(),
-            "the staging directory must be gone once its guard drops"
-        );
-    }
-
-    #[test]
-    fn staged_file_drop_removes_the_directory_even_when_nothing_was_ever_written() {
-        let dir;
-        {
-            let staged = StagedFile::new("probe.sqlite").unwrap();
-            dir = staged.dir.clone();
-            assert_eq!(mode_of(&dir), 0o700);
-        }
-        assert!(
-            !dir.exists(),
-            "an early return before any write still cleans up"
-        );
-    }
 }

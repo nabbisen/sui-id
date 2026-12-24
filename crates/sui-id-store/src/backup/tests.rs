@@ -585,7 +585,8 @@ mod tests_inner {
     /// wrapper at every call site.
     fn unwrap_restore_err(e: BackupError) -> BackupError {
         match e {
-            BackupError::NothingWasChanged(inner) | BackupError::PartiallyReplaced(inner) => *inner,
+            BackupError::NothingWasChanged(inner) => *inner.0,
+            BackupError::PartiallyReplaced(inner) => *inner.0,
             other => other,
         }
     }
@@ -776,6 +777,67 @@ mod tests_inner {
         assert!(
             remaining.is_empty(),
             "the partial file must be removed: {remaining:?}"
+        );
+    }
+}
+
+/// RFC 106 fix round 1, F6: moved from `ops.rs`, where G21 (inline test
+/// placement) refused it.
+mod staging_mode_tests {
+    use super::ops::{StagedFile, tempfile_dir, write_staged};
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+
+    fn mode_of(path: &Path) -> u32 {
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn tempfile_dir_is_mode_0700_while_it_exists() {
+        let dir = tempfile_dir().unwrap();
+        assert_eq!(mode_of(&dir), 0o700);
+        std::fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn staged_file_is_mode_0600_in_a_mode_0700_directory_while_it_exists() {
+        let staged = StagedFile::new("probe.sqlite").unwrap();
+        write_staged(staged.path(), b"hello").unwrap();
+        assert_eq!(mode_of(staged.path()), 0o600);
+        assert_eq!(mode_of(&staged.dir), 0o700);
+    }
+
+    #[test]
+    fn staged_file_drop_removes_both_the_file_and_the_directory() {
+        let path;
+        let dir;
+        {
+            let staged = StagedFile::new("probe.sqlite").unwrap();
+            write_staged(staged.path(), b"hello").unwrap();
+            path = staged.path().to_path_buf();
+            dir = staged.dir.clone();
+        }
+        assert!(
+            !path.exists(),
+            "the staged file must be gone once its guard drops"
+        );
+        assert!(
+            !dir.exists(),
+            "the staging directory must be gone once its guard drops"
+        );
+    }
+
+    #[test]
+    fn staged_file_drop_removes_the_directory_even_when_nothing_was_ever_written() {
+        let dir;
+        {
+            let staged = StagedFile::new("probe.sqlite").unwrap();
+            dir = staged.dir.clone();
+            assert_eq!(mode_of(&dir), 0o700);
+        }
+        assert!(
+            !dir.exists(),
+            "an early return before any write still cleans up"
         );
     }
 }

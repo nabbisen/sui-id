@@ -203,7 +203,7 @@ pub enum BackupError {
     // ---- restore: compatibility and destinations ----
     #[error(
         "backup format_version {found} is newer than this build supports ({supported}). \
-         Restore on a newer sui-id or downgrade the backup."
+         Restore on a newer sui-id."
     )]
     FormatVersionTooNew { found: u32, supported: u32 },
     #[error(
@@ -318,6 +318,12 @@ pub enum BackupError {
     },
     /// RFC 106 D4: a failed sync is an error, not a silently ignored
     /// `.ok()` — for the file written and for the directory it lives in.
+    /// Two of a restore's targets are one file.
+    #[error("{} and {} are the same file", .a.display(), .b.display())]
+    SameTarget {
+        a: std::path::PathBuf,
+        b: std::path::PathBuf,
+    },
     #[error("syncing {}", .path.display())]
     SyncFile {
         path: std::path::PathBuf,
@@ -336,18 +342,15 @@ pub enum BackupError {
     /// are never wrapped this way: it changes nothing by nature, so
     /// saying so would add nothing true that the bare message does not
     /// already say.
-    #[error("{0}\n\nNothing was changed.")]
-    NothingWasChanged(#[source] Box<BackupError>),
+    #[error(transparent)]
+    NothingWasChanged(Unchanged),
     /// RFC 106 D7 / commit 2, trap (c): wraps a failure from step 3
     /// onward — the old WAL family has been (or is being) removed, or one
     /// of the two renames has completed. The destination may now be
     /// partially replaced; running the same restore command again (with
     /// `--force`) resumes from here and completes it.
-    #[error(
-        "{0}\n\nThe restore was interrupted after replacing part of the destination; running \
-         the same restore command again (with --force) resumes from here and completes it."
-    )]
-    PartiallyReplaced(#[source] Box<BackupError>),
+    #[error(transparent)]
+    PartiallyReplaced(Interrupted),
 
     // ---- verify / restore: the shared archive checks (RFC 106 D1) ----
     #[error("staging snapshot for check")]
@@ -356,13 +359,17 @@ pub enum BackupError {
     OpenStagedSnapshot(#[source] rusqlite::Error),
     #[error("running integrity_check")]
     RunIntegrityCheck(#[source] rusqlite::Error),
-    /// RFC 106 D7: states the next step — there is no option to install a
-    /// damaged database; an earlier backup is the only way forward.
-    #[error(
-        "SQLite integrity_check failed: {0}; there is no way to install a damaged database — \
-         try restoring from an earlier backup."
-    )]
+    #[error("SQLite integrity_check failed: {0}")]
     IntegrityCheckFailed(String),
+    /// RFC 106 fix round 1, F5: the one form every refusal that means the
+    /// archive's own content cannot be trusted is folded into, in both
+    /// commands ([`crate::backup::check_archive`]'s `wrap_if_damaged`).
+    /// The text already names what was found — a database that cannot be
+    /// opened or read, a failed integrity check, or an archive that is
+    /// empty, cut off or malformed — so there is nothing more to say here
+    /// than the next step.
+    #[error("This backup is damaged: {0}. Try an earlier backup.")]
+    BackupDamaged(String),
 
     // ---- encrypted envelope ----
     #[error("encryption failed")]
@@ -398,4 +405,42 @@ pub enum BackupError {
     /// `?` on `std::io::Error` with no added context; `transparent` keeps it so.
     #[error(transparent)]
     Io(#[from] std::io::Error),
+}
+
+/// A refusal, with what it means for the files. Its cause is the refusal's
+/// own cause, so a report that walks the causes prints the refusal once.
+#[derive(Debug)]
+pub struct Unchanged(pub Box<BackupError>);
+
+impl std::fmt::Display for Unchanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}\n\nNothing was changed.", self.0)
+    }
+}
+
+impl std::error::Error for Unchanged {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        std::error::Error::source(&*self.0)
+    }
+}
+
+/// As [`Unchanged`], for a failure after the replacement began.
+#[derive(Debug)]
+pub struct Interrupted(pub Box<BackupError>);
+
+impl std::fmt::Display for Interrupted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}\n\nThe restore was interrupted after replacing part of the destination; running \
+             the same restore command again (with --force) resumes from here and completes it.",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for Interrupted {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        std::error::Error::source(&*self.0)
+    }
 }
