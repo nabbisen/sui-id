@@ -761,10 +761,13 @@ async fn r103_s4_the_token_is_in_no_log_line_at_any_level_and_in_no_request_uri(
 
     let logged = captured.contents();
     assert!(
-        logged.contains(&format!("uri=/admin/users/{bob}/recovery-link")),
+        logged.contains(&format!("path=/admin/users/{bob}/recovery-link")),
         "the access log is active and saw the issuance:\n{logged}"
     );
-    assert!(logged.contains("uri=/reset-password"), "and the completion");
+    assert!(
+        logged.contains("path=/reset-password"),
+        "and the completion"
+    );
     let hash = {
         use sha2::{Digest, Sha256};
         Sha256::digest(token.as_bytes())

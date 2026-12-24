@@ -484,7 +484,7 @@ async fn r103_token_appears_in_no_log_line_and_no_request_uri() {
         .collect();
     let logged = mine.join("\n");
     assert!(
-        logged.contains("uri=/reset-password"),
+        logged.contains("path=/reset-password"),
         "the access log is active:\n{logged}"
     );
     let line = logged
@@ -498,10 +498,12 @@ async fn r103_token_appears_in_no_log_line_and_no_request_uri() {
     );
     assert!(line.contains("request_id="), "no request id: {line}");
     assert!(!logged.contains(&token), "the token leaked into the log");
-    for uri in logged.split_whitespace().filter(|w| w.starts_with("uri=")) {
+    // Held finding: the request span records the path, never the query
+    // -- so no `path=` field can carry one at all, token or otherwise.
+    for path in logged.split_whitespace().filter(|w| w.starts_with("path=")) {
         assert!(
-            !uri.contains("token"),
-            "a request URI carries a token: {uri}"
+            !path.contains('?'),
+            "the request span must never record a query string: {path}"
         );
     }
 }
