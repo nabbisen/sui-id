@@ -433,3 +433,38 @@ async fn trace_layers_own_lines_carry_the_id_because_it_sits_outside_trace_layer
         "tower_http's own on_request line must be among this request's own lines:\n{logged}"
     );
 }
+
+/// Held finding (access log / query-string leakage): `TraceLayer`'s
+/// span records the request's path, never its query string -- a
+/// marker placed only in the query must never reach any log line,
+/// while the layer's own line is still present.
+#[tokio::test]
+async fn the_request_span_records_the_path_never_the_query() {
+    let mut state = test_app();
+    let mut config = (*state.config).clone();
+    config.log.access_log = true;
+    state.config = std::sync::Arc::new(config);
+    let captured = Captured::install();
+
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri("/reset-password?token=held-finding-marker-abc123")
+        .header("X-Request-Id", "held-finding-query-id")
+        .body(Body::empty())
+        .expect("req");
+    let resp = build_router(state.clone())
+        .oneshot(req)
+        .await
+        .expect("resp");
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let logged = captured.lines_for("held-finding-query-id").join("\n");
+    assert!(
+        !logged.contains("held-finding-marker-abc123"),
+        "a query-string marker must never reach any log line:\n{logged}"
+    );
+    assert!(
+        logged.contains("path=/reset-password"),
+        "the layer's own line, with the path, must still be present:\n{logged}"
+    );
+}

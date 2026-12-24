@@ -628,8 +628,20 @@ fn with_common_layers(router: Router<AppState>, app: AppState) -> Router {
     // Security invariant: TraceLayer operates at the span level; it
     // does not log request/response bodies, cookies, or Authorization
     // headers. No secret value reaches any log sink through this layer.
+    // The request span records the path, never the query: the default
+    // span's `uri` field is the whole URI, and a query string can hold
+    // a value as sensitive as anything a body or header would.
     let router = if app.config.log.access_log {
-        router.layer(TraceLayer::new_for_http())
+        router.layer(TraceLayer::new_for_http().make_span_with(
+            |request: &axum::http::Request<_>| {
+                tracing::debug_span!(
+                    "request",
+                    method = %request.method(),
+                    path = %request.uri().path(),
+                    version = ?request.version(),
+                )
+            },
+        ))
     } else {
         router
     };
