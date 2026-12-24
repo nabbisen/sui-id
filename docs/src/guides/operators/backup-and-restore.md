@@ -111,8 +111,19 @@ sui-id backup restore --from /tmp/backup.tar.enc --decrypt \
 ```
 
 By default `backup restore` refuses to overwrite an existing database or
-key file at the destination paths. Pass `--force` if you really mean
-it (typically only when recovering onto a fresh host).
+key file at the destination paths. Pass `--force` to replace them —
+the common case, since a host being restored onto almost always has a
+database there already (a fresh host has nothing to overwrite, so
+`--force` is not needed for that case specifically).
+
+Restoring is staged and synced before anything existing is touched: the
+new database and key are written and synced beside their targets first,
+then the old database's `-wal`/`-shm`/`-journal` files are removed, then
+the staged files are renamed into place. A failure before that removal
+step changes nothing — the error says so. A failure during or after it
+means the destination is partially replaced; the error says what to do:
+run the same `backup restore` command again (with `--force`), which
+resumes and completes it.
 
 **Stop the server first.** Since `0.94.0`, `backup restore` takes the
 same liveness lock a rotation does (see
@@ -120,6 +131,16 @@ same liveness lock a rotation does (see
 refuses, before reading the source or prompting for a passphrase,
 while anything else has the database open — the server, or any other
 sui-id command. `--force` does not override this.
+
+**Restoring right after a crash is safe.** If sui-id was killed (a
+hard power loss, `kill -9`) rather than stopped cleanly, its database
+directory can still hold a `-wal` file with writes SQLite has not yet
+folded into the main file. `backup restore` removes the directory's
+old `-wal`, `-shm` and `-journal` files before the restored database
+takes their place, so that old log is never replayed onto the new
+file. Restoring without `--force` over such a directory, with no
+database file present but a `-wal`/`-shm`/`-journal` left over, is
+refused rather than silently proceeding onto an unrelated log.
 
 Backups produced by sui-id v0.12.x and earlier (no `MANIFEST.json`)
 are still accepted by v0.13+ restore — the manifest checks are

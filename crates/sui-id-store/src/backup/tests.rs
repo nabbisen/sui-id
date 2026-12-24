@@ -579,6 +579,17 @@ mod tests_inner {
         dest
     }
 
+    /// RFC 106 D7: `run_restore` wraps every refusal in
+    /// `NothingWasChanged` or `PartiallyReplaced`, so a test can still
+    /// match the underlying check it is pinning without restating that
+    /// wrapper at every call site.
+    fn unwrap_restore_err(e: BackupError) -> BackupError {
+        match e {
+            BackupError::NothingWasChanged(inner) | BackupError::PartiallyReplaced(inner) => *inner,
+            other => other,
+        }
+    }
+
     fn restore_into(dir: &Path, src: &Path) -> (Result<RestoreReport, BackupError>, Target) {
         let cfg = fake_cfg(dir, dir.join("restored.sqlite"), dir.join("restored.key"));
         let r = restore(
@@ -600,6 +611,7 @@ mod tests_inner {
         let tmp = TempDir::new().unwrap();
         let src = archive(tmp.path(), Some(5), &snapshot_bytes("9999"));
         let (r, cfg) = restore_into(tmp.path(), &src);
+        let r = r.map_err(unwrap_restore_err);
         assert!(
             matches!(r, Err(BackupError::SchemaVersionTooNew { found: 9999, .. })),
             "{r:?}"
@@ -614,6 +626,7 @@ mod tests_inner {
         let tmp = TempDir::new().unwrap();
         let src = archive(tmp.path(), None, &snapshot_bytes("9999"));
         let (r, cfg) = restore_into(tmp.path(), &src);
+        let r = r.map_err(unwrap_restore_err);
         assert!(
             matches!(r, Err(BackupError::SchemaVersionTooNew { .. })),
             "{r:?}"
@@ -633,6 +646,7 @@ mod tests_inner {
             .unwrap();
         let src = archive(tmp.path(), Some(5), &std::fs::read(&p).unwrap());
         let (r, cfg) = restore_into(tmp.path(), &src);
+        let r = r.map_err(unwrap_restore_err);
         assert!(
             matches!(r, Err(BackupError::SchemaVersionUnreadable(_))),
             "{r:?}"
@@ -641,6 +655,7 @@ mod tests_inner {
         // And a garbled stamp.
         let src = archive(tmp.path(), Some(5), &snapshot_bytes("garbage"));
         let (r, _) = restore_into(tmp.path(), &src);
+        let r = r.map_err(unwrap_restore_err);
         assert!(
             matches!(r, Err(BackupError::SchemaVersionUnreadable(_))),
             "{r:?}"
