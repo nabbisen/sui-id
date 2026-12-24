@@ -1,7 +1,9 @@
 # Request logs keep their request ID across `.await`
 
 > **2026-12-23: Accepted, and re-specified.** The specification is now [the RFC](../../accepted/109-request-id-span.md). Where the text below differs, the
-> RFC holds; the text below is the package as written in September. Not dispatched yet: it is `0.101.0` stage 3.
+> RFC holds; the text below is the package as written in September.
+>
+> **For the implementation role, start here:** [`0.101.0` stage 3, dispatched](0.101.0-stage-3-dispatch-2026-12-24.md) (2026-12-24).
 
 **Authorized by.** [`ROADMAP.md`](../../../ROADMAP.md) §Non-RFC work packages. Owner
 authorization 2026-09-17. **Implementer.** Mid-capability model.

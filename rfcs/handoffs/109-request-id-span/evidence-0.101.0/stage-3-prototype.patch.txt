@@ -1,0 +1,270 @@
+diff --git a/crates/sui-id-store/src/backend.rs b/crates/sui-id-store/src/backend.rs
+index 18e852e9..a4284862 100644
+--- a/crates/sui-id-store/src/backend.rs
++++ b/crates/sui-id-store/src/backend.rs
+@@ -164,7 +164,9 @@ impl Backend for SqliteBackend {
+     ) -> BoxFuture<'a, StoreResult<Box<dyn Any + Send>>> {
+         let conn = self.conn.clone();
+         Box::pin(async move {
++            let span = tracing::Span::current();
+             tokio::task::spawn_blocking(move || {
++                let _span = span.entered();
+                 #[allow(clippy::expect_used)]
+                 let guard = conn.lock().expect("database mutex poisoned");
+                 Ok(f(&guard))
+@@ -177,7 +179,9 @@ impl Backend for SqliteBackend {
+     fn with_tx_erased<'a>(&'a self, f: TxFn) -> BoxFuture<'a, StoreResult<Box<dyn Any + Send>>> {
+         let conn = self.conn.clone();
+         Box::pin(async move {
++            let span = tracing::Span::current();
+             tokio::task::spawn_blocking(move || {
++                let _span = span.entered();
+                 #[allow(clippy::expect_used)]
+                 let mut guard = conn.lock().expect("database mutex poisoned");
+                 let tx = guard.transaction().map_err(StoreError::from)?;
+@@ -196,7 +200,9 @@ impl Backend for SqliteBackend {
+     ) -> BoxFuture<'a, StoreResult<Box<dyn Any + Send>>> {
+         let conn = self.conn.clone();
+         Box::pin(async move {
++            let span = tracing::Span::current();
+             tokio::task::spawn_blocking(move || {
++                let _span = span.entered();
+                 #[allow(clippy::expect_used)]
+                 let mut guard = conn.lock().expect("database mutex poisoned");
+                 let tx = guard
+diff --git a/crates/sui-id/src/http/error_locale.rs b/crates/sui-id/src/http/error_locale.rs
+index 37b9d2a0..05db8286 100644
+--- a/crates/sui-id/src/http/error_locale.rs
++++ b/crates/sui-id/src/http/error_locale.rs
+@@ -94,7 +94,7 @@ pub async fn middleware(State(app): State<AppState>, req: Request, next: Next) -
+     {
+         let status = resp.status();
+         let lang = crate::handlers::resolve_request_locale(&app, &headers).await;
+-        let request_id = uuid::Uuid::new_v4().simple().to_string();
++        let request_id = crate::request_id::current();
+         *resp.body_mut() = Body::from(sui_id_web::render_error(
+             status.as_u16(),
+             &request_id,
+diff --git a/crates/sui-id/src/http/errors.rs b/crates/sui-id/src/http/errors.rs
+index d60de438..d263b75c 100644
+--- a/crates/sui-id/src/http/errors.rs
++++ b/crates/sui-id/src/http/errors.rs
+@@ -1,7 +1,7 @@
+ //! HTTP error response helpers.
+ //!
+ //! The pattern: handlers return `Result<R, HttpError>`. `HttpError` carries a
+-//! [`CoreError`] plus the request id. On `IntoResponse`, we map to either a
++//! [`CoreError`]; the request's own ID is read when the response is built. On `IntoResponse`, we map to either a
+ //! JSON body (for API endpoints), a rendered HTML error page (for browser
+ //! endpoints), or an RFC 6749 wire-format body (for OAuth protocol endpoints).
+ //!
+@@ -18,12 +18,10 @@ use axum::response::{Html, IntoResponse, Redirect, Response};
+ use serde::Serialize;
+ use sui_id_core::errors::{CoreError, ProtocolError};
+ use sui_id_shared::errors::{ApiError, ApiErrorCode};
+-use uuid::Uuid;
+ 
+ #[derive(Debug)]
+ pub struct HttpError {
+     inner: CoreError,
+-    request_id: String,
+     representation: ErrorRepresentation,
+     forced_status: Option<StatusCode>,
+     retry_after_secs: Option<i64>,
+@@ -74,7 +72,6 @@ impl HttpError {
+     pub fn api(err: CoreError) -> Self {
+         Self {
+             inner: err,
+-            request_id: new_req_id(),
+             representation: ErrorRepresentation::Json,
+             forced_status: None,
+             retry_after_secs: None,
+@@ -85,7 +82,6 @@ impl HttpError {
+     pub fn html(err: CoreError) -> Self {
+         Self {
+             inner: err,
+-            request_id: new_req_id(),
+             representation: ErrorRepresentation::Html,
+             forced_status: None,
+             retry_after_secs: None,
+@@ -107,7 +103,6 @@ impl HttpError {
+     pub fn html_403_auditor() -> Self {
+         Self {
+             inner: CoreError::Forbidden,
+-            request_id: new_req_id(),
+             representation: ErrorRepresentation::Html,
+             forced_status: Some(StatusCode::FORBIDDEN),
+             retry_after_secs: None,
+@@ -132,7 +127,6 @@ impl HttpError {
+     pub fn oauth(err: CoreError) -> Self {
+         Self {
+             inner: err,
+-            request_id: new_req_id(),
+             representation: ErrorRepresentation::OAuth,
+             forced_status: None,
+             retry_after_secs: None,
+@@ -149,10 +143,6 @@ impl HttpError {
+         e
+     }
+ 
+-    pub fn request_id(&self) -> &str {
+-        &self.request_id
+-    }
+-
+     pub fn inner(&self) -> &CoreError {
+         &self.inner
+     }
+@@ -166,16 +156,12 @@ impl HttpError {
+     }
+ }
+ 
+-fn new_req_id() -> String {
+-    Uuid::new_v4().simple().to_string()
+-}
+-
+ impl IntoResponse for HttpError {
+     fn into_response(self) -> Response {
+         // Always log the internal cause; never put it in the response body.
+         let code = self.inner.api_code();
+         tracing::warn!(
+-            request_id = %self.request_id,
++            request_id = %crate::request_id::current(),
+             code = ?code,
+             error = %self.inner,
+             "request failed"
+@@ -247,7 +233,7 @@ fn json_error_response(e: HttpError, code: ApiErrorCode) -> Response {
+     let status = e.forced_status.unwrap_or_else(|| {
+         StatusCode::from_u16(code.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+     });
+-    let payload = build_api_error(&e.inner, &e.request_id, code);
++    let payload = build_api_error(&e.inner, &crate::request_id::current(), code);
+     let mut resp = (status, Json(payload)).into_response();
+     if let Some(secs) = e.retry_after_secs
+         && let Ok(value) = axum::http::HeaderValue::from_str(&secs.to_string())
+@@ -315,16 +301,17 @@ fn html_error_response(e: HttpError, code: ApiErrorCode) -> Response {
+     // Rendered in the default language here; the response edge
+     // ([`crate::error_locale::middleware`]) renders it again in the
+     // person's own, which only the request can tell.
++    let request_id = crate::request_id::current();
+     let body = sui_id_web::render_error(
+         status_u16,
+-        &e.request_id,
++        &request_id,
+         Default::default(),
+         e.forbidden_reason,
+     );
+     let mut resp = (status, Html(body)).into_response();
+     resp.extensions_mut().insert(ErrorPageToLocalize {
+         status: status_u16,
+-        request_id: e.request_id.clone(),
++        request_id,
+         forbidden_reason: e.forbidden_reason,
+     });
+     if let Some(secs) = e.retry_after_secs
+diff --git a/crates/sui-id/src/http/handlers/federation.rs b/crates/sui-id/src/http/handlers/federation.rs
+index c0c866ff..eec08489 100644
+--- a/crates/sui-id/src/http/handlers/federation.rs
++++ b/crates/sui-id/src/http/handlers/federation.rs
+@@ -692,6 +692,7 @@ pub async fn federated_start(
+             // redirect; `emit_must_attempt` itself now reports its own
+             // failure via `tracing::error!`, which the old fire-and-forget
+             // `emit_audit_soon`/bare `audit::append` could not.
++            use tracing::Instrument as _;
+             let db = app.db.clone();
+             let at = app.clock.now();
+             let provider_id = provider.id;
+@@ -711,7 +712,7 @@ pub async fn federated_start(
+                     attributes,
+                 )
+                 .await;
+-            });
++            }.instrument(tracing::Span::current()));
+             return Ok(Redirect::to("/admin/login?fed_error=discovery_origin").into_response());
+         }
+         Err(e) => {
+diff --git a/crates/sui-id/src/http/request_id.rs b/crates/sui-id/src/http/request_id.rs
+index 4cdda928..338544c5 100644
+--- a/crates/sui-id/src/http/request_id.rs
++++ b/crates/sui-id/src/http/request_id.rs
+@@ -26,6 +26,7 @@ use axum::http::{HeaderName, HeaderValue};
+ use axum::middleware::Next;
+ use axum::response::Response;
+ use std::time::Instant;
++use tracing::Instrument;
+ use uuid::Uuid;
+ 
+ pub const REQUEST_ID_HEADER: HeaderName = HeaderName::from_static("x-request-id");
+@@ -39,6 +40,22 @@ const MAX_LEN: usize = 64;
+ #[derive(Debug, Clone)]
+ pub struct RequestId(pub String);
+ 
++tokio::task_local! {
++    /// The ID of the request this task is answering. Set by [`middleware`]
++    /// around the handler, so an error built anywhere below it names the
++    /// same request without every handler passing the ID along.
++    static CURRENT: RequestId;
++}
++
++/// The current request's own ID, as the header and the log carry it. A
++/// fresh one only where no request is being answered (a unit test that
++/// builds a response directly).
++pub(crate) fn current() -> String {
++    CURRENT
++        .try_with(|id| id.0.clone())
++        .unwrap_or_else(|_| Uuid::new_v4().to_string())
++}
++
+ pub async fn middleware(mut req: Request, next: Next) -> Response {
+     let id = req
+         .headers()
+@@ -61,16 +78,15 @@ pub async fn middleware(mut req: Request, next: Next) -> Response {
+         method = %method,
+         path = %uri.path(),
+     );
+-    let _enter = span.enter();
+-
+-    tracing::info!("request received");
++    // Attached to the future, not entered around it: a guard held across an
++    // await stays entered on the thread while other requests run there
++    // (RFC 109 D1).
++    span.in_scope(|| tracing::info!("request received"));
+     let started = Instant::now();
+-    drop(_enter);
+-
+-    let mut resp = {
+-        let _enter = span.enter();
+-        next.run(req).await
+-    };
++    let mut resp = CURRENT
++        .scope(RequestId(id.clone()), next.run(req))
++        .instrument(span.clone())
++        .await;
+ 
+     let _enter = span.enter();
+     let status = resp.status().as_u16();
+diff --git a/crates/sui-id/src/http/router.rs b/crates/sui-id/src/http/router.rs
+index d1aa4ad0..77861716 100644
+--- a/crates/sui-id/src/http/router.rs
++++ b/crates/sui-id/src/http/router.rs
+@@ -618,10 +618,7 @@ fn with_common_layers(router: Router<AppState>, app: AppState) -> Router {
+                 enable_hsts: hsts_enabled,
+             },
+             crate::security_headers::middleware,
+-        ))
+-        // request-id middleware runs first (outermost) so the id is
+-        // attached before TraceLayer's span is opened.
+-        .layer(axum::middleware::from_fn(crate::request_id::middleware));
++        ));
+ 
+     // RFC 016: mount TraceLayer only when access_log is enabled.
+     // In dev mode the binary sets access_log = true so every request
+@@ -637,6 +634,9 @@ fn with_common_layers(router: Router<AppState>, app: AppState) -> Router {
+         router
+     };
+ 
++    // Outside TraceLayer, so its lines carry the ID too (RFC 109).
++    let router = router.layer(axum::middleware::from_fn(crate::request_id::middleware));
++
+     // RFC 006 A2: the outermost layer of all, so the status it reads
+     // back from `next.run` is exactly what the client receives — every
+     // other layer above (error-locale, security-headers, TraceLayer)
