@@ -87,6 +87,15 @@ a backup has come in from outside; whenever you want to confirm
 versions line up before an upgrade-and-migrate; or as a daily smoke
 test from cron against the latest backup.
 
+`backup verify` and `backup restore` run the same checks on the archive
+(format, schema, the key's own form, the key against the database's own
+sentinel, and a SQLite integrity check) — if `verify` passes, `restore`
+works. Concretely: a damaged archive is refused by both, with the same
+message, before `restore` would have written anything. There is no way
+to make `restore` install a damaged database; if `verify` reports a
+failed integrity check, the backup itself is not usable — try an earlier
+one.
+
 ### Restoring
 
 To restore, point `sui-id backup restore` at the tarball:

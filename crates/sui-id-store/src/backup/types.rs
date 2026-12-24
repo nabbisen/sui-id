@@ -104,6 +104,11 @@ pub struct VerifyReport {
     pub key_present: bool,
     /// RFC 150 R0: where this backup's key came from.
     pub key_origin: BackupKeyOrigin,
+    /// RFC 106 D1: `true` once the key above was checked against a
+    /// sentinel in the archive's own database; `false` for a backup made
+    /// before RFC 100's sentinel existed, which could not be checked here.
+    /// The CLI prints a tick for the key only when this is `true`.
+    pub sentinel_checked: bool,
 }
 
 /// What a restore actually did with the key, for the CLI layer to
@@ -233,16 +238,19 @@ pub enum BackupError {
         #[source]
         source: std::io::Error,
     },
-    /// RFC 150 R0: the key that will be in effect after this restore
-    /// (the environment's, if set, otherwise the backup's own) does
-    /// not open the sentinel the restored database records. Named
-    /// fingerprints only, never key bytes (RFC 100's own form).
+    /// RFC 106 D1 / RFC 150 R0: the judged key (the environment's, if set,
+    /// otherwise the archive's own) does not open the sentinel the
+    /// archive's database records. `candidate_source` names which key was
+    /// judged, so a mismatch against an environment key reads as that,
+    /// not as the archive's own key being at fault. Named fingerprints
+    /// only, never key bytes (RFC 100's own form).
     #[error(
-        "the key that will be in effect after this restore (fingerprint {candidate_fingerprint}) \
-         does not open this backup's own sentinel, written under fingerprint \
-         {backup_fingerprint}; restore under the matching key, or set SUI_ID_MASTER_KEY to it."
+        "{candidate_source} (fingerprint {candidate_fingerprint}) does not open this backup's \
+         own sentinel, written under fingerprint {backup_fingerprint}; restore under the \
+         matching key, or set SUI_ID_MASTER_KEY to it."
     )]
-    RestoreKeyMismatch {
+    KeyMismatch {
+        candidate_source: &'static str,
         candidate_fingerprint: String,
         backup_fingerprint: String,
     },
@@ -265,10 +273,21 @@ pub enum BackupError {
     )]
     KeyToFileExists(std::path::PathBuf),
 
-    // ---- verify ----
-    #[error("staging snapshot for integrity check")]
+    /// RFC 106 D5: a directory that could not be created, named with the
+    /// system's own reason (B5: this used to surface as "creating temp
+    /// file … Not a directory", naming the wrong path for the wrong
+    /// reason).
+    #[error("creating directory {}", .path.display())]
+    CreateDirectory {
+        path: std::path::PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+
+    // ---- verify / restore: the shared archive checks (RFC 106 D1) ----
+    #[error("staging snapshot for check")]
     StageSnapshot(#[source] std::io::Error),
-    #[error("opening snapshot for integrity check")]
+    #[error("opening staged snapshot for check")]
     OpenStagedSnapshot(#[source] rusqlite::Error),
     #[error("running integrity_check")]
     RunIntegrityCheck(#[source] rusqlite::Error),
@@ -280,8 +299,6 @@ pub enum BackupError {
     Encrypt,
     #[error("encrypted backup truncated (header missing)")]
     EnvelopeTruncated,
-    #[error("encrypted backup magic mismatch")]
-    EnvelopeMagicMismatch,
     #[error(
         "encrypted backup envelope version {found} is not supported (this build supports {supported})"
     )]

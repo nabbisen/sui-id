@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 three settings pages that offered an auditor a control they could never use; a passkey-registration
 offer that could not work on an IP-address issuer is now refused with a plain error; a breach check
 that could not run is now recorded as such; a stored SMTP error text is shortened at a character
-boundary.
+boundary; `backup verify` and `backup restore` now run the same checks, in the same order, so a
+backup that verifies also restores, and one that fails to verify is never installed.
 **Changed:** a signed-out visit to a bare `/` or an unauthenticated redirect now carries the page
 you asked for back to you; "admin console" and "two-factor authentication" are each named the same
 way everywhere; the 403 page and every unmatched or malformed request now answer truthfully for
@@ -53,6 +54,17 @@ who and what they are.
 - `redact_smtp_error`'s own doc comment claimed it stripped password- and token-shaped text from a
   stored SMTP error; it never has. The comment now says only what the function does (RFC 108
   commit 3).
+- **`backup verify` and `backup restore` now run the same checks, in the same order**: format,
+  schema, the key's own form, the key against the database's own sentinel, and a SQLite integrity
+  check. Before, `verify` accepted an archive in a newer format that `restore` refused, and
+  `restore` would install a damaged database that `verify` would have refused (RFC 106 D1).
+  `verify` now also prints a tick for the key only once it has actually been checked against a
+  sentinel, the same as `restore` already reported.
+- **A directory that cannot be created during a backup or restore now names the directory and the
+  system's own reason**, rather than surfacing as an unrelated "creating temp file" error naming
+  the wrong path (RFC 106 D5).
+- Removed a check for a mismatched encrypted-envelope magic that could never be reached — the only
+  caller already compares the same bytes beforehand (RFC 106 D6).
 
 ### Changed
 
