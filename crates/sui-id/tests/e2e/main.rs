@@ -129,6 +129,7 @@ mod r103_stage3;
 mod r103_stage4;
 mod r103_stage5;
 mod r105_escaping;
+mod r106_backup_restore_hardening;
 mod r108_c10_endings;
 mod r108_c10_offsite_next_and_refusal_link;
 mod r108_c10_root_landing;

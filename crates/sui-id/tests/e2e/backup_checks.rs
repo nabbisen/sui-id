@@ -449,9 +449,12 @@ fn k21_verify_refuses_corrupt_database() {
             (b"sui-id.key", b"k"),
         ],
     );
+    // RFC 106 D1: the shared checks run format, then schema, before the
+    // SQLite integrity_check pragma -- a header this corrupt is caught
+    // reading the stored schema version, not only by the later pragma.
     let e = err_text(backup::run_verify(&a, None));
     assert!(
-        e.contains("integrity_check") || e.contains("integrity check"),
+        e.contains("is not a database") || e.contains("integrity_check"),
         "{e}"
     );
 }

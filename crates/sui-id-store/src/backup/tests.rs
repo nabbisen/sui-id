@@ -513,7 +513,12 @@ mod tests_inner {
         let mut tar_buf = Vec::new();
         write_tar_entry(&mut tar_buf, ENTRY_MANIFEST, &manifest_bytes).unwrap();
         write_tar_entry(&mut tar_buf, ENTRY_DB, &db_bytes).unwrap();
-        write_tar_entry(&mut tar_buf, ENTRY_KEY, b"key").unwrap();
+        write_tar_entry(
+            &mut tar_buf,
+            ENTRY_KEY,
+            b"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        )
+        .unwrap();
         write_tar_terminator(&mut tar_buf).unwrap();
         std::fs::write(&dest, &tar_buf).unwrap();
 
@@ -562,7 +567,12 @@ mod tests_inner {
             .unwrap();
         }
         write_tar_entry(&mut tar_buf, ENTRY_DB, db_bytes).unwrap();
-        write_tar_entry(&mut tar_buf, ENTRY_KEY, b"key").unwrap();
+        write_tar_entry(
+            &mut tar_buf,
+            ENTRY_KEY,
+            b"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        )
+        .unwrap();
         write_tar_terminator(&mut tar_buf).unwrap();
         let dest = dir.join("a.tar");
         std::fs::write(&dest, &tar_buf).unwrap();

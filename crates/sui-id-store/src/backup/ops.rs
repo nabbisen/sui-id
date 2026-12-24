@@ -46,7 +46,15 @@
 //! on the same trust boundary as the host (a local disk, the same
 //! VPC), where the master key being inline is not an issue.
 //!
-//! ## Restore safety
+//! ## Restore safety (RFC 106)
+//!
+//! `verify` and `restore` share one check function ([`check_archive`],
+//! D1): format, schema, the key's own form, the key against the
+//! restored database's own sentinel, and a SQLite integrity check.
+//! Neither has a check of its own about the archive; what only
+//! `restore` can know — whether the destination files already exist,
+//! and a key given through the environment — is checked separately,
+//! after.
 //!
 //! `restore` refuses to clobber an existing database or key file
 //! without `--force`. It also reads the manifest first and refuses
@@ -178,11 +186,7 @@ pub fn run_backup(
     write_tar_terminator(&mut tar_buf)?;
 
     // Step 4: write to dest, encrypted or plain.
-    if let Some(parent) = dest.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        std::fs::create_dir_all(parent).ok();
-    }
+    ensure_parent_dir(dest)?;
     let mut out = OpenOptions::new()
         .create_new(true)
         .write(true)
@@ -210,11 +214,11 @@ pub fn run_backup(
 
 /// Restore a backup tarball into `db_path` and `key_file`.
 ///
-/// RFC 150 R0 / F6: before writing anything, finds the key that will be
-/// in effect after the restore (the environment's, if
-/// `SUI_ID_MASTER_KEY` is set, otherwise the backup's own), and — if the
-/// restored database already records a sentinel (RFC 100) — checks that
-/// this key opens it, refusing on a mismatch. A backup from before the
+/// RFC 106: `verify` and `restore` share one check function
+/// ([`check_archive`], D1) before this does anything only it can:
+/// finding the key that will be in effect afterward (the environment's,
+/// if `SUI_ID_MASTER_KEY` is set, otherwise the backup's own) and
+/// refusing on an existing destination. A backup from before RFC 100's
 /// sentinel existed cannot be checked here; the caller is told so
 /// through [`RestoreReport::sentinel_checked`], and sui-id's own start
 /// checks it the usual way.
@@ -228,25 +232,21 @@ pub fn run_restore(
         return Err(BackupError::SourceMissing(src.to_path_buf()));
     }
     let bytes = read_source(src)?;
-    let (_, manifest, db_bytes, key_bytes) = parse_backup(&bytes, opts.passphrase.as_deref())?;
-
-    // Manifest checks, then the database's own version (RFC 112 D4).
-    check_manifest_compatibility(&manifest)?;
-    check_snapshot_schema(&db_bytes)?;
-
-    let backup_key_origin = manifest.key_origin_or_default();
-    if opts.key_to_file.is_some() && backup_key_origin == BackupKeyOrigin::KeyFile {
-        return Err(BackupError::KeyToFileMeaningless);
-    }
-
-    let backup_key = parse_key_bytes(&key_bytes)?;
-    let effective_key: &MasterKey = opts.env_key.as_ref().unwrap_or(&backup_key);
-    let sentinel_checked = check_restore_key_against_sentinel(&db_bytes, effective_key)?;
+    let checked = check_archive(
+        &bytes,
+        opts.passphrase.as_deref(),
+        KeyToJudge::Effective(opts.env_key.as_ref()),
+    )?;
+    let backup_key_origin = checked.manifest.key_origin_or_default();
 
     // RFC 150 R0's review, D3: the key file is only ever written for a
     // key-file-origin backup restored with no SUI_ID_MASTER_KEY set
     // (the `(BackupKeyOrigin::KeyFile, false, None)` arm below) — refuse
     // on an existing key file only in that case, not for every restore.
+    if opts.key_to_file.is_some() && backup_key_origin == BackupKeyOrigin::KeyFile {
+        return Err(BackupError::KeyToFileMeaningless);
+    }
+
     let will_write_key_file =
         backup_key_origin == BackupKeyOrigin::KeyFile && opts.env_key.is_none();
 
@@ -267,24 +267,19 @@ pub fn run_restore(
         }
     }
 
-    if let Some(parent) = db_path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        std::fs::create_dir_all(parent).ok();
-    }
-    if let Some(parent) = key_file.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        std::fs::create_dir_all(parent).ok();
+    ensure_parent_dir(db_path)?;
+    ensure_parent_dir(key_file)?;
+    if let Some(path) = &opts.key_to_file {
+        ensure_parent_dir(path)?;
     }
 
-    write_atomic(db_path, &db_bytes, 0o600)?;
+    write_atomic(db_path, &checked.db_bytes, 0o600)?;
 
     // RFC 150 R0: where (if anywhere) the key goes.
     let wrote_key_file = match (backup_key_origin, opts.env_key.is_some(), &opts.key_to_file) {
         // Environment-origin backup: never written unless asked by name.
         (BackupKeyOrigin::Environment, _, Some(path)) => {
-            write_atomic(path, &key_bytes, 0o600)?;
+            write_atomic(path, &checked.key_bytes, 0o600)?;
             true
         }
         (BackupKeyOrigin::Environment, _, None) => false,
@@ -292,7 +287,7 @@ pub fn run_restore(
         // never be read with SUI_ID_MASTER_KEY set.
         (BackupKeyOrigin::KeyFile, true, None) => false,
         (BackupKeyOrigin::KeyFile, false, None) => {
-            write_atomic(key_file, &key_bytes, 0o600)?;
+            write_atomic(key_file, &checked.key_bytes, 0o600)?;
             true
         }
         // --key-to-file against a key-file-origin backup is refused
@@ -304,10 +299,25 @@ pub fn run_restore(
 
     Ok(RestoreReport {
         key_origin: backup_key_origin,
-        key_fingerprint: crate::crypto::fingerprint(effective_key),
+        key_fingerprint: checked.key_fingerprint,
         wrote_key_file,
-        sentinel_checked,
+        sentinel_checked: checked.sentinel_checked,
     })
+}
+
+/// D5: `path`'s parent is created, named with the system's reason if it
+/// cannot be. Replaces three identical `create_dir_all(...).ok()` calls
+/// that silently discarded the one case any of them existed to catch (B5:
+/// *"creating temp file … Not a directory"*, naming the wrong path for the
+/// wrong reason).
+fn ensure_parent_dir(path: &Path) -> Result<()> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|source| BackupError::CreateDirectory {
+            path: parent.to_path_buf(),
+            source,
+        })?;
+    }
+    Ok(())
 }
 
 /// The archive's own `sui-id.key` entry, parsed back into a key — the
@@ -315,41 +325,6 @@ pub fn run_restore(
 fn parse_key_bytes(key_bytes: &[u8]) -> Result<MasterKey> {
     let s = std::str::from_utf8(key_bytes).map_err(|_| BackupError::KeyEntryMalformed)?;
     MasterKey::from_base64(s.trim()).map_err(|_| BackupError::KeyEntryMalformed)
-}
-
-/// Stage `db_bytes` to a temp file (never the live database) and check
-/// its sentinel, if any, against `effective_key` — before
-/// [`run_restore`] writes anything for real. Returns whether a sentinel
-/// existed to check.
-fn check_restore_key_against_sentinel(db_bytes: &[u8], effective_key: &MasterKey) -> Result<bool> {
-    let dir = tempfile_dir()?;
-    let temp_db = dir.join("restore-key-check.sqlite");
-    let result = (|| -> Result<bool> {
-        std::fs::write(&temp_db, db_bytes).map_err(BackupError::StageSnapshot)?;
-        let conn = rusqlite::Connection::open_with_flags(
-            &temp_db,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )
-        .map_err(BackupError::OpenStagedSnapshot)?;
-        match crate::master_key_check::read_sentinel(&conn)
-            .map_err(BackupError::OpenStagedSnapshot)?
-        {
-            Some(row) => {
-                if crate::master_key_check::sentinel_opens(effective_key, &row.sealed) {
-                    Ok(true)
-                } else {
-                    Err(BackupError::RestoreKeyMismatch {
-                        candidate_fingerprint: crate::crypto::fingerprint(effective_key),
-                        backup_fingerprint: row.key_fingerprint,
-                    })
-                }
-            }
-            None => Ok(false),
-        }
-    })();
-    let _ = std::fs::remove_file(&temp_db);
-    let _ = std::fs::remove_dir(&dir);
-    result
 }
 
 /// Read a backup file and report what's inside, without writing
@@ -360,36 +335,163 @@ pub fn run_verify(src: &Path, passphrase: Option<&str>) -> Result<VerifyReport> 
     }
     let bytes = read_source(src)?;
     let encrypted = is_encrypted(&bytes);
-    let (tar_bytes_len, manifest, db_bytes, key_bytes) = parse_backup(&bytes, passphrase)?;
-    // `verify` fails where `restore` would fail on the database's own schema
-    // version (RFC 112 D4). The manifest and format-version checks stay
-    // restore-only until RFC 106 F2 brings the rest of them across.
-    check_snapshot_schema(&db_bytes)?;
-    // Run a SQLite integrity check on the inner database. This catches
-    // a corrupted snapshot before the operator commits to the restore.
-    {
-        let dir = tempfile_dir()?;
-        let temp_db = dir.join("verify.sqlite");
-        std::fs::write(&temp_db, &db_bytes).map_err(BackupError::StageSnapshot)?;
-        let conn = rusqlite::Connection::open(&temp_db).map_err(BackupError::OpenStagedSnapshot)?;
-        let result: String = conn
-            .query_row("PRAGMA integrity_check", [], |r| r.get(0))
-            .map_err(BackupError::RunIntegrityCheck)?;
-        let _ = std::fs::remove_file(&temp_db);
-        let _ = std::fs::remove_dir(&dir);
-        if result != "ok" {
-            return Err(BackupError::IntegrityCheckFailed(result));
-        }
-    }
-    let key_origin = manifest.key_origin_or_default();
+    let checked = check_archive(&bytes, passphrase, KeyToJudge::Archive)?;
+    let key_origin = checked.manifest.key_origin_or_default();
     Ok(VerifyReport {
-        manifest,
+        manifest: checked.manifest,
         encrypted,
-        tar_bytes: tar_bytes_len,
-        db_bytes: db_bytes.len(),
-        key_present: !key_bytes.is_empty(),
+        tar_bytes: checked.tar_bytes_len,
+        db_bytes: checked.db_bytes.len(),
+        key_present: !checked.key_bytes.is_empty(),
         key_origin,
+        sentinel_checked: checked.sentinel_checked,
     })
+}
+
+// ---------- RFC 106: one shared set of checks (D1) -----------------
+
+/// Which key [`check_archive`] judges against the restored database's own
+/// sentinel, and how a mismatch should name it.
+enum KeyToJudge<'a> {
+    /// `verify`: the archive's own key — there is no other key to ask about.
+    Archive,
+    /// `restore`: the key that will be in effect afterward — the
+    /// environment's, if set, otherwise the archive's own. A mismatch
+    /// against the environment's key names the variable.
+    Effective(Option<&'a MasterKey>),
+}
+
+/// What [`check_archive`] found, common to `verify` and `restore`.
+struct Checked {
+    manifest: Manifest,
+    db_bytes: Vec<u8>,
+    key_bytes: Vec<u8>,
+    tar_bytes_len: usize,
+    /// The fingerprint of the key [`check_archive`] judged (RFC 100's own
+    /// form — never the key bytes).
+    key_fingerprint: String,
+    /// `true` once a sentinel in the archive's database was checked
+    /// against the judged key; `false` for a backup made before RFC 100's
+    /// sentinel existed, which could not be checked here. `verify` prints
+    /// a tick for the key only when this is `true`.
+    sentinel_checked: bool,
+}
+
+/// `verify` and `restore` call this one function (D1): format, schema, the
+/// key's own form, the key against the sentinel, and a SQLite integrity
+/// check — in that order, so the cheapest checks refuse first. Neither
+/// caller has a check of its own about the archive; what only `restore` can
+/// know (destinations, an environment key) is checked by its own caller,
+/// after this returns.
+fn check_archive(
+    bytes: &[u8],
+    passphrase: Option<&str>,
+    key_to_judge: KeyToJudge,
+) -> Result<Checked> {
+    let (tar_bytes_len, manifest, db_bytes, key_bytes) = parse_backup(bytes, passphrase)?;
+    check_manifest_compatibility(&manifest)?;
+
+    let dir = tempfile_dir()?;
+    let temp_db = dir.join("archive-check.sqlite");
+    let result = (|| -> Result<(String, bool)> {
+        std::fs::write(&temp_db, &db_bytes).map_err(BackupError::StageSnapshot)?;
+
+        {
+            let conn = open_staged_readonly(&temp_db)?;
+            check_schema_version(&conn)?;
+        }
+
+        let backup_key = parse_key_bytes(&key_bytes)?;
+        let (candidate, candidate_source): (&MasterKey, &'static str) = match key_to_judge {
+            KeyToJudge::Archive => (&backup_key, "the backup's own key"),
+            KeyToJudge::Effective(Some(env)) => (env, "the key in SUI_ID_MASTER_KEY"),
+            KeyToJudge::Effective(None) => (&backup_key, "the backup's own key"),
+        };
+        let sentinel_checked = {
+            let conn = open_staged_readonly(&temp_db)?;
+            check_key_against_sentinel(&conn, candidate, candidate_source)?
+        };
+
+        {
+            let conn = open_staged_readonly(&temp_db)?;
+            run_integrity_check(&conn)?;
+        }
+
+        Ok((crate::crypto::fingerprint(candidate), sentinel_checked))
+    })();
+    let _ = std::fs::remove_file(&temp_db);
+    let _ = std::fs::remove_dir(&dir);
+    let (key_fingerprint, sentinel_checked) = result?;
+
+    Ok(Checked {
+        key_fingerprint,
+        manifest,
+        db_bytes,
+        key_bytes,
+        tar_bytes_len,
+        sentinel_checked,
+    })
+}
+
+fn open_staged_readonly(path: &Path) -> Result<rusqlite::Connection> {
+    rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(BackupError::OpenStagedSnapshot)
+}
+
+fn check_schema_version(conn: &rusqlite::Connection) -> Result<()> {
+    let stored = match crate::migrations::read_stored_version(conn) {
+        Ok(v) => v,
+        Err(crate::migrations::SchemaError::Read(e)) => {
+            return Err(BackupError::OpenStagedSnapshot(e));
+        }
+        Err(e) => return Err(BackupError::SchemaVersionUnreadable(e.to_string())),
+    };
+    match crate::migrations::check_supported(stored) {
+        Ok(()) => Ok(()),
+        Err(crate::migrations::SchemaError::TooNew { found, supported }) => {
+            Err(BackupError::SchemaVersionTooNew {
+                found,
+                max: i64::from(supported),
+            })
+        }
+        Err(e) => Err(BackupError::SchemaVersionUnreadable(e.to_string())),
+    }
+}
+
+/// `Ok(true)` once compared; `Ok(false)` when the database has no sentinel
+/// (a backup from before RFC 100). [`BackupError::KeyMismatch`] names
+/// `candidate_source` so a mismatch against an environment key says so,
+/// rather than reading as if the archive's own key were at fault.
+fn check_key_against_sentinel(
+    conn: &rusqlite::Connection,
+    candidate: &MasterKey,
+    candidate_source: &'static str,
+) -> Result<bool> {
+    match crate::master_key_check::read_sentinel(conn).map_err(BackupError::OpenStagedSnapshot)? {
+        Some(row) => {
+            if crate::master_key_check::sentinel_opens(candidate, &row.sealed) {
+                Ok(true)
+            } else {
+                Err(BackupError::KeyMismatch {
+                    candidate_source,
+                    candidate_fingerprint: crate::crypto::fingerprint(candidate),
+                    backup_fingerprint: row.key_fingerprint,
+                })
+            }
+        }
+        None => Ok(false),
+    }
+}
+
+fn run_integrity_check(conn: &rusqlite::Connection) -> Result<()> {
+    let result: String = conn
+        .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+        .map_err(BackupError::RunIntegrityCheck)?;
+    if result == "ok" {
+        Ok(())
+    } else {
+        Err(BackupError::IntegrityCheckFailed(result))
+    }
 }
 
 // ---------- RFC 142 stage 5: the automatic pre-migration backup ---
@@ -637,45 +739,6 @@ fn parse_backup(
     Ok((tar_bytes.len(), manifest, db_bytes, key_bytes))
 }
 
-/// Read and judge the schema version of the database bytes inside a backup, with
-/// the same reader and rule the server uses on its own database (RFC 112 D4).
-/// The manifest's `schema_version` is the archive's own claim; a pre-0.13 archive
-/// has none and is fabricated as `0`. This reads the database itself, so neither
-/// a lying nor a missing manifest can carry a too-new or unreadable database past
-/// `restore` or `verify`.
-fn check_snapshot_schema(db_bytes: &[u8]) -> Result<()> {
-    let dir = tempfile_dir()?;
-    let temp_db = dir.join("schema-check.sqlite");
-    let result = (|| {
-        std::fs::write(&temp_db, db_bytes).map_err(BackupError::StageSnapshot)?;
-        let conn = rusqlite::Connection::open_with_flags(
-            &temp_db,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )
-        .map_err(BackupError::OpenStagedSnapshot)?;
-        let stored = match crate::migrations::read_stored_version(&conn) {
-            Ok(v) => v,
-            Err(crate::migrations::SchemaError::Read(e)) => {
-                return Err(BackupError::OpenStagedSnapshot(e));
-            }
-            Err(e) => return Err(BackupError::SchemaVersionUnreadable(e.to_string())),
-        };
-        match crate::migrations::check_supported(stored) {
-            Ok(()) => Ok(()),
-            Err(crate::migrations::SchemaError::TooNew { found, supported }) => {
-                Err(BackupError::SchemaVersionTooNew {
-                    found,
-                    max: i64::from(supported),
-                })
-            }
-            Err(e) => Err(BackupError::SchemaVersionUnreadable(e.to_string())),
-        }
-    })();
-    let _ = std::fs::remove_file(&temp_db);
-    let _ = std::fs::remove_dir(&dir);
-    result
-}
-
 fn check_manifest_compatibility(m: &Manifest) -> Result<()> {
     // Future format versions: refuse — we wouldn't know how to read
     // the inner data even if everything else looked fine.
@@ -723,15 +786,16 @@ fn encrypt_envelope(passphrase: &str, plaintext: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// D6: the magic-mismatch check is removed. The only caller
+/// ([`parse_backup`]) reaches this function exclusively through
+/// `is_encrypted`, which has already compared these same eight bytes —
+/// a mismatch here could never be reached.
 fn decrypt_envelope(passphrase: &str, bytes: &[u8]) -> Result<Vec<u8>> {
     const HEADER_LEN: usize = 8 + 4 + 16 + 24;
     if bytes.len() < HEADER_LEN + 16 {
         return Err(BackupError::EnvelopeTruncated);
     }
-    let (magic, rest) = bytes.split_at(8);
-    if magic != ENCRYPTED_MAGIC {
-        return Err(BackupError::EnvelopeMagicMismatch);
-    }
+    let (_magic, rest) = bytes.split_at(8);
     let (version_bytes, rest) = rest.split_at(4);
     // split_at(4) guarantees version_bytes.len() == 4, so this cannot fail.
     #[allow(clippy::unwrap_used)]
