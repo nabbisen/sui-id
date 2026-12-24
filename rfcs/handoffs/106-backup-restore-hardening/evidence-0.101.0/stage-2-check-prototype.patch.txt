@@ -1,0 +1,272 @@
+diff --git a/crates/sui-id-store/src/backup/ops.rs b/crates/sui-id-store/src/backup/ops.rs
+index 0008767b..9576dbcd 100644
+--- a/crates/sui-id-store/src/backup/ops.rs
++++ b/crates/sui-id-store/src/backup/ops.rs
+@@ -235,9 +235,7 @@ fn write_backup_file(dest: &Path, tar_buf: &[u8], passphrase: Option<&str>) -> R
+         return Err(e);
+     }
+ 
+-    if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty())
+-        && let Err(e) = sync_dir_checked(parent, "backup.dir")
+-    {
++    if let Err(e) = sync_dir_checked(dir_of(dest), "backup.dir") {
+         let _ = std::fs::remove_file(dest);
+         return Err(e);
+     }
+@@ -262,8 +260,9 @@ pub fn run_restore(
+     opts: &RestoreOptions,
+ ) -> Result<RestoreReport> {
+     let staged = stage_restore(db_path, key_file, src, opts)
+-        .map_err(|e| BackupError::NothingWasChanged(Box::new(e)))?;
+-    commit_restore(staged).map_err(|e| BackupError::PartiallyReplaced(Box::new(e)))
++        .map_err(|e| BackupError::NothingWasChanged(super::types::Unchanged(Box::new(e))))?;
++    commit_restore(staged)
++        .map_err(|e| BackupError::PartiallyReplaced(super::types::Interrupted(Box::new(e))))
+ }
+ 
+ /// What [`stage_restore`] leaves ready for [`commit_restore`]: the new
+@@ -272,9 +271,9 @@ pub fn run_restore(
+ /// been touched — a staged file lives under a name nothing else reads.
+ struct StagedRestore {
+     db_path: PathBuf,
+-    staged_db: PathBuf,
++    staged_db: Staged,
+     key_target: Option<PathBuf>,
+-    staged_key: Option<PathBuf>,
++    staged_key: Option<Staged>,
+     backup_key_origin: BackupKeyOrigin,
+     key_fingerprint: String,
+     sentinel_checked: bool,
+@@ -362,6 +361,17 @@ fn stage_restore(
+             }
+         };
+ 
++    // Whatever the paths are called, the key must not land on the database.
++    // Judged here, where every directory exists and can be resolved.
++    if let Some(target) = &key_target
++        && same_target(target, db_path)
++    {
++        return Err(BackupError::SameTarget {
++            a: target.clone(),
++            b: db_path.to_path_buf(),
++        });
++    }
++
+     // Step 2 (D2): stage the database, and the key if any, beside their
+     // targets — written and synced.
+     let staged_db = stage_bytes(db_path, &checked.db_bytes, "restore.stage_db")?;
+@@ -400,9 +410,9 @@ fn commit_restore(s: StagedRestore) -> Result<RestoreReport> {
+     // (d); held by
+     // `restore_leaves_a_refusable_pair_if_interrupted_between_the_two_renames`
+     // in the e2e suite).
+-    commit_staged(&s.staged_db, &s.db_path, "restore.db_dir")?;
++    commit_staged(&s.staged_db.0, &s.db_path, "restore.db_dir")?;
+     if let (Some(staged), Some(target)) = (&s.staged_key, &s.key_target) {
+-        commit_staged(staged, target, "restore.key_dir")?;
++        commit_staged(&staged.0, target, "restore.key_dir")?;
+     }
+ 
+     Ok(RestoreReport {
+@@ -953,6 +963,13 @@ fn ensure_parent_dir(path: &Path) -> Result<()> {
+     Ok(())
+ }
+ 
++/// The directory `path` is in: `.` for a bare file name.
++fn dir_of(path: &Path) -> &Path {
++    path.parent()
++        .filter(|p| !p.as_os_str().is_empty())
++        .unwrap_or_else(|| Path::new("."))
++}
++
+ /// The name [`stage_bytes`] stages `target` under, beside it. Appends to
+ /// the whole file name, rather than replacing the extension
+ /// (`Path::with_extension`) — `sui-id.sqlite` and `sui-id.key` both end in
+@@ -970,7 +987,7 @@ fn staging_path(target: &Path) -> Result<PathBuf> {
+ /// Stage `bytes` beside `target` (never at `target` itself), mode `0600`,
+ /// written and synced (D2, D4). A stale staged file from an interrupted
+ /// restore is cleared first — `create_new` would otherwise refuse it.
+-fn stage_bytes(target: &Path, bytes: &[u8], sync_point: &str) -> Result<PathBuf> {
++fn stage_bytes(target: &Path, bytes: &[u8], sync_point: &str) -> Result<Staged> {
+     let staged = staging_path(target)?;
+     if staged.exists() {
+         std::fs::remove_file(&staged).ok();
+@@ -984,13 +1001,26 @@ fn stage_bytes(target: &Path, bytes: &[u8], sync_point: &str) -> Result<PathBuf>
+             path: staged.clone(),
+             source,
+         })?;
++    // From here the file is this call's own: a failure removes it.
++    let guard = Staged(staged.clone());
+     f.write_all(bytes)
+         .map_err(|source| BackupError::WriteTempFile {
+             path: staged.clone(),
+             source,
+         })?;
+     sync_file_checked(&f, sync_point, &staged)?;
+-    Ok(staged)
++    Ok(guard)
++}
++
++/// A file staged beside its target. Dropped before it is renamed, it is
++/// removed: a restore that changed nothing leaves nothing. After the
++/// rename there is nothing under this name.
++struct Staged(PathBuf);
++
++impl Drop for Staged {
++    fn drop(&mut self) {
++        let _ = std::fs::remove_file(&self.0);
++    }
+ }
+ 
+ /// Rename `staged` into `target`, then sync `target`'s directory (D2, D3,
+@@ -1000,12 +1030,7 @@ fn commit_staged(staged: &Path, target: &Path, sync_point: &str) -> Result<()> {
+         path: target.to_path_buf(),
+         source,
+     })?;
+-    let dir = target
+-        .parent()
+-        .filter(|p| !p.as_os_str().is_empty())
+-        .map(Path::to_path_buf)
+-        .unwrap_or_else(|| PathBuf::from("."));
+-    sync_dir_checked(&dir, sync_point)
++    sync_dir_checked(dir_of(target), sync_point)
+ }
+ 
+ /// `db_path`'s `-wal`, `-shm` and `-journal`, each path, whether or not it
+@@ -1053,12 +1078,17 @@ fn remove_wal_family(db_path: &Path, sync_point: &str) -> Result<()> {
+             }
+         }
+     }
+-    let dir = db_path
+-        .parent()
+-        .filter(|p| !p.as_os_str().is_empty())
+-        .map(Path::to_path_buf)
+-        .unwrap_or_else(|| PathBuf::from("."));
+-    sync_dir_checked(&dir, sync_point)
++    sync_dir_checked(dir_of(db_path), sync_point)
++}
++
++/// `true` when `a` and `b` name one directory entry, however each is
++/// spelled. Neither file need exist; both directories must.
++fn same_target(a: &Path, b: &Path) -> bool {
++    a.file_name() == b.file_name()
++        && match (dir_of(a).canonicalize(), dir_of(b).canonicalize()) {
++            (Ok(a), Ok(b)) => a == b,
++            _ => false,
++        }
+ }
+ 
+ /// `true` when `a` and `b` are the same path textually, or — if both exist
+@@ -1078,6 +1108,8 @@ fn same_file(a: &Path, b: &Path) -> bool {
+ }
+ 
+ fn sync_file_checked(f: &std::fs::File, point: &str, path: &Path) -> Result<()> {
++    #[cfg(not(feature = "test-support"))]
++    let _ = point;
+     #[cfg(feature = "test-support")]
+     if failpoint::fire(point) {
+         return Err(BackupError::SyncFile {
+@@ -1092,6 +1124,8 @@ fn sync_file_checked(f: &std::fs::File, point: &str, path: &Path) -> Result<()>
+ }
+ 
+ fn sync_dir_checked(dir: &Path, point: &str) -> Result<()> {
++    #[cfg(not(feature = "test-support"))]
++    let _ = point;
+     #[cfg(feature = "test-support")]
+     if failpoint::fire(point) {
+         return Err(BackupError::SyncDirectory {
+diff --git a/crates/sui-id-store/src/backup/tests.rs b/crates/sui-id-store/src/backup/tests.rs
+index 64f54da8..e1e7ce4e 100644
+--- a/crates/sui-id-store/src/backup/tests.rs
++++ b/crates/sui-id-store/src/backup/tests.rs
+@@ -585,7 +585,8 @@ mod tests_inner {
+     /// wrapper at every call site.
+     fn unwrap_restore_err(e: BackupError) -> BackupError {
+         match e {
+-            BackupError::NothingWasChanged(inner) | BackupError::PartiallyReplaced(inner) => *inner,
++            BackupError::NothingWasChanged(inner) => *inner.0,
++            BackupError::PartiallyReplaced(inner) => *inner.0,
+             other => other,
+         }
+     }
+diff --git a/crates/sui-id-store/src/backup/types.rs b/crates/sui-id-store/src/backup/types.rs
+index 53b37aed..b119a3ea 100644
+--- a/crates/sui-id-store/src/backup/types.rs
++++ b/crates/sui-id-store/src/backup/types.rs
+@@ -318,6 +318,12 @@ pub enum BackupError {
+     },
+     /// RFC 106 D4: a failed sync is an error, not a silently ignored
+     /// `.ok()` — for the file written and for the directory it lives in.
++    /// Two of a restore's targets are one file.
++    #[error("{} and {} are the same file", .a.display(), .b.display())]
++    SameTarget {
++        a: std::path::PathBuf,
++        b: std::path::PathBuf,
++    },
+     #[error("syncing {}", .path.display())]
+     SyncFile {
+         path: std::path::PathBuf,
+@@ -336,18 +342,15 @@ pub enum BackupError {
+     /// are never wrapped this way: it changes nothing by nature, so
+     /// saying so would add nothing true that the bare message does not
+     /// already say.
+-    #[error("{0}\n\nNothing was changed.")]
+-    NothingWasChanged(#[source] Box<BackupError>),
++    #[error(transparent)]
++    NothingWasChanged(Unchanged),
+     /// RFC 106 D7 / commit 2, trap (c): wraps a failure from step 3
+     /// onward — the old WAL family has been (or is being) removed, or one
+     /// of the two renames has completed. The destination may now be
+     /// partially replaced; running the same restore command again (with
+     /// `--force`) resumes from here and completes it.
+-    #[error(
+-        "{0}\n\nThe restore was interrupted after replacing part of the destination; running \
+-         the same restore command again (with --force) resumes from here and completes it."
+-    )]
+-    PartiallyReplaced(#[source] Box<BackupError>),
++    #[error(transparent)]
++    PartiallyReplaced(Interrupted),
+ 
+     // ---- verify / restore: the shared archive checks (RFC 106 D1) ----
+     #[error("staging snapshot for check")]
+@@ -399,3 +402,41 @@ pub enum BackupError {
+     #[error(transparent)]
+     Io(#[from] std::io::Error),
+ }
++
++/// A refusal, with what it means for the files. Its cause is the refusal's
++/// own cause, so a report that walks the causes prints the refusal once.
++#[derive(Debug)]
++pub struct Unchanged(pub Box<BackupError>);
++
++impl std::fmt::Display for Unchanged {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        write!(f, "{}\n\nNothing was changed.", self.0)
++    }
++}
++
++impl std::error::Error for Unchanged {
++    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
++        std::error::Error::source(&*self.0)
++    }
++}
++
++/// As [`Unchanged`], for a failure after the replacement began.
++#[derive(Debug)]
++pub struct Interrupted(pub Box<BackupError>);
++
++impl std::fmt::Display for Interrupted {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        write!(
++            f,
++            "{}\n\nThe restore was interrupted after replacing part of the destination; running \
++             the same restore command again (with --force) resumes from here and completes it.",
++            self.0
++        )
++    }
++}
++
++impl std::error::Error for Interrupted {
++    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
++        std::error::Error::source(&*self.0)
++    }
++}

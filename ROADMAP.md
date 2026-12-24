@@ -24,7 +24,7 @@ gate.
 | `0.101.0` stage | State |
 |---|---|
 | **1. [RFC 108](rfcs/accepted/108-client-confirm-screens.md)**: what is offered, works | landed 2026-12-23 (`152b8e8a`), after [three fix rounds](rfcs/handoffs/108-client-confirm-screens/README.md) |
-| **2. [RFC 106](rfcs/accepted/106-backup-restore-hardening.md)**: a verified backup restores | [dispatched](rfcs/handoffs/106-backup-restore-hardening/0.101.0-stage-2-dispatch-2026-12-23.md) 2026-12-23 |
+| **2. [RFC 106](rfcs/accepted/106-backup-restore-hardening.md)**: a verified backup restores | [dispatched](rfcs/handoffs/106-backup-restore-hardening/0.101.0-stage-2-dispatch-2026-12-23.md) 2026-12-23; returned and checked 2026-12-24: [one fix round](rfcs/handoffs/106-backup-restore-hardening/0.101.0-stage-2-check-2026-12-24.md) |
 | **3. [RFC 109](rfcs/accepted/109-request-id-span.md)**: one request, one ID | accepted; dispatched after stage 2's return, with [every sign-in lasts 12 hours](rfcs/handoffs/102-authentication-fails-closed/0.101.0-session-length-2026-12-24.md) and [the "not saved" notice](rfcs/handoffs/108-client-confirm-screens/0.101.0-not-saved-notice-2026-12-24.md) (decided 2026-12-24) |
 
 What `0.100.0` carried:
@@ -40,7 +40,7 @@ What `0.100.0` carried:
 | **Preparation items**: the mechanism-only *Security* entry for the SMTP session bound; the release check's next/session assertion; the nine unwired metrics; two code comments; `0.90.0` to `0.99.0` move to `docs/changelog/v0.90-v0.99.md` | the metrics, the comment and the release check [landed](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-before-the-preparation-landing-2026-12-21.md) 2026-12-21 (`a7265f27`); the rest [landed](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-preparation-landing-2026-12-22.md) 2026-12-22 (`9e1915c1`) | [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md) §2, §9 |
 
 **Whose turn it is:**
-- **The implementation role's:** `0.101.0` stage 2.
+- **The implementation role's:** `0.101.0` stage 2, fix round 1.
 - **The architect's:** RFC 155's closure assessment, and stage 3's dispatch.
 - **Decided:** P1 joined `0.100.0` on 2026-12-19
   ([dispatch](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-error-page-language-2026-12-19.md)). The setup wizard's first-run steps were decided as C on 2026-12-16
