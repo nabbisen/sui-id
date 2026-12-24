@@ -916,15 +916,6 @@ pub async fn has_mfa(db: &Database, user_id: &UserId) -> StoreResult<bool> {
     holds_second_factor(db, *user_id).await
 }
 
-/// RFC 155 D7: the one definition of "this account holds a second
-/// factor" -- an enabled TOTP secret, or any WebAuthn credential --
-/// read inside the caller's own transaction. Every other copy of this
-/// fact (sign-in's [`has_mfa`] above, the dashboard count, the step-up
-/// freshness check, the console door and commit checks) calls this or
-/// [`holds_second_factor`]; a source scan
-/// (`r155_*::no_factor_sql_outside_the_one_function`) fails if the raw
-/// `user_totp`/`user_webauthn_credentials` SQL appears anywhere else
-/// under `crates/*/src/`.
 /// RFC 155 D7's own OR-combination (an enabled TOTP secret, or any
 /// WebAuthn credential), as a pure function over the two facts rather
 /// than a query -- [`holds_second_factor_within_tx`] and
@@ -937,6 +928,15 @@ pub fn holds_a_factor(totp_enabled: bool, passkey_count: usize) -> bool {
     totp_enabled || passkey_count > 0
 }
 
+/// RFC 155 D7: the one definition of "this account holds a second
+/// factor" -- an enabled TOTP secret, or any WebAuthn credential --
+/// read inside the caller's own transaction. Every other copy of this
+/// fact (sign-in's [`has_mfa`] above, the dashboard count, the step-up
+/// freshness check, the console door and commit checks) calls this or
+/// [`holds_second_factor`]; a source scan
+/// (`r155_*::no_factor_sql_outside_the_one_function`) fails if the raw
+/// `user_totp`/`user_webauthn_credentials` SQL appears anywhere else
+/// under `crates/*/src/`.
 pub fn holds_second_factor_within_tx(
     conn: &rusqlite::Connection,
     user_id: UserId,
