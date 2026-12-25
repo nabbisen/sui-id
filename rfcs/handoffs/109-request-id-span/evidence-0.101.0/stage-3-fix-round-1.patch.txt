@@ -1,0 +1,293 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index adc6913d..3c9be014 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ three settings pages that offered an auditor a control they could never use; a passkey-registration
+ offer that could not work on an IP-address issuer is now refused with a plain error; a breach check
+ that could not run is now recorded as such; a stored SMTP error text is shortened at a character
+-boundary; `backup verify` and `backup restore` now run the same checks, in the same order, so a
++boundary; an error page, the `X-Request-Id` header and the log now name the same request; the
++sign-in page says when a form was not saved; `backup verify` and `backup restore` now run the same checks, in the same order, so a
+ backup that verifies also restores, and one that fails to verify is never installed; restoring
+ right after a crash no longer corrupts the restored database; a failed write or directory sync
+ during a backup or restore is now an error instead of being silently ignored; every refusal that
+@@ -59,6 +60,11 @@ mode 0700.
+   breached": a non-2xx response from the breach-check service (a rate limit, an outage page) is no
+   longer handed to the parser, and a password reset let through on the fail-open policy records
+   `hibp=unavailable`, distinct from `hibp=warned`.
++- **An error page, a JSON error, the `X-Request-Id` header and the log now name the same request.**
++  The page showed an ID that was in no other place, and under load a log line could carry other
++  requests' IDs as well, or none (RFC 109).
++- **The sign-in page says when a form was not saved** because you were no longer signed in, and says
++  that you are signed out after you end the session you are using (RFC 108).
+ - `redact_smtp_error`'s own doc comment claimed it stripped password- and token-shaped text from a
+   stored SMTP error; it never has. The comment now says only what the function does (RFC 108
+   commit 3).
+@@ -128,6 +134,7 @@ mode 0700.
+   Admin panel/console/screen in Japanese, and panel/console in English and Chinese, were three
+   names for the same thing; two-step verification, 2段階認証 and 两步验证 were each a second name for
+   two-factor authentication alongside the name already used everywhere else.
++- **With `access_log` on, `tower-http`'s own line records `path`**, where it recorded `uri`.
+ - The operator's guide gains a *Session policy* page (idle timeout, concurrent session cap), linked
+   from the configuration reference's existing note on where session policy is actually set.
+ - **A directory or federated sign-in without a second factor now lasts 12 hours, not 24.** Every
+diff --git a/crates/sui-id/tests/e2e/r103_stage1.rs b/crates/sui-id/tests/e2e/r103_stage1.rs
+index b868e42b..4e371ba2 100644
+--- a/crates/sui-id/tests/e2e/r103_stage1.rs
++++ b/crates/sui-id/tests/e2e/r103_stage1.rs
+@@ -498,7 +498,7 @@ async fn r103_token_appears_in_no_log_line_and_no_request_uri() {
+     );
+     assert!(line.contains("request_id="), "no request id: {line}");
+     assert!(!logged.contains(&token), "the token leaked into the log");
+-    // Held finding: the request span records the path, never the query
++    // The request span records the path, never the query
+     // -- so no `path=` field can carry one at all, token or otherwise.
+     for path in logged.split_whitespace().filter(|w| w.starts_with("path=")) {
+         assert!(
+diff --git a/crates/sui-id/tests/e2e/r108_not_saved_notice.rs b/crates/sui-id/tests/e2e/r108_not_saved_notice.rs
+index 50ac6bff..c8999361 100644
+--- a/crates/sui-id/tests/e2e/r108_not_saved_notice.rs
++++ b/crates/sui-id/tests/e2e/r108_not_saved_notice.rs
+@@ -230,3 +230,27 @@ async fn an_unknown_msg_value_shows_nothing_and_is_never_echoed() {
+         r.body
+     );
+ }
++
++/// Row: the passkey step of a sign-in whose pending sign-in is gone. This
++/// step does answer "not signed in" (`webauthn_auth_start`), so it is the
++/// live case for `form_sent`'s exception: the person was signing in, and
++/// nothing they sent was lost.
++#[tokio::test]
++async fn row_passkey_step_with_no_pending_sign_in_never_shows_not_saved() {
++    let state = test_app();
++    let resp = build_router(state)
++        .oneshot(
++            Request::builder()
++                .method(Method::POST)
++                .uri("/admin/login/webauthn/start")
++                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
++                .header(header::COOKIE, "sui_id_csrf=abc")
++                .body(Body::from("_csrf=abc"))
++                .expect("req"),
++        )
++        .await
++        .expect("passkey step with no pending sign-in");
++    let r = Resp::from(resp).await;
++    assert!(r.status.is_redirection(), "status {}", r.status);
++    assert_eq!(r.location.as_deref(), Some("/admin/login"));
++}
+diff --git a/crates/sui-id/tests/e2e/r134_step2_endpoint_origins.rs b/crates/sui-id/tests/e2e/r134_step2_endpoint_origins.rs
+index a56d555b..8f5e2b36 100644
+--- a/crates/sui-id/tests/e2e/r134_step2_endpoint_origins.rs
++++ b/crates/sui-id/tests/e2e/r134_step2_endpoint_origins.rs
+@@ -249,6 +249,81 @@ async fn authorization_endpoint_outside_the_allowed_set_is_rejected_at_start() {
+     );
+ }
+ 
++/// RFC 109: the audit write `federated_start` starts and does not wait for
++/// still belongs to the request. The audit log is made to refuse the row, so
++/// that the write has a line to say so.
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn the_audit_write_started_for_a_rejected_discovery_document_carries_the_request_id() {
++    let mut state = test_app();
++    complete_setup_and_login(&state).await;
++    state.http_client = Arc::new(Some(federation_test_client(
++        super::tls_mock::LoopbackFixtureResolver,
++    )));
++
++    let discovery_issuer = serve_https(move |base| {
++        axum::Router::new().route(
++            "/.well-known/openid-configuration",
++            axum::routing::get(move || {
++                let base = base.clone();
++                async move {
++                    axum::Json(serde_json::json!({
++                        "issuer": base,
++                        "authorization_endpoint": "https://evil.example.com/authorize",
++                        "token_endpoint": "https://evil.example.com/token",
++                        "response_types_supported": ["code"],
++                        "code_challenge_methods_supported": ["S256"],
++                        "authorization_response_iss_parameter_supported": true,
++                        "token_endpoint_auth_methods_supported": ["client_secret_basic"],
++                        "id_token_signing_alg_values_supported": ["RS256"],
++                        "subject_types_supported": ["public"],
++                    }))
++                }
++            }),
++        )
++    })
++    .await;
++    seed_provider(&state, &discovery_issuer, "").await;
++
++    state
++        .db
++        .with_conn(|c| {
++            c.execute_batch(
++                "CREATE TRIGGER r109_reject_audit BEFORE INSERT ON audit_log \
++                 BEGIN SELECT RAISE(ABORT, 'r109 test: audit_log insert rejected'); END;",
++            )?;
++            Ok(())
++        })
++        .await
++        .expect("trigger");
++    let captured = super::common::Captured::install();
++
++    let resp = build_router(state.clone())
++        .oneshot(
++            Request::builder()
++                .method(Method::GET)
++                .uri("/auth/federated/up/start")
++                .body(Body::empty())
++                .expect("req"),
++        )
++        .await
++        .expect("start");
++
++    assert!(resp.status().is_redirection(), "status {}", resp.status());
++    let rid = super::common::request_id_of(resp.headers());
++
++    // The write is started and not waited for, so its line may come after
++    // the answer.
++    let mut logged = String::new();
++    for _ in 0..100 {
++        logged = captured.lines_for(&rid).join("\n");
++        if logged.contains("must-attempt emission: audit append failed") {
++            return;
++        }
++        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
++    }
++    panic!("the started write's line does not carry the request's id:\n{logged}");
++}
++
+ /// A provider configured with a non-empty `allowed_origins` that includes
+ /// a genuine second origin: the discovery document's endpoints split
+ /// across both are accepted, and sign-in succeeds normally.
+diff --git a/crates/sui-id/tests/e2e/request_id.rs b/crates/sui-id/tests/e2e/request_id.rs
+index 63c83da5..b8c2907d 100644
+--- a/crates/sui-id/tests/e2e/request_id.rs
++++ b/crates/sui-id/tests/e2e/request_id.rs
+@@ -344,8 +344,8 @@ async fn r3_html_error_json_error_and_unmatched_address_all_agree_on_one_id() {
+         );
+         let logged = captured.lines_for(&rid).join("\n");
+         assert!(
+-            logged.contains("request failed") || logged.contains(&rid),
+-            "the log carries this request's id:\n{logged}"
++            logged.contains("request failed"),
++            "the log carries this request's id on the 'request failed' line:\n{logged}"
+         );
+ 
+         // An unmatched address: no route matches at all, so
+@@ -368,6 +368,11 @@ async fn r3_html_error_json_error_and_unmatched_address_all_agree_on_one_id() {
+             body.contains(&rid),
+             "the unmatched-address page shows its own request's id, not a second one:\n{body}"
+         );
++        let logged = captured.lines_for(&rid).join("\n");
++        assert!(
++            logged.contains("request completed") && logged.contains("status=404"),
++            "the log carries this request's id on its 404:\n{logged}"
++        );
+ 
+         // A JSON error: `/oauth2/userinfo` with no bearer token at all.
+         let req = with_id(
+@@ -434,7 +439,7 @@ async fn trace_layers_own_lines_carry_the_id_because_it_sits_outside_trace_layer
+     );
+ }
+ 
+-/// Held finding (access log / query-string leakage): `TraceLayer`'s
++/// `TraceLayer`'s
+ /// span records the request's path, never its query string -- a
+ /// marker placed only in the query must never reach any log line,
+ /// while the layer's own line is still present.
+@@ -468,3 +473,52 @@ async fn the_request_span_records_the_path_never_the_query() {
+         "the layer's own line, with the path, must still be present:\n{logged}"
+     );
+ }
++
++/// The same as `r2_a_line_written_from_inside_a_store_query_carries_the_id`
++/// for the store's other two ways onto a blocking thread.
++#[tokio::test]
++async fn r2_a_line_written_from_inside_a_store_transaction_carries_the_id() {
++    async fn both(
++        axum::extract::State(state): axum::extract::State<sui_id::AppState>,
++    ) -> &'static str {
++        state
++            .db
++            .with_tx(|_tx| {
++                tracing::info!("inside the transaction");
++                Ok(())
++            })
++            .await
++            .expect("transaction");
++        state
++            .db
++            .with_tx_immediate(|_tx| {
++                tracing::info!("inside the immediate transaction");
++                Ok(())
++            })
++            .await
++            .expect("immediate transaction");
++        "ok"
++    }
++    let router = axum::Router::new()
++        .route("/store-transactions", axum::routing::get(both))
++        .with_state(test_app())
++        .layer(axum::middleware::from_fn(sui_id::request_id::middleware));
++    let captured = Captured::install();
++
++    let req = Request::builder()
++        .method(Method::GET)
++        .uri("/store-transactions")
++        .header("X-Request-Id", "r2-store-transactions-id")
++        .body(Body::empty())
++        .expect("req");
++    let resp = router.oneshot(req).await.expect("store-transactions");
++    assert_eq!(resp.status(), StatusCode::OK);
++
++    let logged = captured.lines_for("r2-store-transactions-id").join("\n");
++    for line in ["inside the transaction", "inside the immediate transaction"] {
++        assert!(
++            logged.contains(line),
++            "no line {line:?} with the id:\n{logged}"
++        );
++    }
++}
+diff --git a/docs/src/guides/operators/external-identity.md b/docs/src/guides/operators/external-identity.md
+index c8d7c0ef..14805d5b 100644
+--- a/docs/src/guides/operators/external-identity.md
++++ b/docs/src/guides/operators/external-identity.md
+@@ -18,13 +18,13 @@ local-only accounts.
+   sessions, second factors, and audit linkage. No local password is stored.
+ - An admin cannot reset the password of an LDAP-source user — the reset must
+   happen in the upstream directory.
+-- Disabling an LDAP user in the directory alone prevents new sessions, but their
+-  existing sessions and any app's refresh tokens continue until they expire —
+-  up to 12 hours for the session, and the app's own refresh-token lifetime
+-  (14 days by default) beyond that. When a person leaves, disable the account
+-  in the directory **and** in sui-id: that ends their sessions and refresh
+-  tokens at once, rather than waiting them out. The same holds for a person
+-  whose account at a federated provider ends — see below.
++- Disabling an LDAP user in the directory alone only prevents new sign-ins. A
++  session they already have lasts up to 12 hours from its sign-in. **An app they
++  already use can keep its access with no end**: each time it refreshes, its
++  refresh token starts a new full lifetime (14 days by default). When a person
++  leaves, disable the account in the directory **and** in sui-id: that ends
++  their sessions and refresh tokens at once. The same holds for a person whose
++  account at a federated provider ends — see below.
+ - Service account must be read-only (search + bind). Write-back is not supported.
+ 
+ ---
+@@ -75,10 +75,9 @@ So: if you would not let every account at that upstream sign up, use
+ `link_only`, and accept its cost. Otherwise `provision_on_first_login`.
+ 
+ **When a person's account at the upstream provider ends:** as with LDAP
+-above, that alone only prevents new sessions — their existing sui-id
+-session and any app's refresh tokens continue until they expire. Disable
+-the local account in sui-id's admin console too, which ends the sessions
+-and the refresh tokens at once.
++above, that alone only prevents new sign-ins, and an app they already use
++can keep its access with no end. Disable the local account in sui-id's
++admin console too, which ends the sessions and the refresh tokens at once.
+ 
+ Every provider is created disabled. The config file's `enabled` key has no
+ effect (a block that sets it true logs one warning per boot saying so) —

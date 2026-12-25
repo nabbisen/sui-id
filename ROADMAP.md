@@ -15,7 +15,7 @@ gate.
 
 ---
 
-## Now, 2026-12-24
+## Now, 2026-12-26
 
 - **Released:** `0.100.0`, published 2026-12-22 ([record](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-released-2026-12-23.md)). Its scope is the [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md)'s.
 - **Next:** `0.101.0`, decided 2026-12-23 ([scope](rfcs/handoffs/108-client-confirm-screens/cycle-and-0.101.0-scope-2026-12-23.md)): every control sui-id offers works, a verified backup restores, and
@@ -25,7 +25,7 @@ gate.
 |---|---|
 | **1. [RFC 108](rfcs/accepted/108-client-confirm-screens.md)**: what is offered, works | landed 2026-12-23 (`152b8e8a`), after [three fix rounds](rfcs/handoffs/108-client-confirm-screens/README.md) |
 | **2. [RFC 106](rfcs/accepted/106-backup-restore-hardening.md)**: a verified backup restores | [landed](rfcs/handoffs/106-backup-restore-hardening/0.101.0-stage-2-accepted-2026-12-24.md) 2026-12-24, after two fix rounds |
-| **3. [RFC 109](rfcs/accepted/109-request-id-span.md)**: one request, one ID | [dispatched](rfcs/handoffs/109-request-id-span/0.101.0-stage-3-dispatch-2026-12-24.md) 2026-12-24, with [every sign-in lasts 12 hours](rfcs/handoffs/102-authentication-fails-closed/0.101.0-session-length-2026-12-24.md) and [the "not saved" notice](rfcs/handoffs/108-client-confirm-screens/0.101.0-not-saved-notice-2026-12-24.md) (decided 2026-12-24) |
+| **3. [RFC 109](rfcs/accepted/109-request-id-span.md)**: one request, one ID | [dispatched](rfcs/handoffs/109-request-id-span/0.101.0-stage-3-dispatch-2026-12-24.md) 2026-12-24, with [every sign-in lasts 12 hours](rfcs/handoffs/102-authentication-fails-closed/0.101.0-session-length-2026-12-24.md) and [the "not saved" notice](rfcs/handoffs/108-client-confirm-screens/0.101.0-not-saved-notice-2026-12-24.md) (decided 2026-12-24). Reviewed 2026-12-26: [fix round 1](rfcs/handoffs/109-request-id-span/0.101.0-stage-3-fix-round-1-dispatch-2026-12-26.md), one false sentence and three missing tests |
 | **4. [Closure repairs](rfcs/handoffs/144-legible-to-older-eyes/0.101.0-closure-repairs-2026-12-24.md)**: two dead ends, two measured misses of RFC 144, the tests that missed them, and outdated words | decided 2026-12-24; due when stage 3 has landed |
 
 What `0.100.0` carried:
@@ -41,7 +41,7 @@ What `0.100.0` carried:
 | **Preparation items**: the mechanism-only *Security* entry for the SMTP session bound; the release check's next/session assertion; the nine unwired metrics; two code comments; `0.90.0` to `0.99.0` move to `docs/changelog/v0.90-v0.99.md` | the metrics, the comment and the release check [landed](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-before-the-preparation-landing-2026-12-21.md) 2026-12-21 (`a7265f27`); the rest [landed](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-preparation-landing-2026-12-22.md) 2026-12-22 (`9e1915c1`) | [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md) §2, §9 |
 
 **Whose turn it is:**
-- **The implementation role's:** `0.101.0` stage 3, then stage 4.
+- **The implementation role's:** `0.101.0` stage 3's fix round 1, then stage 4.
 - **The architect's:** nothing due. RFCs [139](rfcs/handoffs/139-getting-started-leaves-its-warnings-elsewhere/closure-assessment-2026-12-24.md), [140](rfcs/handoffs/140-application-identity-the-operator-vouches-for/closure-assessment-2026-12-24.md), [144](rfcs/handoffs/144-legible-to-older-eyes/closure-assessment-2026-12-24.md) and [147](rfcs/handoffs/147-what-exists-can-be-found/closure-assessment-2026-12-24.md) were assessed 2026-12-24; none can close yet.
 - **Decided:** P1 joined `0.100.0` on 2026-12-19
   ([dispatch](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-error-page-language-2026-12-19.md)). The setup wizard's first-run steps were decided as C on 2026-12-16
