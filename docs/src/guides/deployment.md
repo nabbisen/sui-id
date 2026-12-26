@@ -542,8 +542,9 @@ cd /path/to/sui-id-source-of-the-new-build
 cargo install --locked cargo-audit
 cargo audit
 
-# Make a fresh backup before doing anything.
-sui-id backup --config /etc/sui-id/sui-id.toml \
+# Make a fresh backup before doing anything, as the sui-id account --
+# a backup root makes cannot be read by sui-id in the rollback below.
+sudo -u sui-id sui-id backup create --config /etc/sui-id/sui-id.toml \
               --to /var/backups/sui-id/pre-upgrade-$(date +%Y-%m-%d).tar
 
 # Keep the current binary for a downgrade, then replace it.
@@ -557,15 +558,26 @@ systemctl status sui-id
 ```
 
 The migration log lines tell you which schema versions ran. If
-something is wrong, restore the pre-upgrade backup and downgrade:
+something is wrong, restore the pre-upgrade backup and downgrade, **in this
+order**: restore with the new version, then put the old one back.
 
 ```bash
 systemctl stop sui-id
+sudo -u sui-id sui-id backup restore --config /etc/sui-id/sui-id.toml \
+              --from /var/backups/sui-id/pre-upgrade-2026-04-15.tar --force
 install -m 0755 /usr/local/bin/sui-id.bak /usr/local/bin/sui-id
-sui-id restore --config /etc/sui-id/sui-id.toml \
-              --from /var/backups/sui-id/pre-upgrade-2026-04-15.tar
 systemctl start sui-id
 ```
+
+The order matters if the server crashed. SQLite then leaves its last writes in
+a separate file beside the database. `backup restore` removes that file since
+`0.101.0`; an older version leaves it there, reports success, and the restored
+database is damaged.
+
+`--force` belongs here: the database the upgrade just migrated is still at
+that path, and `restore` otherwise refuses to overwrite a database that is
+already there. Without it, this stops with *"refusing to overwrite existing
+database at … (pass --force to override)"*, exit `1`, and nothing changes.
 
 There is no automatic schema downgrade. If a release introduces a
 schema change you cannot live with, the only path back is the

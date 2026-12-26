@@ -56,6 +56,46 @@ before upgrading across more than one or two of them.
 
 ## Version-specific notes
 
+### v0.101.x
+
+See the [`0.101.0` CHANGELOG
+entry](https://github.com/nabbisen/sui-id/blob/0.101.0/CHANGELOG.md#01010--2026-12-27).
+
+1. **If you copied the backup crontab from the deployment guide, check that
+   your backups exist.** The guide split each line with `\`. Cron does not join
+   lines, so those jobs never made a backup. List what is there, with dates:
+   ```bash
+   sudo -u sui-id ls -l /var/backups/sui-id
+   ```
+   If there is no recent file, copy the jobs again from the [corrected
+   section](deployment.md#9-backups), and make a backup by hand before you upgrade.
+2. **After the upgrade, run `backup verify` on your newest backup.** It checks
+   more than it did, so a backup that passed before can fail now:
+   ```bash
+   sudo -u sui-id sui-id backup verify --from <newest-backup-file>
+   ```
+   Add `--decrypt` for an encrypted one. If it fails, that file cannot be
+   restored: make a new backup now, and verify that one.
+3. **If `[log] file` is set together with `format = "json"`, standard output
+   and the file are both JSON now.** Before, setting `file` made both of them
+   plain text. Anything that reads either as plain text, such as a `grep` or a
+   log shipper, needs to change with it.
+4. **If you have to go back to `0.100.0`, restore the backup first and replace
+   the binary second.** See [Rollback](#rollback).
+
+**What else you may notice:**
+
+- Every sign-in now lasts 12 hours, including a directory or federated one
+  with no second factor, which previously lasted 24. A session already open
+  when you upgrade keeps the end it already had.
+- The three OAuth 2.0 endpoints (`/oauth2/token`, `/oauth2/revoke`,
+  `/oauth2/introspect`) answer a malformed request with a JSON error body
+  instead of a bare HTTP status.
+- Disabling or enabling an app, rotating its secret, and rotating the
+  signing key each go through a confirm screen now.
+
+There is no migration.
+
 ### v0.100.x
 
 See the [`0.100.0` CHANGELOG
@@ -946,8 +986,10 @@ sessions, users or applications created, settings changed, audit entries.
 Roll back as soon as you know you need to.
 
 1. Stop the new binary.
-2. Restore the pre-upgrade state, either:
-   - the step-1 backup: `sui-id backup restore --config sui-id.toml --from
+2. Restore the pre-upgrade state, **before you put the previous binary back**,
+   as the account the service runs as. Either:
+   - the step-1 backup, with the new binary (a version before `0.101.0` can
+     leave a damaged database when the server had crashed): `sui-id backup restore --config sui-id.toml --from
      sui-id-pre-upgrade.tar --force`; or
    - the automatic snapshot: replace the database file with it (and
      remove any `-wal`/`-shm` file beside the live database first — the
