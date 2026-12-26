@@ -89,6 +89,70 @@ fn every_button_icon_has_a_visible_label() {
     }
 }
 
+/// Every button, and every link drawn as one, whose content holds no
+/// word: no letter and no interpolation outside its inner tags. The
+/// check above starts from the `button__icon` class, so a bare `"+"`
+/// without that class needs this one.
+fn buttons_without_a_word(src: &str) -> Vec<usize> {
+    let mut bad = vec![];
+    for (open, close) in [("<button", "</button>"), ("<a ", "</a>")] {
+        for (pos, _) in src.match_indices(open) {
+            let Some(end) = src[pos..].find(close).map(|i| pos + i) else {
+                continue;
+            };
+            let element = &src[pos..end];
+            // The opening tag ends at the first `>` outside a string and
+            // outside braces, so `=move |_| a > b` cannot end it early.
+            let (mut depth, mut quoted, mut tag_end) = (0i32, false, None);
+            for (i, c) in element.char_indices() {
+                match c {
+                    '"' => quoted = !quoted,
+                    '{' | '(' if !quoted => depth += 1,
+                    '}' | ')' if !quoted => depth -= 1,
+                    '>' if !quoted && depth == 0 => {
+                        tag_end = Some(i + 1);
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            let Some(tag_end) = tag_end else { continue };
+            let (tag, content) = element.split_at(tag_end);
+            if open == "<a " && !tag.contains("button") {
+                continue;
+            }
+            // Drop the tags inside, so an attribute's text is not a word.
+            let mut in_tag = false;
+            let says_something = content.chars().any(|c| {
+                match c {
+                    '<' => in_tag = true,
+                    '>' => in_tag = false,
+                    _ => {}
+                }
+                !in_tag && (c == '{' || c.is_alphabetic())
+            });
+            if !says_something {
+                bad.push(src[..pos].matches('\n').count() + 1);
+            }
+        }
+    }
+    bad
+}
+
+#[test]
+fn every_button_says_a_word() {
+    let mut seen = 0usize;
+    for (name, src) in page_sources() {
+        seen += src.matches("<button").count();
+        let bad = buttons_without_a_word(&src);
+        assert!(
+            bad.is_empty(),
+            "{name}: a button with no word in it, at line(s) {bad:?}"
+        );
+    }
+    assert!(seen > 20, "the scan read only {seen} buttons");
+}
+
 /// The icon-only button is retired, not only labelled: `.button--icon` was
 /// a fixed 32px circle, and the label N1 put inside it wrapped one
 /// character per line (found in 0.92.0's N2a walk). Neither a page nor the

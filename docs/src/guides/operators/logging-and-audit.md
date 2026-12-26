@@ -239,7 +239,7 @@ verification FAILED" (or the structured field
 
 ```bash
 jq -c 'select(.fields.broken_at_seq) | {at: .timestamp, broken_at_seq: .fields.broken_at_seq}' \
-   < sui-id.log
+   < /var/log/sui-id/sui-id.log.2026-12-26
 ```
 
 In a Loki / Grafana setup:
