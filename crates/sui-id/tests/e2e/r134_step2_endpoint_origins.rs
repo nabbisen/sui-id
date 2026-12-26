@@ -249,6 +249,81 @@ async fn authorization_endpoint_outside_the_allowed_set_is_rejected_at_start() {
     );
 }
 
+/// RFC 109: the audit write `federated_start` starts and does not wait for
+/// still belongs to the request. The audit log is made to refuse the row, so
+/// that the write has a line to say so.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_audit_write_started_for_a_rejected_discovery_document_carries_the_request_id() {
+    let mut state = test_app();
+    complete_setup_and_login(&state).await;
+    state.http_client = Arc::new(Some(federation_test_client(
+        super::tls_mock::LoopbackFixtureResolver,
+    )));
+
+    let discovery_issuer = serve_https(move |base| {
+        axum::Router::new().route(
+            "/.well-known/openid-configuration",
+            axum::routing::get(move || {
+                let base = base.clone();
+                async move {
+                    axum::Json(serde_json::json!({
+                        "issuer": base,
+                        "authorization_endpoint": "https://evil.example.com/authorize",
+                        "token_endpoint": "https://evil.example.com/token",
+                        "response_types_supported": ["code"],
+                        "code_challenge_methods_supported": ["S256"],
+                        "authorization_response_iss_parameter_supported": true,
+                        "token_endpoint_auth_methods_supported": ["client_secret_basic"],
+                        "id_token_signing_alg_values_supported": ["RS256"],
+                        "subject_types_supported": ["public"],
+                    }))
+                }
+            }),
+        )
+    })
+    .await;
+    seed_provider(&state, &discovery_issuer, "").await;
+
+    state
+        .db
+        .with_conn(|c| {
+            c.execute_batch(
+                "CREATE TRIGGER r109_reject_audit BEFORE INSERT ON audit_log \
+                 BEGIN SELECT RAISE(ABORT, 'r109 test: audit_log insert rejected'); END;",
+            )?;
+            Ok(())
+        })
+        .await
+        .expect("trigger");
+    let captured = super::common::Captured::install();
+
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/auth/federated/up/start")
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("start");
+
+    assert!(resp.status().is_redirection(), "status {}", resp.status());
+    let rid = super::common::request_id_of(resp.headers());
+
+    // The write is started and not waited for, so its line may come after
+    // the answer.
+    let mut logged = String::new();
+    for _ in 0..100 {
+        logged = captured.lines_for(&rid).join("\n");
+        if logged.contains("must-attempt emission: audit append failed") {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the started write's line does not carry the request's id:\n{logged}");
+}
+
 /// A provider configured with a non-empty `allowed_origins` that includes
 /// a genuine second origin: the discovery document's endpoints split
 /// across both are accepted, and sign-in succeeds normally.

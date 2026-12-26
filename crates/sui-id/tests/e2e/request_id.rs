@@ -344,8 +344,8 @@ async fn r3_html_error_json_error_and_unmatched_address_all_agree_on_one_id() {
         );
         let logged = captured.lines_for(&rid).join("\n");
         assert!(
-            logged.contains("request failed") || logged.contains(&rid),
-            "the log carries this request's id:\n{logged}"
+            logged.contains("request failed"),
+            "the log carries this request's id on the 'request failed' line:\n{logged}"
         );
 
         // An unmatched address: no route matches at all, so
@@ -367,6 +367,11 @@ async fn r3_html_error_json_error_and_unmatched_address_all_agree_on_one_id() {
         assert!(
             body.contains(&rid),
             "the unmatched-address page shows its own request's id, not a second one:\n{body}"
+        );
+        let logged = captured.lines_for(&rid).join("\n");
+        assert!(
+            logged.contains("request completed") && logged.contains("status=404"),
+            "the log carries this request's id on its 404:\n{logged}"
         );
 
         // A JSON error: `/oauth2/userinfo` with no bearer token at all.
@@ -434,7 +439,7 @@ async fn trace_layers_own_lines_carry_the_id_because_it_sits_outside_trace_layer
     );
 }
 
-/// Held finding (access log / query-string leakage): `TraceLayer`'s
+/// `TraceLayer`'s
 /// span records the request's path, never its query string -- a
 /// marker placed only in the query must never reach any log line,
 /// while the layer's own line is still present.
@@ -467,4 +472,53 @@ async fn the_request_span_records_the_path_never_the_query() {
         logged.contains("path=/reset-password"),
         "the layer's own line, with the path, must still be present:\n{logged}"
     );
+}
+
+/// The same as `r2_a_line_written_from_inside_a_store_query_carries_the_id`
+/// for the store's other two ways onto a blocking thread.
+#[tokio::test]
+async fn r2_a_line_written_from_inside_a_store_transaction_carries_the_id() {
+    async fn both(
+        axum::extract::State(state): axum::extract::State<sui_id::AppState>,
+    ) -> &'static str {
+        state
+            .db
+            .with_tx(|_tx| {
+                tracing::info!("inside the transaction");
+                Ok(())
+            })
+            .await
+            .expect("transaction");
+        state
+            .db
+            .with_tx_immediate(|_tx| {
+                tracing::info!("inside the immediate transaction");
+                Ok(())
+            })
+            .await
+            .expect("immediate transaction");
+        "ok"
+    }
+    let router = axum::Router::new()
+        .route("/store-transactions", axum::routing::get(both))
+        .with_state(test_app())
+        .layer(axum::middleware::from_fn(sui_id::request_id::middleware));
+    let captured = Captured::install();
+
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri("/store-transactions")
+        .header("X-Request-Id", "r2-store-transactions-id")
+        .body(Body::empty())
+        .expect("req");
+    let resp = router.oneshot(req).await.expect("store-transactions");
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let logged = captured.lines_for("r2-store-transactions-id").join("\n");
+    for line in ["inside the transaction", "inside the immediate transaction"] {
+        assert!(
+            logged.contains(line),
+            "no line {line:?} with the id:\n{logged}"
+        );
+    }
 }
