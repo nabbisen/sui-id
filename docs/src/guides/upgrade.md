@@ -56,6 +56,40 @@ before upgrading across more than one or two of them.
 
 ## Version-specific notes
 
+### v0.101.x
+
+See the [`0.101.0` CHANGELOG
+entry](https://github.com/nabbisen/sui-id/blob/0.101.0/CHANGELOG.md#01010--2026-12-26).
+
+1. **If you copied the backup crontab from the deployment guide, check that
+   your backups exist.** A copy made before this release may still split
+   each line with `\`; cron does not join lines the way a shell does, so a
+   split job silently never ran. Confirm with `sui-id backup verify --from
+   <newest-backup-file>` — if there is no recent file to point it at,
+   rewrite the crontab from the deployment guide's [corrected
+   section](deployment.md#9-backups).
+2. **Run `backup verify` on your newest backup, with the new version.** It
+   now runs the same checks `backup restore` always has, in the same order,
+   so a backup that verified cleanly before can fail now. If it does, treat
+   it like any other damaged backup: try an earlier one.
+3. **If `[log] file` is set together with `format = "json"`, both outputs
+   are JSON now.** Before, the file silently stayed plain text regardless of
+   `format`. Anything that reads the file expecting plain lines — a `grep`,
+   a shipper configured for unstructured text — needs to change with it.
+
+**What else you may notice:**
+
+- Every sign-in now lasts 12 hours, including a directory or federated one
+  with no second factor, which previously lasted 24. A session already open
+  when you upgrade keeps the end it already had.
+- The three OAuth 2.0 endpoints (`/oauth2/token`, `/oauth2/revoke`,
+  `/oauth2/introspect`) answer a malformed request with a JSON error body
+  instead of a bare HTTP status.
+- Disabling or enabling an app, rotating its secret, and rotating the
+  signing key each go through a confirm screen now.
+
+There is no migration.
+
 ### v0.100.x
 
 See the [`0.100.0` CHANGELOG
