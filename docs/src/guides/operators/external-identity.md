@@ -18,13 +18,13 @@ local-only accounts.
   sessions, second factors, and audit linkage. No local password is stored.
 - An admin cannot reset the password of an LDAP-source user — the reset must
   happen in the upstream directory.
-- Disabling an LDAP user in the directory alone prevents new sessions, but their
-  existing sessions and any app's refresh tokens continue until they expire —
-  up to 12 hours for the session, and the app's own refresh-token lifetime
-  (14 days by default) beyond that. When a person leaves, disable the account
-  in the directory **and** in sui-id: that ends their sessions and refresh
-  tokens at once, rather than waiting them out. The same holds for a person
-  whose account at a federated provider ends — see below.
+- Disabling an LDAP user in the directory alone only prevents new sign-ins. A
+  session they already have lasts up to 12 hours from its sign-in. **An app they
+  already use can keep its access with no end**: each time it refreshes, its
+  refresh token starts a new full lifetime (14 days by default). When a person
+  leaves, disable the account in the directory **and** in sui-id: that ends
+  their sessions and refresh tokens at once. The same holds for a person whose
+  account at a federated provider ends — see below.
 - Service account must be read-only (search + bind). Write-back is not supported.
 
 ---
@@ -75,10 +75,9 @@ So: if you would not let every account at that upstream sign up, use
 `link_only`, and accept its cost. Otherwise `provision_on_first_login`.
 
 **When a person's account at the upstream provider ends:** as with LDAP
-above, that alone only prevents new sessions — their existing sui-id
-session and any app's refresh tokens continue until they expire. Disable
-the local account in sui-id's admin console too, which ends the sessions
-and the refresh tokens at once.
+above, that alone only prevents new sign-ins, and an app they already use
+can keep its access with no end. Disable the local account in sui-id's
+admin console too, which ends the sessions and the refresh tokens at once.
 
 Every provider is created disabled. The config file's `enabled` key has no
 effect (a block that sets it true logs one warning per boot saying so) —

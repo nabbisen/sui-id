@@ -230,3 +230,27 @@ async fn an_unknown_msg_value_shows_nothing_and_is_never_echoed() {
         r.body
     );
 }
+
+/// Row: the passkey step of a sign-in whose pending sign-in is gone. This
+/// step does answer "not signed in" (`webauthn_auth_start`), so it is the
+/// live case for `form_sent`'s exception: the person was signing in, and
+/// nothing they sent was lost.
+#[tokio::test]
+async fn row_passkey_step_with_no_pending_sign_in_never_shows_not_saved() {
+    let state = test_app();
+    let resp = build_router(state)
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/admin/login/webauthn/start")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header(header::COOKIE, "sui_id_csrf=abc")
+                .body(Body::from("_csrf=abc"))
+                .expect("req"),
+        )
+        .await
+        .expect("passkey step with no pending sign-in");
+    let r = Resp::from(resp).await;
+    assert!(r.status.is_redirection(), "status {}", r.status);
+    assert_eq!(r.location.as_deref(), Some("/admin/login"));
+}

@@ -498,7 +498,7 @@ async fn r103_token_appears_in_no_log_line_and_no_request_uri() {
     );
     assert!(line.contains("request_id="), "no request id: {line}");
     assert!(!logged.contains(&token), "the token leaked into the log");
-    // Held finding: the request span records the path, never the query
+    // The request span records the path, never the query
     // -- so no `path=` field can carry one at all, token or otherwise.
     for path in logged.split_whitespace().filter(|w| w.starts_with("path=")) {
         assert!(

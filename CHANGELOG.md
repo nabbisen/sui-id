@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 three settings pages that offered an auditor a control they could never use; a passkey-registration
 offer that could not work on an IP-address issuer is now refused with a plain error; a breach check
 that could not run is now recorded as such; a stored SMTP error text is shortened at a character
-boundary; `backup verify` and `backup restore` now run the same checks, in the same order, so a
+boundary; an error page, the `X-Request-Id` header and the log now name the same request; the
+sign-in page says when a form was not saved; `backup verify` and `backup restore` now run the same checks, in the same order, so a
 backup that verifies also restores, and one that fails to verify is never installed; restoring
 right after a crash no longer corrupts the restored database; a failed write or directory sync
 during a backup or restore is now an error instead of being silently ignored; every refusal that
@@ -59,6 +60,11 @@ mode 0700.
   breached": a non-2xx response from the breach-check service (a rate limit, an outage page) is no
   longer handed to the parser, and a password reset let through on the fail-open policy records
   `hibp=unavailable`, distinct from `hibp=warned`.
+- **An error page, a JSON error, the `X-Request-Id` header and the log now name the same request.**
+  The page showed an ID that was in no other place, and under load a log line could carry other
+  requests' IDs as well, or none (RFC 109).
+- **The sign-in page says when a form was not saved** because you were no longer signed in, and says
+  that you are signed out after you end the session you are using (RFC 108).
 - `redact_smtp_error`'s own doc comment claimed it stripped password- and token-shaped text from a
   stored SMTP error; it never has. The comment now says only what the function does (RFC 108
   commit 3).
@@ -128,6 +134,7 @@ mode 0700.
   Admin panel/console/screen in Japanese, and panel/console in English and Chinese, were three
   names for the same thing; two-step verification, 2段階認証 and 两步验证 were each a second name for
   two-factor authentication alongside the name already used everywhere else.
+- **With `access_log` on, `tower-http`'s own line records `path`**, where it recorded `uri`.
 - The operator's guide gains a *Session policy* page (idle timeout, concurrent session cap), linked
   from the configuration reference's existing note on where session policy is actually set.
 - **A directory or federated sign-in without a second factor now lasts 12 hours, not 24.** Every
