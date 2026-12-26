@@ -5,7 +5,8 @@
 
 | `0.101.0` record | What it is |
 |---|---|
-| [Release preparation](0.101.0-preparation-2026-12-26.md) | the version, the CHANGELOG, the upgrade notes and the rollback steps; due now |
+| [Release preparation](0.101.0-preparation-2026-12-26.md) | the version, the CHANGELOG, the upgrade notes and the rollback steps; returned 2026-12-26 |
+| [Release preparation, fix round 1](0.101.0-preparation-fix-round-1-2026-12-26.md) | the review, and a patch for five documents; due now |
 | [Two dead ends found after stage 1](../144-legible-to-older-eyes/0.101.0-closure-repairs-2026-12-24.md) (part B) | `0.101.0` stage 4; [landed](../144-legible-to-older-eyes/0.101.0-stage-4-accepted-2026-12-26.md) 2026-12-26 |
 | Stage 1 | **landed 2026-12-23 as `152b8e8a`** |
 | [The sign-in page says when a form was not saved](0.101.0-not-saved-notice-2026-12-24.md) | landed 2026-12-26, with `0.101.0` stage 3 |

@@ -1,0 +1,48 @@
+import urllib.error,urllib.parse,subprocess,os,shutil,time,sqlite3,sys,signal,urllib.request
+S=os.path.dirname(os.path.abspath(__file__)); O=S+'/../bin/v100'; N=S+'/../bin/p101'
+def go(stop,order,port):
+    d=f'{S}/{stop}-{order}'; shutil.rmtree(d,ignore_errors=True); os.makedirs(d)
+    env=dict(os.environ,SUI_ID_ADMIN_PASSWORD='rollback-Probe-pw-19!')
+    r=lambda b,*a: subprocess.run([b,*a],cwd=d,env=env,capture_output=True,text=True)
+    open(d+'/sui-id.toml','w').write(f'''[server]
+listen_addr = "127.0.0.1:{port}"
+issuer = "http://localhost:{port}"
+cookie_secure = false
+[storage]
+db_path = "{d}/sui-id.sqlite"
+key_file = "{d}/sui-id.key"
+[log]
+filter = "info"
+''')
+    out=[]
+    def srv(b):
+        p=subprocess.Popen([b,'serve','--config','sui-id.toml'],cwd=d,env=env,stdout=open(d+'/srv.log','a'),stderr=subprocess.STDOUT)
+        for _ in range(100):
+            if p.poll() is not None: return p,False
+            try: urllib.request.urlopen(f'http://127.0.0.1:{port}/healthz',timeout=2); return p,True
+            except urllib.error.HTTPError: return p,True
+            except Exception: time.sleep(.2)
+        return p,False
+    a=r(O,'setup','--config','sui-id.toml','--admin-username','admin'); out.append(('setup',a.returncode,(a.stderr or '')[-200:]))
+    a=r(O,'backup','create','--config','sui-id.toml','--to','pre.tar'); out.append(('backup',a.returncode,a.stderr[-200:]))
+    p,ok=srv(N); out.append(('new serves',ok))
+    # ordinary use after the upgrade: failed sign-ins, each written to the audit log
+
+    for i in range(60):
+        try: urllib.request.urlopen(urllib.request.Request(f'http://127.0.0.1:{port}/admin/login',data=urllib.parse.urlencode({'username':f'nobody{i}','password':'x'*200}).encode()),timeout=10)
+        except Exception as e: pass
+    p.send_signal(signal.SIGTERM if stop=='term' else signal.SIGKILL); p.wait()
+    out.append(('files after stop',{f:os.path.getsize(d+'/'+f) for f in sorted(os.listdir(d)) if 'sqlite' in f}))
+    b=O if order=='oldrestores' else N
+    a=r(b,'backup','restore','--config','sui-id.toml','--from','pre.tar','--force'); out.append(('restore',a.returncode,(a.stdout+a.stderr).strip()[-250:]))
+    out.append(('files after restore',{f:os.path.getsize(d+'/'+f) for f in sorted(os.listdir(d)) if 'sqlite' in f}))
+    shutil.copytree(d,d+'-copy',dirs_exist_ok=True)
+    try:
+        c=sqlite3.connect(d+'-copy/sui-id.sqlite'); out.append(('integrity',c.execute('pragma integrity_check').fetchall()[:3])); out.append(('audit rows',c.execute('select count(*) from audit_log').fetchone())); c.close()
+    except Exception as e: out.append(('sqlite',repr(e)))
+    p,ok=srv(O); out.append(('old serves after rollback',ok)); 
+    if p.poll() is None: p.send_signal(signal.SIGTERM); p.wait()
+    print(f'=== stop={stop} order={order}'); [print('  ',*x) for x in out]
+from concurrent.futures import ThreadPoolExecutor
+c=[(s,o) for s in('term','kill') for o in('oldrestores','newrestores')]
+with ThreadPoolExecutor(4) as x: list(x.map(lambda t:go(*t[1],18800+t[0]),enumerate(c)))
