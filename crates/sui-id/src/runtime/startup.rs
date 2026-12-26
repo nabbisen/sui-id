@@ -11,9 +11,12 @@ use getrandom;
 use std::sync::Once;
 use sui_id_core::time::system_clock;
 use sui_id_store::repos::state;
-use tracing_subscriber::EnvFilter;
+use tracing_subscriber::field::RecordFields;
+use tracing_subscriber::fmt::FormatFields;
+use tracing_subscriber::fmt::format::{DefaultFields, Writer};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
+use tracing_subscriber::{EnvFilter, Layer};
 
 pub struct Startup {
     pub state: AppState,
@@ -40,27 +43,12 @@ const AUDIT_VERIFY_TAIL: i64 = 5_000;
 
 /// Initialise the tracing subscriber from a [`crate::config::LogConfig`].
 ///
-/// # File appender
+/// Log lines go to stdout. When `cfg.file` is `Some(dir)`, they also go
+/// to a daily file there, `sui-id.log.YYYY-MM-DD`. `cfg.format` decides
+/// the form of both.
 ///
-/// When `cfg.file` is `Some(dir)`, a daily-rotated file appender is
-/// started. Log lines go to both stderr and the file. The returned
-/// `WorkerGuard` must be kept alive for the process lifetime; dropping
-/// it flushes and joins the writer thread.
-///
-/// # Access log
-///
-/// `cfg.access_log` enables the [`tower_http::trace::TraceLayer`] that
-/// the router mounts. This function merely records the setting in a
-/// thread-safe cell that `build_router` reads at startup.
-/// Initialise the tracing subscriber from a [`crate::config::LogConfig`].
-///
-/// Returns a `WorkerGuard` when a file appender is configured. The guard
-/// must be kept alive for the process lifetime; dropping it flushes and
-/// joins the background writer thread.
-///
-/// When `log.file` is set, log output goes to both stderr and the
-/// daily-rotated file. The two sinks are separate non-blocking layers so
-/// neither blocks the async runtime.
+/// Returns a `WorkerGuard` when a file is written. It must be kept alive
+/// for the process lifetime; dropping it flushes and joins the writer.
 pub fn init_tracing(
     cfg: &crate::config::LogConfig,
 ) -> Option<tracing_appender::non_blocking::WorkerGuard> {
@@ -68,43 +56,45 @@ pub fn init_tracing(
     INIT_TRACING.call_once(|| {
         let env_filter = EnvFilter::try_new(&cfg.filter).unwrap_or_else(|_| EnvFilter::new("info"));
 
-        if let Some(log_dir) = &cfg.file {
-            // File output: stderr layer + file layer, combined with the
-            // registry pattern so both receive every event.
-            let file_appender = tracing_appender::rolling::daily(log_dir, "sui-id.log");
-            let (nb_file, file_guard) = tracing_appender::non_blocking(file_appender);
+        let json = cfg.format == "json";
+        let file_layer = cfg.file.as_ref().map(|log_dir| {
+            let (writer, file_guard) = tracing_appender::non_blocking(
+                tracing_appender::rolling::daily(log_dir, "sui-id.log"),
+            );
             guard = Some(file_guard);
-
-            let stderr_layer = tracing_subscriber::fmt::layer()
-                .with_target(true)
-                .with_level(true);
-            let file_layer = tracing_subscriber::fmt::layer()
-                .with_writer(nb_file)
-                .with_target(true)
-                .with_level(true)
-                .with_ansi(false); // no ANSI colour codes in files
-
-            tracing_subscriber::registry()
-                .with(env_filter)
-                .with(stderr_layer)
-                .with(file_layer)
-                .init();
-        } else if cfg.format == "json" {
-            tracing_subscriber::fmt()
-                .json()
-                .with_env_filter(env_filter)
-                .with_target(true)
-                .with_level(true)
-                .init();
+            let layer = tracing_subscriber::fmt::layer()
+                .with_writer(writer)
+                .with_ansi(false);
+            if json {
+                layer.json().boxed()
+            } else {
+                layer.fmt_fields(FileFields(DefaultFields::new())).boxed()
+            }
+        });
+        let console_layer = if json {
+            tracing_subscriber::fmt::layer().json().boxed()
         } else {
-            tracing_subscriber::fmt()
-                .with_env_filter(env_filter)
-                .with_target(true)
-                .with_level(true)
-                .init();
-        }
+            tracing_subscriber::fmt::layer().boxed()
+        };
+        tracing_subscriber::registry()
+            .with(env_filter)
+            .with(console_layer)
+            .with(file_layer)
+            .init();
     });
     guard
+}
+
+/// The file layer's own field formatter. `tracing-subscriber` keeps a
+/// span's formatted fields once per formatter *type*, so two layers of
+/// one type share the first one's text: the console's colour codes
+/// would land in the file, inside `request_id=...`.
+struct FileFields(DefaultFields);
+
+impl<'w> FormatFields<'w> for FileFields {
+    fn format_fields<R: RecordFields>(&self, writer: Writer<'w>, fields: R) -> std::fmt::Result {
+        self.0.format_fields(writer, fields)
+    }
 }
 
 /// Install the process-wide rustls crypto provider exactly once.

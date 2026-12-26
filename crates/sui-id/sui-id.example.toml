@@ -124,9 +124,9 @@ filter = "info,sui_id=info,sui_id_core=info,sui_id_store=info"
 # tower_http=debug to filter above to see it. Defaults to false in production.
 #access_log = false
 
-# If set, also write all log output to a daily-rotated file at this
-# directory (log files are named sui-id.YYYY-MM-DD.log), in addition to
-# stderr. Unset (the default) writes only to stderr.
+# The log goes to standard output. If this is set, it is also written to a
+# new file each day in this directory, named sui-id.log.YYYY-MM-DD, in the
+# same format. sui-id does not delete old files.
 #file = "/var/log/sui-id"
 
 # ----- security policy ---------------------------------------------------

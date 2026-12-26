@@ -175,11 +175,10 @@ pub struct LogConfig {
     /// `--dev` (which enables it automatically) to see requests arrive.
     #[serde(default)]
     pub access_log: bool,
-    /// If set, write all log output to a daily-rotated file at this path
-    /// (in addition to stderr). The path is a directory; log files are
-    /// named `sui-id.YYYY-MM-DD.log`.
+    /// If set, also write the log to a daily file in this directory,
+    /// `sui-id.log.YYYY-MM-DD`, in the same `format`.
     ///
-    /// When `None` (the default), only stderr is used.
+    /// When `None` (the default), the log goes to stdout only.
     #[serde(default)]
     pub file: Option<PathBuf>,
 }
