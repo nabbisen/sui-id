@@ -875,6 +875,71 @@ fn is_step_up_redirect(resp: &Resp) -> bool {
             .is_some_and(|l| l.starts_with("/me/security/step-up"))
 }
 
+/// 0.101.0 stage 4, RFC 108 B1: every control each role can reach is
+/// guarded above, but nothing ever walked the one page a person who is
+/// NOT signed in can reach -- `/admin/login` itself, and whatever it
+/// links to. This is the leg that should have caught the sign-in
+/// page's own dead "Forgot your password?" link before it shipped.
+/// Carries no session cookie; follows a link regardless of prefix
+/// (`crawl` above only ever follows `/admin` or `/me`, and
+/// `/forgot-password` is neither).
+async fn crawl_signed_out(state: &AppState, broken: &mut Vec<String>) {
+    let router = build_router(state.clone());
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut todo: Vec<String> = vec!["/admin/login".to_owned()];
+    while let Some(path) = todo.pop() {
+        let key = path.split(['?', '#']).next().unwrap_or(&path).to_owned();
+        if seen.contains(&key) || key.contains("logout") || seen.len() > 50 {
+            continue;
+        }
+        seen.insert(key.clone());
+        let resp = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri(&path)
+                    .header(header::ACCEPT_LANGUAGE, "en")
+                    .body(Body::empty())
+                    .expect("req"),
+            )
+            .await
+            .expect("GET");
+        let status = resp.status();
+        if status.is_redirection() {
+            if let Some(loc) = resp
+                .headers()
+                .get(header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+            {
+                todo.push(loc.to_owned());
+            }
+            continue;
+        }
+        if status_is_a_failure(status) {
+            broken.push(format!(
+                "{status} | signed out, reached from /admin/login -> {key} \
+                 -- a linked page answering 400 or above fails the test \
+                 (RFC 108 B1, stage 4)"
+            ));
+            continue;
+        }
+        if status != StatusCode::OK {
+            continue;
+        }
+        let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).into_owned();
+        for href in extract_links(&body) {
+            // A federation start link needs a live upstream to answer
+            // at all -- the same reason EXCLUDED_FORM_ACTIONS never
+            // drives a real WebAuthn/TOTP/SMTP attempt. r096_b1 and
+            // r096_b2 already cover that leg end to end.
+            if href.starts_with('/') && !href.starts_with("/auth/federated") {
+                todo.push(href);
+            }
+        }
+    }
+}
+
 /// A page+form crawl from `entry_points`, reachable to this one
 /// actor. Returns the set of distinct GET pages reached and the
 /// distinct forms found on them.
@@ -1308,6 +1373,9 @@ async fn every_control_each_role_can_reach_behaves() {
 
     let mut seen_all: HashSet<String> = HashSet::new();
     let mut broken: Vec<String> = Vec::new();
+
+    // ---- signed out (RFC 108 B1, stage 4) ----
+    crawl_signed_out(&state, &mut broken).await;
 
     // ---- auditor ----
     {

@@ -173,6 +173,7 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     login_no_admin_access: "此帐户无权访问管理控制台。",
     login_passkey_primary: "使用通行密钥登录",
     login_forgot_password_link: "忘记密码？",
+    login_forgot_password_ask_admin: "忘记密码？请向管理员索取恢复链接。",
     login_invalid_credentials: "用户名或密码不正确。",
     login_account_locked: "您的账户暂时被锁定，请稍后再试。",
     login_reset_ok_banner: "密码已重置，请使用新密码登录。",

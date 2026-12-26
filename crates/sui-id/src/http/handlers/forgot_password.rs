@@ -55,6 +55,12 @@ fn smtp_required_or_404(active: bool) -> Result<(), HttpError> {
     }
 }
 
+/// For the sign-in page: a failed read shows no link, and never stops
+/// the sign-in page itself.
+pub(crate) async fn reset_by_mail(db: &sui_id_store::Database) -> bool {
+    smtp_active(db).await.unwrap_or(false)
+}
+
 // ---------- GET /forgot-password ----------
 
 pub async fn forgot_password_get(

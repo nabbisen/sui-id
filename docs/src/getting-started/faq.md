@@ -32,8 +32,8 @@ trust boundary, add `--encrypt`. See the
 ## A user lost their two-factor authentication device. What do I do?
 
 1. Go to **Admin console → Users**.
-2. Click the user's username to open the user detail page.
-3. Click **Reset MFA**. This removes TOTP and all passkeys.
+2. Click **View details** to open the user detail page.
+3. Click **Reset two-factor**. This removes TOTP and all passkeys.
 4. The user can re-enrol at their next sign-in.
 
 The reset is logged in the audit log.

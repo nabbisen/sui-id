@@ -231,6 +231,9 @@ pub struct Strings {
     pub login_no_admin_access: &'static str,
     pub login_passkey_primary: &'static str,
     pub login_forgot_password_link: &'static str,
+    /// Shown in the link's place when no mail can be sent: the form
+    /// it leads to does not exist then.
+    pub login_forgot_password_ask_admin: &'static str,
     pub login_invalid_credentials: &'static str,
     pub login_account_locked: &'static str,
     pub login_reset_ok_banner: &'static str,

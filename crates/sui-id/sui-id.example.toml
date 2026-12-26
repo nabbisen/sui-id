@@ -3,7 +3,7 @@
 # A starter configuration with every option commented inline. Generated
 # defaults can also be obtained at runtime with:
 #
-#     sui-id --print-sample-config
+#     sui-id config sample
 #
 # Save this file as `sui-id.toml` in the directory you launch sui-id from,
 # or pass an explicit path with `--config /etc/sui-id/sui-id.toml`.
@@ -123,6 +123,11 @@ filter = "info,sui_id=info,sui_id_core=info,sui_id_store=info"
 # When true, also mounts tower-http's own line per request, at DEBUG — add
 # tower_http=debug to filter above to see it. Defaults to false in production.
 #access_log = false
+
+# If set, also write all log output to a daily-rotated file at this
+# directory (log files are named sui-id.YYYY-MM-DD.log), in addition to
+# stderr. Unset (the default) writes only to stderr.
+#file = "/var/log/sui-id"
 
 # ----- security policy ---------------------------------------------------
 [security]

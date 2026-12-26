@@ -554,7 +554,8 @@ pub struct AppIdentityUris {
 /// RFC 140 stage 1, C10: read a client's current application-identity
 /// fields inside an existing transaction, so the sealed command
 /// (`commands::update_client_app_identity`) can preserve `logo_uri`
-/// unchanged — stage 1 does not manage it, RFC 140 §5 undecided — and
+/// unchanged — stage 1 does not manage it, RFC 140 §5 decided 2026-10-30
+/// (by upload, stage 2 not yet built) — and
 /// know which of the three fields it does manage actually changed,
 /// both from a value read fresh inside this same transaction rather
 /// than one a caller fetched earlier and could be holding stale (the

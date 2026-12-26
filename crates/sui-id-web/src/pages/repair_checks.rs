@@ -152,11 +152,11 @@ fn top_level_args(args: &str) -> Vec<&str> {
     parts
 }
 
-/// Every `empty_state(message, None)` call's line, for a bare literal
-/// `None` second argument — not a conditional that merely evaluates to
-/// `None` sometimes, which several pages already pass deliberately
-/// (confirmed below).
-fn bare_none_empty_state_calls(src: &str) -> Vec<usize> {
+/// Every `empty_state(message, None)` call's line and own `message`
+/// argument, for a bare literal `None` second argument — not a
+/// conditional that merely evaluates to `None` sometimes, which
+/// several pages already pass deliberately (confirmed below).
+fn bare_none_empty_state_calls(src: &str) -> Vec<(usize, String)> {
     let mut found = vec![];
     let mut search_from = 0usize;
     while let Some(rel) = src[search_from..].find("empty_state(") {
@@ -165,7 +165,10 @@ fn bare_none_empty_state_calls(src: &str) -> Vec<usize> {
         let args = call_args(src, open_paren);
         let parts = top_level_args(args);
         if parts.len() >= 2 && parts[1] == "None" {
-            found.push(src[..name_pos].matches('\n').count() + 1);
+            found.push((
+                src[..name_pos].matches('\n').count() + 1,
+                parts[0].to_owned(),
+            ));
         }
         search_from = open_paren + 1;
     }
@@ -180,18 +183,25 @@ fn every_bare_none_empty_state_is_on_the_named_list() {
     // name is a side effect of a rename or a deletion elsewhere, never
     // something added directly, so an empty list has no action to
     // offer either.
-    const ALLOWED: &[&str] = &["audit.rs", "users.rs"];
+    //
+    // Named by the call's own `message` argument, not by which file
+    // it is in: `users.rs` holds both this reasoned exception
+    // (`t.retired_names_empty`) and the main list's own
+    // `empty_state(t.empty_users, ..)`, whose `None` leg is a
+    // conditional (`if can_write { Some(..) } else { None }`), never
+    // this bare-`None` shape -- allowing the whole file would also
+    // wave through the main list losing its "add a user" action to a
+    // bare `None`, which is exactly what this test exists to catch.
+    const ALLOWED: &[&str] = &["t.empty_audit", "t.retired_names_empty"];
 
     for (name, src) in page_sources() {
-        let lines = bare_none_empty_state_calls(&src);
-        if lines.is_empty() {
-            continue;
+        for (line, message) in bare_none_empty_state_calls(&src) {
+            assert!(
+                ALLOWED.contains(&message.as_str()),
+                "{name}:{line}: a new bare `empty_state({message}, None)` needs a reason \
+                 added to this test's ALLOWED list, same as t.empty_audit's"
+            );
         }
-        assert!(
-            ALLOWED.contains(&name.as_str()),
-            "{name}: a new bare `empty_state(.., None)` at line(s) {lines:?} needs a reason \
-             added to this test's ALLOWED list, same as audit.rs's"
-        );
     }
 }
 

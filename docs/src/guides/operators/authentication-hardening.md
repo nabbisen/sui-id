@@ -52,10 +52,10 @@ When a user has lost every second factor at once — authenticator
 gone, recovery codes lost, every passkey broken — they cannot sign
 in. Self-service recovery is impossible at that point.
 
-From `/admin/users`, find the row, and use the **Reset MFA** button.
-This deletes the user's TOTP enrolment (if any) and every registered
-passkey. The user can then sign in with password alone and is free
-to re-enrol whichever factors they want.
+From `/admin/users`, open the person's own page and use the **Reset
+two-factor** button there. This deletes the user's TOTP enrolment (if
+any) and every registered passkey. The user can then sign in with
+password alone and is free to re-enrol whichever factors they want.
 
 The reset is recorded as `mfa.admin_reset` in the audit log, with
 the actor (the admin who performed it), the target (the user reset),

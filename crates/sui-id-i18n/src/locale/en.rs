@@ -171,6 +171,7 @@ pub static STRINGS_EN: Strings = Strings {
     login_no_admin_access: "This account does not have access to the admin console.",
     login_passkey_primary: "Sign in with passkey",
     login_forgot_password_link: "Forgot your password?",
+    login_forgot_password_ask_admin: "Forgot your password? Ask an administrator for a recovery link.",
     login_invalid_credentials: "The username or password is incorrect.",
     login_account_locked: "Your account is temporarily locked. Please try again later.",
     login_reset_ok_banner: "Your password has been reset. Please sign in with the new password.",

@@ -90,6 +90,9 @@ pub const SETUP_LANG_PICKER_CSS: &str = r#"/* v0.48.2 — setup wizard language 
   margin-bottom: var(--space-4);
 }
 .setup-lang-picker__opt {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
   font-size: var(--font-size-caption);
   padding: var(--space-1) var(--space-3);
   border: var(--border-width-default) solid var(--border-muted);

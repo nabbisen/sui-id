@@ -240,6 +240,7 @@ pub async fn login_get(
         providers,
         fixed_username,
         false,
+        crate::handlers::forgot_password::reset_by_mail(&app.db).await,
     ))
     .into_response())
 }
@@ -613,6 +614,7 @@ pub async fn login_post(
     };
     let providers = enabled_federation_providers_for_login(&app.db).await;
     let fixed_username_for_retry = form.fixed_username.clone();
+    let reset_by_mail = crate::handlers::forgot_password::reset_by_mail(&app.db).await;
     let no_admin_access = |next: String| {
         let t = lang.strings();
         let flash = Flash {
@@ -635,6 +637,7 @@ pub async fn login_post(
             // sign in for no particular destination instead, landing
             // on the account's own page (RFC 108 §3, C10).
             true,
+            reset_by_mail,
         ))
         .into_response()
     };
@@ -757,6 +760,7 @@ pub async fn login_post(
                     providers,
                     fixed_username,
                     false,
+                    crate::handlers::forgot_password::reset_by_mail(&app.db).await,
                 )),
             )
                 .into_response())
@@ -1298,6 +1302,7 @@ pub async fn logout(
             providers,
             None,
             false,
+            crate::handlers::forgot_password::reset_by_mail(&app.db).await,
         )),
     )
         .into_response())

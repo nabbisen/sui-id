@@ -8615,9 +8615,9 @@ pub async fn update_client_form(
 // shape before this round: the inventory declared `client.
 // app_identity_changed` and nothing emitted it -- `update_app_identity`
 // (the write this seals) had no caller anywhere in `crates/`. `logo_uri`
-// is not a parameter here -- stage 2, RFC 140 §5 undecided -- and the
-// existing stored value is read fresh inside this transaction and
-// passed through unchanged.
+// is not a parameter here -- stage 2, RFC 140 §5 decided 2026-10-30 (by
+// upload, not yet built) -- and the existing stored value is read fresh
+// inside this transaction and passed through unchanged.
 
 static C10_APP_IDENTITY_CHANGED: EventDescriptor = EventDescriptor {
     kind: AuditEventKind::ClientAppIdentityChanged,
