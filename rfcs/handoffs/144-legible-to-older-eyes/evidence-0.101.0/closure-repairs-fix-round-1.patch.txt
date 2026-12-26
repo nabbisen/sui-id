@@ -1,0 +1,471 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 352fd7fe..67d1737f 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -118,16 +118,22 @@ mode 0700.
+ - **Several groups of controls now meet the 44px touch-target floor**: the account menu, the account
+   page's tabs, the dashboard's range tabs, the setup page's language buttons, *Getting started*'s
+   list items, and a checkbox drawn with its label (RFC 144).
+-- **The account page's tabs no longer show a one-pixel scrollbar** when their row happens to wrap
+-  (RFC 144).
++- **The account page's tabs no longer show a one-pixel scrollbar** (RFC 144).
+ - **The sign-in page's *Forgot your password?* link no longer leads to a 404 on a server without
+   mail**, which is every new one. The link now shows only while mail is on; otherwise the page says
+   *"Forgot your password? Ask an administrator for a recovery link,"* which works without mail (RFC
+-  108 B1).
+-- ***Reset two-factor* is now offered to a person who holds only a passkey.** The confirm page asked
+-  whether the person had an authenticator app; a person who lost their only passkey, and held no
++  108).
++- ***Reset two-factor* is now offered to a person who holds only a passkey.** Their page asked
++  only whether they had an authenticator app; a person who lost their only passkey, and held no
+   TOTP, could not be helped from the console even though the reset itself already removes passkeys
+-  too (RFC 108 B2).
++  too (RFC 108).
++- **`[log] format = "json"` now holds when `[log] file` is set.** Setting `file` silently turned JSON
++  off, on standard output and in the file. A collector that reads JSON received plain text, and the
++  alert the logging guide shows for a broken audit chain found nothing.
++- **The plain-text log file holds no colour codes.** They sat between `request_id=` and its value, so
++  a search of the file for one request found no line.
++- The configuration reference named the log files `sui-id.YYYY-MM-DD.log` and said the log goes to
++  standard error. The files are `sui-id.log.YYYY-MM-DD`, and the log goes to standard output.
+ 
+ ### Security
+ 
+diff --git a/crates/sui-id-web/src/pages/repair_checks.rs b/crates/sui-id-web/src/pages/repair_checks.rs
+index e3fef856..44737462 100644
+--- a/crates/sui-id-web/src/pages/repair_checks.rs
++++ b/crates/sui-id-web/src/pages/repair_checks.rs
+@@ -89,6 +89,70 @@ fn every_button_icon_has_a_visible_label() {
+     }
+ }
+ 
++/// Every button, and every link drawn as one, whose content holds no
++/// word: no letter and no interpolation outside its inner tags. The
++/// check above starts from the `button__icon` class, so a bare `"+"`
++/// without that class needs this one.
++fn buttons_without_a_word(src: &str) -> Vec<usize> {
++    let mut bad = vec![];
++    for (open, close) in [("<button", "</button>"), ("<a ", "</a>")] {
++        for (pos, _) in src.match_indices(open) {
++            let Some(end) = src[pos..].find(close).map(|i| pos + i) else {
++                continue;
++            };
++            let element = &src[pos..end];
++            // The opening tag ends at the first `>` outside a string and
++            // outside braces, so `=move |_| a > b` cannot end it early.
++            let (mut depth, mut quoted, mut tag_end) = (0i32, false, None);
++            for (i, c) in element.char_indices() {
++                match c {
++                    '"' => quoted = !quoted,
++                    '{' | '(' if !quoted => depth += 1,
++                    '}' | ')' if !quoted => depth -= 1,
++                    '>' if !quoted && depth == 0 => {
++                        tag_end = Some(i + 1);
++                        break;
++                    }
++                    _ => {}
++                }
++            }
++            let Some(tag_end) = tag_end else { continue };
++            let (tag, content) = element.split_at(tag_end);
++            if open == "<a " && !tag.contains("button") {
++                continue;
++            }
++            // Drop the tags inside, so an attribute's text is not a word.
++            let mut in_tag = false;
++            let says_something = content.chars().any(|c| {
++                match c {
++                    '<' => in_tag = true,
++                    '>' => in_tag = false,
++                    _ => {}
++                }
++                !in_tag && (c == '{' || c.is_alphabetic())
++            });
++            if !says_something {
++                bad.push(src[..pos].matches('\n').count() + 1);
++            }
++        }
++    }
++    bad
++}
++
++#[test]
++fn every_button_says_a_word() {
++    let mut seen = 0usize;
++    for (name, src) in page_sources() {
++        seen += src.matches("<button").count();
++        let bad = buttons_without_a_word(&src);
++        assert!(
++            bad.is_empty(),
++            "{name}: a button with no word in it, at line(s) {bad:?}"
++        );
++    }
++    assert!(seen > 20, "the scan read only {seen} buttons");
++}
++
+ /// The icon-only button is retired, not only labelled: `.button--icon` was
+ /// a fixed 32px circle, and the label N1 put inside it wrapped one
+ /// character per line (found in 0.92.0's N2a walk). Neither a page nor the
+diff --git a/crates/sui-id/src/runtime/config.rs b/crates/sui-id/src/runtime/config.rs
+index f2ba980f..dd49221e 100644
+--- a/crates/sui-id/src/runtime/config.rs
++++ b/crates/sui-id/src/runtime/config.rs
+@@ -175,11 +175,10 @@ pub struct LogConfig {
+     /// `--dev` (which enables it automatically) to see requests arrive.
+     #[serde(default)]
+     pub access_log: bool,
+-    /// If set, write all log output to a daily-rotated file at this path
+-    /// (in addition to stderr). The path is a directory; log files are
+-    /// named `sui-id.YYYY-MM-DD.log`.
++    /// If set, also write the log to a daily file in this directory,
++    /// `sui-id.log.YYYY-MM-DD`, in the same `format`.
+     ///
+-    /// When `None` (the default), only stderr is used.
++    /// When `None` (the default), the log goes to stdout only.
+     #[serde(default)]
+     pub file: Option<PathBuf>,
+ }
+diff --git a/crates/sui-id/src/runtime/startup.rs b/crates/sui-id/src/runtime/startup.rs
+index a372bd69..4dccc375 100644
+--- a/crates/sui-id/src/runtime/startup.rs
++++ b/crates/sui-id/src/runtime/startup.rs
+@@ -11,9 +11,12 @@ use getrandom;
+ use std::sync::Once;
+ use sui_id_core::time::system_clock;
+ use sui_id_store::repos::state;
+-use tracing_subscriber::EnvFilter;
++use tracing_subscriber::field::RecordFields;
++use tracing_subscriber::fmt::FormatFields;
++use tracing_subscriber::fmt::format::{DefaultFields, Writer};
+ use tracing_subscriber::layer::SubscriberExt;
+ use tracing_subscriber::util::SubscriberInitExt;
++use tracing_subscriber::{EnvFilter, Layer};
+ 
+ pub struct Startup {
+     pub state: AppState,
+@@ -40,27 +43,12 @@ const AUDIT_VERIFY_TAIL: i64 = 5_000;
+ 
+ /// Initialise the tracing subscriber from a [`crate::config::LogConfig`].
+ ///
+-/// # File appender
++/// Log lines go to stdout. When `cfg.file` is `Some(dir)`, they also go
++/// to a daily file there, `sui-id.log.YYYY-MM-DD`. `cfg.format` decides
++/// the form of both.
+ ///
+-/// When `cfg.file` is `Some(dir)`, a daily-rotated file appender is
+-/// started. Log lines go to both stderr and the file. The returned
+-/// `WorkerGuard` must be kept alive for the process lifetime; dropping
+-/// it flushes and joins the writer thread.
+-///
+-/// # Access log
+-///
+-/// `cfg.access_log` enables the [`tower_http::trace::TraceLayer`] that
+-/// the router mounts. This function merely records the setting in a
+-/// thread-safe cell that `build_router` reads at startup.
+-/// Initialise the tracing subscriber from a [`crate::config::LogConfig`].
+-///
+-/// Returns a `WorkerGuard` when a file appender is configured. The guard
+-/// must be kept alive for the process lifetime; dropping it flushes and
+-/// joins the background writer thread.
+-///
+-/// When `log.file` is set, log output goes to both stderr and the
+-/// daily-rotated file. The two sinks are separate non-blocking layers so
+-/// neither blocks the async runtime.
++/// Returns a `WorkerGuard` when a file is written. It must be kept alive
++/// for the process lifetime; dropping it flushes and joins the writer.
+ pub fn init_tracing(
+     cfg: &crate::config::LogConfig,
+ ) -> Option<tracing_appender::non_blocking::WorkerGuard> {
+@@ -68,45 +56,47 @@ pub fn init_tracing(
+     INIT_TRACING.call_once(|| {
+         let env_filter = EnvFilter::try_new(&cfg.filter).unwrap_or_else(|_| EnvFilter::new("info"));
+ 
+-        if let Some(log_dir) = &cfg.file {
+-            // File output: stderr layer + file layer, combined with the
+-            // registry pattern so both receive every event.
+-            let file_appender = tracing_appender::rolling::daily(log_dir, "sui-id.log");
+-            let (nb_file, file_guard) = tracing_appender::non_blocking(file_appender);
++        let json = cfg.format == "json";
++        let file_layer = cfg.file.as_ref().map(|log_dir| {
++            let (writer, file_guard) = tracing_appender::non_blocking(
++                tracing_appender::rolling::daily(log_dir, "sui-id.log"),
++            );
+             guard = Some(file_guard);
+-
+-            let stderr_layer = tracing_subscriber::fmt::layer()
+-                .with_target(true)
+-                .with_level(true);
+-            let file_layer = tracing_subscriber::fmt::layer()
+-                .with_writer(nb_file)
+-                .with_target(true)
+-                .with_level(true)
+-                .with_ansi(false); // no ANSI colour codes in files
+-
+-            tracing_subscriber::registry()
+-                .with(env_filter)
+-                .with(stderr_layer)
+-                .with(file_layer)
+-                .init();
+-        } else if cfg.format == "json" {
+-            tracing_subscriber::fmt()
+-                .json()
+-                .with_env_filter(env_filter)
+-                .with_target(true)
+-                .with_level(true)
+-                .init();
++            let layer = tracing_subscriber::fmt::layer()
++                .with_writer(writer)
++                .with_ansi(false);
++            if json {
++                layer.json().boxed()
++            } else {
++                layer.fmt_fields(FileFields(DefaultFields::new())).boxed()
++            }
++        });
++        let console_layer = if json {
++            tracing_subscriber::fmt::layer().json().boxed()
+         } else {
+-            tracing_subscriber::fmt()
+-                .with_env_filter(env_filter)
+-                .with_target(true)
+-                .with_level(true)
+-                .init();
+-        }
++            tracing_subscriber::fmt::layer().boxed()
++        };
++        tracing_subscriber::registry()
++            .with(env_filter)
++            .with(console_layer)
++            .with(file_layer)
++            .init();
+     });
+     guard
+ }
+ 
++/// The file layer's own field formatter. `tracing-subscriber` keeps a
++/// span's formatted fields once per formatter *type*, so two layers of
++/// one type share the first one's text: the console's colour codes
++/// would land in the file, inside `request_id=...`.
++struct FileFields(DefaultFields);
++
++impl<'w> FormatFields<'w> for FileFields {
++    fn format_fields<R: RecordFields>(&self, writer: Writer<'w>, fields: R) -> std::fmt::Result {
++        self.0.format_fields(writer, fields)
++    }
++}
++
+ /// Install the process-wide rustls crypto provider exactly once.
+ ///
+ /// `rustls::ClientConfig::builder()` — used by `ldap3`'s `tls-rustls-ring`
+diff --git a/crates/sui-id/sui-id.example.toml b/crates/sui-id/sui-id.example.toml
+index 6fb72877..8c177f1e 100644
+--- a/crates/sui-id/sui-id.example.toml
++++ b/crates/sui-id/sui-id.example.toml
+@@ -124,9 +124,9 @@ filter = "info,sui_id=info,sui_id_core=info,sui_id_store=info"
+ # tower_http=debug to filter above to see it. Defaults to false in production.
+ #access_log = false
+ 
+-# If set, also write all log output to a daily-rotated file at this
+-# directory (log files are named sui-id.YYYY-MM-DD.log), in addition to
+-# stderr. Unset (the default) writes only to stderr.
++# The log goes to standard output. If this is set, it is also written to a
++# new file each day in this directory, named sui-id.log.YYYY-MM-DD, in the
++# same format. sui-id does not delete old files.
+ #file = "/var/log/sui-id"
+ 
+ # ----- security policy ---------------------------------------------------
+diff --git a/crates/sui-id/tests/e2e/main.rs b/crates/sui-id/tests/e2e/main.rs
+index 7c60a307..af9485bb 100644
+--- a/crates/sui-id/tests/e2e/main.rs
++++ b/crates/sui-id/tests/e2e/main.rs
+@@ -162,6 +162,7 @@ mod r140_stage1_app_identity;
+ mod r142_stage4_preview_upgrade;
+ mod r142_stage5_pre_migration_backup;
+ mod r143_no_ca_certificates;
++mod r147_log_output;
+ mod r147_n1;
+ mod r147_n1_consent_on_create;
+ mod r150_r0_backup_env_key;
+diff --git a/crates/sui-id/tests/e2e/r147_log_output.rs b/crates/sui-id/tests/e2e/r147_log_output.rs
+new file mode 100644
+index 00000000..2def8269
+--- /dev/null
++++ b/crates/sui-id/tests/e2e/r147_log_output.rs
+@@ -0,0 +1,142 @@
++//! `0.101.0` stage 4 — `[log] file` and `[log] format` together, on the
++//! real binary: the subscriber is installed once per process, so no
++//! in-process test can see what it writes.
++
++use std::io::{Read, Write};
++use std::path::Path;
++use std::process::{Child, Command, Stdio};
++use std::time::{Duration, Instant};
++
++const BIN: &str = env!("CARGO_BIN_EXE_sui-id");
++const REQUEST_ID: &str = "r147-log-output-probe";
++
++struct KillOnDrop(Child);
++
++impl Drop for KillOnDrop {
++    fn drop(&mut self) {
++        let _ = self.0.kill();
++        let _ = self.0.wait();
++    }
++}
++
++/// One GET that carries `REQUEST_ID`; `None` while nothing listens yet.
++fn get(port: u16) -> Option<String> {
++    let mut conn = std::net::TcpStream::connect(("127.0.0.1", port)).ok()?;
++    conn.set_read_timeout(Some(Duration::from_secs(10))).ok()?;
++    write!(
++        conn,
++        "GET /setup HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Request-Id: {REQUEST_ID}\r\nConnection: close\r\n\r\n"
++    )
++    .ok()?;
++    let mut answer = String::new();
++    conn.read_to_string(&mut answer).ok()?;
++    Some(answer)
++}
++
++/// Runs the server with `[log] file` set, sends one request, and returns
++/// what it wrote to stdout and to the one log file, with that file's name.
++fn logs_of_one_request(format: &str) -> (String, String, String) {
++    let port = std::net::TcpListener::bind("127.0.0.1:0")
++        .expect("bind")
++        .local_addr()
++        .expect("addr")
++        .port();
++    let home = tempfile::tempdir().expect("tempdir");
++    let logs = home.path().join("logs");
++    let sample = Command::new(BIN)
++        .args(["config", "sample"])
++        .output()
++        .expect("sample");
++    let mut cfg: toml::Table = String::from_utf8(sample.stdout)
++        .expect("utf8")
++        .parse()
++        .expect("sample parses");
++    let mut set = |section: &str, key: &str, value: String| {
++        cfg[section]
++            .as_table_mut()
++            .expect("section")
++            .insert(key.to_owned(), toml::Value::String(value));
++    };
++    set("server", "listen_addr", format!("127.0.0.1:{port}"));
++    set("log", "format", format.to_owned());
++    set("log", "file", logs.display().to_string());
++    let cfg_path = home.path().join("c.toml");
++    std::fs::write(&cfg_path, toml::to_string(&cfg).expect("toml")).expect("write");
++
++    let out_path = home.path().join("stdout");
++    let _server = KillOnDrop(
++        Command::new(BIN)
++            .args(["serve", "--config"])
++            .arg(&cfg_path)
++            .current_dir(home.path())
++            .stdout(std::fs::File::create(&out_path).expect("stdout file"))
++            .stderr(Stdio::null())
++            .spawn()
++            .expect("spawn"),
++    );
++
++    let read = |path: &Path| std::fs::read_to_string(path).unwrap_or_default();
++    let start = Instant::now();
++    let mut asked = false;
++    loop {
++        asked = asked || get(port).is_some_and(|a| a.starts_with("HTTP/1.1 200"));
++        let files: Vec<_> = std::fs::read_dir(&logs)
++            .map(|d| d.map(|e| e.expect("entry").path()).collect())
++            .unwrap_or_default();
++        if let (true, [file, ..]) = (asked, files.as_slice()) {
++            let (stdout, text) = (read(&out_path), read(file));
++            // Complete lines only: the file has its own writer thread.
++            let done = |s: &str| s.contains("request completed") && s.ends_with('\n');
++            if done(&stdout) && done(&text) {
++                let name = file.file_name().expect("name").to_string_lossy();
++                return (stdout, text, name.into_owned());
++            }
++        }
++        assert!(
++            start.elapsed() < Duration::from_secs(60),
++            "no request logged in 60s: stdout={}",
++            read(&out_path)
++        );
++        std::thread::sleep(Duration::from_millis(50));
++    }
++}
++
++#[test]
++fn json_stays_json_when_a_log_file_is_set() {
++    let (stdout, file, _) = logs_of_one_request("json");
++    for (place, text) in [("stdout", stdout), ("the file", file)] {
++        for line in text.lines() {
++            let record: serde_json::Value = serde_json::from_str(line)
++                .unwrap_or_else(|e| panic!("{place} holds a line that is not JSON ({e}): {line}"));
++            assert!(record["timestamp"].is_string(), "{place}: {line}");
++        }
++        assert!(text.contains(REQUEST_ID), "{place} lacks the request");
++    }
++}
++
++#[test]
++fn a_plain_log_file_can_be_searched_by_request_id_and_has_its_documented_name() {
++    let (_, file, name) = logs_of_one_request("fmt");
++    assert!(!file.contains('\u{1b}'), "colour codes in the file: {file}");
++    assert!(
++        file.contains(&format!("request_id={REQUEST_ID}")),
++        "no line answers a search for request_id=: {file}"
++    );
++
++    let date = name
++        .strip_prefix("sui-id.log.")
++        .unwrap_or_else(|| panic!("the log file is named {name}"));
++    chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").expect("a date");
++    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
++    for doc in [
++        root.join("sui-id.example.toml"),
++        root.join("../../docs/src/reference/configuration.md"),
++    ] {
++        let text = std::fs::read_to_string(&doc).expect("read");
++        assert!(
++            text.contains("sui-id.log.YYYY-MM-DD"),
++            "{} names the log file another way",
++            doc.display()
++        );
++    }
++}
+diff --git a/docs/src/guides/operators/logging-and-audit.md b/docs/src/guides/operators/logging-and-audit.md
+index 6705bce3..df5e08c5 100644
+--- a/docs/src/guides/operators/logging-and-audit.md
++++ b/docs/src/guides/operators/logging-and-audit.md
+@@ -239,7 +239,7 @@ verification FAILED" (or the structured field
+ 
+ ```bash
+ jq -c 'select(.fields.broken_at_seq) | {at: .timestamp, broken_at_seq: .fields.broken_at_seq}' \
+-   < sui-id.log
++   < /var/log/sui-id/sui-id.log.2026-12-26
+ ```
+ 
+ In a Loki / Grafana setup:
+diff --git a/docs/src/reference/configuration.md b/docs/src/reference/configuration.md
+index ba8f15ca..0d3efa24 100644
+--- a/docs/src/reference/configuration.md
++++ b/docs/src/reference/configuration.md
+@@ -81,7 +81,7 @@ Logging configuration via the [`tracing`](https://docs.rs/tracing) crate.
+ | `format` | string | no | `"fmt"` | `"fmt"`, `"json"` | `"fmt"` — human-readable lines. `"json"` — one JSON object per line, for ELK, Loki, Datadog, etc. |
+ | `filter` | string | no | `"info,sui_id=info,sui_id_core=info,sui_id_store=info"` | [`tracing-subscriber` env-filter](https://docs.rs/tracing-subscriber/latest/tracing_subscriber/filter/struct.EnvFilter.html) expression | Verbosity per module. For debug output: `"debug,h2=warn,hyper=warn,reqwest=warn"`. |
+ | `access_log` | bool | no | `false` | — | *Request received* and *request completed* are written at `INFO` either way. When `true`, this also mounts `tower-http`'s own line for each request, at `DEBUG` — add `tower_http=debug` to `filter` to see it. Also enabled by `sui-id dev`. |
+-| `file` | path or absent | no | absent (stderr only) | — | When set, write logs to daily-rotated files in this directory **in addition to** stderr. Files are named `sui-id.YYYY-MM-DD.log`. The directory must exist and be writable. |
++| `file` | path or absent | no | absent (standard output only) | — | A directory. When set, the log is **also** written to a new file each day there, named `sui-id.log.YYYY-MM-DD`, in the same `format`. The directory is created if it is missing, and must be writable. sui-id does not delete old files. |
+ 
+ ---
+ 
+@@ -188,7 +188,7 @@ refresh_lifetime_secs = 86400  # 24 h — tighter than the 14-day default.
+ format     = "json"            # Structured log aggregation.
+ filter     = "info,h2=warn,hyper=warn,reqwest=warn"
+ access_log = true              # Also tower-http's own line per request, at DEBUG.
+-file       = "/var/log/sui-id" # Daily-rotated files in addition to journald.
++file       = "/var/log/sui-id" # A new file each day, in addition to journald.
+ 
+ [security]
+ max_lockout = "24h"            # Default; suits most deployments.

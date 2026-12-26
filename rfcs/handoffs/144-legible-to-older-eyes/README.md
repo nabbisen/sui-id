@@ -9,7 +9,7 @@ And **N2e**, [landed 2026-11-18](0.92.0-n2e-a-choice-you-can-see-2026-11-18.md):
 radio option is visibly marked, and the three password forms show whether
 the confirmation matches. Raised on the setup wizard; in `0.92.0`, as decided.
 
-**2026-12-24: [assessed for closure](closure-assessment-2026-12-24.md).** Two conditions are not met, so it stays open. The repair is [`0.101.0`'s stage 4](0.101.0-closure-repairs-2026-12-24.md) (decided 2026-12-24), due now.
+**2026-12-24: [assessed for closure](closure-assessment-2026-12-24.md).** Two conditions are not met, so it stays open. The repair is [`0.101.0`'s stage 4](0.101.0-closure-repairs-2026-12-24.md) (decided 2026-12-24); its [fix round 1](0.101.0-closure-repairs-fix-round-1-2026-12-26.md) is due now.
 
 **A correction to the refresh's measurement (2026-11-17).** The refresh says
 the account menu was missing from *"38 of 39 pages"*, and §6 that it was
