@@ -530,21 +530,32 @@ fn the_example_template_names_every_key_the_sample_serializes() {
         .with_context(|| template_path.display().to_string())
         .expect("read sui-id.example.toml");
 
+    let lines: Vec<&str> = template.lines().map(str::trim_start).collect();
     let mut missing = vec![];
     for key in &keys {
         // A scalar/array key (`key = …`), a table header (`[key]`), or
         // an array-of-tables header (`[[key]]`) -- each either set or
-        // commented.
-        let present = [
+        // commented (`#key = …`, this file's own convention, no space
+        // after `#`). Matched at the start of a line, never as a bare
+        // substring: an indented worked example inside some other
+        // key's own comment block (`#   trusted_proxies = [...]`, two
+        // of which already sit right above the real key) repeats
+        // `trusted_proxies = ` verbatim -- a plain `contains` would
+        // keep calling the key present after its one real line was
+        // deleted, as long as its own examples stayed.
+        let needles = [
             format!("{key} ="),
-            format!("# {key} ="),
+            format!("#{key} ="),
             format!("[{key}]"),
-            format!("# [{key}]"),
+            format!("#[{key}]"),
             format!("[[{key}]]"),
-            format!("# [[{key}]]"),
-        ]
-        .iter()
-        .any(|needle| template.contains(needle.as_str()));
+            format!("#[[{key}]]"),
+        ];
+        let present = lines.iter().any(|line| {
+            needles
+                .iter()
+                .any(|needle| line.starts_with(needle.as_str()))
+        });
         if !present {
             missing.push(key.clone());
         }

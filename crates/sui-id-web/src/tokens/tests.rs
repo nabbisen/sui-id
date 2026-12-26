@@ -1004,3 +1004,92 @@ fn the_dashboard_range_tabs_wrap_at_the_narrow_breakpoint() {
          nowrap behaviour is what caused the 401px overflow"
     );
 }
+
+/// RFC 144 rule 1, across rules: a link takes its colour from `a` and its
+/// background from whatever holds it, so no single rule states the pair.
+/// Every tint a rule uses as a background can hold a link (the dashboard's
+/// *Getting started* list does), so a link clears 7:1 on each.
+#[test]
+fn a_link_clears_aaa_on_every_tint_a_component_uses() {
+    let decls = components_rule_decls();
+    let tints: std::collections::BTreeSet<String> = decls
+        .iter()
+        .filter_map(|d| find_background(d))
+        .filter_map(|v| match parse_paint(&v) {
+            Paint::Token(name) if name.ends_with("-subtle") => Some(name),
+            _ => None,
+        })
+        .collect();
+    for named in ["info-subtle", "warning-subtle", "danger-subtle"] {
+        assert!(tints.contains(named), "the scan no longer sees {named}");
+    }
+    let mut failures = vec![];
+    for (mode_name, mode) in resolved_modes() {
+        for tint in &tints {
+            let ratio = contrast(mode.hex["accent-default"], mode.hex[tint]);
+            if ratio < AAA_TEXT {
+                failures.push(format!("[{mode_name}] a link on {tint} = {ratio:.2}:1"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// RFC 144 §4: each of these must *have* a 44px floor. The test above only
+/// checks a floor that is stated, so a control with none passed it.
+#[test]
+fn every_named_control_has_a_44px_floor() {
+    const CONTROLS: &[&str] = &[
+        "button",
+        "input[type=\"text\"]",
+        "input[type=\"password\"]",
+        "input[type=\"email\"]",
+        "input[type=\"url\"]",
+        "input[type=\"number\"]",
+        "select",
+        ".app-nav__link",
+        ".app-sidebar__link",
+        ".app-sidebar__menu-toggle",
+        ".route-tabs__link",
+        ".setup-lang-picker__opt",
+        ".user-menu__item",
+        "summary.callout__title",
+        "label:has(> input[type=\"checkbox\"])",
+    ];
+    let rules = extract_rules_with_selector(&unwrap_media_blocks(&strip_css_comments(
+        crate::components::components_css(),
+    )));
+    let mut missing = vec![];
+    for control in CONTROLS {
+        let floor = rules.iter().any(|(selector, decls)| {
+            selector.split(',').any(|part| part.trim() == *control)
+                && find_decl(decls, "min-height")
+                    .and_then(|v| length_to_px(&v))
+                    .is_some_and(|px| px + 1e-9 >= 44.0)
+        });
+        if !floor {
+            missing.push(*control);
+        }
+    }
+    assert!(missing.is_empty(), "no 44px floor: {missing:?}");
+}
+
+/// RFC 144 §2: the field's boundary is the control token. Rule 4's test
+/// checks the token's value, not that a field uses it.
+#[test]
+fn a_field_is_drawn_with_the_control_border() {
+    let rules = extract_rules_with_selector(&unwrap_media_blocks(&strip_css_comments(
+        crate::components::components_css(),
+    )));
+    for field in ["input[type=\"text\"]", "select", "textarea"] {
+        let border = rules
+            .iter()
+            .filter(|(selector, _)| selector.split(',').any(|part| part.trim() == field))
+            .find_map(|(_, decls)| find_decl(decls, "border"))
+            .unwrap_or_default();
+        assert!(
+            border.contains("var(--border-control)"),
+            "{field}: border is {border:?}"
+        );
+    }
+}

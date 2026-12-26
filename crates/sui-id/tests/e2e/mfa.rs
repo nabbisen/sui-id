@@ -965,3 +965,85 @@ async fn d4_passkey_half_sentence_and_row_continuation() {
          passkey delete confirmation: {confirm}"
     );
 }
+
+/// *Reset two-factor* removes an authenticator app and every passkey, so
+/// it is offered to an administrator for a person who holds either. It was
+/// offered for the app alone, and a person who lost their only passkey
+/// could not be helped from the console.
+#[tokio::test]
+async fn reset_two_factor_is_offered_for_a_person_who_holds_only_a_passkey() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let admin_id = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin")
+        .id;
+    let person = create_user_with_password(
+        &state.db,
+        &state.clock,
+        &admin_actor_for(admin_id),
+        sui_id_core::admin::CreateUserSpec {
+            username: "dana",
+            display_name: None,
+            email: None,
+            is_admin: false,
+        },
+        "dana-very-strong-password",
+    )
+    .await
+    .expect("create")
+    .id;
+    let page = |state: AppState, session: String| async move {
+        let resp = build_router(state)
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri(format!("/admin/users/{person}"))
+                    .header(header::COOKIE, format!("sui_id_session={session}"))
+                    .body(Body::empty())
+                    .expect("req"),
+            )
+            .await
+            .expect("user page");
+        assert_eq!(resp.status(), StatusCode::OK);
+        String::from_utf8(read_body(resp.into_body()).await.to_vec()).expect("utf-8")
+    };
+    let link = format!("/admin/users/{person}/mfa-reset-confirm");
+    assert!(
+        !page(state.clone(), session.clone()).await.contains(&link),
+        "nothing to reset yet"
+    );
+    let cred = sui_id_store::models::UserWebauthnCredentialRow {
+        id: WebauthnCredentialId::new(),
+        user_id: person,
+        credential_id: vec![0x0a],
+        passkey_enc: Vec::new(),
+        nickname: "only-passkey".into(),
+        created_at: chrono::Utc::now(),
+        last_used_at: None,
+    };
+    sui_id_store::repos::user_webauthn_credentials::create(&state.db, &cred, b"{}")
+        .await
+        .expect("seed a passkey");
+    assert!(
+        page(state.clone(), session.clone()).await.contains(&link),
+        "a person who holds only a passkey can be helped"
+    );
+
+    // And what is offered works for them.
+    sui_id_core::admin::admin_reset_mfa(
+        &state.db,
+        &state.clock,
+        &admin_actor_on_session(admin_id, &session),
+        person,
+        None,
+    )
+    .await
+    .expect("reset");
+    assert_eq!(
+        sui_id_store::repos::user_webauthn_credentials::count_for_user(&state.db, person)
+            .await
+            .expect("count"),
+        0
+    );
+}

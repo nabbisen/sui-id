@@ -170,6 +170,7 @@ pub static STRINGS_JA: Strings = Strings {
     login_no_admin_access: "このアカウントには管理コンソールへのアクセス権がありません。",
     login_passkey_primary: "パスキーでサインイン",
     login_forgot_password_link: "パスワードをお忘れですか?",
+    login_forgot_password_ask_admin: "パスワードをお忘れの場合は、管理者に復旧リンクの発行を依頼してください。",
     login_invalid_credentials: "ユーザー名またはパスワードが正しくありません。",
     login_account_locked: "アカウントは一時的にロックされています。しばらく待ってから再度お試しください。",
     login_reset_ok_banner: "パスワードを再設定しました。新しいパスワードでサインインしてください。",

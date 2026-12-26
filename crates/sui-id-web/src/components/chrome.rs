@@ -149,6 +149,9 @@ pub const CHROME_LAYOUT_CSS: &str = r#"
   justify-content: flex-end;
 }
 .app-nav__link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
   color: var(--fg-muted);
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-sm);
@@ -311,6 +314,7 @@ pub const CHROME_LAYOUT_CSS: &str = r#"
  * and no script provides it). */
 .user-menu { position: relative; }
 .user-menu__toggle {
+  display: flex;
   list-style: none;
   cursor: pointer;
   white-space: nowrap;

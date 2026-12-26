@@ -341,6 +341,8 @@ pub fn render_user_detail(
 
         let disable_confirm_url = format!("/admin/users/{uid}/disable-confirm");
         let delete_confirm_url = format!("/admin/users/{uid}/delete-confirm");
+        let holds_a_factor =
+            sui_id_store::repos::users::holds_a_factor(data.totp_enabled, data.passkey_count);
         let reset_mfa_confirm_url = format!("/admin/users/{uid}/mfa-reset-confirm");
         let recovery_link_confirm_url = format!("/admin/users/{uid}/recovery-link-confirm");
         let admin_username = data.admin_username.clone();
@@ -651,7 +653,7 @@ pub fn render_user_detail(
                                         {t.confirm_recovery_link_button}
                                     </a>
                                 })}
-                                {data.totp_enabled.then(|| view! {
+                                {holds_a_factor.then(|| view! {
                                     <a href=reset_mfa_confirm_url class="button secondary">
                                         {t.confirm_reset_mfa_button}
                                     </a>

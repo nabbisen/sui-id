@@ -230,13 +230,13 @@ pub const TOKENS_CSS: &str = r#"
   --fg-on-danger:    #14171C;
 
   --warning-default: #E8B54A;
-  --warning-subtle:  #32322E;
+  --warning-subtle:  #30302C;
 
   --success-default: #5CC48C;
   --success-subtle:  #243335;
 
   --info-default:    #67C8E8;
-  --info-subtle:     #25343E;
+  --info-subtle:     #22313B;
 
   --state-hover:    rgba(255, 255, 255, 0.06);
   --state-active:   rgba(255, 255, 255, 0.12);
@@ -283,13 +283,13 @@ pub const TOKENS_CSS: &str = r#"
     --fg-on-danger:    #14171C;
 
     --warning-default: #E8B54A;
-    --warning-subtle:  #32322E;
+    --warning-subtle:  #30302C;
 
     --success-default: #5CC48C;
     --success-subtle:  #243335;
 
     --info-default:    #67C8E8;
-    --info-subtle:     #25343E;
+    --info-subtle:     #22313B;
 
     --state-hover:    rgba(255, 255, 255, 0.06);
     --state-active:   rgba(255, 255, 255, 0.12);

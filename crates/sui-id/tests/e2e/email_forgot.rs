@@ -636,3 +636,34 @@ async fn forgot_password_reset_is_no_op_when_user_has_no_sessions() {
     assert_eq!(count_active_sessions(&state, USERNAME).await, 0);
     assert_eq!(count_active_refresh_tokens(&state, USERNAME).await, 0);
 }
+
+/// The sign-in page links to the reset form only while that form exists.
+/// Without mail `/forgot-password` answers 404, so the page says who can
+/// help instead.
+#[tokio::test]
+async fn the_sign_in_page_links_to_the_reset_form_only_when_mail_is_on() {
+    let state = test_app();
+    let page = |state: AppState| async move {
+        let resp = build_router(state)
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri("/admin/login")
+                    .header(header::ACCEPT_LANGUAGE, "en")
+                    .body(Body::empty())
+                    .expect("req"),
+            )
+            .await
+            .expect("login GET");
+        assert_eq!(resp.status(), StatusCode::OK);
+        String::from_utf8(read_body(resp.into_body()).await.to_vec()).expect("utf-8")
+    };
+    let off = page(state.clone()).await;
+    assert!(!off.contains(r#"href="/forgot-password""#), "a dead link");
+    assert!(off.contains("Ask an administrator for a recovery link."));
+
+    enable_smtp_in_db(&state).await;
+    let on = page(state).await;
+    assert!(on.contains(r#"href="/forgot-password""#));
+    assert!(!on.contains("Ask an administrator for a recovery link."));
+}

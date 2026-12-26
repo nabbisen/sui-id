@@ -2,7 +2,7 @@
 //! (`homepage_uri`, `privacy_policy_uri`, `tos_uri`) commit atomically
 //! with their audit record. `logo_uri` is read fresh inside the same
 //! transaction and passed through unchanged — stage 1 does not manage
-//! it, RFC 140 §5 still undecided.
+//! it, RFC 140 §5 decided 2026-10-30 (by upload), not yet built.
 
 use super::*;
 

@@ -216,12 +216,11 @@ For full integration details see the [OIDC API reference](../reference/oidc-api.
 A running server is not yet a connected application. Register one client so
 you have something to point your app at.
 
-1. Sign in to the admin console (`/admin`) and go to **Clients**.
-2. Under **Register a new client**, fill in an application name and at least
-   one redirect URI (`https://...`, or `http://localhost:<port>/...` for
-   local development). Check **Confidential client** if your app is a
-   server that can hold a secret; leave it unchecked for a browser-only or
-   native app.
+1. Sign in to the admin console (`/admin`) and go to **Apps**.
+2. Choose **Add an app**, fill in an application name and at least one
+   redirect URI (`https://...`, or `http://localhost:<port>/...` for local
+   development). Check **Confidential client** if your app is a server that
+   can hold a secret; leave it unchecked for a browser-only or native app.
 3. Click **Register**.
 
 sui-id shows the new client's **Client ID** and, for a confidential client,

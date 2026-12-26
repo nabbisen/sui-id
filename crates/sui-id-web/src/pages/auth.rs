@@ -69,6 +69,9 @@ pub fn render_login(
     // signs in for no particular destination, landing on the same
     // account's own page instead of retrying the admin one.
     show_own_account_link: bool,
+    // Whether a reset can be sent by mail. Without mail, /forgot-password
+    // answers 404, so the page must not link to it.
+    reset_by_mail: bool,
 ) -> String {
     render(move || {
         let next_value = next.clone().unwrap_or_default();
@@ -157,7 +160,11 @@ pub fn render_login(
                     <button type="submit">{t.login_submit}</button>
                 </form>
                 <p class="muted auth-meta-link">
-                    <a href="/forgot-password">{t.login_forgot_password_link}</a>
+                    {if reset_by_mail {
+                        view! { <a href="/forgot-password">{t.login_forgot_password_link}</a> }.into_any()
+                    } else {
+                        view! { {t.login_forgot_password_ask_admin} }.into_any()
+                    }}
                 </p>
                 {show_own_account_link.then(|| view! {
                     <p class="muted auth-meta-link">

@@ -325,4 +325,11 @@ label.row.row-gap2-center,
 label.card.clickable-block {
   min-height: 2.75rem;
 }
+/* The same for a checkbox inside its own label. */
+label:has(> input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 2.75rem;
+}
 "#;

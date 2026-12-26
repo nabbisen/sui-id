@@ -123,13 +123,13 @@ pub const TABS_CSS: &str = r#"
   display: flex;
   gap: 0;
   border-bottom: var(--border-width-default) solid var(--border-default);
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
   margin-bottom: var(--space-4);
   flex-wrap: wrap;
 }
 .route-tabs__link {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
   padding: var(--space-2) var(--space-3);
   color: var(--fg-muted);
   text-decoration: none;

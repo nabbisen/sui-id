@@ -9,6 +9,7 @@ use axum::http::{Method, Request, StatusCode, header};
 use sui_id::build_router;
 
 use super::common::*;
+use super::r120::consent_screen;
 use tower::ServiceExt;
 
 async fn get_edit_csrf(
@@ -240,4 +241,64 @@ async fn clients_edit_post_rejects_a_non_https_homepage_uri() {
         row.homepage_uri, None,
         "the rejected value must not have been written"
     );
+}
+
+/// RFC 140's closure condition through the real consent page: one client,
+/// three links. Registered by an administrator, all three are on the page;
+/// registered dynamically, none is. The renderer's own tests hold the rule;
+/// this holds the handler that gives it the values.
+#[tokio::test]
+async fn the_consent_page_shows_the_links_an_administrator_vouched_for_and_no_others() {
+    use sui_id_shared::ids::ClientId;
+    use sui_id_store::models::{ConsentPolicy, RegistrationSource};
+    const LINKS: [&str; 3] = [
+        "https://home.links-marker.test/",
+        "https://privacy.links-marker.test/",
+        "https://terms.links-marker.test/",
+    ];
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let (client_id, _secret) = create_client(&state, &session).await;
+    let id = client_id.parse::<ClientId>().expect("parse");
+    sui_id_store::repos::clients::update_app_identity(
+        &state.db,
+        id,
+        None,
+        Some(LINKS[0].into()),
+        Some(LINKS[1].into()),
+        Some(LINKS[2].into()),
+        chrono::Utc::now(),
+    )
+    .await
+    .expect("set the links");
+    sui_id_store::repos::clients::update_consent_policy(
+        &state.db,
+        id,
+        ConsentPolicy::Always,
+        chrono::Utc::now(),
+    )
+    .await
+    .expect("ask for consent");
+
+    for (source, shown) in [
+        (RegistrationSource::Admin, true),
+        (RegistrationSource::Dynamic, false),
+    ] {
+        sui_id_store::repos::clients::set_registered_via(
+            &state.db,
+            id,
+            source.clone(),
+            chrono::Utc::now(),
+        )
+        .await
+        .expect("set the source");
+        let screen = consent_screen(&state, &client_id, &session, "links").await;
+        for link in LINKS {
+            assert_eq!(
+                screen.body.contains(link),
+                shown,
+                "{source:?}: {link} on the consent page"
+            );
+        }
+    }
 }

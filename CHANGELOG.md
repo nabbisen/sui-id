@@ -18,7 +18,11 @@ right after a crash no longer corrupts the restored database; a failed write or 
 during a backup or restore is now an error instead of being silently ignored; every refusal that
 means the backup's own content cannot be trusted now says so in one form, for both commands; an
 archive of a database that was never migrated is now refused by all three backup commands, rather
-than verifying cleanly and letting a forced restore silently replace real data with nothing.
+than verifying cleanly and letting a forced restore silently replace real data with nothing; a link
+on an information or warning tint now clears AAA contrast in dark mode; several groups of controls
+that sat under the 44px touch-target floor now meet it; the account page's tabs no longer show a
+one-pixel scrollbar; the sign-in page's "Forgot your password?" link no longer 404s on a server
+without mail; *Reset two-factor* is now offered to a person who holds only a passkey.
 **Changed:** a signed-out visit to a bare `/` or an unauthenticated redirect now carries the page
 you asked for back to you; "admin console" and "two-factor authentication" are each named the same
 way everywhere; the 403 page and every unmatched or malformed request now answer truthfully for
@@ -109,6 +113,21 @@ mode 0700.
   the retention policy deleted the last good backups underneath it (RFC 106 fix round 2 G1).
 - Removed a check for a mismatched encrypted-envelope magic that could never be reached — the only
   caller already compares the same bytes beforehand (RFC 106 D6).
+- **A link on the information or warning tint now clears AAA (7:1) contrast in dark mode.** The two
+  tints darkened slightly; the link keeps its own colour (RFC 144).
+- **Several groups of controls now meet the 44px touch-target floor**: the account menu, the account
+  page's tabs, the dashboard's range tabs, the setup page's language buttons, *Getting started*'s
+  list items, and a checkbox drawn with its label (RFC 144).
+- **The account page's tabs no longer show a one-pixel scrollbar** when their row happens to wrap
+  (RFC 144).
+- **The sign-in page's *Forgot your password?* link no longer leads to a 404 on a server without
+  mail**, which is every new one. The link now shows only while mail is on; otherwise the page says
+  *"Forgot your password? Ask an administrator for a recovery link,"* which works without mail (RFC
+  108 B1).
+- ***Reset two-factor* is now offered to a person who holds only a passkey.** The confirm page asked
+  whether the person had an authenticator app; a person who lost their only passkey, and held no
+  TOTP, could not be helped from the console even though the reset itself already removes passkeys
+  too (RFC 108 B2).
 
 ### Security
 

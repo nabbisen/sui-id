@@ -361,8 +361,9 @@ pub enum AuditEventKind {
     /// `homepage_uri`, `privacy_policy_uri` and `tos_uri` changed — never
     /// the URLs themselves, same rule as `ClientUpdateForm`'s counts and
     /// `FederationProviderOriginsChanged`'s counts, for the same reason.
-    /// `logo_uri` is not among the three: stage 2, RFC 140 §5 still
-    /// undecided, and the sealed command preserves it unchanged.
+    /// `logo_uri` is not among the three: stage 2, RFC 140 §5 decided
+    /// 2026-10-30 (by upload) but not yet built, and the sealed command
+    /// preserves it unchanged.
     ClientAppIdentityChanged,
     /// `federation.provider.created` — RFC 094 M2b wave 3, C16. Startup
     /// provisioning creates a `[[federation_providers]]` config block

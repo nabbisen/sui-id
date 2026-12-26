@@ -139,6 +139,10 @@ pub const CARDS_CSS: &str = r#"
   font-weight: var(--font-weight-medium);
   margin: 0 0 var(--space-2);
 }
+summary.callout__title {
+  min-height: 2.75rem;
+  align-content: center;
+}
 
 /* ── Card width variant (RFC-MI-041, v0.53.0) ───────────────────────── */
 /* .card--narrow constrains the card to the content-narrow width,        */
