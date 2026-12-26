@@ -9,18 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.101.0] — 2026-12-26
 
-**Added:** a *Rotate secret* control for a client's own secret, and an operator's guide page on
-session policy. **Changed:** sign-in redirects, the 403 page, and malformed-request handling now
-answer truthfully; every sign-in lasts 12 hours regardless of how you proved it. **Fixed:**
-confirmation screens that silently failed on six admin-console actions, backup/restore
-consistency and durability, SMTP error storage, request tracing, the `[log] file` setting, and
-three deployment-guide corrections. **Security:** backup commands' temporary copies are created
-with mode 0600 in a directory with mode 0700.
+**Added:** a control to rotate an app's secret. **Changed:** every sign-in lasts 12 hours; clearer refusals. **Fixed:**
+admin-console controls that could not work, backup and restore, the log file, and the deployment guide's backup and
+rollback steps. **Security:** backup commands' temporary copies are created with mode 0600 in a directory with mode 0700.
 
 ### Added
 
-- **A client's edit page has a *Rotate secret* control for the first time**, through its own
-  confirm screen ([RFC 108](rfcs/accepted/108-client-confirm-screens.md)).
+- **An app's edit page has a *Rotate secret* control for the first time**, through its own
+  confirm screen ([RFC 108](rfcs/handoffs/108-client-confirm-screens/README.md)).
 - **The operator's guide gains a *Session policy* page**, covering the idle timeout and the
   concurrent session cap, linked from the configuration reference's note on where each is
   actually set.
@@ -30,79 +26,82 @@ with mode 0600 in a directory with mode 0700.
 - **A signed-out visit to an authenticated page returns you to it after you sign in**, through the
   same same-site check `next=` already uses elsewhere; a bare `/` with no session goes straight to
   the sign-in page, not through the admin console first
-  ([RFC 108](rfcs/accepted/108-client-confirm-screens.md)).
+  ([RFC 108](rfcs/handoffs/108-client-confirm-screens/README.md)).
 - **Finishing a sign-in with no particular destination in mind lands you on your own home** — the
   admin console for an administrator or auditor, your account page otherwise
-  ([RFC 108](rfcs/accepted/108-client-confirm-screens.md)).
+  ([RFC 108](rfcs/handoffs/108-client-confirm-screens/README.md)).
 - **The 403 page tells you the truth for your own account**: a plain refusal reads as a plain
   refusal, and only an auditor genuinely blocked from a write-only page reads that it's read-only
-  access ([RFC 108](rfcs/accepted/108-client-confirm-screens.md)).
+  access ([RFC 108](rfcs/handoffs/108-client-confirm-screens/README.md)).
 - **An unmatched path, a disallowed method, or a malformed request to a protocol endpoint each
   answer in their own shape**: the three OAuth 2.0 endpoints (`/oauth2/token`, `/oauth2/revoke`,
   `/oauth2/introspect`) answer a malformed request with the RFC 6749 JSON error shape instead of a
   bare HTTP status; every other page-shaped 404/405/415/422 renders sui-id's own page, in your
-  language ([RFC 108](rfcs/accepted/108-client-confirm-screens.md)).
+  language ([RFC 108](rfcs/handoffs/108-client-confirm-screens/README.md)).
 - **The admin console and two-factor authentication are each named one way, in every language.**
   Admin panel/console/screen in Japanese, and panel/console in English and Chinese, were three
   names for the same thing; two-step verification, 2段階認証 and 两步验证 were each a second name for
   two-factor authentication alongside the name already used everywhere else.
-- With `access_log` on, `tower-http`'s own line records `path`, where it recorded `uri`.
+- **With `access_log` on, `tower-http`'s own line records `path`**, where it recorded `uri`.
 - **Every sign-in now lasts 12 hours, not up to 24** — previously, a directory or federated
   sign-in with no second factor lasted the longer window despite offering less proof. A session
   already open when you upgrade keeps the end it already had.
 
 ### Fixed
 
-- **Disabling or enabling an app from the admin console now works.** Its button posted with no
-  confirmation screen since 0.45.0; it now opens one first, like every other dangerous action
-  ([RFC 108](rfcs/accepted/108-client-confirm-screens.md)).
-- **Rotating the signing key from the admin console now works.** Its form posted with no
-  confirmation screen since 0.45.0; it now goes through one
-  ([RFC 108](rfcs/accepted/108-client-confirm-screens.md)).
+- **Disabling or enabling an app from the admin console now works.** Since 0.45.0 its button
+  always ended in an error, because the confirmation the server asks for was never shown. It now is
+  ([RFC 108](rfcs/handoffs/108-client-confirm-screens/README.md)).
+- **Rotating the signing key from the admin console now works.** Since 0.45.0 its
+  button always ended in an error, for the same reason. It now opens the confirm screen first
+  ([RFC 108](rfcs/handoffs/108-client-confirm-screens/README.md)).
 - ***Sign out all other sessions* works again, and a stale step-up for it returns you to the
   sessions tab, not the overview.** An unread field has left the action erroring since 0.95.0; a
   typed step-up target has sent its return trip to the wrong tab since 0.98.0
-  ([RFC 108](rfcs/accepted/108-client-confirm-screens.md)).
+  ([RFC 108](rfcs/handoffs/108-client-confirm-screens/README.md)).
 - **Four more settings could not actually be weakened from the admin console.** The idle timeout,
   the concurrent session cap and the minimum password length have answered 400 on their own
   confirmation page since 0.99.0; the breach check's page has done the same since 0.95.0 — each
   page's form sent one field name, and the handler read another
-  ([RFC 108](rfcs/accepted/108-client-confirm-screens.md)).
+  ([RFC 108](rfcs/handoffs/108-client-confirm-screens/README.md)).
 - **An auditor no longer sees a *Save* or *Send test email* control they could never use.** The
   *Basic*, *Security* and *Email* tabs offered one anyway, and each always answered 403
-  ([RFC 108](rfcs/accepted/108-client-confirm-screens.md)).
+  ([RFC 108](rfcs/handoffs/108-client-confirm-screens/README.md)).
 - **SMTP: a stored error text is shortened at a character boundary.**
 - **Registering a passkey is refused with a plain error, not a server error, on an issuer whose
   origin is a bare IP address.** `webauthn-rs` itself rejects an IP relying-party id; sui-id now
   checks first, and the passkeys page stops offering the control where it can never work
-  ([RFC 108](rfcs/accepted/108-client-confirm-screens.md)).
+  ([RFC 108](rfcs/handoffs/108-client-confirm-screens/README.md)).
 - **A breach check that could not run is now recorded as such**, not folded into "checked, not
   breached": a non-2xx response from the breach-check service is no longer handed to the parser,
   and a password reset let through on the fail-open policy records that distinctly.
 - **An error page, a JSON error, the `X-Request-Id` header and the log now name the same request.**
   Before, the page could show an ID that appeared nowhere else, and under load a log line could
-  carry other requests' IDs, or none ([RFC 109](rfcs/accepted/109-request-id-span.md)).
+  carry other requests' IDs, or none ([RFC 109](rfcs/handoffs/109-request-id-span/README.md)).
 - **The sign-in page says when a form was not saved** because you were no longer signed in, and
   says that you are signed out after you end the session you are using
-  ([RFC 108](rfcs/accepted/108-client-confirm-screens.md)).
+  ([RFC 108](rfcs/handoffs/108-client-confirm-screens/README.md)).
 - **`backup verify` and `backup restore` now run the same checks, in the same order**: format,
   schema, the key's own form, the key against the database's own sentinel, and a SQLite integrity
   check. Before, `verify` accepted an archive in a format `restore` refused, and `restore` could
   install a database `verify` would have refused
-  ([RFC 106](rfcs/accepted/106-backup-restore-hardening.md)).
+  ([RFC 106](rfcs/handoffs/106-backup-restore-hardening/README.md)).
 - **Restoring right after a crash no longer corrupts the restored database.** The destination's
   old `-wal`, `-shm` and `-journal` files are now removed before the restored database takes their
   place; SQLite would otherwise replay the old database's unfinished writes onto the new one
-  ([RFC 106](rfcs/accepted/106-backup-restore-hardening.md)).
+  ([RFC 106](rfcs/handoffs/106-backup-restore-hardening/README.md)).
+- **`backup restore --key-to-file` no longer accepts the database's own path.** With `--force`, the key was
+  written over the database that had just been restored; the command now refuses before it writes anything
+  ([RFC 106](rfcs/handoffs/106-backup-restore-hardening/README.md)).
 - **A failed write or directory sync during `backup create` or `backup restore` is now an error**,
   instead of being silently discarded — before, both commands could report success for data that
-  was never made durable ([RFC 106](rfcs/accepted/106-backup-restore-hardening.md)).
+  was never made durable ([RFC 106](rfcs/handoffs/106-backup-restore-hardening/README.md)).
 - **An archive of a database that was never migrated is now refused by all three backup
   commands**, rather than verifying cleanly and letting a forced restore silently replace real
-  data with nothing ([RFC 106](rfcs/accepted/106-backup-restore-hardening.md)).
+  data with nothing ([RFC 106](rfcs/handoffs/106-backup-restore-hardening/README.md)).
 - **Every refusal that means a backup's own content cannot be trusted now says so in one form, for
   both commands**: *"This backup is damaged: \<what was found>. Try an earlier backup."*
-  ([RFC 106](rfcs/accepted/106-backup-restore-hardening.md)).
+  ([RFC 106](rfcs/handoffs/106-backup-restore-hardening/README.md)).
 - **The deployment guide's backup crontab lines are each one physical line now.** Cron does not
   join a line split with `\` the way a shell does, so those jobs never ran as written — the first
   failed with `backup requires --to PATH`. If you copied them, check that your backups actually
@@ -110,34 +109,33 @@ with mode 0600 in a directory with mode 0700.
 - **The deployment guide's restore commands now say which account to use.** Run as `root`, as
   written before, they left a database and key the service could not open; they now run as the
   `sui-id` account, the same as every other backup command.
-- **The deployment guide's rollback after a failed upgrade no longer refuses itself.** Written to
-  restore as `root` with no `--force`, it always stopped with *"refusing to overwrite existing
-  database … (pass --force to override)"*; it now runs as the `sui-id` account, with `--force`,
-  since the database the failed upgrade left behind is always there to replace on purpose.
+- **The deployment guide's rollback after a failed upgrade works.** As written it was refused, because the
+  database is still there and `--force` was missing. It also put the old version back before restoring, which
+  could leave a damaged database after a crash; it now restores first.
 - **A link on the information or warning tint now clears AAA (7:1) contrast in dark mode.** The
   two tints darkened slightly; the link keeps its own colour
-  ([RFC 144](rfcs/accepted/144-legible-to-older-eyes.md)).
+  ([RFC 144](rfcs/handoffs/144-legible-to-older-eyes/README.md)).
 - **Several groups of controls now meet the 44px touch-target floor**: the account menu, the
   account page's tabs, the dashboard's range tabs, the setup page's language buttons, *Getting
   started*'s list items, and a checkbox drawn with its label
-  ([RFC 144](rfcs/accepted/144-legible-to-older-eyes.md)).
+  ([RFC 144](rfcs/handoffs/144-legible-to-older-eyes/README.md)).
 - **The account page's tabs no longer show a one-pixel scrollbar**
-  ([RFC 144](rfcs/accepted/144-legible-to-older-eyes.md)).
+  ([RFC 144](rfcs/handoffs/144-legible-to-older-eyes/README.md)).
 - **The sign-in page's *Forgot your password?* link no longer leads to a 404 on a server without
   mail**, which is every new one. It now shows only while mail is on; otherwise the page says
   *"Forgot your password? Ask an administrator for a recovery link,"* which works without mail
-  ([RFC 108](rfcs/accepted/108-client-confirm-screens.md)).
+  ([RFC 108](rfcs/handoffs/108-client-confirm-screens/README.md)).
 - ***Reset two-factor* is now offered to a person who holds only a passkey.** Their page asked
   only whether they had an authenticator app, so a person who lost their only passkey — and held
   no TOTP — could not be helped from the console, even though the reset itself already removes
-  passkeys too ([RFC 108](rfcs/accepted/108-client-confirm-screens.md)).
-- **Setting `[log] file` no longer turns off JSON formatting.** `format` now governs both the
-  console and the file, so a collector reading JSON no longer silently receives plain text
-  ([RFC 147](rfcs/accepted/147-what-exists-can-be-found.md)).
-- **The log file now matches its own documentation: it's named `sui-id.log.YYYY-MM-DD`, the log
-  reaches it in the same form as the console, and it holds no colour codes** — a search of the
-  file for `request_id=<id>` used to find nothing
-  ([RFC 147](rfcs/accepted/147-what-exists-can-be-found.md)).
+  passkeys too ([RFC 108](rfcs/handoffs/108-client-confirm-screens/README.md)).
+- **Setting `[log] file` no longer turns off JSON formatting.** Setting it made both
+  standard output and the file plain text, whatever `format` said; both now follow `format`
+  ([RFC 147](rfcs/handoffs/147-what-exists-can-be-found/README.md)).
+- **The plain-text log file holds no colour codes.** They sat between `request_id=` and its value, so a search
+  of the file for one request found nothing ([RFC 147](rfcs/handoffs/147-what-exists-can-be-found/README.md)).
+- **The configuration reference names the log correctly.** The files are `sui-id.log.YYYY-MM-DD`, and the log
+  goes to standard output; it said `sui-id.YYYY-MM-DD.log` and standard error.
 
 ### Security
 

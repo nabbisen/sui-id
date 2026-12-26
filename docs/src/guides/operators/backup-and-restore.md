@@ -103,7 +103,10 @@ you restore.
 
 ### Restoring
 
-To restore, point `sui-id backup restore` at the tarball:
+To restore, point `sui-id backup restore` at the tarball. Run it as the account
+the service runs as (`sudo -u sui-id …` in the [deployment
+guide](../deployment.md#9-backups)): restored files belong to whoever ran the
+command, and the service cannot open files that belong to `root`.
 
 ```bash
 # plain backup

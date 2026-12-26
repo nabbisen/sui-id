@@ -558,15 +558,21 @@ systemctl status sui-id
 ```
 
 The migration log lines tell you which schema versions ran. If
-something is wrong, restore the pre-upgrade backup and downgrade:
+something is wrong, restore the pre-upgrade backup and downgrade, **in this
+order**: restore with the new version, then put the old one back.
 
 ```bash
 systemctl stop sui-id
-install -m 0755 /usr/local/bin/sui-id.bak /usr/local/bin/sui-id
 sudo -u sui-id sui-id backup restore --config /etc/sui-id/sui-id.toml \
               --from /var/backups/sui-id/pre-upgrade-2026-04-15.tar --force
+install -m 0755 /usr/local/bin/sui-id.bak /usr/local/bin/sui-id
 systemctl start sui-id
 ```
+
+The order matters if the server crashed. SQLite then leaves its last writes in
+a separate file beside the database. `backup restore` removes that file since
+`0.101.0`; an older version leaves it there, reports success, and the restored
+database is damaged.
 
 `--force` belongs here: the database the upgrade just migrated is still at
 that path, and `restore` otherwise refuses to overwrite a database that is

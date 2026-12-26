@@ -62,20 +62,26 @@ See the [`0.101.0` CHANGELOG
 entry](https://github.com/nabbisen/sui-id/blob/0.101.0/CHANGELOG.md#01010--2026-12-26).
 
 1. **If you copied the backup crontab from the deployment guide, check that
-   your backups exist.** A copy made before this release may still split
-   each line with `\`; cron does not join lines the way a shell does, so a
-   split job silently never ran. Confirm with `sui-id backup verify --from
-   <newest-backup-file>` — if there is no recent file to point it at,
-   rewrite the crontab from the deployment guide's [corrected
-   section](deployment.md#9-backups).
-2. **Run `backup verify` on your newest backup, with the new version.** It
-   now runs the same checks `backup restore` always has, in the same order,
-   so a backup that verified cleanly before can fail now. If it does, treat
-   it like any other damaged backup: try an earlier one.
-3. **If `[log] file` is set together with `format = "json"`, both outputs
-   are JSON now.** Before, the file silently stayed plain text regardless of
-   `format`. Anything that reads the file expecting plain lines — a `grep`,
-   a shipper configured for unstructured text — needs to change with it.
+   your backups exist.** The guide split each line with `\`. Cron does not join
+   lines, so those jobs never made a backup. List what is there, with dates:
+   ```bash
+   sudo -u sui-id ls -l /var/backups/sui-id
+   ```
+   If there is no recent file, copy the jobs again from the [corrected
+   section](deployment.md#9-backups), and make a backup by hand before you upgrade.
+2. **After the upgrade, run `backup verify` on your newest backup.** It checks
+   more than it did, so a backup that passed before can fail now:
+   ```bash
+   sudo -u sui-id sui-id backup verify --from <newest-backup-file>
+   ```
+   Add `--decrypt` for an encrypted one. If it fails, that file cannot be
+   restored: make a new backup now, and verify that one.
+3. **If `[log] file` is set together with `format = "json"`, standard output
+   and the file are both JSON now.** Before, setting `file` made both of them
+   plain text. Anything that reads either as plain text, such as a `grep` or a
+   log shipper, needs to change with it.
+4. **If you have to go back to `0.100.0`, restore the backup first and replace
+   the binary second.** See [Rollback](#rollback).
 
 **What else you may notice:**
 
@@ -980,8 +986,10 @@ sessions, users or applications created, settings changed, audit entries.
 Roll back as soon as you know you need to.
 
 1. Stop the new binary.
-2. Restore the pre-upgrade state, either:
-   - the step-1 backup: `sui-id backup restore --config sui-id.toml --from
+2. Restore the pre-upgrade state, **before you put the previous binary back**,
+   as the account the service runs as. Either:
+   - the step-1 backup, with the new binary (a version before `0.101.0` can
+     leave a damaged database when the server had crashed): `sui-id backup restore --config sui-id.toml --from
      sui-id-pre-upgrade.tar --force`; or
    - the automatic snapshot: replace the database file with it (and
      remove any `-wal`/`-shm` file beside the live database first — the

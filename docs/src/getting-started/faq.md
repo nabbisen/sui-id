@@ -17,8 +17,11 @@ must finish before any production-readiness claim is in
 Use `sui-id backup`:
 
 ```bash
-sui-id backup --config /etc/sui-id/sui-id.toml --to /var/backups/sui-id/sui-id.tar
+sudo -u sui-id sui-id backup create --config /etc/sui-id/sui-id.toml --to /var/backups/sui-id/sui-id.tar
 ```
+
+`sui-id` after `-u` is the account the service runs as. The file can be read
+only by the account that made it.
 
 It writes one tar file holding a consistent snapshot of the database, a copy
 of the master key and a manifest, and it can run while sui-id is serving.
