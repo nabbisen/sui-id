@@ -1,8 +1,9 @@
 # RFC 155 — handoff
 
-**RFC.** [`../../accepted/155-every-console-account-holds-a-second-factor.md`](../../accepted/155-every-console-account-holds-a-second-factor.md)
+**RFC.** [`../../done/155-every-console-account-holds-a-second-factor.md`](../../done/155-every-console-account-holds-a-second-factor.md)
 
 **Status.**
+- **Closed 2026-12-26**, Implemented (v0.100.0): [closure assessment](closure-assessment-0.100.0-2026-12-24.md).
 - **Proposed 2026-12-15**, by the architect, as RFC 154 §8 recommended and `@nabbisen` chose on 2026-12-06.
 - **Revised 2026-12-15**, before any decision, after the architect's [second review](architect-second-review-2026-12-15.md)
   against both principles. It made ten changes, two of them defects.

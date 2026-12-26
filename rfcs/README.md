@@ -162,7 +162,7 @@ the move. The paths below are current.
 | 152 | [What a relying party asks for, sui-id honours or refuses](./done/152-what-a-relying-party-can-rely-on.md) **(Implemented, v0.96.0)** | [152-what-a-relying-party-can-rely-on](./handoffs/152-what-a-relying-party-can-rely-on/README.md): `prompt`, `max_age` and `auth_time`; userinfo's profile scope; a signing key published before it signs; discovery's claims. Cycle Q, beside RFC 149 |
 | 153 | [The browser returns to the application after a form](./done/153-the-browser-returns-to-the-application.md) **(Implemented, v0.97.1)** | [153-the-browser-returns-to-the-application](./handoffs/153-the-browser-returns-to-the-application/README.md): `form-action 'self'` kept; forms whose next step is an application end on a page that continues by itself. `0.97.0`'s R6, on planeter's report |
 | 154 | [Step-up asks every account for a proof](./done/154-step-up-asks-every-account-for-a-proof.md) **(Implemented, v0.98.0)** | [154-step-up-asks-every-account-for-a-proof](./handoffs/154-step-up-asks-every-account-for-a-proof/README.md) |
-| 155 | [Every console account holds a second factor](./accepted/155-every-console-account-holds-a-second-factor.md) **(Accepted 2026-12-15)** | [155-every-console-account-holds-a-second-factor](./handoffs/155-every-console-account-holds-a-second-factor/README.md) |
+| 155 | [Every console account holds a second factor](./done/155-every-console-account-holds-a-second-factor.md) **(Implemented, v0.100.0)** | [155-every-console-account-holds-a-second-factor](./handoffs/155-every-console-account-holds-a-second-factor/README.md) |
 | 156 | [Every dangerous administrator action asks for a proof](./done/156-every-dangerous-administrator-action-asks-for-a-proof.md) **(Implemented, v0.98.1; closed 2026-12-10)** | [156-every-dangerous-administrator-action-asks-for-a-proof](./handoffs/156-every-dangerous-administrator-action-asks-for-a-proof/README.md) |
 
 ### Implemented — Mockup Integration epic (Phase 0 → Phase 8)
@@ -348,7 +348,7 @@ real-environment soak of the current core before any implementation.
 |-----|----------------|------------------------------------------------------------|
 | 007 | [Multi-tenancy](./archive/007-multi-tenancy.md) | Superseded by [RFC 025](./accepted/025-multi-tenant-expansion.md) |
 | 018 | [RFC lifecycle policy](./archive/018-rfc-lifecycle-policy.md) | Superseded by [RFC 000](./done/000-rfc-lifecycle-policy.md), 2026-09-10 — two documents defined one policy; RFC 000 is the shared source and carries everything 018 required |
-| 012 | [Setup wizard scope reconciliation](./archive/012-setup-wizard-reconciliation.md) | Implemented in v0.29.4; superseded by [RFC 155](./accepted/155-every-console-account-holds-a-second-factor.md)'s amendment, 2026-12-16 — its two wizard steps are removed |
+| 012 | [Setup wizard scope reconciliation](./archive/012-setup-wizard-reconciliation.md) | Implemented in v0.29.4; superseded by [RFC 155](./done/155-every-console-account-holds-a-second-factor.md)'s amendment, 2026-12-16 — its two wizard steps are removed |
 
 ## Errata: the `Independent design review` field
 

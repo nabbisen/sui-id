@@ -1,6 +1,10 @@
 # RFC 155 — Every console account holds a second factor
 
-**Status.** Accepted
+**Status.** Implemented (v0.100.0)
+**Closure reviewed on.** 2026-12-26, on the architect's [closure assessment](../handoffs/155-every-console-account-holds-a-second-factor/closure-assessment-0.100.0-2026-12-24.md).
+**Closure approved by.** `@nabbisen`, 2026-12-15, accepting this RFC with its closure prerequisites (*Approved by*, below).
+**Closure evidence.** The [closure assessment](../handoffs/155-every-console-account-holds-a-second-factor/closure-assessment-0.100.0-2026-12-24.md), condition by condition, each with the tests that hold it. Its one open
+condition, D7's scan, is met by `b541d105`, on `main` since 2026-12-26. Released in `0.100.0`.
 **Accepted on.** 2026-12-15
 **Approved by.** `@nabbisen`, 2026-12-15, on the revised RFC (`b0a8d13a`): *"Accepted with the recommendations."* D1 to D9
 are accepted, each as recommended.

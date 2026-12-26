@@ -54,4 +54,4 @@ If each came back where it was, the scan would catch **one**. It would also miss
 - **§5.9's threat-model entry** is in place (checked at the [landing](0.100.0-rfc-155-landing-2026-12-19.md), F30).
 - **Security review: Required.** The review of the series, from the [series check](0.100.0-rfc-155-series-check-2026-12-17.md) to the landing, is its evidence.
 - **Released** in `0.100.0`, 2026-12-22.
-- **When commit 4 lands**, the architect moves RFC 155 to `done/` as Implemented (v0.100.0).
+- **Commit 4 landed 2026-12-26** (`b541d105`). RFC 155 is in `done/`, Implemented (v0.100.0).

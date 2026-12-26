@@ -1,6 +1,6 @@
 # RFC 012 — Setup wizard scope: spec ↔ implementation reconciliation
 
-**Status.** Superseded by [RFC 155 — Every console account holds a second factor](../accepted/155-every-console-account-holds-a-second-factor.md)
+**Status.** Superseded by [RFC 155 — Every console account holds a second factor](../done/155-every-console-account-holds-a-second-factor.md)
 
 > **Archived 2026-12-16.** Implemented in `v0.29.4`. `@nabbisen` chose option C on RFC 155's
 > [first-run options](../handoffs/155-every-console-account-holds-a-second-factor/0.100.0-rfc-155-first-run-options-2026-12-16.md):
