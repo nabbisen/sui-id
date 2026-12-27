@@ -82,9 +82,17 @@ async fn register_a_127_0_0_1_issuer_shows_ineligible_and_the_start_route_refuse
     let csrf =
         extract_set_cookie(resp.headers(), "sui_id_csrf").expect("csrf cookie on passkeys GET");
     let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).into_owned();
+    // RFC 108 closure, R7: the page's register form is `passkey-register-form`
+    // (see `me_security/passkey.rs`); `register_passkey` and
+    // `webauthn-register-form` name nothing on this page, so checking
+    // their absence could never fail.
     assert!(
-        !body.contains("register_passkey") && !body.contains("webauthn-register-form"),
+        !body.contains("id=\"passkey-register-form\""),
         "an ineligible origin must not offer the register control"
+    );
+    assert!(
+        body.contains(sui_id_i18n::Locale::default().strings().me_passkey_origin_warning),
+        "an ineligible origin must say why"
     );
 
     // A hand-sent start request must be refused with a reason, not a
@@ -110,4 +118,33 @@ async fn register_a_127_0_0_1_issuer_shows_ineligible_and_the_start_route_refuse
         "an ineligible origin must be refused with a reason, not a generic 500"
     );
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+}
+
+/// RFC 108 closure, R7's other direction: a host-name issuer offers
+/// the control, with no warning banner at all.
+#[tokio::test]
+async fn register_on_a_host_name_issuer_offers_the_form_with_no_warning() {
+    let state = test_app();
+    let session = complete_setup_and_login_without_second_factor(&state).await;
+    let resp = build_router(state)
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/me/security/passkeys")
+                .header(header::COOKIE, format!("sui_id_session={session}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("passkeys page");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).into_owned();
+    assert!(
+        body.contains("id=\"passkey-register-form\""),
+        "a host-name origin must offer the register control"
+    );
+    assert!(
+        !body.contains(sui_id_i18n::Locale::default().strings().me_passkey_origin_warning),
+        "a host-name origin must give no reason, since there is nothing to warn about"
+    );
 }

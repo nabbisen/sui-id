@@ -145,3 +145,35 @@ async fn a_malformed_request_to_each_oauth_wire_endpoint_is_json_not_html() {
         assert_eq!(body, r#"{"error":"invalid_request"}"#, "{path}");
     }
 }
+
+/// RFC 108 closure, R8: the test above covers a wrong content type.
+/// Each endpoint's own required field -- `grant_type`, `token`, `token`
+/// -- answers the same way when it is missing entirely, and when it is
+/// repeated (a form can carry a name twice; the handler must not just
+/// take whichever value a particular deserializer happens to keep).
+#[tokio::test]
+async fn a_missing_or_repeated_field_to_each_oauth_wire_endpoint_is_json_not_html() {
+    let state = test_app();
+    for (path, field) in [
+        ("/oauth2/token", "grant_type"),
+        ("/oauth2/revoke", "token"),
+        ("/oauth2/introspect", "token"),
+    ] {
+        for body in ["x=1".to_owned(), format!("{field}=a&{field}=b")] {
+            let resp = build_router(state.clone())
+                .oneshot(
+                    Request::builder()
+                        .method(Method::POST)
+                        .uri(path)
+                        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                        .body(Body::from(body.clone()))
+                        .expect("req"),
+                )
+                .await
+                .expect("response");
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{path} [{body}]");
+            let got = String::from_utf8_lossy(&read_body(resp.into_body()).await).into_owned();
+            assert_eq!(got, r#"{"error":"invalid_request"}"#, "{path} [{body}]");
+        }
+    }
+}

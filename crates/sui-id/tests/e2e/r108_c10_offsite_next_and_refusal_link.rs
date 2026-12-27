@@ -21,7 +21,7 @@ use sui_id::build_router;
 use sui_id_core::admin::CreateUserSpec;
 use tower::ServiceExt;
 
-async fn seed_bob(state: &sui_id::AppState) -> &'static str {
+async fn seed_bob(state: &sui_id::AppState) -> (&'static str, String) {
     let admin_session = complete_setup_and_login(state).await;
     let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
         .await
@@ -41,7 +41,7 @@ async fn seed_bob(state: &sui_id::AppState) -> &'static str {
     )
     .await
     .expect("create bob");
-    "bob"
+    ("bob", admin_session)
 }
 
 const BOB_PASSWORD: &str = "a-password-strong-enough-1";
@@ -53,6 +53,15 @@ struct LoginResp {
 }
 
 async fn post_login(state: &sui_id::AppState, username: &str, next: &str) -> LoginResp {
+    post_login_with_password(state, username, BOB_PASSWORD, next).await
+}
+
+async fn post_login_with_password(
+    state: &sui_id::AppState,
+    username: &str,
+    password: &str,
+    next: &str,
+) -> LoginResp {
     let resp = build_router(state.clone())
         .oneshot(
             Request::builder()
@@ -61,7 +70,7 @@ async fn post_login(state: &sui_id::AppState, username: &str, next: &str) -> Log
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
                 .body(Body::from(format!(
                     "username={username}&password={}&next={}",
-                    urlencode(BOB_PASSWORD),
+                    urlencode(password),
                     urlencode(next)
                 )))
                 .expect("req"),
@@ -114,7 +123,7 @@ fn lede(body: &str) -> String {
 #[tokio::test]
 async fn f3_a_same_site_refused_next_signs_in_an_ordinary_user_to_their_own_account() {
     let state = test_app();
-    let username = seed_bob(&state).await;
+    let (username, _) = seed_bob(&state).await;
 
     let r = post_login(&state, username, "//evil.example/x").await;
     assert_eq!(r.status, StatusCode::SEE_OTHER, "must sign in, not refuse");
@@ -146,7 +155,7 @@ async fn f3_the_sign_in_page_reads_the_same_for_a_refused_next_as_for_no_next() 
 #[tokio::test]
 async fn f4_the_admin_refusal_links_to_signing_in_for_the_account_s_own_page() {
     let state = test_app();
-    let username = seed_bob(&state).await;
+    let (username, _) = seed_bob(&state).await;
 
     let r = post_login(&state, username, "/admin").await;
     assert_eq!(r.status, StatusCode::OK, "the refusal page itself");
@@ -168,4 +177,45 @@ async fn f4_the_admin_refusal_links_to_signing_in_for_the_account_s_own_page() {
     let signed_in = post_login(&state, username, "/me/security").await;
     assert_eq!(signed_in.status, StatusCode::SEE_OTHER);
     assert_eq!(signed_in.location.as_deref(), Some("/me/security"));
+}
+
+/// Like [`lede`], but with the transient `<div role="alert">...</div>`
+/// flash a wrong password adds -- and the Leptos marker its own
+/// conditional leaves on a plain `GET` instead -- removed from both,
+/// so a wrong password's banner cannot be mistaken for a difference
+/// in the page's actual words.
+fn lede_without_alert(body: &str) -> String {
+    let w = lede(body);
+    let w = match w.split_once("<div role=\"alert\"") {
+        None => w,
+        Some((before, rest)) => format!(
+            "{before}{}",
+            rest.split_once("</div>").expect("alert div closes").1
+        ),
+    };
+    w.replace("<!>", "")
+}
+
+/// RFC 108 closure, R12: the sign-in page's words are the same before
+/// and after a wrong password -- for no destination, for the
+/// account's own page, for an admin page, and for an app -- except
+/// for the error itself.
+#[tokio::test]
+async fn the_same_words_before_and_after_a_wrong_password() {
+    let state = test_app();
+    let (username, admin_session) = seed_bob(&state).await;
+    refresh_step_up(&state, &admin_session).await;
+    let (client_id, _) = create_client(&state, &admin_session).await;
+    let app = format!("/oauth2/authorize?client_id={client_id}");
+
+    let mut bad = vec![];
+    for next in ["", "/me/security", "/admin", app.as_str()] {
+        let before = get_login_page(&state, &format!("/admin/login?next={}", urlencode(next))).await;
+        let after = post_login_with_password(&state, username, "wrong-wrong-wrong", next).await;
+        let (a, b) = (lede_without_alert(&before), lede_without_alert(&after.body));
+        if a != b {
+            bad.push(format!("next={next}\n  before: {a}\n  after {}: {b}", after.status));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
 }

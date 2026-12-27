@@ -1603,3 +1603,40 @@ fn g2_garbled_key_entry_is_damage_in_one_form_for_both_commands() {
         assert!(e.contains("Try an earlier backup"), "{name}: {e}");
     }
 }
+
+/// RFC 106 closure, R2: the one existing forced-refusal test
+/// (`g1_…`) compares only the database file. A restore that removed
+/// the key file, or the live `-wal`, before the archive check ran
+/// would pass it and still leave a database nobody can open. Compare
+/// every file in the destination directory, not just the database.
+#[test]
+fn r2_a_forced_refusal_leaves_every_file() {
+    let t = tempfile::tempdir().unwrap();
+    let (live, a) = plain_backup(t.path());
+    replace_key_entry(&a, MasterKey::generate().to_base64().as_bytes());
+    std::fs::write(
+        wal_path(&live.storage.db_path),
+        b"a wal of the live database",
+    )
+    .unwrap();
+    let all = || {
+        let mut v: Vec<_> = std::fs::read_dir(live.storage.db_path.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.is_file())
+            .map(|p| (p.clone(), std::fs::read(&p).unwrap()))
+            .collect();
+        v.sort();
+        v
+    };
+    let before = all();
+    assert!(
+        before.iter().any(|(p, _)| p == &live.storage.key_file),
+        "the key file is among them"
+    );
+    err_text(backup::run_restore(&live, &a, &forced()));
+    assert!(
+        before == all(),
+        "a forced restore refused by an archive check changed a file"
+    );
+}

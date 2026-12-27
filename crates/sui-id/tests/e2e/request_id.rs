@@ -183,6 +183,21 @@ async fn r1_requests_forced_to_overlap_each_line_carries_exactly_one_id_and_its_
             "a midpoint line must carry exactly one request's own id, not both or neither: {line}"
         );
     }
+    // RFC 109 closure, R1: the checks above ask only whether each line
+    // names one request or the other -- never whether the two lines
+    // name *different* ones. A guard that kept one id for the whole
+    // process (the span-field cache's own trap, RFC 147 F4's territory
+    // applied to a request's id rather than its log fields) would
+    // satisfy every assertion above by writing both lines under
+    // request A's id, and an operator would then follow someone
+    // else's request.
+    for id in ["r1-request-aaaa", "r1-request-bbbb"] {
+        assert_eq!(
+            midpoints.iter().filter(|l| l.contains(id)).count(),
+            1,
+            "one midpoint line for {id}: {logged}"
+        );
+    }
     assert!(
         !logged
             .lines()
@@ -205,10 +220,16 @@ async fn r2_after_await(
 
 #[tokio::test]
 async fn r2_a_line_written_after_an_await_carries_the_id() {
-    let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(1));
+    // RFC 109 closure: a barrier of one party releases the instant the
+    // handler calls `.wait()` -- it never really suspends the task, so
+    // this test could not have told "the id survives a real await" from
+    // "the id survives two synchronous log lines." A second party, held
+    // by the probe below until the handler's pre-await line is visible
+    // and its post-await line is not, proves the suspension happened.
+    let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(2));
     let router = axum::Router::new()
         .route("/after-await", axum::routing::get(r2_after_await))
-        .with_state(barrier)
+        .with_state(barrier.clone())
         .layer(axum::middleware::from_fn(sui_id::request_id::middleware));
     let captured = Captured::install();
 
@@ -218,7 +239,29 @@ async fn r2_a_line_written_after_an_await_carries_the_id() {
         .header("X-Request-Id", "r2-after-await-id")
         .body(Body::empty())
         .expect("req");
-    let resp = router.oneshot(req).await.expect("after-await");
+
+    let probe = async {
+        let mut seen = false;
+        for _ in 0..10_000 {
+            let lines = captured.lines_for("r2-after-await-id");
+            if lines.iter().any(|l| l.contains("before the await")) {
+                assert!(
+                    !lines.iter().any(|l| l.contains("after the await")),
+                    "the handler must still be suspended at the barrier once its \
+                     pre-await line appears, or the await never really yielded:\n{}",
+                    lines.join("\n")
+                );
+                seen = true;
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert!(seen, "the handler never logged its pre-await line");
+        barrier.wait().await;
+    };
+
+    let (resp, ()) = tokio::join!(router.oneshot(req), probe);
+    let resp = resp.expect("after-await");
     assert_eq!(resp.status(), StatusCode::OK);
 
     let logged = captured.lines_for("r2-after-await-id").join("\n");

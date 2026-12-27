@@ -447,3 +447,35 @@ async fn auditor_no_destination_via_passkey_lands_on_the_console() {
     let resp = complete_passkey(&state, &pending, &csrf, &passkey, rp_id, origin, 1).await;
     assert_lands_on(&resp, "/admin", "auditor, passkey");
 }
+
+// ---- federated provider, with a second factor ----
+
+/// RFC 108 closure, R10: a fourth second-factor completion this
+/// suite can drive for real -- a federated provider's own sign-in,
+/// continued through this account's local TOTP factor -- also lands
+/// an auditor on the console, not their own account page.
+#[tokio::test]
+async fn auditor_no_destination_via_federated_provider_with_totp_lands_on_the_console() {
+    let mut state = test_app();
+    setup(&state).await;
+    let setup_fed = super::r096_b1_stage12b::drive_to_federated_mfa_with_next(&mut state, "").await;
+    state
+        .db
+        .with_conn(|c| {
+            Ok(c.execute(
+                "UPDATE users SET role = 'auditor' \
+                 WHERE id IN (SELECT user_id FROM federation_mfa_pending)",
+                [],
+            )?)
+        })
+        .await
+        .expect("demote the linked account to auditor");
+    let admin_csrf = super::r096_b1_stage12b::get_admin_csrf(&state, &setup_fed).await;
+    let step = chrono::Utc::now().timestamp() / 30;
+    let code = format!(
+        "{:06}",
+        totp::code_for_step(&setup_fed.totp_secret, step).await
+    );
+    let resp = super::r096_b1_stage12b::post_mfa_code(&state, &setup_fed, &code, &admin_csrf).await;
+    assert_lands_on(&resp, "/admin", "auditor, federated provider with TOTP");
+}
