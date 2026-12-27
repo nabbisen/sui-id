@@ -1,7 +1,7 @@
 # Closure tests for RFCs 106, 108 and 109
 
 **Written.** 2026-12-27, by the architect. **For** the implementation role.
-**Status.** **Not started: it waits for `@nabbisen`'s go-ahead.** Once given, nothing else blocks it.
+**Status.** **Ready to start.** Approved 2026-12-27, ahead of the next release's scope: `@nabbisen`, *"Yes."* Nothing blocks it.
 **Authority.** Tests for three Accepted RFCs, whose closure asks for them: [106](../106-backup-restore-hardening/closure-assessment-2026-12-27.md), [108](closure-assessment-2026-12-27.md), [109](../109-request-id-span/closure-assessment-2026-12-27.md).
 **Baseline.** `main` with this file. **Branch.** `closure-tests-106-108-109`, pushed; not `main`.
 
