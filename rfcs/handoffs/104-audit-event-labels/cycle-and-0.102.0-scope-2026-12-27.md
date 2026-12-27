@@ -1,6 +1,6 @@
 # `0.102.0`: proposed scope
 
-**Status.** **Proposed.** Written 2026-12-27 by the architect. §6 is not answered yet. Nothing in it is started.
+**Status.** **Accepted** 2026-12-28 by `@nabbisen`, both questions as recommended: *"Yes. Accepted. Verify carefully each of them matches my fundamental philosophy."* The verification is §7. Stage 1 waits for RFC 104's rewritten text to be accepted.
 
 **In one sentence:** whoever opens the audit log can tell what happened, to whom, and whether it failed.
 
@@ -20,7 +20,7 @@ Measured on the released `0.101.0`, with `sui-id dev`: one wrong password, one s
 2. **One event has two outcomes.** The same `auth.login.failure` is *denied* for a name that does not exist and *ok* for one that does.
 3. **Nobody is named.** Actor and target are 36-character identifiers. The dashboard's card names an actor, but for a lockout it shows *ok* and no name: it says that someone was locked out, and not who.
 4. **The reason is missing.** The operator's guide says that the row's note tells why a sign-in failed. The page has no note. Only the CSV export has it.
-5. **Every action is a code, in every language.** Of 105 registered events, 22 have a translated label, and no page shows one. Six more labels name events that do not exist.
+5. **Every action is a code, in every language.** Of 102 registered events, 22 have a translated label, and no page shows one. Six more labels name events that this release does not write. *(Corrected 2026-12-28: this said 105, and that the six do not exist. Three are retired events, which older logs still hold.)*
 6. **An ordinary user reads the same codes** on their own account page: `auth.login.success`, `user.create`.
 
 **What it costs.** An administrator who suspects that someone is guessing passwords opens this page and sees a column of green. The events themselves are recorded, in order and protected by the chain. What fails is telling a person what they mean. It lets nobody do what they should not, so it can be written here.
@@ -77,3 +77,24 @@ B is what the event matrix already promises. A would leave the contradiction in 
 
 - *"finally clean, safe and secure, and robust and sophisticated design"*: one definition of what an event means, read by every page; no event without it; the record and its chain untouched.
 - *"APIs and UI/UX for users not to be confused or misunderstand are also very important"*: this is what the release is for. The person who needs the audit log most is reading it in the middle of an incident.
+
+## §7: verified against both principles, 2026-12-28
+
+Each item was followed to the last person who reads the result, on the released `0.101.0` and in its code. The aim of each stands. Built as written here, five details would have harmed someone, and the [rewritten RFC 104](../../proposed/104-audit-event-labels.md) corrects them.
+
+| Item | As written here | What following it showed | Now |
+|---|---|---|---|
+| The note is on the page | every page | on a person's own page it would show an administrator's reason, and that an e-mail address belongs to someone else | administrators and auditors only (D6) |
+| People are named | look up the identifier | someone can type another person's identifier as a user name, and the page would accuse that person | typed text is never an account (D5) |
+| The outcome is that of the event | *Refused* beside the existing labels | "Account locked: Refused" says the opposite | the label and the outcome are written as a pair (D1) |
+| A failure is recorded as one | for every failure | an e-mail change to a taken address must stay `ok`, or the person asking learns that it is taken | kept, and named as the exception (D3) |
+| Labels for registered events | only those | upgraded logs hold retired events | retired events have labels too (D1) |
+
+**The other items hold as written.**
+- *Stage 2* changes documents and tests only.
+- *The restore line:* both forms were run, and both restore. The refusal gives the current one.
+- *`audit.yml`'s comment* says that the lane's warnings come from build-time crates that nobody here can remove. `chrono` is a direct dependency, so the sentence is no longer true.
+
+**The two leftovers §5 promised to check:**
+- *The breach check* contradicts the settings page, which says that a match is recorded. It joins RFC 104 (D9).
+- *The sign-in method:* session lists show `fed`, in every language, for a directory account and for an identity provider alike, and the user detail page shows `recoverycode`. The recorded method is right and stays. The words join §4: translated, and a directory is called a directory.
