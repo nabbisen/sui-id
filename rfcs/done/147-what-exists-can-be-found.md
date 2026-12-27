@@ -1,6 +1,9 @@
 # RFC 147 — What already exists can be found, and says what to do next
 
-**Status.** Accepted
+**Status.** Implemented (v0.101.0)
+**Closure reviewed on.** 2026-12-26, on the architect's [closure assessment](../handoffs/147-what-exists-can-be-found/closure-assessment-2026-12-24.md) and the [repairs that followed it](../handoffs/144-legible-to-older-eyes/0.101.0-stage-4-accepted-2026-12-26.md).
+**Closure approved by.** `@nabbisen`, 2026-11-15, accepting this RFC with its closure prerequisites (*Approved by*, below).
+**Closure evidence.** The [closure assessment](../handoffs/147-what-exists-can-be-found/closure-assessment-2026-12-24.md), condition by condition, and the [stage 4 record](../handoffs/144-legible-to-older-eyes/0.101.0-stage-4-accepted-2026-12-26.md), which shows each open condition met. Released in `0.101.0`.
 **Accepted on.** 2026-11-15
 **Approved by.** `@nabbisen`, 2026-11-15: *"All accepted."*
 **Security review.** Required

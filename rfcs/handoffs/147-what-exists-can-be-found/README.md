@@ -1,7 +1,7 @@
 # RFC 147 — handoff
 
-**RFC.** [`../../accepted/147-what-exists-can-be-found.md`](../../accepted/147-what-exists-can-be-found.md)
-**Status.** **Accepted 2026-11-15** ([design review record](design-review-2026-11-15.md)). Built in `0.92.0`. [Assessed for closure 2026-12-24](closure-assessment-2026-12-24.md): three of its tests had to be widened. [Done](../144-legible-to-older-eyes/0.101.0-stage-4-accepted-2026-12-26.md) 2026-12-26; it closes when `0.101.0` is published.
+**RFC.** [`../../done/147-what-exists-can-be-found.md`](../../done/147-what-exists-can-be-found.md)
+**Status.** **Implemented (v0.101.0)**, closed 2026-12-27. Accepted 2026-11-15 ([design review record](design-review-2026-11-15.md)). Built in `0.92.0`. [Assessed for closure 2026-12-24](closure-assessment-2026-12-24.md): three of its tests had to be widened. [Done](../144-legible-to-older-eyes/0.101.0-stage-4-accepted-2026-12-26.md) 2026-12-26; closed 2026-12-27, when `0.101.0` was published.
 
 ## Where it came from
 

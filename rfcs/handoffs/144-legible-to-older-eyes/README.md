@@ -1,7 +1,7 @@
 # RFC 144 — handoff
 
-**RFC.** [`../../accepted/144-legible-to-older-eyes.md`](../../accepted/144-legible-to-older-eyes.md)
-**Status.** **Accepted 2026-11-15** ([design review record](design-review-2026-11-15.md)). Built in `0.92.0` (cycle N), in two dispatches: **N2a, colour**, [landed 2026-11-16](0.92.0-n2a-colour-2026-11-16.md); **N2b, size and structure**, [landed 2026-11-17](0.92.0-n2b-size-and-structure-2026-11-16.md). **RFC 144 is built**, but for
+**RFC.** [`../../done/144-legible-to-older-eyes.md`](../../done/144-legible-to-older-eyes.md)
+**Status.** **Implemented (v0.101.0)**, closed 2026-12-27. Accepted 2026-11-15 ([design review record](design-review-2026-11-15.md)). Built in `0.92.0` (cycle N), in two dispatches: **N2a, colour**, [landed 2026-11-16](0.92.0-n2a-colour-2026-11-16.md); **N2b, size and structure**, [landed 2026-11-17](0.92.0-n2b-size-and-structure-2026-11-16.md). **RFC 144 is built**, but for
 **N2c**, [landed 2026-11-17](0.92.0-n2c-a-person-outside-the-console-2026-11-17.md): a
 signed-in person outside the console saw the console's navigation on their
 own pages. Found while preparing stage 14; fixed in `0.92.0`, as decided.
@@ -9,7 +9,7 @@ And **N2e**, [landed 2026-11-18](0.92.0-n2e-a-choice-you-can-see-2026-11-18.md):
 radio option is visibly marked, and the three password forms show whether
 the confirmation matches. Raised on the setup wizard; in `0.92.0`, as decided.
 
-**2026-12-24: [assessed for closure](closure-assessment-2026-12-24.md).** Two conditions were not met. The repair is [`0.101.0`'s stage 4](0.101.0-closure-repairs-2026-12-24.md) (decided 2026-12-24); [landed](0.101.0-stage-4-accepted-2026-12-26.md) 2026-12-26. Every condition holds; it closes when `0.101.0` is published.
+**2026-12-24: [assessed for closure](closure-assessment-2026-12-24.md).** Two conditions were not met. The repair is [`0.101.0`'s stage 4](0.101.0-closure-repairs-2026-12-24.md) (decided 2026-12-24); [landed](0.101.0-stage-4-accepted-2026-12-26.md) 2026-12-26. Every condition holds; closed 2026-12-27, when `0.101.0` was published.
 
 **A correction to the refresh's measurement (2026-11-17).** The refresh says
 the account menu was missing from *"38 of 39 pages"*, and §6 that it was

@@ -1,6 +1,6 @@
 # RFC 144 — the design review record, 2026-11-15
 
-**RFC.** [`../../accepted/144-legible-to-older-eyes.md`](../../accepted/144-legible-to-older-eyes.md)
+**RFC.** [`../../done/144-legible-to-older-eyes.md`](../../done/144-legible-to-older-eyes.md)
 **Reviewer.** `@nabbisen`, the accountable owner. He did not author it; the architect did.
 **What was put to him.** RFC 144's refresh of 2026-11-15 (*Refresh, 2026-11-15: toward the stricter standard*), as of `aeb6096`; the 2026-11-04 design has its own record, [`design-review-2026-11-04.md`](design-review-2026-11-04.md).
 **Outcome.** Accepted, 2026-11-15.

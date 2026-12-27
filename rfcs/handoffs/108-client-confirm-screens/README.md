@@ -5,6 +5,7 @@
 
 | `0.101.0` record | What it is |
 |---|---|
+| [**Released**](0.101.0-released-2026-12-27.md) | the runs, the checks after the publish, and what is left |
 | [Release preparation](0.101.0-preparation-2026-12-26.md) | the version, the CHANGELOG, the upgrade notes and the rollback steps; landed 2026-12-27 |
 | [Release preparation, fix round 1](0.101.0-preparation-fix-round-1-2026-12-26.md) | the review, and a patch for five documents; returned 2026-12-27 |
 | [Release preparation, landed](0.101.0-preparation-landing-2026-12-27.md) | what the landing added, and what is checked before the tag |

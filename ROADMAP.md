@@ -17,9 +17,11 @@ gate.
 
 ## Now, 2026-12-27
 
-- **Released:** `0.100.0`, published 2026-12-22 ([record](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-released-2026-12-23.md)). Its scope is the [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md)'s.
-- **Next:** `0.101.0`, decided 2026-12-23 ([scope](rfcs/handoffs/108-client-confirm-screens/cycle-and-0.101.0-scope-2026-12-23.md)): every control sui-id offers works, a verified backup restores, and
-  one request keeps one ID. All four stages and the release preparation have landed.
+- **Released:** `0.101.0`, published 2026-12-27 ([record](rfcs/handoffs/108-client-confirm-screens/0.101.0-released-2026-12-27.md)). Its [scope](rfcs/handoffs/108-client-confirm-screens/cycle-and-0.101.0-scope-2026-12-23.md): every control sui-id offers works, a verified backup restores, and
+  one request keeps one ID. It also fixes three defects described in an [exposure note](rfcs/handoffs/097-threat-model/exposure-0.101.0-2026-12-27.md).
+- **Next:** not scoped yet. The architect proposes it, from *Next* below.
+
+What `0.101.0` carried:
 
 | `0.101.0` stage | State |
 |---|---|
@@ -41,7 +43,7 @@ What `0.100.0` carried:
 | **Preparation items**: the mechanism-only *Security* entry for the SMTP session bound; the release check's next/session assertion; the nine unwired metrics; two code comments; `0.90.0` to `0.99.0` move to `docs/changelog/v0.90-v0.99.md` | the metrics, the comment and the release check [landed](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-before-the-preparation-landing-2026-12-21.md) 2026-12-21 (`a7265f27`); the rest [landed](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-preparation-landing-2026-12-22.md) 2026-12-22 (`9e1915c1`) | [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md) §2, §9 |
 
 **Whose turn it is:**
-- **The architect's:** the checks before `0.101.0`'s tag ([landing](rfcs/handoffs/108-client-confirm-screens/0.101.0-preparation-landing-2026-12-27.md), §3), then the request to `@nabbisen` to tag and publish. RFCs [139](rfcs/handoffs/139-getting-started-leaves-its-warnings-elsewhere/closure-assessment-2026-12-24.md), [140](rfcs/handoffs/140-application-identity-the-operator-vouches-for/closure-assessment-2026-12-24.md), [144](rfcs/handoffs/144-legible-to-older-eyes/closure-assessment-2026-12-24.md) and [147](rfcs/handoffs/147-what-exists-can-be-found/closure-assessment-2026-12-24.md) were assessed 2026-12-24. 139, 144 and 147 [meet every condition](rfcs/handoffs/144-legible-to-older-eyes/0.101.0-stage-4-accepted-2026-12-26.md) and close when `0.101.0` is published; 140 waits for its second stage.
+- **The architect's:** closure assessments of RFCs 106, 108 and 109, then the next release's scope. RFCs 139, 144 and 147 closed with `0.101.0`; [140](rfcs/handoffs/140-application-identity-the-operator-vouches-for/closure-assessment-2026-12-24.md) waits for its second stage.
 - **Decided:** P1 joined `0.100.0` on 2026-12-19
   ([dispatch](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-error-page-language-2026-12-19.md)). The setup wizard's first-run steps were decided as C on 2026-12-16
   ([record](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-rfc-155-option-c-2026-12-16.md)).
@@ -52,7 +54,7 @@ Versions are given only to a release whose scope is decided. The order below is 
 
 | Step | What it is | Waiting on | Record |
 |---|---|---|---|
-| **M5's remainder** | the `browser-application`, `database-writer` and `operator-cli` worksheets, then stage 3 (compositions, failure and rollback) | `0.101.0`, because the worksheets describe controls that it repairs | [RFC 097 handoff](rfcs/handoffs/097-threat-model/README.md) |
+| **M5's remainder** | the `browser-application`, `database-writer` and `operator-cli` worksheets, then stage 3 (compositions, failure and rollback) | scheduling: `0.101.0`, which it waited for, is out | [RFC 097 handoff](rfcs/handoffs/097-threat-model/README.md) |
 | **Phase A** | the design work before storage and tenancy are built: A2 (RFC 009 stage 1, re-specified for tenants), A3 (the store-boundary RFC), and A4 (the driver measurement). A1, RFC 025's refresh, is done | A4 part 4, by the architect; then A4's amendment, for the owner | [three-themes plan](rfcs/handoffs/009-sql-backends/three-themes-plan-2026-11-28.md) |
 | **Cycle S** | RFC 009 stage 1: the database-neutral store, holding one tenant | Phase A | [three-themes plan](rfcs/handoffs/009-sql-backends/three-themes-plan-2026-11-28.md) §4 |
 | **Cycle T** | tenancy's core (RFC 025) | S; its own freeze exception, not yet granted | [three-themes plan](rfcs/handoffs/009-sql-backends/three-themes-plan-2026-11-28.md) §4 |
@@ -124,13 +126,10 @@ exception above, and each missing feature needs its own. Its decisions are in th
 | [106](rfcs/accepted/106-backup-restore-hardening.md) | Backup restore fails closed |
 | [108](rfcs/accepted/108-client-confirm-screens.md) | Every control sui-id offers can succeed |
 | [109](rfcs/accepted/109-request-id-span.md) | One request has one ID |
-| [139](rfcs/accepted/139-getting-started-leaves-its-warnings-elsewhere.md) | Getting Started leaves its warnings in other documents |
 | [140](rfcs/accepted/140-application-identity-the-operator-vouches-for.md) | Application identity the operator vouches for |
 | [141](rfcs/accepted/141-publishing-is-a-workflow-not-a-credential.md) | Publishing is a workflow, not a credential |
-| [144](rfcs/accepted/144-legible-to-older-eyes.md) | The interface is legible to older eyes |
 | [145](rfcs/accepted/145-a-passkey-alone-can-sign-you-in.md) | A passkey alone can sign you in |
 | [146](rfcs/accepted/146-totp-step-selection-is-proved.md) | TOTP step selection is proved, not only tested |
-| [147](rfcs/accepted/147-what-exists-can-be-found.md) | What already exists can be found, and says what to do next |
 
 **Proposed:**
 
@@ -671,6 +670,7 @@ with their run ids and fix rounds, are in the [history](docs/roadmap-history.md)
 
 | Release | Date | Cycle |
 |---|---|---|
+| `0.101.0` | 2026-12-27 | Every control sui-id offers works; a verified backup restores (RFCs 108, 106, 109) |
 | `0.100.0` | 2026-12-22 | Every administrator and auditor holds a second factor (RFC 155) |
 | `0.99.0` | 2026-12-12 | Every gated action carries its authorization |
 | `0.98.1` | 2026-12-09 | Every dangerous administrator action asks for a proof (RFC 156) |

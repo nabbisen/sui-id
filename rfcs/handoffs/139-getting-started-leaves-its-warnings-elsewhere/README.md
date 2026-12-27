@@ -1,14 +1,14 @@
 # RFC 139 — handoffs
 
-**Governing RFC:** [RFC 139](../../accepted/139-getting-started-leaves-its-warnings-elsewhere.md)
-— Getting Started leaves its warnings in other documents. **Status: Accepted**,
-2026-10-14.
+**Governing RFC:** [RFC 139](../../done/139-getting-started-leaves-its-warnings-elsewhere.md)
+— Getting Started leaves its warnings in other documents. **Status: Implemented
+(v0.101.0)**, closed 2026-12-27.
 
 Documentation only. No code, no schema, no crate's public surface. The one code
 defect the review found belongs to [RFC 107](../../done/107-cli-help-completeness.md)
 and is a non-goal here.
 
-**Updated 2026-12-24.** The dispatch below landed on 2026-10-15 (`d6563739`). [Assessed for closure](closure-assessment-2026-12-24.md): two steps and one picture were out of date. [Repaired](../144-legible-to-older-eyes/0.101.0-stage-4-accepted-2026-12-26.md) 2026-12-26; it closes when `0.101.0` is published.
+**Updated 2026-12-24.** The dispatch below landed on 2026-10-15 (`d6563739`). [Assessed for closure](closure-assessment-2026-12-24.md): two steps and one picture were out of date. [Repaired](../144-legible-to-older-eyes/0.101.0-stage-4-accepted-2026-12-26.md) 2026-12-26; closed 2026-12-27, when `0.101.0` was published.
 
 ### Dispatched
 

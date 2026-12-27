@@ -1,6 +1,6 @@
 # RFC 147 — the design review record, 2026-11-15
 
-**RFC.** [`../../accepted/147-what-exists-can-be-found.md`](../../accepted/147-what-exists-can-be-found.md)
+**RFC.** [`../../done/147-what-exists-can-be-found.md`](../../done/147-what-exists-can-be-found.md)
 **Reviewer.** `@nabbisen`, the accountable owner. He did not author it; the architect did.
 **What was put to him.** RFC 147 as proposed on 2026-11-15.
 **Outcome.** Accepted, 2026-11-15.
