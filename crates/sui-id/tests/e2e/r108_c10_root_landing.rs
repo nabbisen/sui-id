@@ -106,8 +106,11 @@ async fn a_signed_in_ordinary_user_lands_on_their_own_account() {
 }
 
 /// A direct password sign-in, for an account with no second factor
-/// yet -- returns the new session cookie.
-async fn password_login(state: &AppState, username: &str, password: &str) -> String {
+/// yet -- returns the new session cookie and the sign-in response's
+/// own `Location` -- the login handler's landing, computed once and
+/// returned directly, not only `/` or `/admin/login`'s own, separate
+/// landing logic, which a later request would exercise instead.
+async fn password_login(state: &AppState, username: &str, password: &str) -> (String, String) {
     let resp = build_router(state.clone())
         .oneshot(
             Request::builder()
@@ -122,7 +125,15 @@ async fn password_login(state: &AppState, username: &str, password: &str) -> Str
         .await
         .expect("login");
     assert_eq!(resp.status(), StatusCode::SEE_OTHER, "{username}: direct sign-in");
-    resp.headers()
+    let location = resp
+        .headers()
+        .get(header::LOCATION)
+        .expect("login redirect location")
+        .to_str()
+        .expect("ascii location")
+        .to_owned();
+    let session = resp
+        .headers()
         .get_all(header::SET_COOKIE)
         .iter()
         .find_map(|v| {
@@ -133,7 +144,8 @@ async fn password_login(state: &AppState, username: &str, password: &str) -> Str
                 .next()
                 .map(str::to_owned)
         })
-        .expect("session cookie")
+        .expect("session cookie");
+    (session, location)
 }
 
 /// RFC 108 closure, R10: an auditor landing by password -- not only
@@ -174,7 +186,8 @@ async fn an_auditor_by_password_lands_on_the_console_both_ways() {
         .await
         .expect("demote to auditor");
 
-    let session = password_login(&state, "r10-aud", PW).await;
+    let (session, login_location) = password_login(&state, "r10-aud", PW).await;
+    assert_eq!(login_location, "/admin", "the sign-in response's own redirect");
     assert_eq!(location_at(&state, Some(&session), "/").await, "/admin");
     assert_eq!(
         location_at(&state, Some(&session), "/admin/login").await,
@@ -209,7 +222,8 @@ async fn an_ordinary_user_opening_the_login_page_while_signed_in_lands_on_their_
     .await
     .expect("create user");
 
-    let session = password_login(&state, "r10-user", PW).await;
+    let (session, login_location) = password_login(&state, "r10-user", PW).await;
+    assert_eq!(login_location, "/me/security", "the sign-in response's own redirect");
     assert_eq!(
         location_at(&state, Some(&session), "/admin/login").await,
         "/me/security"
@@ -241,6 +255,7 @@ async fn a_directory_account_by_password_lands_on_its_own_account() {
         },
     )];
 
-    let session = password_login(&state, "r10-dir", PW).await;
+    let (session, login_location) = password_login(&state, "r10-dir", PW).await;
+    assert_eq!(login_location, "/me/security", "the sign-in response's own redirect");
     assert_eq!(location_at(&state, Some(&session), "/").await, "/me/security");
 }
