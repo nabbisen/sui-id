@@ -5,6 +5,8 @@
 >
 > **2026-12-26: built and landed** ([record](0.101.0-stage-3-accepted-2026-12-26.md)): [the dispatch](0.101.0-stage-3-dispatch-2026-12-24.md) and
 > [fix round 1](0.101.0-stage-3-fix-round-1-dispatch-2026-12-26.md).
+>
+> **2026-12-27: [closure assessed](closure-assessment-2026-12-27.md).** It stays accepted until [its test is completed](../108-client-confirm-screens/closure-tests-2026-12-27.md).
 
 **Authorized by.** [`ROADMAP.md`](../../../ROADMAP.md) §Non-RFC work packages. Owner
 authorization 2026-09-17. **Implementer.** Mid-capability model.

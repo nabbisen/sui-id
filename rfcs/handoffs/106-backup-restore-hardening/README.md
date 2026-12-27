@@ -4,6 +4,8 @@
 > RFC holds; the text below is the package as written in September. F1 and the key check are done.
 >
 > **Stage 2 is [accepted and landed](0.101.0-stage-2-accepted-2026-12-24.md) (2026-12-24).** Before it: [the dispatch](0.101.0-stage-2-dispatch-2026-12-23.md), [fix round 1](0.101.0-stage-2-check-2026-12-24.md) and [fix round 2](0.101.0-stage-2-check-round-2-2026-12-24.md).
+>
+> **2026-12-27: [closure assessed](closure-assessment-2026-12-27.md).** It stays accepted until [one missing test](../108-client-confirm-screens/closure-tests-2026-12-27.md) lands.
 
 **Authorized by.** [`ROADMAP.md`](../../../ROADMAP.md) §Non-RFC work packages. Owner
 authorization 2026-09-17. **Implementer.** Mid-capability model.

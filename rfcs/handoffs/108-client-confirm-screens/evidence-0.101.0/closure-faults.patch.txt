@@ -1,0 +1,437 @@
+diff --git a/crates/sui-id-shared/src/lib.rs b/crates/sui-id-shared/src/lib.rs
+index 18b3c094..f07a8064 100644
+--- a/crates/sui-id-shared/src/lib.rs
++++ b/crates/sui-id-shared/src/lib.rs
+@@ -79,3 +79,8 @@ pub fn check_address(s: &str) -> Result<(), AddressError> {
+         Err(AddressError::NotMailboxShaped)
+     }
+ }
++
++/// Throwaway: a planted fault, chosen by SUI_MUT.
++pub fn mutant(n: &str) -> bool {
++    std::env::var("SUI_MUT").is_ok_and(|v| v.split(',').any(|x| x == n))
++}
+diff --git a/crates/sui-id-store/src/backup/ops.rs b/crates/sui-id-store/src/backup/ops.rs
+index 007eb69a..06323307 100644
+--- a/crates/sui-id-store/src/backup/ops.rs
++++ b/crates/sui-id-store/src/backup/ops.rs
+@@ -298,6 +298,15 @@ fn stage_restore(
+     if !src.exists() {
+         return Err(BackupError::SourceMissing(src.to_path_buf()));
+     }
++    if sui_id_shared::mutant("b_r2_wal_first") || (opts.force && sui_id_shared::mutant("b_r2_wal_first_force")) {
++        remove_wal_family(db_path, "restore.wal_dir")?;
++    }
++    if opts.force && sui_id_shared::mutant("b_r2_db_first_force") {
++        let _ = std::fs::remove_file(db_path);
++    }
++    if opts.force && sui_id_shared::mutant("b_r2_key_first_force") {
++        let _ = std::fs::remove_file(key_file);
++    }
+     let bytes = read_source(src)?;
+     let checked = check_archive(
+         &bytes,
+@@ -355,6 +364,7 @@ fn stage_restore(
+         match (backup_key_origin, opts.env_key.is_some(), &opts.key_to_file) {
+             // Environment-origin backup: never written unless asked by name.
+             (BackupKeyOrigin::Environment, _, Some(path)) => Some(path.clone()),
++            (BackupKeyOrigin::Environment, _, None) if sui_id_shared::mutant("b_r5_env_writes_key") => Some(key_file.to_path_buf()),
+             (BackupKeyOrigin::Environment, _, None) => None,
+             // Key-file-origin backup: as always, except the file would
+             // never be read with SUI_ID_MASTER_KEY set.
+@@ -380,11 +390,13 @@ fn stage_restore(
+ 
+     // Step 2 (D2): stage the database, and the key if any, beside their
+     // targets — written and synced.
+-    let staged_db = stage_bytes(db_path, &checked.db_bytes, "restore.stage_db")?;
++    let half = &checked.db_bytes[..checked.db_bytes.len() / 2];
++    let db_out: &[u8] = if sui_id_shared::mutant("b_r5_short_db") { half } else { &checked.db_bytes };
++    let staged_db = stage_bytes(db_path, db_out, "restore.stage_db")?;
+     let staged_key = match &key_target {
+         Some(target) => Some(stage_bytes(
+             target,
+-            &checked.key_bytes,
++            if sui_id_shared::mutant("b_r5_wrong_key") { b"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" } else { &checked.key_bytes[..] },
+             "restore.stage_key",
+         )?),
+         None => None,
+@@ -869,6 +881,7 @@ fn parse_backup(
+ ) -> Result<(usize, Manifest, Vec<u8>, Vec<u8>)> {
+     let tar_bytes: Vec<u8> = if is_encrypted(bytes) {
+         let pass = passphrase.ok_or(BackupError::PassphraseRequired)?;
++        if sui_id_shared::mutant("b_r5_encrypted") { return Err(BackupError::EnvelopeTruncated); }
+         decrypt_envelope(pass, bytes)?
+     } else {
+         if passphrase.is_some() {
+@@ -886,6 +899,7 @@ fn parse_backup(
+     let manifest = match manifest_bytes {
+         Some(b) => serde_json::from_slice::<Manifest>(b).map_err(BackupError::ParseManifest)?,
+         None => {
++            if sui_id_shared::mutant("b_r5_no_manifest") { return Err(BackupError::TarEmpty); }
+             // Backups created before v0.13.0 don't have a manifest.
+             // Fabricate a permissive one so they still restore. The
+             // schema_version is unknown; we mark it 0 so the
+diff --git a/crates/sui-id-web/src/pages/clients.rs b/crates/sui-id-web/src/pages/clients.rs
+index 8aba7a60..8fb63a7a 100644
+--- a/crates/sui-id-web/src/pages/clients.rs
++++ b/crates/sui-id-web/src/pages/clients.rs
+@@ -74,7 +74,7 @@ fn client_row_view(
+             <td>
+                 <div class="row gap-1">
+                     <a href=edit_url class="button secondary">{t.button_edit}</a>
+-                    <a href=confirm_url class="button secondary">{action_label}</a>
++                    {if sui_id_shared::mutant("c_r9_direct_post") { view! { <form method="post" action=format!("/admin/clients/{id_str}/disabled")><input type="hidden" name="disabled" value="true"/><button type="submit">{action_label}</button></form> }.into_any() } else { view! { <a href=confirm_url class="button secondary">{action_label}</a> }.into_any() }}
+                 </div>
+             </td>
+         }
+@@ -815,7 +815,7 @@ pub fn render_client_edit(
+                             // RFC 108 C1 (R3): a public client has no secret
+                             // to rotate -- the core already refuses the
+                             // others, but there is nothing to offer here.
+-                            {confidential.then(|| view! {
++                            {(confidential || sui_id_shared::mutant("c_r3_offer_all")).then(|| view! {
+                                 <a href=format!("/admin/clients/{}/rotate-secret-confirm", id) class="button secondary">
+                                     {t.client_rotate_secret_button}
+                                 </a>
+@@ -855,7 +855,7 @@ pub fn render_confirm_disable_client(
+     render(move || {
+         let t = lang.strings();
+         let admin_username = data.admin_username.clone();
+-        let new_state = if data.is_disabled { "false" } else { "true" };
++        let new_state = if data.is_disabled != sui_id_shared::mutant("c_r1_direction") { "false" } else { "true" };
+         let title = if data.is_disabled {
+             t.confirm_enable_client_title
+         } else {
+diff --git a/crates/sui-id-web/src/pages/error.rs b/crates/sui-id-web/src/pages/error.rs
+index 81715d12..9287b6cf 100644
+--- a/crates/sui-id-web/src/pages/error.rs
++++ b/crates/sui-id-web/src/pages/error.rs
+@@ -45,7 +45,7 @@ pub fn render_error(
+     // "Back home" should point at /admin/login rather than `/`.
+     // The latter is a root handler that just redirects to /admin
+     // again for any initialised installation, producing a loop.
+-    let back_home_href = if status == 401 { "/admin/login" } else { "/" };
++    let back_home_href = if status == 403 && sui_id_shared::mutant("c_r6_link") { "/admin" } else if status == 401 { "/admin/login" } else { "/" };
+     render(move || {
+         view! {
+             <crate::layout::AuthShell title=title.to_string() lang=lang>
+diff --git a/crates/sui-id-web/src/pages/me_security/passkey.rs b/crates/sui-id-web/src/pages/me_security/passkey.rs
+index f7ea52fa..173747dc 100644
+--- a/crates/sui-id-web/src/pages/me_security/passkey.rs
++++ b/crates/sui-id-web/src/pages/me_security/passkey.rs
+@@ -33,7 +33,7 @@ pub fn render_me_passkey(
+         } = data;
+         let can_read_admin = shell.role.can_read_admin();
+         let passkey_count = passkeys.len();
+-        let warning = (!origin_eligible).then(|| {
++        let warning = (!origin_eligible && !sui_id_shared::mutant("c_r7_no_warning")).then(|| {
+             view! {
+                 <div class="banner banner--warning" role="alert">
+                     {t.me_passkey_origin_warning}
+@@ -129,7 +129,7 @@ pub fn render_me_passkey(
+                             </div>
+                         }.into_any()
+                     }}
+-                    {origin_eligible.then(|| view! {
++                    {((origin_eligible || sui_id_shared::mutant("c_r7_always")) && !sui_id_shared::mutant("c_r7_never")).then(|| view! {
+                         <section class="card">
+                             <h3 class="card__title">{t.profile_passkeys_register_section}</h3>
+                             <div id="passkey-register-error" class="banner banner--warning" role="alert" hidden=true>
+diff --git a/crates/sui-id/src/http/handlers.rs b/crates/sui-id/src/http/handlers.rs
+index 3e1adb09..6788511f 100644
+--- a/crates/sui-id/src/http/handlers.rs
++++ b/crates/sui-id/src/http/handlers.rs
+@@ -777,6 +777,11 @@ impl StepUpTarget {
+     /// The path to redirect back to, once this gate is satisfied.
+     pub fn path(&self) -> String {
+         match self {
++            Self::SignOutEverywhere if sui_id_shared::mutant("c_r1_return_sessions") => "/me/security".to_owned(),
++            Self::DisableClient(_) if sui_id_shared::mutant("c_r1_return_disable") => "/admin/clients".to_owned(),
++            Self::EnableClient(_) if sui_id_shared::mutant("c_r1_return_enable") => "/admin/clients".to_owned(),
++            Self::RotateClientSecret(_) if sui_id_shared::mutant("c_r1_return_secret") => "/admin/clients".to_owned(),
++            Self::RotateSigningKey if sui_id_shared::mutant("c_r1_return_key") => "/admin/signing-keys".to_owned(),
+             Self::SignOutEverywhere => "/me/security/sessions".to_owned(),
+             Self::ManageMfa => "/me/security/mfa".to_owned(),
+             Self::ManagePasskeys => "/me/security/passkeys".to_owned(),
+@@ -955,18 +960,21 @@ impl StepUpTarget {
+             .strip_prefix("/admin/clients/")
+             .and_then(|s| s.strip_suffix("/disable-confirm"))
+         {
++            if sui_id_shared::mutant("c_r1_parse_clients") { return None; }
+             return Some(Self::DisableClient(seg.parse().ok()?));
+         }
+         if let Some(seg) = raw
+             .strip_prefix("/admin/clients/")
+             .and_then(|s| s.strip_suffix("/enable-confirm"))
+         {
++            if sui_id_shared::mutant("c_r1_parse_clients") { return None; }
+             return Some(Self::EnableClient(seg.parse().ok()?));
+         }
+         if let Some(seg) = raw
+             .strip_prefix("/admin/clients/")
+             .and_then(|s| s.strip_suffix("/rotate-secret-confirm"))
+         {
++            if sui_id_shared::mutant("c_r1_parse_clients") { return None; }
+             return Some(Self::RotateClientSecret(seg.parse().ok()?));
+         }
+         if let Some(seg) = raw
+diff --git a/crates/sui-id/src/http/handlers/admin/auth.rs b/crates/sui-id/src/http/handlers/admin/auth.rs
+<<<<<<< Updated upstream
+index 9b2bcd66..142ff15a 100644
+=======
+index 9b2bcd66..79571b3a 100644
+>>>>>>> Stashed changes
+--- a/crates/sui-id/src/http/handlers/admin/auth.rs
++++ b/crates/sui-id/src/http/handlers/admin/auth.rs
+@@ -182,7 +182,7 @@ pub async fn login_get(
+             .await
+             .map(|u| u.role)
+             .unwrap_or(sui_id_store::models::Role::User);
+-        let dest = crate::handlers::federation::post_signin_target(same_site_next, role);
++        let dest = if same_site_next.is_none() && sui_id_shared::mutant("c_r10_login_page_admin") { "/admin".to_owned() } else if same_site_next.is_none() && sui_id_shared::mutant("c_r10_login_page_me") { "/me/security".to_owned() } else { crate::handlers::federation::post_signin_target(same_site_next, role) };
+         return Ok(Redirect::to(&dest).into_response());
+     }
+     // Thread `next` into the form so login_post can redirect to it.
+@@ -288,7 +288,7 @@ pub async fn try_login_with_cascade(
+         .as_ref()
+         .filter(|u| u.source == sui_id_store::models::UserSource::Ldap)
+     {
+-        return directory_sign_in(app, user, password, audience, existing_session).await;
++        return directory_sign_in(app, user, password, dir_audience(audience), existing_session).await;
+     }
+ 
+     // 1. Local path (always first — P4).
+@@ -337,7 +337,7 @@ pub async fn try_login_with_cascade(
+                         email: record.email.clone(),
+                         external_stable_id: record.stable_id.clone(),
+                     };
+-                    directory_session(app, None, shadow_data, &record, audience, existing_session)
++                    directory_session(app, None, shadow_data, &record, dir_audience(audience), existing_session)
+                         .await
+                 }
+                 CascadeOutcome::NotFound => {
+@@ -606,7 +606,7 @@ pub async fn login_post(
+         session::SessionAudience::Any
+     } else {
+         match same_site_next.as_deref() {
+-            Some(n) if n.starts_with("/oauth2/") || n.starts_with("/me/") => {
++            Some(n) if n.starts_with("/oauth2/") || n.starts_with("/me/") || (n != "/admin" && sui_id_shared::mutant("c_r11_only_root")) => {
+                 session::SessionAudience::Any
+             }
+             _ => session::SessionAudience::AdminReaders,
+@@ -666,7 +666,16 @@ pub async fn login_post(
+             // writing anything (`AudienceRefused` above); a session
+             // reaching here either held that role already or asked for
+             // no particular destination at all (RFC 108 C10).
+-            let target = if next_is_empty {
++            let who = sui_id_store::repos::users::get(&app.db, row.user_id).await.ok();
++            let dir = who.as_ref().is_some_and(|u| u.source == sui_id_store::models::UserSource::Ldap);
++            let role = who.map(|u| u.role).unwrap_or(sui_id_store::models::Role::User);
++            let target = if next_is_empty && ((dir && sui_id_shared::mutant("c_r10_directory")) || (!dir && sui_id_shared::mutant("c_r10_password"))) {
++                "/admin".to_owned()
++            } else if next_is_empty && sui_id_shared::mutant("c_r10_password_auditor") && role == sui_id_store::models::Role::Auditor {
++                "/me/security".to_owned()
++            } else if next_is_empty && sui_id_shared::mutant("c_r10_password_admin") && role == sui_id_store::models::Role::Admin {
++                "/me/security".to_owned()
++            } else if next_is_empty {
+                 crate::handlers::federation::home_for_signed_in_user(&app.db, row.user_id).await
+             } else {
+                 same_site_next.clone().unwrap_or_else(|| "/admin".into())
+@@ -742,8 +751,8 @@ pub async fn login_post(
+             // that same context, not a generic admin-panel one. Stage 1
+             // check fix round F3: the `same_site_next` already computed
+             // above, not the raw form value.
+-            let login_ctx =
+-                derive_login_context(&app.db, same_site_next.as_deref().unwrap_or("")).await;
+<<<<<<< Updated upstream
++            let login_ctx = if sui_id_shared::mutant("c_r12_wrong_generic") { LoginContext::Generic } else if sui_id_shared::mutant("c_r12_wrong_self") && next_is_empty { LoginContext::SelfService } else {
+=======
++            let login_ctx = if sui_id_shared::mutant("c_r12_wrong_admin") { LoginContext::AdminPanel } else if sui_id_shared::mutant("c_r12_wrong_generic") { LoginContext::Generic } else if sui_id_shared::mutant("c_r12_wrong_self") && next_is_empty { LoginContext::SelfService } else {
+>>>>>>> Stashed changes
++                derive_login_context(&app.db, same_site_next.as_deref().unwrap_or("")).await };
+             let next = if form.next.is_empty() {
+                 None
+             } else {
+@@ -1045,8 +1054,8 @@ async fn mfa_challenge_post_federated(
+                 .await
+                 .map(|u| u.role)
+                 .unwrap_or(sui_id_store::models::Role::User);
+-            let next_target =
+-                crate::handlers::federation::post_signin_target(next_target.as_deref(), role);
++            let next_target = if next_target.is_none() && sui_id_shared::mutant("c_r10_fed_mfa_user") { "/admin".to_owned() } else if next_target.is_none() && sui_id_shared::mutant("c_r10_fed_mfa_console") { "/me/security".to_owned() } else {
++                crate::handlers::federation::post_signin_target(next_target.as_deref(), role) };
+             // RFC 096-B1 stage 12b fix round, item 1: the generic
+             // `login_pending_mfa` row dual-issued alongside the federated
+             // one (stage 9) is never reached by L02 on this path --
+@@ -1307,3 +1316,7 @@ pub async fn logout(
+     )
+         .into_response())
+ }
++
++fn dir_audience(x: sui_id_core::session::SessionAudience) -> sui_id_core::session::SessionAudience {
++    if sui_id_shared::mutant("c_r11_directory") { sui_id_core::session::SessionAudience::Any } else { x }
++}
+diff --git a/crates/sui-id/src/http/handlers/admin/clients.rs b/crates/sui-id/src/http/handlers/admin/clients.rs
+index a8658837..baf5ab28 100644
+--- a/crates/sui-id/src/http/handlers/admin/clients.rs
++++ b/crates/sui-id/src/http/handlers/admin/clients.rs
+@@ -570,8 +570,7 @@ pub async fn clients_set_disabled(
+ ) -> Result<Response, HttpError> {
+     let State(app) = state_ext;
+     crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
+-    // RFC 060 bug fix: also gate on `_confirmed=1`.
+-    crate::handlers::require_confirmed(&form.confirmed)?;
++    if !sui_id_shared::mutant("c_r2_token_disable") { crate::handlers::require_confirmed(&form.confirmed)?; }
+     let target = ClientId::from_str(&id)
+         .map_err(|_| HttpError::html(CoreError::BadRequest("invalid client id".into())))?;
+     let value = matches!(form.disabled.as_str(), "true" | "on" | "1");
+@@ -592,8 +591,9 @@ pub async fn clients_set_disabled(
+     } else {
+         Some(form.reason.trim().to_string())
+     };
+-    // `0.99.0` stage 1 (B4): the command re-checks the actor's session
+-    // freshness inside its own transaction.
++    if (!value && sui_id_shared::mutant("c_r1_enable_noop")) || (value && sui_id_shared::mutant("c_r1_disable_noop")) {
++        return Ok(Redirect::to("/admin/clients").into_response());
++    }
+     if let Err(e) = admin_uc::set_client_disabled(
+         &app.db,
+         &app.clock,
+@@ -972,7 +972,7 @@ pub async fn clients_rotate_secret_post(
+ ) -> Result<Response, HttpError> {
+     let State(app) = state_ext;
+     crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
+-    crate::handlers::require_confirmed(&form.confirmed)?;
++    if !sui_id_shared::mutant("c_r2_token_secret") { crate::handlers::require_confirmed(&form.confirmed)?; }
+     let target = ClientId::from_str(&id)
+         .map_err(|_| HttpError::html(CoreError::BadRequest("invalid client id".into())))?;
+     let step_up_target = crate::handlers::StepUpTarget::RotateClientSecret(target);
+diff --git a/crates/sui-id/src/http/handlers/admin/signing_keys.rs b/crates/sui-id/src/http/handlers/admin/signing_keys.rs
+index 2df9acd7..8b2b89fd 100644
+--- a/crates/sui-id/src/http/handlers/admin/signing_keys.rs
++++ b/crates/sui-id/src/http/handlers/admin/signing_keys.rs
+@@ -186,7 +186,7 @@ pub async fn signing_keys_rotate(
+ ) -> Result<Response, HttpError> {
+     let State(app) = state_ext;
+     crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
+-    crate::handlers::require_confirmed(&form.confirmed)?;
++    if !sui_id_shared::mutant("c_r2_token_key") { crate::handlers::require_confirmed(&form.confirmed)?; }
+     // RFC 090: revalidate step-up on the final confirm POST.
+     let step_up_target = crate::handlers::StepUpTarget::RotateSigningKey;
+     if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &step_up_target).await
+diff --git a/crates/sui-id/src/http/handlers/federation.rs b/crates/sui-id/src/http/handlers/federation.rs
+index abb47ac4..bb94a47a 100644
+--- a/crates/sui-id/src/http/handlers/federation.rs
++++ b/crates/sui-id/src/http/handlers/federation.rs
+@@ -2207,7 +2207,7 @@ pub async fn federated_callback(
+                     let jar = jar.add(cookie);
+                     Ok(terminal(
+                         jar,
+-                        Redirect::to(&post_signin_target(claimed.next_path.as_deref(), role)),
++                        Redirect::to(&if claimed.next_path.is_none() && sui_id_shared::mutant("c_r10_fed_link_user") { "/admin".to_owned() } else if claimed.next_path.is_none() && sui_id_shared::mutant("c_r10_fed_link_console") { "/me/security".to_owned() } else { post_signin_target(claimed.next_path.as_deref(), role) }),
+                     ))
+                 }
+                 Err(e) => {
+@@ -2569,7 +2569,7 @@ async fn complete_federated_signin(
+     let jar = jar.add(cookie);
+     Ok(terminal(
+         jar,
+-        Redirect::to(&post_signin_target(claimed.next_path.as_deref(), role)),
++        Redirect::to(&if claimed.next_path.is_none() && sui_id_shared::mutant("c_r10_fed_new") { "/admin".to_owned() } else { post_signin_target(claimed.next_path.as_deref(), role) }),
+     ))
+ }
+ 
+diff --git a/crates/sui-id/src/http/handlers/index.rs b/crates/sui-id/src/http/handlers/index.rs
+<<<<<<< Updated upstream
+index 2ac8c745..56ac5c22 100644
+--- a/crates/sui-id/src/http/handlers/index.rs
++++ b/crates/sui-id/src/http/handlers/index.rs
+@@ -36,6 +36,7 @@ pub async fn root(
+         None => None,
+     };
+     let target = match uid {
+=======
+index 2ac8c745..7efc06ee 100644
+--- a/crates/sui-id/src/http/handlers/index.rs
++++ b/crates/sui-id/src/http/handlers/index.rs
+@@ -36,6 +36,9 @@ pub async fn root(
+         None => None,
+     };
+     let target = match uid {
++        Some(_) if sui_id_shared::mutant("c_r10_root_all_admin") => "/admin".to_owned(),
++        Some(_) if sui_id_shared::mutant("c_r10_root_all_me") => "/me/security".to_owned(),
+>>>>>>> Stashed changes
++        Some(uid) if sui_id_shared::mutant("c_r10_root_auditor") && sui_id_store::repos::users::get(&app.db, uid).await.is_ok_and(|u| u.role == sui_id_store::models::Role::Auditor) => "/me/security".to_owned(),
+         Some(uid) => crate::handlers::federation::home_for_signed_in_user(&app.db, uid).await,
+         None => "/admin/login".to_owned(),
+     };
+diff --git a/crates/sui-id/src/http/handlers/me_security/overview.rs b/crates/sui-id/src/http/handlers/me_security/overview.rs
+index 1430f82b..98ebc406 100644
+--- a/crates/sui-id/src/http/handlers/me_security/overview.rs
++++ b/crates/sui-id/src/http/handlers/me_security/overview.rs
+@@ -87,7 +87,7 @@ fn overview_notice_flash(
+     t: &'static sui_id_i18n::Strings,
+ ) -> Option<sui_id_web::Flash> {
+     match notice.msg.as_deref() {
+-        Some("password_changed") => Some(sui_id_web::Flash {
++        Some(m) if m == "password_changed" || sui_id_shared::mutant("c_r4_unknown_overview") => Some(sui_id_web::Flash {
+             kind: sui_id_web::FlashKind::Info,
+             text: t.me_overview_password_changed_notice.to_owned(),
+         }),
+<<<<<<< Updated upstream
+=======
+diff --git a/crates/sui-id/src/http/handlers/me_security/sessions.rs b/crates/sui-id/src/http/handlers/me_security/sessions.rs
+index c92847ae..6740775c 100644
+--- a/crates/sui-id/src/http/handlers/me_security/sessions.rs
++++ b/crates/sui-id/src/http/handlers/me_security/sessions.rs
+@@ -168,7 +168,7 @@ fn sessions_notice_flash(
+     t: &'static sui_id_i18n::Strings,
+ ) -> Option<sui_id_web::Flash> {
+     match notice.msg.as_deref() {
+-        Some("session_revoked") => Some(sui_id_web::Flash {
++        Some(m) if m == "session_revoked" || (!["session_revoked", "sessions_revoked", "others_revoked", "no_others", "no_other_sessions"].contains(&m) && sui_id_shared::mutant("c_r4_unknown_sessions")) => Some(sui_id_web::Flash {
+             kind: sui_id_web::FlashKind::Info,
+             text: t.me_sessions_revoked_one_notice.to_owned(),
+         }),
+>>>>>>> Stashed changes
+diff --git a/crates/sui-id/src/http/oauth_wire_fallback.rs b/crates/sui-id/src/http/oauth_wire_fallback.rs
+index cd98c144..1e1a2ef5 100644
+--- a/crates/sui-id/src/http/oauth_wire_fallback.rs
++++ b/crates/sui-id/src/http/oauth_wire_fallback.rs
+@@ -26,6 +26,8 @@ pub async fn middleware(req: Request, next: Next) -> Response {
+         .and_then(|v| v.to_str().ok())
+         .is_some_and(|v| v.starts_with("application/json"));
+     if already_oauth_json
++        || (status == StatusCode::UNPROCESSABLE_ENTITY && sui_id_shared::mutant("c_r8_422"))
++        || (status == StatusCode::UNSUPPORTED_MEDIA_TYPE && sui_id_shared::mutant("c_r8_415"))
+         || !matches!(
+             status,
+             StatusCode::BAD_REQUEST
+diff --git a/crates/sui-id/src/http/request_id.rs b/crates/sui-id/src/http/request_id.rs
+index 338544c5..5a0d078a 100644
+--- a/crates/sui-id/src/http/request_id.rs
++++ b/crates/sui-id/src/http/request_id.rs
+@@ -72,9 +72,14 @@ pub async fn middleware(mut req: Request, next: Next) -> Response {
+ 
+     // Wrap handler execution in a span carrying the id so log lines
+     // emitted from inside have it automatically.
++    static FIRST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
++    let span_id = if sui_id_shared::mutant("i_r1_neighbour") {
++        let mut g = FIRST.lock().unwrap_or_else(|e| e.into_inner());
++        g.get_or_insert_with(|| id.clone()).clone()
++    } else { id.clone() };
+     let span = tracing::info_span!(
+         "request",
+-        request_id = %id,
++        request_id = %span_id,
+         method = %method,
+         path = %uri.path(),
+     );
+@@ -87,6 +92,7 @@ pub async fn middleware(mut req: Request, next: Next) -> Response {
+         .scope(RequestId(id.clone()), next.run(req))
+         .instrument(span.clone())
+         .await;
++    *FIRST.lock().unwrap_or_else(|e| e.into_inner()) = None;
+ 
+     let _enter = span.enter();
+     let status = resp.status().as_u16();

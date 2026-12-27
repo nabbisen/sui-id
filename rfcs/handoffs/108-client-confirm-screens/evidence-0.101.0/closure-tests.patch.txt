@@ -1,0 +1,525 @@
+diff --git a/crates/sui-id/tests/e2e/closure_106_108_109.rs b/crates/sui-id/tests/e2e/closure_106_108_109.rs
+new file mode 100644
+index 00000000..038b2e18
+--- /dev/null
++++ b/crates/sui-id/tests/e2e/closure_106_108_109.rs
+@@ -0,0 +1,437 @@
++use super::common::*;
++use super::r096_b1_stage12b::{drive_to_federated_mfa_with_next, get_admin_csrf, post_mfa_code};
++use axum::body::Body;
++use axum::http::{Method, Request, StatusCode, header};
++use sui_id::{AppState, build_router};
++use sui_id_core::admin::CreateUserSpec;
++use tower::ServiceExt;
++
++const PW: &str = "a-password-strong-enough-proto";
++
++struct R {
++    status: StatusCode,
++    loc: String,
++    body: String,
++    csrf: Option<String>,
++    session: Option<String>,
++}
++
++async fn send(
++    state: &AppState,
++    method: Method,
++    uri: &str,
++    session: Option<&str>,
++    form: Option<&str>,
++) -> R {
++    let mut req = Request::builder().method(method).uri(uri);
++    let csrf = form
++        .and_then(|f| f.split('&').find_map(|p| p.strip_prefix("_csrf=")))
++        .unwrap_or("");
++    let mut c = format!("sui_id_csrf={csrf}");
++    if let Some(s) = session {
++        c = format!("sui_id_session={s}; {c}");
++    }
++    req = req.header(header::COOKIE, c);
++    if form.is_some() {
++        req = req.header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
++    }
++    let resp = build_router(state.clone())
++        .oneshot(req.body(Body::from(form.unwrap_or("").to_owned())).unwrap())
++        .await
++        .unwrap();
++    let h = resp.headers().clone();
++    R {
++        status: resp.status(),
++        loc: h
++            .get(header::LOCATION)
++            .and_then(|v| v.to_str().ok())
++            .unwrap_or("")
++            .to_owned(),
++        csrf: extract_set_cookie(&h, "sui_id_csrf"),
++        session: extract_set_cookie(&h, "sui_id_session").filter(|v| !v.is_empty()),
++        body: String::from_utf8_lossy(&read_body(resp.into_body()).await).into_owned(),
++    }
++}
++async fn get(state: &AppState, uri: &str, s: Option<&str>) -> R {
++    send(state, Method::GET, uri, s, None).await
++}
++
++fn attr(tag: &str, n: &str) -> Option<String> {
++    let k = format!(" {n}=\"");
++    let i = tag.find(&k)? + k.len();
++    Some(tag[i..i + tag[i..].find('"')?].to_owned())
++}
++/// The one form on a confirmation page whose action is `action`: its body, as a browser would send it.
++fn form_body(html: &str, action: &str) -> String {
++    let i = html
++        .match_indices("<form")
++        .map(|(i, _)| i)
++        .find(|i| {
++            attr(&html[*i..*i + html[*i..].find('>').unwrap()], "action").as_deref() == Some(action)
++        })
++        .unwrap_or_else(|| panic!("no form for {action}: {html}"));
++    let f = &html[i..i + html[i..].find("</form>").unwrap()];
++    f.match_indices("<input")
++        .filter_map(|(i, _)| {
++            let t = &f[i..i + f[i..].find('>').unwrap()];
++            Some(format!(
++                "{}={}",
++                attr(t, "name")?,
++                urlencode(&attr(t, "value").unwrap_or_default())
++            ))
++        })
++        .collect::<Vec<_>>()
++        .join("&")
++}
++async fn text(state: &AppState, sql: String) -> String {
++    state
++        .db
++        .with_conn(move |c| {
++            Ok(
++                c.query_row(&sql, [], |r| r.get::<_, rusqlite::types::Value>(0))
++                    .map(|v| format!("{v:?}"))?,
++            )
++        })
++        .await
++        .unwrap()
++}
++async fn events(state: &AppState, a: &str) -> String {
++    text(
++        state,
++        format!("SELECT COUNT(*) FROM audit_log WHERE action='{a}'"),
++    )
++    .await
++}
++
++async fn account(state: &AppState, admin_session: &str, name: &'static str, role: &'static str) {
++    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
++        .await
++        .unwrap();
++    let row = create_user_with_password(
++        &state.db,
++        &state.clock,
++        &admin_actor_on_session(admin.id, admin_session),
++        CreateUserSpec {
++            username: name,
++            display_name: None,
++            email: None,
++            is_admin: role != "user",
++        },
++        PW,
++    )
++    .await
++    .unwrap();
++    let id = row.id.to_string();
++    state
++        .db
++        .with_conn(move |c| {
++            Ok(c.execute(
++                "UPDATE users SET role=?1 WHERE id=?2",
++                [role.to_owned(), id],
++            )?)
++        })
++        .await
++        .unwrap();
++}
++async fn sign_in(state: &AppState, name: &str) -> R {
++    send(
++        state,
++        Method::POST,
++        "/admin/login",
++        None,
++        Some(&format!("username={name}&password={PW}")),
++    )
++    .await
++}
++
++#[tokio::test]
++async fn p1_rendered_page_to_change_and_event() {
++    let state = test_app();
++    let s = complete_setup_and_login(&state).await;
++    refresh_step_up(&state, &s).await;
++    let (id, _) = create_client(&state, &s).await;
++    for (link, page, action, want, event) in [
++        (
++            "disable-confirm",
++            "disable-confirm",
++            "disabled",
++            "Integer(1)",
++            "client.disable",
++        ),
++        (
++            "enable-confirm",
++            "enable-confirm",
++            "disabled",
++            "Integer(0)",
++            "client.enable",
++        ),
++    ] {
++        let list = get(&state, "/admin/clients", Some(&s)).await.body;
++        assert!(
++            list.contains(&format!("/admin/clients/{id}/{link}")),
++            "the list offers {link}"
++        );
++        let p = get(&state, &format!("/admin/clients/{id}/{page}"), Some(&s)).await;
++        let act = format!("/admin/clients/{id}/{action}");
++        let b = form_body(&p.body, &act);
++        let before = events(&state, event).await;
++        let r = send(&state, Method::POST, &act, Some(&s), Some(&b)).await;
++        assert!(r.status.is_redirection(), "{page} {} {}", r.status, r.body);
++        assert_eq!(
++            text(
++                &state,
++                format!("SELECT is_disabled FROM clients WHERE id='{id}'")
++            )
++            .await,
++            want,
++            "{page}: the change"
++        );
++        assert_ne!(
++            events(&state, event).await,
++            before,
++            "{page}: the event {event}"
++        );
++    }
++}
++
++#[tokio::test]
++async fn p2_no_confirmation_token_changes_nothing() {
++    let state = test_app();
++    let s = complete_setup_and_login(&state).await;
++    refresh_step_up(&state, &s).await;
++    let (id, _) = create_client(&state, &s).await;
++    let csrf = fetch_csrf(&state, &s).await;
++    let mut bad = vec![];
++    for (path, extra) in [
++        (format!("/admin/clients/{id}/disabled"), "&disabled=true"),
++        (format!("/admin/clients/{id}/rotate-secret"), ""),
++        ("/admin/signing-keys/rotate".to_owned(), ""),
++    ] {
++        let before = text(&state, "SELECT COUNT(*) FROM audit_log".into()).await;
++        let r = send(
++            &state,
++            Method::POST,
++            &path,
++            Some(&s),
++            Some(&format!("_csrf={csrf}{extra}")),
++        )
++        .await;
++        if r.status != StatusCode::BAD_REQUEST
++            || text(&state, "SELECT COUNT(*) FROM audit_log".into()).await != before
++        {
++            bad.push(format!("{path} {}", r.status));
++        }
++    }
++    assert!(bad.is_empty(), "{bad:?}");
++}
++
++#[tokio::test]
++async fn p4_unknown_overview_message_shows_nothing() {
++    let state = test_app();
++    let s = complete_setup_and_login(&state).await;
++    let t = sui_id_i18n::Locale::default()
++        .strings()
++        .me_overview_password_changed_notice;
++    assert!(
++        get(
++            &state,
++            "/me/security/overview?msg=password_changed",
++            Some(&s)
++        )
++        .await
++        .body
++        .contains(t)
++    );
++    assert!(
++        !get(&state, "/me/security/overview?msg=zzz", Some(&s))
++            .await
++            .body
++            .contains(t)
++    );
++}
++
++#[tokio::test]
++async fn p6_the_403_pages_link_works_for_its_reader() {
++    let state = test_app();
++    let s = complete_setup_and_login(&state).await;
++    account(&state, &s, "p6-user", "user").await;
++    account(&state, &s, "p6-aud", "auditor").await;
++    for (n, uri) in [("p6-user", "/admin/users"), ("p6-aud", "/admin/users/new")] {
++        let me = sign_in(&state, n).await.session.unwrap();
++        if n == "p6-aud" {
++            enroll_mfa_for(&state, &me).await;
++        }
++        let r = get(&state, uri, Some(&me)).await;
++        assert_eq!(r.status, StatusCode::FORBIDDEN, "{n}");
++        let main = &r.body[r.body.find("<body").unwrap()..];
++        let i = main.find("class=\"button secondary\"").unwrap();
++        let a = &main[main[..i].rfind("<a").unwrap()..];
++        let mut to = attr(&a[..a.find('>').unwrap()], "href").unwrap();
++        for _ in 0..5 {
++            let n2 = get(&state, &to, Some(&me)).await;
++            if n2.status.is_redirection() {
++                to = n2.loc;
++                continue;
++            }
++            assert_eq!(n2.status, StatusCode::OK, "{n}: the link ends at {to}");
++            break;
++        }
++    }
++}
++
++#[tokio::test]
++async fn p7_registration_offered_by_host_name_only() {
++    let t = sui_id_i18n::Locale::default().strings();
++    let host = test_app();
++    let s = complete_setup_and_login(&host).await;
++    let b = get(&host, "/me/security/passkeys", Some(&s)).await.body;
++    assert!(
++        b.contains("id=\"passkey-register-form\"") && !b.contains(t.me_passkey_origin_warning),
++        "host name"
++    );
++    let ip = super::r108_c7_passkey_origin::app_with_ip_issuer();
++    let s = complete_setup_and_login_without_second_factor(&ip).await;
++    let b = get(&ip, "/me/security/passkeys", Some(&s)).await.body;
++    assert!(!b.contains("id=\"passkey-register-form\""), "IP: offered");
++    assert!(
++        b.contains(t.me_passkey_origin_warning),
++        "IP: no reason given"
++    );
++}
++
++#[tokio::test]
++async fn p8_missing_and_repeated_fields_answer_in_json() {
++    let state = test_app();
++    let mut bad = vec![];
++    for (path, f) in [
++        ("/oauth2/token", "grant_type"),
++        ("/oauth2/revoke", "token"),
++        ("/oauth2/introspect", "token"),
++    ] {
++        for body in ["x=1".to_owned(), format!("{f}=a&{f}=b")] {
++            let r = send(&state, Method::POST, path, None, Some(&body)).await;
++            if r.status != StatusCode::BAD_REQUEST || r.body != r#"{"error":"invalid_request"}"# {
++                bad.push(format!(
++                    "{path} [{body}] {} {}",
++                    r.status,
++                    &r.body[..r.body.len().min(90)]
++                ));
++            }
++        }
++    }
++    assert!(bad.is_empty(), "{bad:#?}");
++}
++
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn p10_landings() {
++    let mut state = test_app();
++    let s = complete_setup_and_login(&state).await;
++    account(&state, &s, "p10-user", "user").await;
++    account(&state, &s, "p10-aud", "auditor").await;
++    let mut users = std::collections::HashMap::new();
++    users.insert(
++        "p10-dir".to_owned(),
++        (PW.to_owned(), "uuid-dir".to_owned(), None, None),
++    );
++    state.user_sources = vec![std::sync::Arc::new(
++        sui_id_store::user_source::InMemoryUserSource {
++            slug: "corp".into(),
++            users,
++        },
++    )];
++    let mut bad = vec![];
++    for (n, home) in [
++        ("p10-user", "/me/security"),
++        ("p10-aud", "/admin"),
++        ("p10-dir", "/me/security"),
++    ] {
++        let r = sign_in(&state, n).await;
++        if r.loc != home {
++            bad.push(format!("{n} password -> {}", r.loc));
++        }
++        for page in ["/", "/admin/login"] {
++            let l = get(&state, page, r.session.as_deref()).await.loc;
++            if l != home {
++                bad.push(format!("{n} {page} -> {l}"));
++            }
++        }
++    }
++    for page in ["/", "/admin/login"] {
++        let l = get(&state, page, Some(&s)).await.loc;
++        if l != "/admin" {
++            bad.push(format!("admin {page} -> {l}"));
++        }
++    }
++    assert!(bad.is_empty(), "{bad:#?}");
++}
++
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn p10_provider_with_second_factor_auditor() {
++    let mut state = test_app();
++    complete_setup_and_login(&state).await;
++    let setup = drive_to_federated_mfa_with_next(&mut state, "").await;
++    state.db.with_conn(|c| Ok(c.execute("UPDATE users SET role='auditor' WHERE id IN (SELECT user_id FROM federation_mfa_pending)", [])?)).await.unwrap();
++    let csrf = get_admin_csrf(&state, &setup).await;
++    let step = chrono::Utc::now().timestamp() / 30;
++    let code = format!(
++        "{:06}",
++        sui_id_core::totp::code_for_step(&setup.totp_secret, step).await
++    );
++    let resp = post_mfa_code(&state, &setup, &code, &csrf).await;
++    assert_eq!(resp.headers().get(header::LOCATION).unwrap(), "/admin");
++}
++
++#[tokio::test]
++async fn p12_same_words_before_and_after_a_wrong_password() {
++    let state = test_app();
++    let s = complete_setup_and_login(&state).await;
++    account(&state, &s, "p12-user", "user").await;
++    let words = |b: &str| {
++        let r = &b[b.find("<body").unwrap()..];
++        let i = r.find("<h1>").unwrap();
++        let w = &r[i..i + r[i..].find("<form").unwrap()];
++        w.split("<div role=\"alert\"")
++            .enumerate()
++            .map(|(k, p)| {
++                if k == 0 {
++                    p.to_owned()
++                } else {
++                    p.split_once("</div>").unwrap().1.to_owned()
++                }
++            })
++            .collect::<String>()
++            .replace("<!>", "")
++    };
++    let head = |w: String| w[..w.find("</h1>").unwrap()].to_owned();
++    let (cid, _) = create_client(&state, &s).await;
++    let app = format!("/oauth2/authorize?client_id={cid}");
++    let mut bad = vec![];
++    for next in ["", "/me/security", "/admin/users", app.as_str()] {
++        let g = get(
++            &state,
++            &format!("/admin/login?next={}", urlencode(next)),
++            None,
++        )
++        .await;
++        let r = send(
++            &state,
++            Method::POST,
++            "/admin/login",
++            None,
++            Some(&format!(
++                "username=p12-user&password=wrong-wrong-wrong&next={}",
++                urlencode(next)
++            )),
++        )
++        .await;
++        let (a, b) = (words(&g.body), words(&r.body));
++        if a != b {
++            bad.push(format!(
++                "next={next}\n  before: {a}\n  after {}: {b}",
++                r.status
++            ));
++        }
++        let _ = head;
++    }
++    assert!(bad.is_empty(), "{}", bad.join("\n"));
++}
+diff --git a/crates/sui-id/tests/e2e/main.rs b/crates/sui-id/tests/e2e/main.rs
+index af9485bb..c751d725 100644
+--- a/crates/sui-id/tests/e2e/main.rs
++++ b/crates/sui-id/tests/e2e/main.rs
+@@ -192,3 +192,6 @@ mod sign_in_return_path;
+ mod step_up_totp;
+ mod step_up_webauthn;
+ mod user_identity_invariants;
++
++
++mod closure_106_108_109;
+diff --git a/crates/sui-id/tests/e2e/r106_backup_restore_hardening.rs b/crates/sui-id/tests/e2e/r106_backup_restore_hardening.rs
+index 0843f6de..66bb09f5 100644
+--- a/crates/sui-id/tests/e2e/r106_backup_restore_hardening.rs
++++ b/crates/sui-id/tests/e2e/r106_backup_restore_hardening.rs
+@@ -1603,3 +1603,35 @@ fn g2_garbled_key_entry_is_damage_in_one_form_for_both_commands() {
+         assert!(e.contains("Try an earlier backup"), "{name}: {e}");
+     }
+ }
++
++#[test]
++fn r2_a_forced_refusal_leaves_every_file() {
++    let t = tempfile::tempdir().unwrap();
++    let (live, a) = plain_backup(t.path());
++    replace_key_entry(&a, MasterKey::generate().to_base64().as_bytes());
++    std::fs::write(
++        wal_path(&live.storage.db_path),
++        b"a wal of the live database",
++    )
++    .unwrap();
++    let all = || {
++        let mut v: Vec<_> = std::fs::read_dir(live.storage.db_path.parent().unwrap())
++            .unwrap()
++            .map(|e| e.unwrap().path())
++            .filter(|p| p.is_file())
++            .map(|p| (p.clone(), std::fs::read(&p).unwrap()))
++            .collect();
++        v.sort();
++        v
++    };
++    let before = all();
++    assert!(
++        before.iter().any(|(p, _)| p == &live.storage.key_file),
++        "the key file is among them"
++    );
++    err_text(backup::run_restore(&live, &a, &forced()));
++    assert!(
++        before == all(),
++        "a forced restore refused by an archive check changed a file"
++    );
++}
+diff --git a/crates/sui-id/tests/e2e/r108_c7_passkey_origin.rs b/crates/sui-id/tests/e2e/r108_c7_passkey_origin.rs
+index 3939bc62..a2ff4f5e 100644
+--- a/crates/sui-id/tests/e2e/r108_c7_passkey_origin.rs
++++ b/crates/sui-id/tests/e2e/r108_c7_passkey_origin.rs
+@@ -24,7 +24,7 @@ use tower::ServiceExt;
+ 
+ /// Same shape as `common::app_over_db`, with an IP-literal issuer
+ /// instead of `https://idp.test`.
+-fn app_with_ip_issuer() -> AppState {
++pub(super) fn app_with_ip_issuer() -> AppState {
+     let key = MasterKey::generate();
+     let db = Database::open_in_memory(key).expect("open db");
+     let cfg = Config {
+diff --git a/crates/sui-id/tests/e2e/request_id.rs b/crates/sui-id/tests/e2e/request_id.rs
+index b8c2907d..2fc4612b 100644
+--- a/crates/sui-id/tests/e2e/request_id.rs
++++ b/crates/sui-id/tests/e2e/request_id.rs
+@@ -183,6 +183,13 @@ async fn r1_requests_forced_to_overlap_each_line_carries_exactly_one_id_and_its_
+             "a midpoint line must carry exactly one request's own id, not both or neither: {line}"
+         );
+     }
++    for id in ["r1-request-aaaa", "r1-request-bbbb"] {
++        assert_eq!(
++            midpoints.iter().filter(|l| l.contains(id)).count(),
++            1,
++            "one midpoint line for {id}: {logged}"
++        );
++    }
+     assert!(
+         !logged
+             .lines()
