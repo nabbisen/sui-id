@@ -240,9 +240,9 @@ async fn an_ordinary_user_opening_the_login_page_while_signed_in_lands_on_their_
     );
 }
 
-/// RFC 108 closure, R10: a directory (federated-username-source)
-/// account, with no local admin rights, lands on its own account
-/// page by password -- the same as a local ordinary user.
+/// RFC 108 closure, R10: a directory account, which is always an
+/// ordinary user's when first created, lands on its own account page
+/// by password -- the same as a local ordinary user.
 #[tokio::test]
 async fn a_directory_account_by_password_lands_on_its_own_account() {
     let mut state = test_app();

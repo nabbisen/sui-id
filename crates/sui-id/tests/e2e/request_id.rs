@@ -185,12 +185,9 @@ async fn r1_requests_forced_to_overlap_each_line_carries_exactly_one_id_and_its_
     }
     // RFC 109 closure, R1: the checks above ask only whether each line
     // names one request or the other -- never whether the two lines
-    // name *different* ones. A guard that kept one id for the whole
-    // process (the span-field cache's own trap, RFC 147 F4's territory
-    // applied to a request's id rather than its log fields) would
-    // satisfy every assertion above by writing both lines under
-    // request A's id, and an operator would then follow someone
-    // else's request.
+    // name *different* ones. A middleware that logged both requests
+    // under the first one's id would satisfy every assertion above,
+    // and an operator would then follow someone else's request.
     for id in ["r1-request-aaaa", "r1-request-bbbb"] {
         assert_eq!(
             midpoints.iter().filter(|l| l.contains(id)).count(),
@@ -226,6 +223,9 @@ async fn r2_a_line_written_after_an_await_carries_the_id() {
     // "the id survives two synchronous log lines." A second party, held
     // by the probe below until the handler's pre-await line is visible
     // and its post-await line is not, proves the suspension happened.
+    // It fails when the span covers only what runs before the first
+    // suspension. A guard held across the await does not fail it, since
+    // on one thread the guard stays entered: `r1_…` above catches that.
     let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(2));
     let router = axum::Router::new()
         .route("/after-await", axum::routing::get(r2_after_await))

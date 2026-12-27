@@ -1,6 +1,7 @@
 //! RFC 108 closure, R1 and R2: C1's *Disable*/*Enable* confirm pages
-//! for an app, and the token/fresh-proof guard on all three C1/C2
-//! routes (disable, rotate client secret, rotate signing key).
+//! for an app, and the confirmation token on all three C1/C2 routes
+//! (disable, rotate client secret, rotate signing key). The fresh
+//! proof on the same routes is held by `r156_routes.rs`.
 //!
 //! R1 is driven through the rendered page's own form, not a
 //! hand-built body -- the same category of bug the `0.101.0`
