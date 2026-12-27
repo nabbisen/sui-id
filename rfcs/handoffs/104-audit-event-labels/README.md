@@ -1,5 +1,7 @@
 # Audit event labels — show the translated name, bound to the registered events
 
+> **2026-12-27:** RFC 104 is still **Proposed**. The [proposed scope of `0.102.0`](cycle-and-0.102.0-scope-2026-12-27.md) widens it, and it is rewritten if that scope is accepted. The text below is from September; its counts are out of date.
+
 **Authorized by.** [`ROADMAP.md`](../../../ROADMAP.md) §Non-RFC work packages — owner
 ruling, 2026-09-16: **wire the labels in** (option (a)), under the standing
 principle of a finally clean, safe and secure, robust and sophisticated design,
