@@ -176,11 +176,7 @@ index 3e1adb09..6788511f 100644
          }
          if let Some(seg) = raw
 diff --git a/crates/sui-id/src/http/handlers/admin/auth.rs b/crates/sui-id/src/http/handlers/admin/auth.rs
-<<<<<<< Updated upstream
-index 9b2bcd66..142ff15a 100644
-=======
 index 9b2bcd66..79571b3a 100644
->>>>>>> Stashed changes
 --- a/crates/sui-id/src/http/handlers/admin/auth.rs
 +++ b/crates/sui-id/src/http/handlers/admin/auth.rs
 @@ -182,7 +182,7 @@ pub async fn login_get(
@@ -243,11 +239,7 @@ index 9b2bcd66..79571b3a 100644
              // above, not the raw form value.
 -            let login_ctx =
 -                derive_login_context(&app.db, same_site_next.as_deref().unwrap_or("")).await;
-<<<<<<< Updated upstream
-+            let login_ctx = if sui_id_shared::mutant("c_r12_wrong_generic") { LoginContext::Generic } else if sui_id_shared::mutant("c_r12_wrong_self") && next_is_empty { LoginContext::SelfService } else {
-=======
 +            let login_ctx = if sui_id_shared::mutant("c_r12_wrong_admin") { LoginContext::AdminPanel } else if sui_id_shared::mutant("c_r12_wrong_generic") { LoginContext::Generic } else if sui_id_shared::mutant("c_r12_wrong_self") && next_is_empty { LoginContext::SelfService } else {
->>>>>>> Stashed changes
 +                derive_login_context(&app.db, same_site_next.as_deref().unwrap_or("")).await };
              let next = if form.next.is_empty() {
                  None
@@ -342,15 +334,6 @@ index abb47ac4..bb94a47a 100644
  }
  
 diff --git a/crates/sui-id/src/http/handlers/index.rs b/crates/sui-id/src/http/handlers/index.rs
-<<<<<<< Updated upstream
-index 2ac8c745..56ac5c22 100644
---- a/crates/sui-id/src/http/handlers/index.rs
-+++ b/crates/sui-id/src/http/handlers/index.rs
-@@ -36,6 +36,7 @@ pub async fn root(
-         None => None,
-     };
-     let target = match uid {
-=======
 index 2ac8c745..7efc06ee 100644
 --- a/crates/sui-id/src/http/handlers/index.rs
 +++ b/crates/sui-id/src/http/handlers/index.rs
@@ -360,7 +343,6 @@ index 2ac8c745..7efc06ee 100644
      let target = match uid {
 +        Some(_) if sui_id_shared::mutant("c_r10_root_all_admin") => "/admin".to_owned(),
 +        Some(_) if sui_id_shared::mutant("c_r10_root_all_me") => "/me/security".to_owned(),
->>>>>>> Stashed changes
 +        Some(uid) if sui_id_shared::mutant("c_r10_root_auditor") && sui_id_store::repos::users::get(&app.db, uid).await.is_ok_and(|u| u.role == sui_id_store::models::Role::Auditor) => "/me/security".to_owned(),
          Some(uid) => crate::handlers::federation::home_for_signed_in_user(&app.db, uid).await,
          None => "/admin/login".to_owned(),
@@ -378,8 +360,6 @@ index 1430f82b..98ebc406 100644
              kind: sui_id_web::FlashKind::Info,
              text: t.me_overview_password_changed_notice.to_owned(),
          }),
-<<<<<<< Updated upstream
-=======
 diff --git a/crates/sui-id/src/http/handlers/me_security/sessions.rs b/crates/sui-id/src/http/handlers/me_security/sessions.rs
 index c92847ae..6740775c 100644
 --- a/crates/sui-id/src/http/handlers/me_security/sessions.rs
@@ -393,7 +373,6 @@ index c92847ae..6740775c 100644
              kind: sui_id_web::FlashKind::Info,
              text: t.me_sessions_revoked_one_notice.to_owned(),
          }),
->>>>>>> Stashed changes
 diff --git a/crates/sui-id/src/http/oauth_wire_fallback.rs b/crates/sui-id/src/http/oauth_wire_fallback.rs
 index cd98c144..1e1a2ef5 100644
 --- a/crates/sui-id/src/http/oauth_wire_fallback.rs
