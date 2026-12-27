@@ -4303,15 +4303,22 @@ pub enum F03Outcome {
     /// A wrong/unsupported proof, counted to 1–4. The row is still
     /// `pending`.
     RejectedStillPending {
+        user_id: UserId,
         failure_count: i64,
         reason: MfaRejectionReason,
     },
     /// The fifth wrong/unsupported proof. The row is now `exhausted`.
-    AttemptsExhausted { reason: MfaRejectionReason },
+    AttemptsExhausted {
+        user_id: UserId,
+        reason: MfaRejectionReason,
+    },
     /// Authority drift or expiry, found by F03's own durable recheck —
     /// independent of whatever proof (if any) was submitted. The row is
     /// now `invalidated`.
-    Invalidated { reason: InvalidatedReason },
+    Invalidated {
+        user_id: UserId,
+        reason: InvalidatedReason,
+    },
 }
 
 /// F03 itself. One Protocol transaction: durably re-reads the row,
@@ -4390,6 +4397,7 @@ pub async fn complete_federated_mfa(
                     return Err(StoreError::Conflict);
                 }
                 return Ok(F03Outcome::Invalidated {
+                    user_id: row.user_id,
                     reason: InvalidatedReason::Expired,
                 });
             }
@@ -4399,7 +4407,10 @@ pub async fn complete_federated_mfa(
                 if !invalidated {
                     return Err(StoreError::Conflict);
                 }
-                return Ok(F03Outcome::Invalidated { reason });
+                return Ok(F03Outcome::Invalidated {
+                    user_id: row.user_id,
+                    reason,
+                });
             }
             // Resolved once, used only by the Totp/Recovery/Rejected(
             // Totp|Recovery|Malformed) arms below — RFC 096-B1 stage 11
@@ -4440,10 +4451,11 @@ pub async fn complete_federated_mfa(
                             return Err(StoreError::Conflict);
                         }
                         return Ok(F03Outcome::Invalidated {
+                            user_id: row.user_id,
                             reason: InvalidatedReason::FactorChanged,
                         });
                     }
-                    reject_or_exhaust(tx, pending_id, reason)
+                    reject_or_exhaust(tx, pending_id, row.user_id, reason)
                 }
                 Some(F03Proof::Totp { step }) => {
                     let Some(totp_row) = totp_row else {
@@ -4455,12 +4467,13 @@ pub async fn complete_federated_mfa(
                             return Err(StoreError::Conflict);
                         }
                         return Ok(F03Outcome::Invalidated {
+                            user_id: row.user_id,
                             reason: InvalidatedReason::FactorChanged,
                         });
                     };
                     if step <= totp_row.last_used_step {
                         // Stale/replayed: functionally a wrong proof.
-                        reject_or_exhaust(tx, pending_id, MfaRejectionReason::Totp)
+                        reject_or_exhaust(tx, pending_id, row.user_id, MfaRejectionReason::Totp)
                     } else if crate::repos::federation_mfa_pending::complete_within_tx(
                         tx, pending_id,
                     )? {
@@ -4487,12 +4500,13 @@ pub async fn complete_federated_mfa(
                             return Err(StoreError::Conflict);
                         }
                         return Ok(F03Outcome::Invalidated {
+                            user_id: row.user_id,
                             reason: InvalidatedReason::FactorChanged,
                         });
                     };
                     if totp_row.recovery_codes_enc.as_deref() != Some(expected_sealed.as_slice()) {
                         // Stale/already consumed: functionally wrong.
-                        reject_or_exhaust(tx, pending_id, MfaRejectionReason::Recovery)
+                        reject_or_exhaust(tx, pending_id, row.user_id, MfaRejectionReason::Recovery)
                     } else if crate::repos::federation_mfa_pending::complete_within_tx(
                         tx, pending_id,
                     )? {
@@ -4545,6 +4559,7 @@ pub async fn complete_federated_mfa(
                             return Err(StoreError::Conflict);
                         }
                         return Ok(F03Outcome::Invalidated {
+                            user_id: row.user_id,
                             reason: InvalidatedReason::CeremonyInvalid,
                         });
                     }
@@ -4571,6 +4586,7 @@ pub async fn complete_federated_mfa(
                             return Err(StoreError::Conflict);
                         }
                         return Ok(F03Outcome::Invalidated {
+                            user_id: row.user_id,
                             reason: InvalidatedReason::FactorChanged,
                         });
                     };
@@ -4578,7 +4594,7 @@ pub async fn complete_federated_mfa(
                         // Stale/already consumed: functionally wrong,
                         // the same treatment Recovery's own blob
                         // mismatch already gets.
-                        reject_or_exhaust(tx, pending_id, MfaRejectionReason::Webauthn)
+                        reject_or_exhaust(tx, pending_id, row.user_id, MfaRejectionReason::Webauthn)
                     } else if crate::repos::federation_mfa_pending::complete_within_tx(
                         tx, pending_id,
                     )? {
@@ -4828,17 +4844,19 @@ fn promote(
 fn reject_or_exhaust(
     tx: &rusqlite::Transaction<'_>,
     pending_id: sui_id_shared::ids::FederationMfaPendingId,
+    user_id: UserId,
     reason: MfaRejectionReason,
 ) -> StoreResult<F03Outcome> {
     let outcome =
         match crate::repos::federation_mfa_pending::increment_failure_within_tx(tx, pending_id)? {
             Some(FailureIncrement::StillPending { failure_count }) => {
                 F03Outcome::RejectedStillPending {
+                    user_id,
                     failure_count,
                     reason,
                 }
             }
-            Some(FailureIncrement::Exhausted) => F03Outcome::AttemptsExhausted { reason },
+            Some(FailureIncrement::Exhausted) => F03Outcome::AttemptsExhausted { user_id, reason },
             None => return Err(StoreError::Conflict),
         };
     if reason == MfaRejectionReason::Webauthn
@@ -4876,7 +4894,9 @@ async fn emit_f03_event(db: &crate::Database, outcome: &F03Outcome, at: DateTime
             )
             .await;
         }
-        F03Outcome::RejectedStillPending { reason, .. } => {
+        F03Outcome::RejectedStillPending {
+            user_id, reason, ..
+        } => {
             let attributes = AuditAttributes::builder()
                 .attribute("reason", reason.as_str())
                 .build();
@@ -4884,14 +4904,14 @@ async fn emit_f03_event(db: &crate::Database, outcome: &F03Outcome, at: DateTime
                 db,
                 &AUDIT_MFA_REJECTED_DESCRIPTOR,
                 at,
-                None,
-                None,
+                Some(*user_id),
+                Some(AuditTarget(user_id.to_string())),
                 "denied",
                 attributes,
             )
             .await;
         }
-        F03Outcome::AttemptsExhausted { reason } => {
+        F03Outcome::AttemptsExhausted { user_id, reason } => {
             let attributes = AuditAttributes::builder()
                 .attribute("reason", reason.as_str())
                 .build();
@@ -4899,14 +4919,14 @@ async fn emit_f03_event(db: &crate::Database, outcome: &F03Outcome, at: DateTime
                 db,
                 &AUDIT_MFA_EXHAUSTED_DESCRIPTOR,
                 at,
-                None,
-                None,
+                Some(*user_id),
+                Some(AuditTarget(user_id.to_string())),
                 "denied",
                 attributes,
             )
             .await;
         }
-        F03Outcome::Invalidated { reason } => {
+        F03Outcome::Invalidated { user_id, reason } => {
             let attributes = AuditAttributes::builder()
                 .attribute("reason", reason.as_str())
                 .build();
@@ -4914,8 +4934,8 @@ async fn emit_f03_event(db: &crate::Database, outcome: &F03Outcome, at: DateTime
                 db,
                 &AUDIT_MFA_INVALIDATED_DESCRIPTOR,
                 at,
-                None,
-                None,
+                Some(*user_id),
+                Some(AuditTarget(user_id.to_string())),
                 "denied",
                 attributes,
             )

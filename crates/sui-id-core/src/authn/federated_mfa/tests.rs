@@ -1179,7 +1179,8 @@ async fn promote_webauthn_on_an_expired_row_invalidates_through_f03() {
     assert!(matches!(
         outcome,
         sui_id_store::commands::F03Outcome::Invalidated {
-            reason: sui_id_store::repos::federation_mfa_pending::InvalidatedReason::Expired
+            reason: sui_id_store::repos::federation_mfa_pending::InvalidatedReason::Expired,
+            ..
         }
     ));
 }

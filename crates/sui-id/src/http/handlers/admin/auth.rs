@@ -1104,7 +1104,7 @@ async fn mfa_challenge_post_federated(
         }
         Ok(
             sui_id_store::commands::F03Outcome::RejectedStillPending { reason, .. }
-            | sui_id_store::commands::F03Outcome::AttemptsExhausted { reason },
+            | sui_id_store::commands::F03Outcome::AttemptsExhausted { reason, .. },
         ) => {
             // RFC 096-B1 stage 12b §3: the account lock. F03 counts the
             // *row's* own `failure_count` (the per-continuation cap of

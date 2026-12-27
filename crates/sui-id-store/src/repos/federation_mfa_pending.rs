@@ -634,8 +634,8 @@ pub static AUDIT_MFA_EXHAUSTED_DESCRIPTOR: MustAttemptDescriptor = MustAttemptDe
     actor: ActorRequirement::Required,
     target: TargetRequirement::Required,
     attributes: &[AttributeSpec {
-        name: "attempt_limit",
-        description: "the fixed cap reached (always 5 — RFC 096 :731)",
+        name: "reason",
+        description: "which closed proof-rejection reason the fifth attempt was: totp, recovery, webauthn, malformed, or method_mismatch",
         required: true,
         required_when: None,
     }],
