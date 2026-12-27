@@ -25,9 +25,9 @@ What `0.101.0` carried:
 
 | `0.101.0` stage | State |
 |---|---|
-| **1. [RFC 108](rfcs/accepted/108-client-confirm-screens.md)**: what is offered, works | landed 2026-12-23 (`152b8e8a`), after [three fix rounds](rfcs/handoffs/108-client-confirm-screens/README.md) |
-| **2. [RFC 106](rfcs/accepted/106-backup-restore-hardening.md)**: a verified backup restores | [landed](rfcs/handoffs/106-backup-restore-hardening/0.101.0-stage-2-accepted-2026-12-24.md) 2026-12-24, after two fix rounds |
-| **3. [RFC 109](rfcs/accepted/109-request-id-span.md)**: one request, one ID | [landed](rfcs/handoffs/109-request-id-span/0.101.0-stage-3-accepted-2026-12-26.md) 2026-12-26 (`6e9f4752`), after one fix round. With it: every sign-in lasts 12 hours, and the "not saved" notice |
+| **1. [RFC 108](rfcs/done/108-client-confirm-screens.md)**: what is offered, works | landed 2026-12-23 (`152b8e8a`), after [three fix rounds](rfcs/handoffs/108-client-confirm-screens/README.md) |
+| **2. [RFC 106](rfcs/done/106-backup-restore-hardening.md)**: a verified backup restores | [landed](rfcs/handoffs/106-backup-restore-hardening/0.101.0-stage-2-accepted-2026-12-24.md) 2026-12-24, after two fix rounds |
+| **3. [RFC 109](rfcs/done/109-request-id-span.md)**: one request, one ID | [landed](rfcs/handoffs/109-request-id-span/0.101.0-stage-3-accepted-2026-12-26.md) 2026-12-26 (`6e9f4752`), after one fix round. With it: every sign-in lasts 12 hours, and the "not saved" notice |
 | **4. [Closure repairs](rfcs/handoffs/144-legible-to-older-eyes/0.101.0-closure-repairs-2026-12-24.md)**: two dead ends, two measured misses of RFC 144, the tests that missed them, and outdated words | [landed](rfcs/handoffs/144-legible-to-older-eyes/0.101.0-stage-4-accepted-2026-12-26.md) 2026-12-26 (`6d1b76b1`), after one fix round |
 
 What `0.100.0` carried:
@@ -43,8 +43,7 @@ What `0.100.0` carried:
 | **Preparation items**: the mechanism-only *Security* entry for the SMTP session bound; the release check's next/session assertion; the nine unwired metrics; two code comments; `0.90.0` to `0.99.0` move to `docs/changelog/v0.90-v0.99.md` | the metrics, the comment and the release check [landed](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-before-the-preparation-landing-2026-12-21.md) 2026-12-21 (`a7265f27`); the rest [landed](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-preparation-landing-2026-12-22.md) 2026-12-22 (`9e1915c1`) | [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md) §2, §9 |
 
 **Whose turn it is:**
-- **The implementation role's:** the [closure tests](rfcs/handoffs/108-client-confirm-screens/closure-tests-2026-12-27.md), approved 2026-12-27. RFCs [106](rfcs/handoffs/106-backup-restore-hardening/closure-assessment-2026-12-27.md), [108](rfcs/handoffs/108-client-confirm-screens/closure-assessment-2026-12-27.md) and [109](rfcs/handoffs/109-request-id-span/closure-assessment-2026-12-27.md) were assessed 2026-12-27: no defect found, and tests missing for some of their conditions.
-- **The architect's:** the next release's scope. RFCs 139, 144 and 147 closed with `0.101.0`; [140](rfcs/handoffs/140-application-identity-the-operator-vouches-for/closure-assessment-2026-12-24.md) waits for its second stage.
+- **The architect's:** the next release's scope. RFCs 106, 108 and 109 [closed](rfcs/handoffs/108-client-confirm-screens/closure-tests-accepted-2026-12-27.md) 2026-12-27; the implementation role has nothing waiting. RFCs 139, 144 and 147 closed with `0.101.0`; [140](rfcs/handoffs/140-application-identity-the-operator-vouches-for/closure-assessment-2026-12-24.md) waits for its second stage.
 - **Decided:** P1 joined `0.100.0` on 2026-12-19
   ([dispatch](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-error-page-language-2026-12-19.md)). The setup wizard's first-run steps were decided as C on 2026-12-16
   ([record](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-rfc-155-option-c-2026-12-16.md)).
@@ -124,9 +123,6 @@ exception above, and each missing feature needs its own. Its decisions are in th
 | [025](rfcs/accepted/025-multi-tenant-expansion.md) | Multi-tenant expansion path |
 | [097](rfcs/accepted/097-current-threat-model.md) | Current threat model and security-assurance baseline |
 | [119](rfcs/accepted/119-embedding-contract.md) | What a host must promise before sui-id can be embedded in it |
-| [106](rfcs/accepted/106-backup-restore-hardening.md) | Backup restore fails closed |
-| [108](rfcs/accepted/108-client-confirm-screens.md) | Every control sui-id offers can succeed |
-| [109](rfcs/accepted/109-request-id-span.md) | One request has one ID |
 | [140](rfcs/accepted/140-application-identity-the-operator-vouches-for.md) | Application identity the operator vouches for |
 | [141](rfcs/accepted/141-publishing-is-a-workflow-not-a-credential.md) | Publishing is a workflow, not a credential |
 | [145](rfcs/accepted/145-a-passkey-alone-can-sign-you-in.md) | A passkey alone can sign you in |

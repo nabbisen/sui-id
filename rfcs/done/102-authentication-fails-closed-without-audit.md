@@ -158,7 +158,7 @@ MFA enrolled, and federation with local MFA. Both write
   commits a session and success event that no cookie carries.
   *2026-12-23: unchanged for a `next` that asks for an admin page. A sign-in with **no** `next` was refused by the same
   code. From `0.101.0` it signs the person in and leads them to their own home
-  ([RFC 108](../accepted/108-client-confirm-screens.md) C10).*
+  ([RFC 108](../done/108-client-confirm-screens.md) C10).*
 - **A8 — second-factor failures are counted per user.** A wrong TOTP code,
   recovery code or WebAuthn assertion at the sign-in second factor commits a
   counted failure on the **user** (L07), not on the pending row. A per-row count

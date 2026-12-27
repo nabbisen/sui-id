@@ -1,6 +1,7 @@
 # RFC 109: closure, assessed 2026-12-27
 
 **Written.** By the architect, on `main` at `c1a7d1cc`, the released `0.101.0` code. The architect wrote the RFC, so this is not independent.
+**Closed 2026-12-27.** The missing tests [landed](../108-client-confirm-screens/closure-tests-accepted-2026-12-27.md). The text below stands as it was assessed.
 **Outcome.** RFC 109 stays in `accepted/`. Two of its three conditions are held. R1 is held in part: its test lacks one assertion. **The product passes it with the assertion added.** The repair is [closure tests](../108-client-confirm-screens/closure-tests-2026-12-27.md), part B.
 
 **Evidence.** **R**: a mutation in the stage's returns or checks. **A**: a fault the architect planted, in one throwaway build, behind a switch. With every switch off, all 1,148 end-to-end tests pass.

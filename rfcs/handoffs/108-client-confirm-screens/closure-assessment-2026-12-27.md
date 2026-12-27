@@ -1,6 +1,7 @@
 # RFC 108: closure, assessed 2026-12-27
 
 **Written.** By the architect, on `main` at `c1a7d1cc`, the released `0.101.0` code. The architect wrote the RFC, so this is not independent.
+**Closed 2026-12-27.** The missing tests [landed](closure-tests-accepted-2026-12-27.md). The text below stands as it was assessed.
 **Outcome.** RFC 108 stays in `accepted/`. Four of its twelve conditions are held in full: R3, R5, R9 and R11. The other eight are held in part. **The product passes every missing test, so no defect was found.** The repair is [closure tests](closure-tests-2026-12-27.md), part C.
 
 **Evidence.** **R**: a mutation in the stage's returns or checks. **A**: a fault the architect planted, in one throwaway build, each behind a switch ([the faults](evidence-0.101.0/closure-faults.patch.txt), named `c_…`).

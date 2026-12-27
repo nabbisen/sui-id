@@ -1,11 +1,11 @@
 # Backup restore hardening
 
-> **2026-12-23: Accepted, and re-specified.** The specification is now [the RFC](../../accepted/106-backup-restore-hardening.md). Where the text below differs, the
+> **Implemented (v0.101.0), closed 2026-12-27.** Accepted 2026-12-23, and re-specified. The specification is now [the RFC](../../done/106-backup-restore-hardening.md). Where the text below differs, the
 > RFC holds; the text below is the package as written in September. F1 and the key check are done.
 >
 > **Stage 2 is [accepted and landed](0.101.0-stage-2-accepted-2026-12-24.md) (2026-12-24).** Before it: [the dispatch](0.101.0-stage-2-dispatch-2026-12-23.md), [fix round 1](0.101.0-stage-2-check-2026-12-24.md) and [fix round 2](0.101.0-stage-2-check-round-2-2026-12-24.md).
 >
-> **2026-12-27: [closure assessed](closure-assessment-2026-12-27.md).** It stays accepted until [one missing test](../108-client-confirm-screens/closure-tests-2026-12-27.md) lands.
+> **2026-12-27: [closure assessed](closure-assessment-2026-12-27.md).** It closed when [one missing test](../108-client-confirm-screens/closure-tests-accepted-2026-12-27.md) landed.
 
 **Authorized by.** [`ROADMAP.md`](../../../ROADMAP.md) §Non-RFC work packages. Owner
 authorization 2026-09-17. **Implementer.** Mid-capability model.

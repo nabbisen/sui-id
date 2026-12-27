@@ -1,12 +1,12 @@
 # Confirm screens for client disable and secret rotation; stop putting the secret in a URL
 
-> **2026-12-23: Accepted, and re-specified.** The specification is now [the RFC](../../accepted/108-client-confirm-screens.md). Where the text below differs, the
+> **Implemented (v0.101.0), closed 2026-12-27.** Accepted 2026-12-23, and re-specified. The specification is now [the RFC](../../done/108-client-confirm-screens.md). Where the text below differs, the
 > RFC holds; the text below is the package as written in September. Defect 2 was fixed by RFC 122.
 
 | `0.101.0` record | What it is |
 |---|---|
-| [**Closure assessed**](closure-assessment-2026-12-27.md) | no defect; eight of the twelve conditions need more tests |
-| [Closure tests](closure-tests-2026-12-27.md) | the dispatch for RFCs 106, 108 and 109; approved 2026-12-27, with the implementation role |
+| [**Closure assessed**](closure-assessment-2026-12-27.md) | no defect; eight of the twelve conditions needed more tests; closed 2026-12-27 |
+| [Closure tests](closure-tests-2026-12-27.md) | the dispatch for RFCs 106, 108 and 109; [accepted and landed](closure-tests-accepted-2026-12-27.md) 2026-12-27 |
 | [**Released**](0.101.0-released-2026-12-27.md) | the runs, the checks after the publish, and what is left |
 | [Release preparation](0.101.0-preparation-2026-12-26.md) | the version, the CHANGELOG, the upgrade notes and the rollback steps; landed 2026-12-27 |
 | [Release preparation, fix round 1](0.101.0-preparation-fix-round-1-2026-12-26.md) | the review, and a patch for five documents; returned 2026-12-27 |

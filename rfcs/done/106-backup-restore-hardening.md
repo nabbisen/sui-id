@@ -1,6 +1,9 @@
 # RFC 106 — Backup restore fails closed
 
-**Status.** Accepted
+**Status.** Implemented (v0.101.0)
+**Closure reviewed on.** 2026-12-27, on the architect's [closure assessment](../handoffs/106-backup-restore-hardening/closure-assessment-2026-12-27.md) and the [tests that followed it](../handoffs/108-client-confirm-screens/closure-tests-accepted-2026-12-27.md).
+**Closure approved by.** `@nabbisen`, 2026-12-23, accepting this RFC with its closure prerequisites (*Approved by*, below).
+**Closure evidence.** The [closure assessment](../handoffs/106-backup-restore-hardening/closure-assessment-2026-12-27.md), condition by condition, and the [record of the tests](../handoffs/108-client-confirm-screens/closure-tests-accepted-2026-12-27.md), which shows each open condition held. Released in `0.101.0`; the tests came after it and change no shipped code.
 **Accepted on.** 2026-12-23
 **Approved by.** `@nabbisen`, 2026-12-23, on the [`0.101.0` scope](../handoffs/108-client-confirm-screens/cycle-and-0.101.0-scope-2026-12-23.md) §7: *"Accepted as recommended. Verify carefully it matches my fundamental philosophy."*
 **Independent design review.** [Design review record](../handoffs/106-backup-restore-hardening/design-review-2026-12-23.md): `@nabbisen`, who authored none of it, decided on the scope. The corrections made after the decision are the architect's own check, and are not independent of the author.
