@@ -41,6 +41,7 @@ mod email_forgot;
 mod email_pwd_change;
 mod error_page_locale;
 mod federation_fail_closed;
+mod federation_mfa_history;
 mod held_finding_r_gc;
 mod hibp;
 mod i18n_auth_flow;

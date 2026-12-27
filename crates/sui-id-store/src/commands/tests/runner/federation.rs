@@ -1311,6 +1311,7 @@ async fn f03_wrong_proof_increments_to_one_through_four() {
             F03Outcome::RejectedStillPending {
                 failure_count,
                 reason,
+                ..
             } => {
                 assert_eq!(failure_count, expected);
                 assert_eq!(reason, MfaRejectionReason::Totp);
@@ -1353,7 +1354,7 @@ async fn f03_fifth_wrong_proof_exhausts_and_clears_continuation() {
     .await
     .expect("the fifth rejection succeeds");
     match outcome {
-        F03Outcome::AttemptsExhausted { reason } => {
+        F03Outcome::AttemptsExhausted { reason, .. } => {
             assert_eq!(reason, MfaRejectionReason::Malformed)
         }
         other => panic!("expected AttemptsExhausted, got {other:?}"),
@@ -1397,7 +1398,7 @@ async fn f03_invalidated_on_expiry() {
     .await
     .expect("invalidation succeeds");
     match outcome {
-        F03Outcome::Invalidated { reason } => assert_eq!(reason, InvalidatedReason::Expired),
+        F03Outcome::Invalidated { reason, .. } => assert_eq!(reason, InvalidatedReason::Expired),
         other => panic!("expected Invalidated(Expired), got {other:?}"),
     }
     assert_eq!(
@@ -1423,7 +1424,7 @@ async fn f03_invalidated_on_disabled_provider() {
     .await
     .expect("invalidation succeeds");
     match outcome {
-        F03Outcome::Invalidated { reason } => {
+        F03Outcome::Invalidated { reason, .. } => {
             assert_eq!(reason, InvalidatedReason::ProviderDisabled)
         }
         other => panic!("expected Invalidated(ProviderDisabled), got {other:?}"),
@@ -1447,7 +1448,9 @@ async fn f03_invalidated_on_disabled_user() {
     .await
     .expect("invalidation succeeds");
     match outcome {
-        F03Outcome::Invalidated { reason } => assert_eq!(reason, InvalidatedReason::UserInactive),
+        F03Outcome::Invalidated { reason, .. } => {
+            assert_eq!(reason, InvalidatedReason::UserInactive)
+        }
         other => panic!("expected Invalidated(UserInactive), got {other:?}"),
     }
 }
@@ -1478,7 +1481,9 @@ async fn f03_invalidated_when_the_factor_is_disabled_after_the_row_was_issued() 
     .await
     .expect("invalidation succeeds");
     match outcome {
-        F03Outcome::Invalidated { reason } => assert_eq!(reason, InvalidatedReason::FactorChanged),
+        F03Outcome::Invalidated { reason, .. } => {
+            assert_eq!(reason, InvalidatedReason::FactorChanged)
+        }
         other => panic!("expected Invalidated(FactorChanged), got {other:?}"),
     }
 }
@@ -1534,7 +1539,9 @@ async fn f03_invalidated_when_the_link_is_removed_without_the_row_cascading() {
     .await
     .expect("invalidation succeeds");
     match outcome {
-        F03Outcome::Invalidated { reason } => assert_eq!(reason, InvalidatedReason::LinkChanged),
+        F03Outcome::Invalidated { reason, .. } => {
+            assert_eq!(reason, InvalidatedReason::LinkChanged)
+        }
         other => panic!("expected Invalidated(LinkChanged), got {other:?}"),
     }
 }
@@ -1572,6 +1579,7 @@ async fn f03_stale_totp_step_is_treated_as_a_wrong_proof() {
         F03Outcome::RejectedStillPending {
             failure_count,
             reason,
+            ..
         } => {
             assert_eq!(failure_count, 1);
             assert_eq!(reason, MfaRejectionReason::Totp);
@@ -1729,6 +1737,124 @@ async fn f03_two_concurrent_submissions_at_count_four_yield_exactly_one_winner()
             "expected exactly one winner (AttemptsExhausted+Conflict or Conflict+Promoted), got {other:?}"
         ),
     }
+}
+
+/// `RejectedStillPending`'s own audit row, driven through the real
+/// writer (`complete_federated_mfa`) rather than `emit_f03_event`
+/// called directly: name, actor, target, and the required attribute.
+#[tokio::test]
+async fn f03_rejected_still_pending_writes_an_audit_row_naming_the_account() {
+    let db = fresh_db();
+    let f = f03_fixture(&db, 60).await;
+    complete_federated_mfa(
+        &db,
+        f.pending_id,
+        Some(F03Proof::Rejected {
+            reason: MfaRejectionReason::Malformed,
+        }),
+        Utc::now(),
+        None,
+    )
+    .await
+    .expect("rejection succeeds");
+    let rows = crate::repos::audit::recent(&db, 1).await.expect("recent");
+    assert_eq!(rows[0].action, "auth.federation.mfa_rejected");
+    assert_eq!(rows[0].actor, Some(f.user_id));
+    assert_eq!(
+        rows[0].target.as_deref(),
+        Some(f.user_id.to_string().as_str())
+    );
+    assert_eq!(rows[0].note.as_deref(), Some("reason=malformed"));
+}
+
+/// `AttemptsExhausted`'s own audit row, reached through five real
+/// attempts rather than constructed by hand: name, actor, target, and
+/// the required attribute.
+#[tokio::test]
+async fn f03_attempts_exhausted_writes_an_audit_row_naming_the_account() {
+    let db = fresh_db();
+    let f = f03_fixture(&db, 61).await;
+    for _ in 1..=4 {
+        complete_federated_mfa(
+            &db,
+            f.pending_id,
+            Some(F03Proof::Rejected {
+                reason: MfaRejectionReason::Malformed,
+            }),
+            Utc::now(),
+            None,
+        )
+        .await
+        .expect("rejection succeeds");
+    }
+    complete_federated_mfa(
+        &db,
+        f.pending_id,
+        Some(F03Proof::Rejected {
+            reason: MfaRejectionReason::Malformed,
+        }),
+        Utc::now(),
+        None,
+    )
+    .await
+    .expect("the fifth rejection succeeds");
+    let rows = crate::repos::audit::recent(&db, 1).await.expect("recent");
+    assert_eq!(rows[0].action, "auth.federation.mfa_exhausted");
+    assert_eq!(rows[0].actor, Some(f.user_id));
+    assert_eq!(
+        rows[0].target.as_deref(),
+        Some(f.user_id.to_string().as_str())
+    );
+    assert_eq!(rows[0].note.as_deref(), Some("reason=malformed"));
+}
+
+/// `Invalidated`'s own audit row: name, actor, target, and the required attribute.
+#[tokio::test]
+async fn f03_invalidated_writes_an_audit_row_naming_the_account() {
+    let db = fresh_db();
+    let f = f03_fixture(&db, 62).await;
+    let past_expiry = Utc::now() + TimeDelta::seconds(400);
+    complete_federated_mfa(
+        &db,
+        f.pending_id,
+        Some(F03Proof::Totp { step: 5 }),
+        past_expiry,
+        None,
+    )
+    .await
+    .expect("invalidation succeeds");
+    let rows = crate::repos::audit::recent(&db, 1).await.expect("recent");
+    assert_eq!(rows[0].action, "auth.federation.mfa_invalidated");
+    assert_eq!(rows[0].actor, Some(f.user_id));
+    assert_eq!(
+        rows[0].target.as_deref(),
+        Some(f.user_id.to_string().as_str())
+    );
+    assert_eq!(rows[0].note.as_deref(), Some("reason=expired"));
+}
+
+/// `Promoted`'s own audit row, so all four F03 outcomes are checked
+/// by the same method, in one place.
+#[tokio::test]
+async fn f03_promoted_writes_an_audit_row_naming_the_account() {
+    let db = fresh_db();
+    let f = f03_fixture(&db, 63).await;
+    complete_federated_mfa(
+        &db,
+        f.pending_id,
+        Some(F03Proof::Totp { step: 5 }),
+        Utc::now(),
+        None,
+    )
+    .await
+    .expect("promotion succeeds");
+    let rows = crate::repos::audit::recent(&db, 1).await.expect("recent");
+    assert_eq!(rows[0].action, "auth.federation.mfa_success");
+    assert_eq!(rows[0].actor, Some(f.user_id));
+    assert_eq!(
+        rows[0].target.as_deref(),
+        Some(f.user_id.to_string().as_str())
+    );
 }
 
 // ── RFC 096-B1 stage 11: F06, and F03's WebAuthn branch ─────────────────
@@ -2120,6 +2246,7 @@ async fn f03_webauthn_wrong_completion_consumes_only_the_ceremony_and_shares_the
         F03Outcome::RejectedStillPending {
             failure_count,
             reason,
+            ..
         } => {
             assert_eq!(failure_count, 1);
             assert_eq!(reason, MfaRejectionReason::Webauthn);
@@ -2209,7 +2336,8 @@ async fn f03_exhaustion_deletes_a_live_ceremony_even_when_the_fifth_wrong_proof_
     assert!(matches!(
         outcome,
         F03Outcome::AttemptsExhausted {
-            reason: MfaRejectionReason::Totp
+            reason: MfaRejectionReason::Totp,
+            ..
         }
     ));
     assert_eq!(
@@ -2265,7 +2393,7 @@ async fn f03_webauthn_invalidated_when_the_ceremony_was_replaced_since_the_candi
     .await
     .expect("invalidation succeeds");
     match outcome {
-        F03Outcome::Invalidated { reason } => {
+        F03Outcome::Invalidated { reason, .. } => {
             assert_eq!(reason, InvalidatedReason::CeremonyInvalid)
         }
         other => panic!("expected Invalidated(CeremonyInvalid), got {other:?}"),
@@ -2299,7 +2427,8 @@ async fn f03_webauthn_invalidated_when_no_ceremony_exists_at_all() {
     assert!(matches!(
         outcome,
         F03Outcome::Invalidated {
-            reason: InvalidatedReason::CeremonyInvalid
+            reason: InvalidatedReason::CeremonyInvalid,
+            ..
         }
     ));
 }
@@ -2346,7 +2475,7 @@ async fn f03_webauthn_invalidated_when_the_ceremony_itself_has_expired_but_the_r
     .await
     .expect("invalidation succeeds");
     match outcome {
-        F03Outcome::Invalidated { reason } => {
+        F03Outcome::Invalidated { reason, .. } => {
             assert_eq!(reason, InvalidatedReason::CeremonyInvalid)
         }
         other => panic!("expected Invalidated(CeremonyInvalid), got {other:?}"),
@@ -2393,7 +2522,9 @@ async fn f03_webauthn_invalidated_when_the_credential_is_deleted_after_the_candi
     .await
     .expect("invalidation succeeds");
     match outcome {
-        F03Outcome::Invalidated { reason } => assert_eq!(reason, InvalidatedReason::FactorChanged),
+        F03Outcome::Invalidated { reason, .. } => {
+            assert_eq!(reason, InvalidatedReason::FactorChanged)
+        }
         other => panic!("expected Invalidated(FactorChanged), got {other:?}"),
     }
 }

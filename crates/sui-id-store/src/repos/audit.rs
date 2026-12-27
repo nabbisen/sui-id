@@ -37,7 +37,10 @@
 use crate::db::Database;
 use crate::errors::{StoreError, StoreResult};
 use crate::models::{AuditLogRow, RegistrationSource};
-use crate::registry::{AuditAttributes, AuditBuildError, AuditTarget, MustAttemptDescriptor};
+use crate::registry::{
+    ActorRequirement, AuditAttributes, AuditBuildError, AuditTarget, MustAttemptDescriptor,
+    TargetRequirement,
+};
 use chrono::{DateTime, Utc};
 use rusqlite::OptionalExtension;
 use rusqlite::params;
@@ -220,6 +223,21 @@ pub async fn emit_must_attempt(
             "must-attempt emission: required attribute missing"
         );
         return MustAttemptOutcome::Failed;
+    }
+    // Unlike a missing required *attribute* above, a missing required
+    // actor or target does not refuse the row: it only logs and
+    // continues, so the row -- gap and all -- still reaches the log.
+    if matches!(descriptor.actor, ActorRequirement::Required) && actor.is_none() {
+        tracing::error!(
+            event = descriptor.name,
+            "must-attempt emission: required actor missing"
+        );
+    }
+    if matches!(descriptor.target, TargetRequirement::Required) && target.is_none() {
+        tracing::error!(
+            event = descriptor.name,
+            "must-attempt emission: required target missing"
+        );
     }
     let row = AuditLogRow {
         at,
