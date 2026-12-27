@@ -1193,7 +1193,7 @@ historical record, not evidence.
 
 | RFC | Work item |
 |---|---|
-| [104](../rfcs/proposed/104-audit-event-labels.md) | Audit event labels shown, and bound to the registered events |
+| [104](../rfcs/accepted/104-audit-event-labels.md) | Audit event labels shown, and bound to the registered events |
 | [105](../rfcs/done/105-audit-note-escaping.md) | Audit notes: escape attribute values |
 | [106](../rfcs/done/106-backup-restore-hardening.md) | Backup restore fails closed |
 | [107](../rfcs/done/107-cli-help-completeness.md) **(Accepted 2026-10-18)** | `sui-id --help` names every subcommand the binary accepts |

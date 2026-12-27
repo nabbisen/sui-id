@@ -1,12 +1,16 @@
 # RFC 104 — Audit event labels shown, and bound to the registered events
 
-**Status.** Proposed
+**Status.** Accepted
+**Accepted on.** 2026-12-28
+**Approved by.** `@nabbisen`, 2026-12-28: *"Yes. Accepted. Verify carefully it matches my fundamental philosophy."*
+**Amended.** 2026-12-28, by the architect, in that check: D1's wording rule names both readers, D3 gains the *Done or Refused* declaration, and D5's exclusion happens in the query. Each makes an accepted sentence true ([record](../handoffs/104-audit-event-labels/design-review-2026-12-28.md)).
 **Security review.** Required
 **Design prerequisites.** None.
 **Implementation prerequisites.** This RFC Accepted.
 **Closure prerequisites.** Every registered event has a label in every locale in `Locale::ALL` and a declared outcome and target kind, and a test fails when one is missing; no page shows a refusal or a failure as a success, for new rows or old; no note reaches a person's own page; each rule in §D1 to §D9 is held by a test that a planted fault makes fail.
 **Tracks.** Audit legibility.
 **Touches.** `crates/sui-id-store/src/registry.rs`, `crates/sui-id-store/src/commands.rs`, `crates/sui-id-store/src/repos/audit.rs`, `crates/sui-id-core/src/events.rs`, `crates/sui-id-i18n/`, the audit, dashboard, user detail and account overview pages, `contracts/audit-coverage-matrix.md`, `docs/ui-ux-contracts.md`, `docs/src/reference/audit-events.md`.
+**Independent design review.** [Design review record, 2026-12-28](../handoffs/104-audit-event-labels/design-review-2026-12-28.md). By `@nabbisen`, who did not author this RFC.
 **Accountable owner and approver.** `@nabbisen`.
 **RFC author / architect.** High-capability model, requirements-architect role.
 **Handoff.** [`../handoffs/104-audit-event-labels/README.md`](../handoffs/104-audit-event-labels/README.md)
@@ -40,11 +44,13 @@ Measured on the released `0.101.0`; the scope's §1 has the page.
 | `auth.login.failure` | Sign-in | Refused |
 | `auth.lockout` | Sign-in; account now locked | Refused |
 | `auth.mfa.failure` | Second sign-in step | Refused |
-| `auth.refresh.theft_detected` | Reuse of an old refresh token; app signed out | Refused |
+| `auth.refresh.theft_detected` | Reuse of an old app sign-in; app signed out | Refused |
 | `auth.password.reset_email_failed` | Sending a password reset email | Failed |
 | `user.disable` | User disabled | Done |
 
-  The handoff lists the pair for every event, for review as text before it is built.
+- **An event that a person can see on their own page is worded for that person**, and an administrator reads the same words. "Refresh token" is not one of them. An event that only administrators see uses the words of the console's own pages.
+
+  The [handoff](../handoffs/104-audit-event-labels/README.md) lists the pair for every event.
 - A test binds the labels to the registered and retired events, both ways, and to the *Label* column of `audit-events.md`.
 
 ### D2. Three outcomes
@@ -59,9 +65,9 @@ Measured on the released `0.101.0`; the scope's §1 has the page.
 
 ### D3. The event decides its outcome, once
 
-Each event declares, where it is registered, that it is always *Done*, always *Refused*, always *Failed*, or *as recorded*. The declaration has no default, so a new event cannot be added without one. A writer of an *always* event cannot record another outcome.
+Each event declares, where it is registered, that it is always *Done*, always *Refused*, always *Failed*, or *Done or Refused*. (`token.introspect` declares its two answers.) The declaration has no default, so a new event cannot be added without one. A writer of an *always* event cannot record another outcome.
 
-The pages take the outcome of an *always* event from the declaration, and of the others from the row. So a wrong password recorded by an older release also reads *Refused*. `fail`, `error` and `failure` in old rows read *Failed*. **No old row is changed:** the chain covers it.
+The pages take the outcome of an *always* event from the declaration, and of the others from the row, where anything but `ok` reads *Refused*. So a wrong password recorded by an older release also reads *Refused*, and so does an e-mail change that an older release refused and recorded as `failure`. **No old row is changed:** the chain covers it.
 
 **One exception is deliberate, and stays.** An e-mail change to an address that another account holds is recorded as `ok`, so that the person asking cannot learn that the address is taken. Its note tells the administrator.
 
@@ -80,7 +86,7 @@ The CHANGELOG and the upgrade notes carry this table, and say that a tool counti
 
 - Each event declares what its target is: an account, an app, a provider, a signing key, or something else. Only then is an identifier looked up. The identifier stays on the page, and copyable.
 - The name shown is the current one. A deleted account shows its name and the word *deleted*. An identifier that finds nothing is shown as it is.
-- **A name that someone typed is shown as typed text, never as an account.** For a sign-in refused before any credential check, the target is whatever was typed. Measured: typing an account's identifier as the user name makes a row that looks like that account's own, and it appears on that person's page. Both stop. The counted refusal carries `count=` in its note and the other does not, which also tells old rows apart.
+- **A name that someone typed is shown as typed text, never as an account.** For a sign-in refused before any credential check, the target is whatever was typed. Measured: typing an account's identifier as the user name makes a row that looks like that account's own, and it appears on that person's page. Both stop. The person's page leaves such rows out in its query, before its limit of ten, so that they cannot push real ones off. The counted refusal carries `count=` in its note and the other does not, which also tells old rows apart.
 
 ### D6. The note is shown to administrators and auditors only
 

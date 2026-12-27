@@ -118,7 +118,7 @@ the move. The paths below are current.
 
 | RFC | Title | Handoff |
 |---|---|---|
-| 104 | [Audit event labels shown, and bound to the registered events](./proposed/104-audit-event-labels.md) | [104-audit-event-labels](./handoffs/104-audit-event-labels/README.md) |
+| 104 | [Audit event labels shown, and bound to the registered events](./accepted/104-audit-event-labels.md) **(Accepted 2026-12-28)** | [104-audit-event-labels](./handoffs/104-audit-event-labels/README.md) |
 | 106 | [Backup restore fails closed](./done/106-backup-restore-hardening.md) **(Implemented, v0.101.0)** | [106-backup-restore-hardening](./handoffs/106-backup-restore-hardening/README.md) |
 | 107 | [`sui-id --help` names every subcommand the binary accepts](./done/107-cli-help-completeness.md) **(Implemented, v0.93.0)** | [107-cli-help-completeness](./handoffs/107-cli-help-completeness/README.md) |
 | 108 | [Every control sui-id offers can succeed](./done/108-client-confirm-screens.md) **(Implemented, v0.101.0)** | [108-client-confirm-screens](./handoffs/108-client-confirm-screens/README.md) |

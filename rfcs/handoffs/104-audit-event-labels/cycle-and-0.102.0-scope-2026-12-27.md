@@ -1,6 +1,6 @@
 # `0.102.0`: proposed scope
 
-**Status.** **Accepted** 2026-12-28 by `@nabbisen`, both questions as recommended: *"Yes. Accepted. Verify carefully each of them matches my fundamental philosophy."* The verification is §7. Stage 1 waits for RFC 104's rewritten text to be accepted.
+**Status.** **Accepted** 2026-12-28 by `@nabbisen`, both questions as recommended: *"Yes. Accepted. Verify carefully each of them matches my fundamental philosophy."* The verification is §7. RFC 104's rewritten text was accepted the same day; stage 1 is [dispatched](README.md).
 
 **In one sentence:** whoever opens the audit log can tell what happened, to whom, and whether it failed.
 
@@ -20,7 +20,7 @@ Measured on the released `0.101.0`, with `sui-id dev`: one wrong password, one s
 2. **One event has two outcomes.** The same `auth.login.failure` is *denied* for a name that does not exist and *ok* for one that does.
 3. **Nobody is named.** Actor and target are 36-character identifiers. The dashboard's card names an actor, but for a lockout it shows *ok* and no name: it says that someone was locked out, and not who.
 4. **The reason is missing.** The operator's guide says that the row's note tells why a sign-in failed. The page has no note. Only the CSV export has it.
-5. **Every action is a code, in every language.** Of 102 registered events, 22 have a translated label, and no page shows one. Six more labels name events that this release does not write. *(Corrected 2026-12-28: this said 105, and that the six do not exist. Three are retired events, which older logs still hold.)*
+5. **Every action is a code, in every language.** Of 106 registered events, 22 have a translated label, and no page shows one. Six more labels name events that this release does not write. *(Corrected 2026-12-28: this said 105, then 102, which is the number one gate compares; and that the six do not exist. Three are retired events, which older logs still hold.)*
 6. **An ordinary user reads the same codes** on their own account page: `auth.login.success`, `user.create`.
 
 **What it costs.** An administrator who suspects that someone is guessing passwords opens this page and sees a column of green. The events themselves are recorded, in order and protected by the chain. What fails is telling a person what they mean. It lets nobody do what they should not, so it can be written here.
@@ -80,7 +80,7 @@ B is what the event matrix already promises. A would leave the contradiction in 
 
 ## §7: verified against both principles, 2026-12-28
 
-Each item was followed to the last person who reads the result, on the released `0.101.0` and in its code. The aim of each stands. Built as written here, five details would have harmed someone, and the [rewritten RFC 104](../../proposed/104-audit-event-labels.md) corrects them.
+Each item was followed to the last person who reads the result, on the released `0.101.0` and in its code. The aim of each stands. Built as written here, five details would have harmed someone, and the [rewritten RFC 104](../../accepted/104-audit-event-labels.md) corrects them.
 
 | Item | As written here | What following it showed | Now |
 |---|---|---|---|
