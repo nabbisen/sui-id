@@ -91,7 +91,11 @@ async fn register_a_127_0_0_1_issuer_shows_ineligible_and_the_start_route_refuse
         "an ineligible origin must not offer the register control"
     );
     assert!(
-        body.contains(sui_id_i18n::Locale::default().strings().me_passkey_origin_warning),
+        body.contains(
+            sui_id_i18n::Locale::default()
+                .strings()
+                .me_passkey_origin_warning
+        ),
         "an ineligible origin must say why"
     );
 
@@ -144,7 +148,11 @@ async fn register_on_a_host_name_issuer_offers_the_form_with_no_warning() {
         "a host-name origin must offer the register control"
     );
     assert!(
-        !body.contains(sui_id_i18n::Locale::default().strings().me_passkey_origin_warning),
+        !body.contains(
+            sui_id_i18n::Locale::default()
+                .strings()
+                .me_passkey_origin_warning
+        ),
         "a host-name origin must give no reason, since there is nothing to warn about"
     );
 }

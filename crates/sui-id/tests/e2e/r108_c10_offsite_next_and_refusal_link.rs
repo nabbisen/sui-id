@@ -210,11 +210,15 @@ async fn the_same_words_before_and_after_a_wrong_password() {
 
     let mut bad = vec![];
     for next in ["", "/me/security", "/admin", app.as_str()] {
-        let before = get_login_page(&state, &format!("/admin/login?next={}", urlencode(next))).await;
+        let before =
+            get_login_page(&state, &format!("/admin/login?next={}", urlencode(next))).await;
         let after = post_login_with_password(&state, username, "wrong-wrong-wrong", next).await;
         let (a, b) = (lede_without_alert(&before), lede_without_alert(&after.body));
         if a != b {
-            bad.push(format!("next={next}\n  before: {a}\n  after {}: {b}", after.status));
+            bad.push(format!(
+                "next={next}\n  before: {a}\n  after {}: {b}",
+                after.status
+            ));
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));

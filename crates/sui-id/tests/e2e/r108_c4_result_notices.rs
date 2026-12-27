@@ -30,7 +30,9 @@ async fn overview(state: &AppState, session: &str, query: &str) -> String {
 async fn an_unknown_msg_shows_nothing_but_the_recognised_one_shows_its_notice() {
     let state = test_app();
     let s = complete_setup_and_login(&state).await;
-    let t = sui_id_i18n::Locale::default().strings().me_overview_password_changed_notice;
+    let t = sui_id_i18n::Locale::default()
+        .strings()
+        .me_overview_password_changed_notice;
 
     assert!(
         overview(&state, &s, "?msg=password_changed")

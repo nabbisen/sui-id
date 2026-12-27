@@ -186,7 +186,10 @@ async fn no_confirmation_token_changes_nothing() {
         )
         .await;
         let after_events = text(&state, "SELECT COUNT(*) FROM audit_log".into()).await;
-        if r.status != StatusCode::BAD_REQUEST || after_row != before_row || after_events != before_events {
+        if r.status != StatusCode::BAD_REQUEST
+            || after_row != before_row
+            || after_events != before_events
+        {
             bad.push(format!(
                 "{path}{extra}: status={} row {before_row}->{after_row} events {before_events}->{after_events}",
                 r.status

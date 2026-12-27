@@ -124,7 +124,11 @@ async fn password_login(state: &AppState, username: &str, password: &str) -> (St
         )
         .await
         .expect("login");
-    assert_eq!(resp.status(), StatusCode::SEE_OTHER, "{username}: direct sign-in");
+    assert_eq!(
+        resp.status(),
+        StatusCode::SEE_OTHER,
+        "{username}: direct sign-in"
+    );
     let location = resp
         .headers()
         .get(header::LOCATION)
@@ -187,7 +191,10 @@ async fn an_auditor_by_password_lands_on_the_console_both_ways() {
         .expect("demote to auditor");
 
     let (session, login_location) = password_login(&state, "r10-aud", PW).await;
-    assert_eq!(login_location, "/admin", "the sign-in response's own redirect");
+    assert_eq!(
+        login_location, "/admin",
+        "the sign-in response's own redirect"
+    );
     assert_eq!(location_at(&state, Some(&session), "/").await, "/admin");
     assert_eq!(
         location_at(&state, Some(&session), "/admin/login").await,
@@ -223,7 +230,10 @@ async fn an_ordinary_user_opening_the_login_page_while_signed_in_lands_on_their_
     .expect("create user");
 
     let (session, login_location) = password_login(&state, "r10-user", PW).await;
-    assert_eq!(login_location, "/me/security", "the sign-in response's own redirect");
+    assert_eq!(
+        login_location, "/me/security",
+        "the sign-in response's own redirect"
+    );
     assert_eq!(
         location_at(&state, Some(&session), "/admin/login").await,
         "/me/security"
@@ -241,12 +251,7 @@ async fn a_directory_account_by_password_lands_on_its_own_account() {
     let mut users = std::collections::HashMap::new();
     users.insert(
         "r10-dir".to_owned(),
-        (
-            PW.to_owned(),
-            "r10-dir-stable-id".to_owned(),
-            None,
-            None,
-        ),
+        (PW.to_owned(), "r10-dir-stable-id".to_owned(), None, None),
     );
     state.user_sources = vec![std::sync::Arc::new(
         sui_id_store::user_source::InMemoryUserSource {
@@ -256,6 +261,12 @@ async fn a_directory_account_by_password_lands_on_its_own_account() {
     )];
 
     let (session, login_location) = password_login(&state, "r10-dir", PW).await;
-    assert_eq!(login_location, "/me/security", "the sign-in response's own redirect");
-    assert_eq!(location_at(&state, Some(&session), "/").await, "/me/security");
+    assert_eq!(
+        login_location, "/me/security",
+        "the sign-in response's own redirect"
+    );
+    assert_eq!(
+        location_at(&state, Some(&session), "/").await,
+        "/me/security"
+    );
 }

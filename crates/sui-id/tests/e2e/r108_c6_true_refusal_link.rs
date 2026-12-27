@@ -53,12 +53,18 @@ async fn sign_in(state: &AppState, username: &str) -> String {
                 .method(Method::POST)
                 .uri("/admin/login")
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from(format!("username={username}&password={PASSWORD}")))
+                .body(Body::from(format!(
+                    "username={username}&password={PASSWORD}"
+                )))
                 .expect("req"),
         )
         .await
         .expect("login");
-    assert_eq!(resp.status(), StatusCode::SEE_OTHER, "{username}: expected a direct sign-in");
+    assert_eq!(
+        resp.status(),
+        StatusCode::SEE_OTHER,
+        "{username}: expected a direct sign-in"
+    );
     extract_set_cookie(resp.headers(), "sui_id_session").expect("session cookie")
 }
 
@@ -87,7 +93,9 @@ async fn get(state: &AppState, uri: &str, session: &str) -> (StatusCode, Option<
 /// `href="..." class="button secondary"` on the 403 page -- the one
 /// link that page has.
 fn back_home_href(body: &str) -> String {
-    let i = body.find("class=\"button secondary\"").expect("back-home link");
+    let i = body
+        .find("class=\"button secondary\"")
+        .expect("back-home link");
     let a = body[..i].rfind("<a").expect("<a before the class");
     let tag = &body[a..a + body[a..].find('>').unwrap()];
     let k = " href=\"";
