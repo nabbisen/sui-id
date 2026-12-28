@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The audit log, the user detail page, and the dashboard's recent-events card show a
   human-readable label beside every event's code**, in your language, and name the account or app
-  an event concerns — including when it has been deleted since
+  an event concerns, and who acted — including when either has been deleted since
   ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
 
 ### Changed
@@ -40,13 +40,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`auth.password.changed_self` now carries `hibp=warned` or `hibp=unavailable`** when a breach
   check applied, the same note `auth.password.reset_completed` already carries
   ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
+- **A session's sign-in method is described in your language everywhere, not in raw English
+  words** — `0.101.0` showed `fed` or `password + TOTP` on some pages. A session that signed in
+  through a directory (LDAP) password is now also described as a directory sign-in whether or not
+  it went on to add a second factor; previously, adding one made it read as a plain password
+  sign-in instead
+  ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
+- **Every "Client" label and several related strings now say "App"**, in all three locales,
+  matching the console's own page; the Japanese and Simplified Chinese federation-provider,
+  two-step, and identity-provider labels now match their own pages' wording too
+  ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
 
 ### Fixed
 
-- **A session that signed in through a directory (LDAP) password and then added a second factor
-  read as a plain password sign-in**, on `/me/security/sessions` and wherever else a session's
-  method is described — it now reads as a directory sign-in, the same as one with no second
-  factor.
+- **Typing an account's own identifier as the username on a failed sign-in could make that
+  attempt appear on the account's own activity page**, as if it were the account's own row,
+  repeatable by anyone who knew the identifier
+  ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
+- **The audit log's *Next* link could lead to an empty page with no way back**, on the exact last
+  page, or under a filter or a `before`/`after` link that matched nothing. Both now say so
+  (*No audit events match.*) rather than claiming there had never been any, and *Next*/*Previous*
+  are offered only when a row actually exists in that direction
+  ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
 
 ## [0.101.0] — 2026-12-27
 
