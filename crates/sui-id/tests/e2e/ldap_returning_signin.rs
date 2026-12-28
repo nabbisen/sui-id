@@ -758,3 +758,51 @@ async fn a_directory_sign_in_with_a_second_factor_still_names_the_directory() {
          plain local password: {table_body}"
     );
 }
+
+/// RFC 104 fix round 2, item 2: the admin user-detail page's own
+/// `auth_methods.is_empty()` branch (pre-migration semantics: an empty
+/// list still reads as a single base credential) hardcoded the password
+/// word directly, bypassing `describe_auth_methods` and the account's
+/// own `source` entirely -- so a directory account with an empty-list
+/// (pre-migration) session read as a local one on this page, even
+/// though a non-empty list already read correctly here.
+#[tokio::test]
+async fn an_empty_methods_list_on_the_user_detail_page_still_names_the_directory() {
+    let mut state = test_app();
+    let admin_session = complete_setup_and_login(&state).await;
+    state.user_sources = vec![Arc::new(directory(&[("bob", BOB_ID)]))];
+    login(&state, "bob", BOB_PW).await;
+    let bob = user(&state, "bob").await;
+    exec(
+        &state,
+        format!(
+            "UPDATE sessions SET auth_methods = '[]' WHERE user_id = '{}'",
+            bob.id
+        ),
+    )
+    .await;
+
+    let resp = get_as_resp(&state, &format!("/admin/users/{}", bob.id), &admin_session).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).into_owned();
+    // The user-detail page's own first table (TOTP/passkeys) has a
+    // `<tbody>` of its own before the sessions table's -- the sessions
+    // table's row content is after the *second* `<tbody>`, not the first.
+    let table_body = body
+        .split("<tbody>")
+        .nth(2)
+        .and_then(|rest| rest.split("</tbody>").next())
+        .expect("a sessions table body");
+
+    let t = sui_id_i18n::Locale::default().strings();
+    assert!(
+        table_body.contains(t.auth_method_directory),
+        "an empty methods list on a directory account must still read as \
+         a directory sign-in: {table_body}"
+    );
+    assert!(
+        !table_body.contains(t.auth_method_password),
+        "an empty methods list on a directory account must not read as a \
+         plain local password: {table_body}"
+    );
+}
