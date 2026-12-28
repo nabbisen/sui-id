@@ -198,6 +198,20 @@ pub struct Strings {
     pub outcome_active: &'static str,
     pub outcome_inactive: &'static str,
 
+    // ---- A session's sign-in method (RFC 104 §5c) ----
+    // One source of truth for the factor words a session list shows,
+    // previously English-only and, for `Fed`, undifferentiated between
+    // a directory sign-in and one through an identity provider (both
+    // set `AuthMethod::Fed` -- see its own doc comment). Which one it
+    // was is told apart by `authenticated_by`, not stored twice.
+    // See `sui_id::http::handlers::describe_auth_methods`.
+    pub auth_method_password: &'static str,
+    pub auth_method_totp: &'static str,
+    pub auth_method_recovery_code: &'static str,
+    pub auth_method_passkey: &'static str,
+    pub auth_method_directory: &'static str,
+    pub auth_method_identity_provider: &'static str,
+
     // ---- Empty placeholders (RFC 052) ----
     // For rendering "no value" / "any" / "fallback" cells consistently.
     // The em-dash `empty_dash` replaces the ASCII `-` previously used,

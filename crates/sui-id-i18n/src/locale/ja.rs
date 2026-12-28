@@ -145,6 +145,13 @@ pub static STRINGS_JA: Strings = Strings {
     outcome_active: "有効",
     outcome_inactive: "無効",
 
+    auth_method_password: "パスワード",
+    auth_method_totp: "認証アプリ",
+    auth_method_recovery_code: "リカバリーコード",
+    auth_method_passkey: "パスキー",
+    auth_method_directory: "ディレクトリ",
+    auth_method_identity_provider: "IDプロバイダー",
+
     // Empty placeholders (RFC 052)
     empty_dash: "—",
     empty_any: "（すべて）",

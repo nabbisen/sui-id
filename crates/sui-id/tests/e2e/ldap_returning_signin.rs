@@ -687,3 +687,30 @@ async fn session_length_directory_and_second_factor() {
     )
     .await;
 }
+
+/// RFC 104 §5c: a directory sign-in sets `auth_methods = [Fed]`, the same
+/// shape a genuine upstream identity provider sets -- `AuthMethod::Fed`'s
+/// own doc comment says both paths set it. `authenticated_by` is the only
+/// place the two are told apart (`Credential` for a directory password
+/// sui-id itself checked, same as `admin/auth.rs`'s own comment on this
+/// exact row), and the sessions page must read that, not show the raw
+/// method name or call every `Fed` session "identity provider".
+#[tokio::test]
+async fn a_directory_sign_in_names_the_directory_not_an_identity_provider() {
+    let (state, _calls) = app_with(&[("bob", BOB_ID)]).await;
+    let session = login(&state, "bob", BOB_PW).await.session.expect("s");
+
+    let resp = get_as_resp(&state, "/me/security/sessions", &session).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).into_owned();
+
+    let t = sui_id_i18n::Locale::default().strings();
+    assert!(
+        body.contains(t.auth_method_directory),
+        "a directory sign-in must be named as one: {body}"
+    );
+    assert!(
+        !body.contains(t.auth_method_identity_provider),
+        "a directory sign-in is not an identity provider: {body}"
+    );
+}

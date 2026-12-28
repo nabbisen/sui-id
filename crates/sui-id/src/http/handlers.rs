@@ -49,6 +49,10 @@ pub mod verify_email;
 #[path = "handlers/secret_forms_tests.rs"]
 mod secret_forms_tests;
 
+#[cfg(test)]
+#[path = "handlers/describe_auth_methods_tests.rs"]
+mod describe_auth_methods_tests;
+
 /// Cookie name for the in-flight WebAuthn ceremony id (used by both
 /// registration and authentication challenges). HttpOnly because the
 /// browser-side JS only needs the JSON challenge body, not the id.
@@ -1347,6 +1351,40 @@ pub fn username_conflict_refusal(
         }
         _ => None,
     }
+}
+
+/// A session's auth factors, named in the reader's language (RFC 104
+/// §5c). `AuthMethod::Fed` is set by both a directory (LDAP) sign-in and
+/// one through an upstream identity provider — its own doc comment says
+/// so — so the two are told apart here by `authenticated_by`, the only
+/// place the distinction is actually recorded; the method itself is
+/// never rewritten. Used by the sessions tab and the admin user-detail
+/// page; callers decide what an empty list (a pre-migration session)
+/// shows, since the two pages chose different fallbacks before this was
+/// shared and neither choice is this function's to make.
+pub(crate) fn describe_auth_methods(
+    t: &'static sui_id_i18n::Strings,
+    methods: &[sui_id_shared::AuthMethod],
+    authenticated_by: sui_id_store::models::SignInTimeSource,
+) -> String {
+    use sui_id_shared::AuthMethod;
+    use sui_id_store::models::SignInTimeSource;
+    methods
+        .iter()
+        .map(|m| match m {
+            AuthMethod::Pwd => t.auth_method_password,
+            AuthMethod::Totp => t.auth_method_totp,
+            AuthMethod::RecoveryCode => t.auth_method_recovery_code,
+            AuthMethod::Webauthn => t.auth_method_passkey,
+            AuthMethod::Fed => match authenticated_by {
+                SignInTimeSource::Credential => t.auth_method_directory,
+                SignInTimeSource::ProviderConfirmed
+                | SignInTimeSource::ProviderReported
+                | SignInTimeSource::ProviderUnreported => t.auth_method_identity_provider,
+            },
+        })
+        .collect::<Vec<_>>()
+        .join(" + ")
 }
 
 /// Verify the audit-log chain's most recent `limit` rows and return the
