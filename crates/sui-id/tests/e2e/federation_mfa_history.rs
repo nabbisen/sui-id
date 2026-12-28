@@ -81,9 +81,18 @@ async fn a_rejected_federated_second_factor_appears_on_the_accounts_own_page() {
     let rejected_row = body
         .split("<tr>")
         .find(|row| row.contains(label) && row.contains(t.outcome_refused));
+    let rejected_row = rejected_row.unwrap_or_else(|| {
+        panic!(
+            "the earlier wrong attempt must be on this account's own page, \
+             labelled and marked Refused: {body}"
+        )
+    });
+    // RFC 104 D7, fix round 1 evidence item 7: the row's own code must
+    // never sit beside its label -- the comment above already claimed
+    // this, but nothing checked it, so a regression that put the raw
+    // code back on the page would still pass.
     assert!(
-        rejected_row.is_some(),
-        "the earlier wrong attempt must be on this account's own page, \
-         labelled and marked Refused: {body}"
+        !rejected_row.contains("auth.federation.mfa_rejected"),
+        "the row must show the label only, never the event's own code: {rejected_row}"
     );
 }

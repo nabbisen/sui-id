@@ -44,6 +44,31 @@ fn retired_event_names() -> BTreeSet<String> {
         .collect()
 }
 
+/// Every name `Strings::audit_event_label`'s own match handles, read from
+/// `crates/sui-id-i18n/src/strings.rs`'s source text rather than tried one
+/// by one -- fix round 1 evidence item 4: a hand-picked probe list (four
+/// names, in `a_name_dropped_from_both_lists_has_no_label` below) proves
+/// those four have no label, never that *no* name outside the live and
+/// retired lists does. This reads the match's own arms, the one place
+/// that set is actually declared.
+fn match_arm_names() -> BTreeSet<String> {
+    let path = repo_root().join("crates/sui-id-i18n/src/strings.rs");
+    let text = std::fs::read_to_string(&path).expect("read strings.rs");
+    let start = text
+        .find("pub fn audit_event_label")
+        .expect("audit_event_label exists");
+    let body = &text[start..];
+    let end = body.find("_ => return None,").expect("a catch-all arm");
+    body[..end]
+        .lines()
+        .filter_map(|line| {
+            let rest = line.trim().strip_prefix('"')?;
+            let (name, _) = rest.split_once('"')?;
+            Some(name.to_owned())
+        })
+        .collect()
+}
+
 /// `name -> English label` from every `| \`name\` | label | ... |` row in
 /// `docs/src/reference/audit-events.md`'s own tables -- the same text this
 /// test requires `Locale::En.strings().audit_event_label(name)` to equal.
@@ -165,4 +190,26 @@ fn a_name_dropped_from_both_lists_has_no_label() {
             );
         }
     }
+}
+
+/// Evidence item 4, closed exhaustively rather than by four probes:
+/// `audit_event_label`'s match handles exactly the live names plus the
+/// retired names, no more and no fewer. A stale arm for any name outside
+/// that union -- not just the four `a_name_dropped_from_both_lists_has_
+/// no_label` happens to try -- fails this.
+#[test]
+fn the_labels_match_handles_exactly_the_live_and_retired_names() {
+    let mut expected = matrix_event_names();
+    expected.extend(retired_event_names());
+    let actual = match_arm_names();
+    let extra: Vec<_> = actual.difference(&expected).collect();
+    let missing: Vec<_> = expected.difference(&actual).collect();
+    assert!(
+        extra.is_empty(),
+        "audit_event_label handles a name in neither list: {extra:?}"
+    );
+    assert!(
+        missing.is_empty(),
+        "audit_event_label has no arm for a live or retired name: {missing:?}"
+    );
 }
