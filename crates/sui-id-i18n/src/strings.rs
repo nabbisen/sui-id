@@ -887,38 +887,124 @@ pub struct Strings {
     pub audit_col_note: &'static str,
     // ---- Settings tab (RFC 023 renames "Other" → "Advanced") ----
 
-    // ---- Audit event labels (RFC 002 § D) ----
-    // The following audit_event_* keys are defined for future localisation
-    // of the audit-log display page (action name → human-readable label).
-    // They are not yet used by any renderer but are kept as planned copy.
+    // ---- Audit event labels (RFC 104 D1) ----
+    // One field per live or retired event name (`registry::event_meaning`'s
+    // own two closed lists), bound to both by
+    // `tests::every_registered_and_retired_event_has_a_label_in_every_locale`.
     pub audit_event_auth_login_success: &'static str,
     pub audit_event_auth_login_failure: &'static str,
-    pub audit_event_auth_login_locked: &'static str,
-    pub audit_event_auth_login_mfa_required: &'static str,
-    pub audit_event_auth_logout: &'static str,
+    pub audit_event_auth_lockout: &'static str,
+    pub audit_event_auth_login_password_ok_mfa_required: &'static str,
     pub audit_event_auth_mfa_success: &'static str,
     pub audit_event_auth_mfa_failure: &'static str,
+    pub audit_event_auth_mfa_lockout: &'static str,
     pub audit_event_auth_password_changed_self: &'static str,
     pub audit_event_auth_password_reset_requested: &'static str,
     pub audit_event_auth_password_reset_email_sent: &'static str,
     pub audit_event_auth_password_reset_email_failed: &'static str,
     pub audit_event_auth_password_reset_throttled: &'static str,
     pub audit_event_auth_password_reset_completed: &'static str,
+    pub audit_event_auth_email_verification_requested: &'static str,
+    pub audit_event_auth_email_verification_email_sent: &'static str,
+    pub audit_event_auth_email_verification_email_failed: &'static str,
+    pub audit_event_auth_email_verified: &'static str,
+    pub audit_event_auth_email_change_requested: &'static str,
+    pub audit_event_auth_email_change_email_sent: &'static str,
+    pub audit_event_auth_email_change_email_failed: &'static str,
+    pub audit_event_auth_email_change_notice_sent: &'static str,
+    pub audit_event_auth_email_change_notice_failed: &'static str,
+    pub audit_event_auth_email_changed: &'static str,
+    pub audit_event_auth_email_change_cancelled: &'static str,
+    pub audit_event_auth_refresh_rotated: &'static str,
     pub audit_event_auth_refresh_theft_detected: &'static str,
     pub audit_event_auth_session_revoked: &'static str,
-    pub audit_event_auth_sessions_bulk_revoke_self: &'static str,
+    pub audit_event_auth_sessions_revoked: &'static str,
+    pub audit_event_auth_consent_granted: &'static str,
+    pub audit_event_auth_consent_revoked: &'static str,
+    pub audit_event_auth_mfa_factor_added: &'static str,
+    pub audit_event_auth_mfa_factor_removed: &'static str,
+    pub audit_event_auth_mfa_factor_renamed: &'static str,
+    pub audit_event_auth_step_up_success: &'static str,
+    pub audit_event_auth_step_up_failure: &'static str,
+    pub audit_event_auth_step_up_session_revoked: &'static str,
+    pub audit_event_auth_step_up_federated_refused: &'static str,
+    pub audit_event_auth_federation_signin_success: &'static str,
+    pub audit_event_auth_federation_provisioned: &'static str,
+    pub audit_event_auth_federation_mfa_required: &'static str,
+    pub audit_event_auth_federation_mfa_success: &'static str,
+    pub audit_event_auth_federation_mfa_rejected: &'static str,
+    pub audit_event_auth_federation_mfa_exhausted: &'static str,
+    pub audit_event_auth_federation_mfa_invalidated: &'static str,
+    pub audit_event_auth_federation_signin_denied: &'static str,
+    pub audit_event_auth_federation_signin_upstream_failure: &'static str,
+    pub audit_event_auth_federation_takeover_blocked: &'static str,
+    pub audit_event_auth_federation_link_required: &'static str,
     pub audit_event_auth_smtp_config_changed: &'static str,
+    pub audit_event_auth_tokens_ended_at_upgrade: &'static str,
     pub audit_event_user_create: &'static str,
+    pub audit_event_user_disable: &'static str,
+    pub audit_event_user_enable: &'static str,
     pub audit_event_user_delete: &'static str,
-    pub audit_event_user_reset_password: &'static str,
+    pub audit_event_user_role_change: &'static str,
+    pub audit_event_user_display_name_change: &'static str,
+    pub audit_event_user_language_change: &'static str,
+    pub audit_event_user_username_change: &'static str,
+    pub audit_event_user_username_release: &'static str,
+    pub audit_event_user_email_change_requested: &'static str,
+    pub audit_event_user_email_change_cancelled: &'static str,
+    pub audit_event_user_recovery_link_issued: &'static str,
+    pub audit_event_mfa_admin_reset: &'static str,
     pub audit_event_admin_user_unlock: &'static str,
     pub audit_event_client_create: &'static str,
     pub audit_event_client_update: &'static str,
+    pub audit_event_client_update_form: &'static str,
+    pub audit_event_client_disable: &'static str,
+    pub audit_event_client_enable: &'static str,
     pub audit_event_client_delete: &'static str,
+    pub audit_event_client_rotate_secret: &'static str,
+    pub audit_event_client_dev_secret_set: &'static str,
+    pub audit_event_client_app_identity_changed: &'static str,
+    pub audit_event_client_scope_list_made_explicit: &'static str,
+    pub audit_event_client_dynamic_register: &'static str,
+    pub audit_event_client_registration_token_created: &'static str,
+    pub audit_event_client_registration_token_revoked: &'static str,
     pub audit_event_signing_key_rotate: &'static str,
     pub audit_event_signing_key_delete: &'static str,
+    pub audit_event_admin_master_key_resealed: &'static str,
     pub audit_event_admin_master_key_rotated: &'static str,
+    pub audit_event_admin_master_key_backup_removed: &'static str,
+    pub audit_event_admin_master_key_backup_renewed: &'static str,
+    pub audit_event_admin_setup_completed: &'static str,
+    pub audit_event_settings_pending_change_created: &'static str,
+    pub audit_event_settings_pending_change_applied: &'static str,
+    pub audit_event_settings_pending_change_cancelled: &'static str,
+    pub audit_event_settings_pending_change_binding_failed: &'static str,
+    pub audit_event_settings_default_language_changed: &'static str,
+    pub audit_event_settings_hibp_mode_changed: &'static str,
+    pub audit_event_settings_idle_timeout_changed: &'static str,
+    pub audit_event_settings_max_sessions_changed: &'static str,
+    pub audit_event_settings_metrics_token_rotated: &'static str,
+    pub audit_event_settings_password_min_len_changed: &'static str,
+    pub audit_event_federation_provider_created: &'static str,
+    pub audit_event_federation_provider_policy_updated: &'static str,
+    pub audit_event_federation_provider_removed_from_configuration: &'static str,
+    pub audit_event_federation_provider_display_name_changed: &'static str,
+    pub audit_event_federation_provider_enabled: &'static str,
+    pub audit_event_federation_provider_disabled: &'static str,
+    pub audit_event_federation_provider_deleted: &'static str,
+    pub audit_event_federation_link_deleted: &'static str,
+    pub audit_event_audit_chain_verification_failed: &'static str,
+    pub audit_event_oauth2_exchange_code_user_revoked: &'static str,
+    pub audit_event_token_introspect: &'static str,
+    pub audit_event_token_revoke: &'static str,
+    pub audit_event_user_create_warned_hibp: &'static str,
+    pub audit_event_user_reset_password: &'static str,
+    pub audit_event_mfa_disable: &'static str,
+    pub audit_event_webauthn_credential_delete: &'static str,
     pub audit_event_setup_create_initial_admin: &'static str,
+    pub audit_event_federation_provider_allowed_origins_changed: &'static str,
+    pub audit_event_auth_sessions_bulk_revoke_self: &'static str,
+    pub audit_event_settings_first_run_opened: &'static str,
     // ---- Help, layer 2: on request (RFC 149 §3 / Q3 §1) ----
     /// The *Learn more* link's label, shared by every help block.
     pub help_learn_more: &'static str,
@@ -2006,4 +2092,164 @@ pub struct Strings {
     /// refusal page links to signing in for no particular destination
     /// instead, landing on the account's own page (RFC 108 §3, C10).
     pub login_own_account_link: &'static str,
+}
+
+impl Strings {
+    /// RFC 104 D1: the label for a registered or retired event's recorded
+    /// action name, in this locale. `None` for a name neither list knows --
+    /// never reached for a name `registry::event_meaning` resolves, since
+    /// `every_registered_and_retired_event_has_a_label_in_every_locale`
+    /// binds the two lists to this match, in both directions, for every
+    /// locale in `Locale::ALL`.
+    pub fn audit_event_label(&self, action: &str) -> Option<&'static str> {
+        Some(match action {
+            "auth.login.success" => self.audit_event_auth_login_success,
+            "auth.login.failure" => self.audit_event_auth_login_failure,
+            "auth.lockout" => self.audit_event_auth_lockout,
+            "auth.login.password_ok_mfa_required" => {
+                self.audit_event_auth_login_password_ok_mfa_required
+            }
+            "auth.mfa.success" => self.audit_event_auth_mfa_success,
+            "auth.mfa.failure" => self.audit_event_auth_mfa_failure,
+            "auth.mfa.lockout" => self.audit_event_auth_mfa_lockout,
+            "auth.password.changed_self" => self.audit_event_auth_password_changed_self,
+            "auth.password.reset_requested" => self.audit_event_auth_password_reset_requested,
+            "auth.password.reset_email_sent" => self.audit_event_auth_password_reset_email_sent,
+            "auth.password.reset_email_failed" => self.audit_event_auth_password_reset_email_failed,
+            "auth.password.reset_throttled" => self.audit_event_auth_password_reset_throttled,
+            "auth.password.reset_completed" => self.audit_event_auth_password_reset_completed,
+            "auth.email.verification_requested" => {
+                self.audit_event_auth_email_verification_requested
+            }
+            "auth.email.verification_email_sent" => {
+                self.audit_event_auth_email_verification_email_sent
+            }
+            "auth.email.verification_email_failed" => {
+                self.audit_event_auth_email_verification_email_failed
+            }
+            "auth.email.verified" => self.audit_event_auth_email_verified,
+            "auth.email.change_requested" => self.audit_event_auth_email_change_requested,
+            "auth.email.change_email_sent" => self.audit_event_auth_email_change_email_sent,
+            "auth.email.change_email_failed" => self.audit_event_auth_email_change_email_failed,
+            "auth.email.change_notice_sent" => self.audit_event_auth_email_change_notice_sent,
+            "auth.email.change_notice_failed" => self.audit_event_auth_email_change_notice_failed,
+            "auth.email.changed" => self.audit_event_auth_email_changed,
+            "auth.email.change_cancelled" => self.audit_event_auth_email_change_cancelled,
+            "auth.refresh.rotated" => self.audit_event_auth_refresh_rotated,
+            "auth.refresh.theft_detected" => self.audit_event_auth_refresh_theft_detected,
+            "auth.session.revoked" => self.audit_event_auth_session_revoked,
+            "auth.sessions.revoked" => self.audit_event_auth_sessions_revoked,
+            "auth.consent.granted" => self.audit_event_auth_consent_granted,
+            "auth.consent.revoked" => self.audit_event_auth_consent_revoked,
+            "auth.mfa.factor_added" => self.audit_event_auth_mfa_factor_added,
+            "auth.mfa.factor_removed" => self.audit_event_auth_mfa_factor_removed,
+            "auth.mfa.factor_renamed" => self.audit_event_auth_mfa_factor_renamed,
+            "auth.step_up.success" => self.audit_event_auth_step_up_success,
+            "auth.step_up.failure" => self.audit_event_auth_step_up_failure,
+            "auth.step_up.session_revoked" => self.audit_event_auth_step_up_session_revoked,
+            "auth.step_up.federated_refused" => self.audit_event_auth_step_up_federated_refused,
+            "auth.federation.signin.success" => self.audit_event_auth_federation_signin_success,
+            "auth.federation.provisioned" => self.audit_event_auth_federation_provisioned,
+            "auth.federation.mfa_required" => self.audit_event_auth_federation_mfa_required,
+            "auth.federation.mfa_success" => self.audit_event_auth_federation_mfa_success,
+            "auth.federation.mfa_rejected" => self.audit_event_auth_federation_mfa_rejected,
+            "auth.federation.mfa_exhausted" => self.audit_event_auth_federation_mfa_exhausted,
+            "auth.federation.mfa_invalidated" => self.audit_event_auth_federation_mfa_invalidated,
+            "auth.federation.signin.denied" => self.audit_event_auth_federation_signin_denied,
+            "auth.federation.signin.upstream_failure" => {
+                self.audit_event_auth_federation_signin_upstream_failure
+            }
+            "auth.federation.takeover_blocked" => self.audit_event_auth_federation_takeover_blocked,
+            "auth.federation.link_required" => self.audit_event_auth_federation_link_required,
+            "auth.smtp_config.changed" => self.audit_event_auth_smtp_config_changed,
+            "auth.tokens.ended_at_upgrade" => self.audit_event_auth_tokens_ended_at_upgrade,
+            "user.create" => self.audit_event_user_create,
+            "user.disable" => self.audit_event_user_disable,
+            "user.enable" => self.audit_event_user_enable,
+            "user.delete" => self.audit_event_user_delete,
+            "user.role_change" => self.audit_event_user_role_change,
+            "user.display_name_change" => self.audit_event_user_display_name_change,
+            "user.language_change" => self.audit_event_user_language_change,
+            "user.username_change" => self.audit_event_user_username_change,
+            "user.username_release" => self.audit_event_user_username_release,
+            "user.email_change_requested" => self.audit_event_user_email_change_requested,
+            "user.email_change_cancelled" => self.audit_event_user_email_change_cancelled,
+            "user.recovery_link.issued" => self.audit_event_user_recovery_link_issued,
+            "mfa.admin_reset" => self.audit_event_mfa_admin_reset,
+            "admin.user.unlock" => self.audit_event_admin_user_unlock,
+            "client.create" => self.audit_event_client_create,
+            "client.update" => self.audit_event_client_update,
+            "client.update_form" => self.audit_event_client_update_form,
+            "client.disable" => self.audit_event_client_disable,
+            "client.enable" => self.audit_event_client_enable,
+            "client.delete" => self.audit_event_client_delete,
+            "client.rotate_secret" => self.audit_event_client_rotate_secret,
+            "client.dev_secret_set" => self.audit_event_client_dev_secret_set,
+            "client.app_identity_changed" => self.audit_event_client_app_identity_changed,
+            "client.scope_list.made_explicit" => self.audit_event_client_scope_list_made_explicit,
+            "client.dynamic_register" => self.audit_event_client_dynamic_register,
+            "client.registration_token.created" => {
+                self.audit_event_client_registration_token_created
+            }
+            "client.registration_token.revoked" => {
+                self.audit_event_client_registration_token_revoked
+            }
+            "signing_key.rotate" => self.audit_event_signing_key_rotate,
+            "signing_key.delete" => self.audit_event_signing_key_delete,
+            "admin.master_key.resealed" => self.audit_event_admin_master_key_resealed,
+            "admin.master_key.rotated" => self.audit_event_admin_master_key_rotated,
+            "admin.master_key.backup_removed" => self.audit_event_admin_master_key_backup_removed,
+            "admin.master_key.backup_renewed" => self.audit_event_admin_master_key_backup_renewed,
+            "admin.setup.completed" => self.audit_event_admin_setup_completed,
+            "settings.pending_change.created" => self.audit_event_settings_pending_change_created,
+            "settings.pending_change.applied" => self.audit_event_settings_pending_change_applied,
+            "settings.pending_change.cancelled" => {
+                self.audit_event_settings_pending_change_cancelled
+            }
+            "settings.pending_change.binding_failed" => {
+                self.audit_event_settings_pending_change_binding_failed
+            }
+            "settings.default_language.changed" => {
+                self.audit_event_settings_default_language_changed
+            }
+            "settings.hibp_mode.changed" => self.audit_event_settings_hibp_mode_changed,
+            "settings.idle_timeout.changed" => self.audit_event_settings_idle_timeout_changed,
+            "settings.max_sessions.changed" => self.audit_event_settings_max_sessions_changed,
+            "settings.metrics_token.rotated" => self.audit_event_settings_metrics_token_rotated,
+            "settings.password_min_len.changed" => {
+                self.audit_event_settings_password_min_len_changed
+            }
+            "federation.provider.created" => self.audit_event_federation_provider_created,
+            "federation.provider.policy_updated" => {
+                self.audit_event_federation_provider_policy_updated
+            }
+            "federation.provider.removed_from_configuration" => {
+                self.audit_event_federation_provider_removed_from_configuration
+            }
+            "federation.provider.display_name_changed" => {
+                self.audit_event_federation_provider_display_name_changed
+            }
+            "federation.provider.enabled" => self.audit_event_federation_provider_enabled,
+            "federation.provider.disabled" => self.audit_event_federation_provider_disabled,
+            "federation.provider.deleted" => self.audit_event_federation_provider_deleted,
+            "federation.link.deleted" => self.audit_event_federation_link_deleted,
+            "audit.chain.verification_failed" => self.audit_event_audit_chain_verification_failed,
+            "oauth2.exchange_code.user_revoked" => {
+                self.audit_event_oauth2_exchange_code_user_revoked
+            }
+            "token.introspect" => self.audit_event_token_introspect,
+            "token.revoke" => self.audit_event_token_revoke,
+            "user.create_warned_hibp" => self.audit_event_user_create_warned_hibp,
+            "user.reset_password" => self.audit_event_user_reset_password,
+            "mfa.disable" => self.audit_event_mfa_disable,
+            "webauthn.credential.delete" => self.audit_event_webauthn_credential_delete,
+            "setup.create_initial_admin" => self.audit_event_setup_create_initial_admin,
+            "federation.provider.allowed_origins_changed" => {
+                self.audit_event_federation_provider_allowed_origins_changed
+            }
+            "auth.sessions.bulk_revoke_self" => self.audit_event_auth_sessions_bulk_revoke_self,
+            "settings.first_run.opened" => self.audit_event_settings_first_run_opened,
+            _ => return None,
+        })
+    }
 }

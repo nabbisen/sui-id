@@ -129,6 +129,7 @@ mod r103_stage2;
 mod r103_stage3;
 mod r103_stage4;
 mod r103_stage5;
+mod r104_stage1_commit3_labels;
 mod r105_escaping;
 mod r106_backup_restore_hardening;
 mod r108_c10_endings;

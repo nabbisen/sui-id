@@ -695,21 +695,47 @@ fn r115_s2_the_retired_event_and_the_password_field_are_gone_from_production_cod
     // The grep-proof for D9 (`user.create_warned_hibp`) and D4 (no password
     // at creation), as a test.
     //
-    // RFC 104 D1 (`0.102.0` stage 1) adds the one narrow, deliberate
-    // exception this proof now allows: `registry::retired_event_meaning`
-    // names every retired event, including this one, so an old row still
-    // reads as D3 says. It is a read-only lookup -- no `AuditEventKind`
-    // variant exists for `user.create_warned_hibp`, so nothing can write
-    // the event back into being. The exception is the one named match arm,
-    // not the file: anywhere else this name appears, in registry.rs or any
-    // other source file, still fails here.
-    const ALLOWED: &str = "\"user.create_warned_hibp\" => Some(EventMeaning {";
+    // RFC 104 D1 (`0.102.0` stage 1) adds the narrow, deliberate exceptions
+    // this proof now allows, each a read-only name lookup with no
+    // `AuditEventKind` variant behind it, so nothing can write the event
+    // back into being: `registry::retired_event_meaning` (so an old row
+    // still reads as D3 says), and `Strings::audit_event_label` plus its
+    // one value per locale (so an old row still shows a label). Each
+    // exception is the one named line, not the file: anywhere else this
+    // name appears, in any of these files or any other, still fails here.
+    const ALLOWED: &[(&str, &str)] = &[
+        (
+            "sui-id-store/src/registry.rs",
+            "\"user.create_warned_hibp\" => Some(EventMeaning {",
+        ),
+        (
+            "sui-id-i18n/src/strings.rs",
+            "pub audit_event_user_create_warned_hibp: &'static str,",
+        ),
+        (
+            "sui-id-i18n/src/strings.rs",
+            "\"user.create_warned_hibp\" => self.audit_event_user_create_warned_hibp,",
+        ),
+        (
+            "sui-id-i18n/src/locale/en.rs",
+            "audit_event_user_create_warned_hibp: \"User created; password found in a breach\",",
+        ),
+        (
+            "sui-id-i18n/src/locale/ja.rs",
+            "audit_event_user_create_warned_hibp: \"ユーザー作成；パスワードが漏洩データに該当\",",
+        ),
+        (
+            "sui-id-i18n/src/locale/zh_hans.rs",
+            "audit_event_user_create_warned_hibp: \"用户已创建；密码存在于泄露数据中\",",
+        ),
+    ];
     for (rel, text) in production_sources() {
-        let text = if rel.ends_with("sui-id-store/src/registry.rs") {
-            text.replacen(ALLOWED, "", 1)
-        } else {
-            text
-        };
+        let mut text = text;
+        for (suffix, allowed) in ALLOWED {
+            if rel.ends_with(suffix) {
+                text = text.replacen(allowed, "", 1);
+            }
+        }
         assert!(
             !text.contains("create_warned_hibp") && !text.contains("CreateWarnedHibp"),
             "{rel} still mentions the retired user.create_warned_hibp"
