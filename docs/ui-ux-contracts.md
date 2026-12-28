@@ -268,7 +268,7 @@ client name must be readable by screen readers; consent buttons say
 The audit log is a **forensic surface**:
 
 - **Event names are stable identifiers**, dot-separated lowercase:
-  `auth.login.success`, `admin.users.disable`. They are never translated.
+  `auth.login.success`, `user.disable`. They are never translated.
   The translated human-readable label (RFC 104 D1) renders alongside.
 - **Secret values are never displayed** — not in rows, details, or
   exports. Inherits RFC 016's redaction invariant.

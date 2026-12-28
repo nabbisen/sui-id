@@ -607,9 +607,9 @@ arm.
 
 ### 11.14 Backup / restore
 
-- `sui-id backup --to PATH`
-- `sui-id restore --from PATH`
-- `sui-id verify-backup --from PATH`
+- `sui-id backup create --to PATH`
+- `sui-id backup restore --from PATH`
+- `sui-id backup verify --from PATH`
 - `--encrypt` for optional passphrase-based encryption.
 - `--force` for explicit overwrite of existing destination files.
 
