@@ -27,9 +27,17 @@ async fn u09_change_with_sweep_revokes_others_keeps_current_and_appends_counts()
         password_hash: "new-hash-placeholder".into(),
         updated_at: Utc::now(),
     };
-    let audited = change_password_self(&db, user.id, new_credential, Some(keep_id), true)
-        .await
-        .expect("change password");
+    let audited = change_password_self(
+        &db,
+        user.id,
+        new_credential,
+        Some(keep_id),
+        true,
+        false,
+        false,
+    )
+    .await
+    .expect("change password");
     let (sessions_revoked, refresh_tokens_revoked) = audited.into_inner();
     assert_eq!(sessions_revoked, 1);
     assert_eq!(refresh_tokens_revoked, 0);
@@ -79,7 +87,7 @@ async fn u09_change_without_sweep_revokes_nothing_and_reports_zero() {
         password_hash: "new-hash-placeholder".into(),
         updated_at: Utc::now(),
     };
-    let audited = change_password_self(&db, user.id, new_credential, None, false)
+    let audited = change_password_self(&db, user.id, new_credential, None, false, false, false)
         .await
         .expect("change password");
     let (sessions_revoked, refresh_tokens_revoked) = audited.into_inner();
@@ -130,7 +138,7 @@ async fn u09_injected_failure_before_append_rolls_back_credential_and_revocation
         updated_at: Utc::now(),
     };
     db.fault_injector().fail_before_next_append();
-    let result = change_password_self(&db, user.id, new_credential, None, true).await;
+    let result = change_password_self(&db, user.id, new_credential, None, true, false, false).await;
     assert!(result.is_err(), "injected failure must surface as Err");
 
     let cred = repos::credentials::get(&db, user.id)

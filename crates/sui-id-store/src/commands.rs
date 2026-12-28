@@ -28,9 +28,9 @@
 use crate::StoreResult;
 use crate::errors::StoreError;
 use crate::registry::{
-    ActorRequirement, AttributeSpec, AuditAttributes, AuditBuildError, AuditClass, AuditEventKind,
-    AuditResult, AuditTarget, AuthorizedCommandContext, ClassATx, EventDescriptor,
-    SealedCommandEvent, TargetRequirement,
+    ActorRequirement, AttributeSpec, AuditAttributes, AuditAttributesBuilder, AuditBuildError,
+    AuditClass, AuditEventKind, AuditResult, AuditTarget, AuthorizedCommandContext, ClassATx,
+    EventDescriptor, SealedCommandEvent, TargetRequirement,
 };
 use chrono::{DateTime, Utc};
 use sui_id_shared::{
@@ -1275,6 +1275,28 @@ pub async fn admin_unlock_user(
 
 // ── U09 — self password change ───────────────────────────────────────
 
+/// RFC 104 D9: one description of the `hibp` attribute, shared by
+/// `auth.password.changed_self` (U09) and `auth.password.reset_completed`
+/// (U10) — the two events that carry it.
+const HIBP_ATTRIBUTE_DESCRIPTION: &str = "\"warned\" when the new password appears in a known breach and the deployment's HIBP mode is `warn` (RFC 115 D9); \"unavailable\" when the breach check could not run and the password went through unchecked on the fail-open policy (RFC 108 commit 3); absent when the password was actually checked and is not breached";
+
+/// RFC 104 D9: one definition of the two `hibp` attribute values, shared by
+/// U09 and U10's `attributes()` — rather than each writer matching the two
+/// booleans on its own.
+fn hibp_attribute(
+    builder: AuditAttributesBuilder,
+    hibp_warned: bool,
+    hibp_unavailable: bool,
+) -> AuditAttributesBuilder {
+    if hibp_warned {
+        builder.attribute("hibp", "warned")
+    } else if hibp_unavailable {
+        builder.attribute("hibp", "unavailable")
+    } else {
+        builder
+    }
+}
+
 static U09_CHANGED_SELF: EventDescriptor = EventDescriptor {
     kind: AuditEventKind::AuthPasswordChangedSelf,
     name: "auth.password.changed_self",
@@ -1300,6 +1322,12 @@ static U09_CHANGED_SELF: EventDescriptor = EventDescriptor {
             required: false,
             required_when: None,
         },
+        AttributeSpec {
+            name: "hibp",
+            description: HIBP_ATTRIBUTE_DESCRIPTION,
+            required: false,
+            required_when: None,
+        },
     ],
 };
 
@@ -1319,6 +1347,8 @@ crate::declare_write_command! {
                 sessions_revoked: usize,
                 refresh_tokens_revoked: usize,
                 lockout_cleared: Option<i64>,
+                hibp_warned: bool,
+                hibp_unavailable: bool,
             } => &U09_CHANGED_SELF,
         }
     }
@@ -1339,6 +1369,8 @@ impl SealedCommandEvent<U09> for U09Event {
             sessions_revoked,
             refresh_tokens_revoked,
             lockout_cleared,
+            hibp_warned,
+            hibp_unavailable,
             ..
         } = self;
         let mut builder = AuditAttributes::builder()
@@ -1347,6 +1379,7 @@ impl SealedCommandEvent<U09> for U09Event {
         if let Some(count) = lockout_cleared {
             builder = builder.attribute("lockout_cleared", count.to_string());
         }
+        builder = hibp_attribute(builder, *hibp_warned, *hibp_unavailable);
         builder.build()
     }
 }
@@ -1357,12 +1390,15 @@ impl SealedCommandEvent<U09> for U09Event {
 /// false, the sweep counts are always `(0, 0)`: this mirrors the
 /// pre-conversion behavior exactly rather than emitting a zero-effort
 /// audit note that implies a sweep was attempted and found nothing.
+#[allow(clippy::too_many_arguments)]
 pub async fn change_password_self(
     db: &crate::Database,
     user_id: UserId,
     credential: crate::models::CredentialRow,
     keep_current_session: Option<sui_id_shared::ids::SessionId>,
     revoke_others: bool,
+    hibp_warned: bool,
+    hibp_unavailable: bool,
 ) -> StoreResult<crate::registry::Audited<(usize, usize)>> {
     let context = AuthorizedCommandContext::<U09>::for_actor_on(user_id, user_id, None);
     let outcome: StoreResult<crate::registry::Audited<(usize, usize)>> = db
@@ -1412,6 +1448,8 @@ pub async fn change_password_self(
                     sessions_revoked,
                     refresh_tokens_revoked,
                     lockout_cleared: lockout.attribute(),
+                    hibp_warned,
+                    hibp_unavailable,
                 },
             ))
         })
@@ -1449,7 +1487,7 @@ static U10_RESET_COMPLETED: EventDescriptor = EventDescriptor {
         },
         AttributeSpec {
             name: "hibp",
-            description: "\"warned\" when the new password appears in a known breach and the deployment's HIBP mode is `warn` (RFC 115 D9); \"unavailable\" when the breach check could not run and the password went through unchecked on the fail-open policy (RFC 108 commit 3); absent when the password was actually checked and is not breached",
+            description: HIBP_ATTRIBUTE_DESCRIPTION,
             required: false,
             required_when: None,
         },
@@ -1502,11 +1540,7 @@ impl SealedCommandEvent<U10> for U10Event {
             ..
         } = self;
         let mut builder = AuditAttributes::builder().attribute("origin", origin.as_str());
-        if *hibp_warned {
-            builder = builder.attribute("hibp", "warned");
-        } else if *hibp_unavailable {
-            builder = builder.attribute("hibp", "unavailable");
-        }
+        builder = hibp_attribute(builder, *hibp_warned, *hibp_unavailable);
         if let Some(count) = lockout_cleared {
             builder = builder.attribute("lockout_cleared", count.to_string());
         }

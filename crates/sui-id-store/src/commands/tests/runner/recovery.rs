@@ -770,6 +770,8 @@ async fn d3_self_password_change_revokes_outstanding_links() {
             },
             None,
             revoke_others,
+            false,
+            false,
         )
         .await
         .expect("change");

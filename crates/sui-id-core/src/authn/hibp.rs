@@ -259,6 +259,21 @@ pub enum HibpEnforcement {
     Blocked { count: u64 },
 }
 
+impl HibpEnforcement {
+    /// The `(hibp_warned, hibp_unavailable)` pair an audit event records
+    /// for an *allowed* password (RFC 104 D9) -- one definition shared by
+    /// every caller, rather than each matching this enum on its own.
+    /// `Blocked` has no caller-recordable pair: the password never goes
+    /// through, so there is nothing for an audit event to carry about it.
+    pub fn audit_flags(self) -> (bool, bool) {
+        match self {
+            Self::AllowedWithWarning { .. } => (true, false),
+            Self::AllowedUnavailable => (false, true),
+            Self::Allowed | Self::Blocked { .. } => (false, false),
+        }
+    }
+}
+
 /// Apply the configured HIBP policy to a candidate password.
 ///
 /// `client` is `None` when the mode is `Off` (no client is
