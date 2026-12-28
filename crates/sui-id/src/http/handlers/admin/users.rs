@@ -441,7 +441,12 @@ async fn build_user_detail_data(
             let factors = if s.auth_methods.is_empty() {
                 t.auth_method_password.to_owned()
             } else {
-                crate::handlers::describe_auth_methods(t, &s.auth_methods, s.authenticated_by)
+                crate::handlers::describe_auth_methods(
+                    t,
+                    &s.auth_methods,
+                    s.authenticated_by,
+                    &user.source,
+                )
             };
             UserDetailSession {
                 started: s.created_at,
@@ -464,18 +469,19 @@ async fn build_user_detail_data(
     let recent_audit: Vec<AuditLogEntryDto> = audit_rows
         .into_iter()
         .map(|r| {
-            let target_name = r.target.as_deref().and_then(|target| {
-                target_names.get(target).map(|n| {
-                    if n.deleted {
-                        format!("{} ({})", n.name, lang.strings().status_deleted)
-                    } else {
-                        n.name.clone()
-                    }
-                })
-            });
+            let status_deleted = lang.strings().status_deleted;
+            let target_name = super::resolved_target_name(
+                &target_names,
+                &r.action,
+                r.target.as_deref(),
+                r.note.as_deref(),
+                status_deleted,
+            );
+            let actor_name = super::resolved_actor_name(&target_names, r.actor, status_deleted);
             AuditLogEntryDto {
                 at: r.at,
                 actor: r.actor,
+                actor_name,
                 action: r.action,
                 target: r.target,
                 result: r.result,

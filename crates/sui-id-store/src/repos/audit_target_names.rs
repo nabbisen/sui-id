@@ -1,6 +1,6 @@
-//! RFC 104 D5: resolve a page of audit rows' targets to the names
-//! beside their identifiers, in one lookup per page rather than one
-//! per row.
+//! RFC 104 D5: resolve a page of audit rows' actors and targets to the
+//! names beside their identifiers, in one lookup per page rather than
+//! one per row.
 
 use crate::db::Database;
 use crate::errors::StoreResult;
@@ -16,12 +16,20 @@ pub struct TargetName {
 }
 
 /// One lookup per entity kind actually present on the page — never one
-/// query per row. `auth.login.failure`'s own two writers (D5's
+/// query per row. An actor is always a real account id (never the
+/// ambiguous shape a target can have), so every present actor is
+/// offered to the account lookup unconditionally. A target is offered
+/// only when `registry::target_is_nameable` allows it for *that row's*
+/// action and note — `auth.login.failure`'s own two writers (D5's
 /// `TargetKind::AccountOrTyped`) are told apart by whether the row's
 /// note carries a `count=` attribute: only L02's sealed path (a matched
-/// account, wrong password) does, so only those rows are offered to the
-/// account lookup — the best-effort path's typed username is never
-/// looked up as if it were the account that happens to share its text.
+/// account, wrong password) does, so only those rows are offered to
+/// the account lookup here.
+///
+/// This decides which ids are worth a query at all; whether the result
+/// is then *used* for a given row is a second, per-row decision at the
+/// page (`crate::http::handlers::admin::resolved_target_name`) — the
+/// same `target_is_nameable` call, so the two can never disagree.
 pub async fn resolve_target_names(
     db: &Database,
     rows: &[AuditLogRow],
@@ -31,32 +39,24 @@ pub async fn resolve_target_names(
     let mut provider_ids: Vec<FederationProviderId> = Vec::new();
 
     for row in rows {
+        if let Some(actor) = row.actor {
+            account_ids.push(actor);
+        }
         let Some(target) = row.target.as_deref() else {
             continue;
         };
+        if !registry::target_is_nameable(&row.action, row.note.as_deref()) {
+            continue;
+        }
         let Some(meaning) = registry::event_meaning(&row.action) else {
             continue;
         };
-        let resolvable_as_account = match meaning.target {
-            TargetKind::Account => true,
-            TargetKind::AccountOrTyped => row
-                .note
-                .as_deref()
-                .and_then(|n| registry::note_field(n, "count"))
-                .is_some(),
-            TargetKind::App
-            | TargetKind::Provider
-            | TargetKind::SigningKey
-            | TargetKind::Other
-            | TargetKind::None => false,
-        };
-        if resolvable_as_account {
-            if let Ok(id) = target.parse() {
-                account_ids.push(id);
-            }
-            continue;
-        }
         match meaning.target {
+            TargetKind::Account | TargetKind::AccountOrTyped => {
+                if let Ok(id) = target.parse() {
+                    account_ids.push(id);
+                }
+            }
             TargetKind::App => {
                 if let Ok(id) = target.parse() {
                     app_ids.push(id);
@@ -67,7 +67,7 @@ pub async fn resolve_target_names(
                     provider_ids.push(id);
                 }
             }
-            _ => {}
+            TargetKind::SigningKey | TargetKind::Other | TargetKind::None => {}
         }
     }
 

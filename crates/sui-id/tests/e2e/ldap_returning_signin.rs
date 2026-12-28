@@ -714,3 +714,47 @@ async fn a_directory_sign_in_names_the_directory_not_an_identity_provider() {
         "a directory sign-in is not an identity provider: {body}"
     );
 }
+
+/// RFC 104 fix round 1, item 6: a local second factor's own
+/// MFA-completion (`authn::mfa::complete`) always records the first
+/// factor as `AuthMethod::Pwd` -- shared by a local password sign-in
+/// and a directory one requiring MFA alike, so `auth_methods` reads
+/// `[Pwd, Totp]` either way. Showing `Pwd` as plain "Password"
+/// regardless of the account's own source (as the pre-fix code did)
+/// named a directory sign-in with a second factor as if it were a
+/// local one. Measured by the fix round's own evidence table.
+#[tokio::test]
+async fn a_directory_sign_in_with_a_second_factor_still_names_the_directory() {
+    let (state, _calls) = app_with(&[("bob", BOB_ID)]).await;
+    let first = login(&state, "bob", BOB_PW).await.session.expect("s");
+    let (secret, _codes) = super::common::enroll_mfa_for(&state, &first).await;
+    let session = super::common::login_with_totp(&state, "bob", BOB_PW, &secret).await;
+
+    let resp = get_as_resp(&state, "/me/security/sessions", &session).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).into_owned();
+
+    let t = sui_id_i18n::Locale::default().strings();
+    // The nav bar's own "Password" tab link is on this page too, so the
+    // factors are checked within the sessions table body alone, not
+    // the whole page.
+    let table_body = body
+        .split("<tbody>")
+        .nth(1)
+        .and_then(|rest| rest.split("</tbody>").next())
+        .expect("a sessions table body");
+    assert!(
+        table_body.contains(t.auth_method_directory),
+        "a directory sign-in with a second factor must still be named a \
+         directory sign-in, not a plain password one: {table_body}"
+    );
+    assert!(
+        !table_body.contains(t.auth_method_identity_provider),
+        "a directory sign-in is not an identity provider: {table_body}"
+    );
+    assert!(
+        !table_body.contains(t.auth_method_password),
+        "a directory sign-in's recorded Pwd factor must not read as a \
+         plain local password: {table_body}"
+    );
+}

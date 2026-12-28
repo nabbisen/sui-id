@@ -28,8 +28,8 @@ pub(super) fn audit_table_head(t: &'static sui_id_i18n::Strings) -> impl IntoVie
         <thead class="table-head--sticky">
             <tr>
                 <th class="cell-nowrap">{t.audit_col_when}</th>
-                <th class="cell-nowrap">{t.audit_col_actor}</th>
-                <th>{t.audit_col_action}</th>
+                <th>{t.audit_col_actor}</th>
+                <th class="cell-min-16">{t.audit_col_action}</th>
                 <th>{t.audit_col_target}</th>
                 <th class="cell-nowrap">{t.audit_col_outcome}</th>
             </tr>
@@ -63,27 +63,44 @@ pub(super) fn audit_row_view(
         e.target.clone().unwrap_or_default(),
     );
     let actor_str = e.actor.map(|a| a.to_string()).unwrap_or_else(|| "-".into());
-    // RFC-MI-031: cell-nowrap on time/actor (stable columns),
-    // cell-id on target (opaque UUID or resource slug) — RFC 149 Q5
-    // §3: that one cell now also carries the copy button, beside the
-    // truncated value, rather than a `.cell-actions` column of its own.
+    let target_str = e.target.clone().unwrap_or_default();
+    // RFC-MI-031: cell-nowrap on time (stable column), cell-wrap on
+    // actor/target so a resolved name can sit above the identifier
+    // without being forced onto one line — RFC 149 Q5 §3: the target
+    // cell also carries the copy button, beside the truncated value,
+    // rather than a `.cell-actions` column of its own.
     //
-    // RFC 104 D1/D5/D6: the Action cell still owns one column, now
-    // stacking the label, the code, and (admin/auditor-only — this
-    // page is) the note beneath it, rather than growing a sixth
-    // column.
+    // RFC 104 D1/D5/D6, fix round 1 item 5: the Action cell still owns
+    // one column, now stacking the label, the code, and
+    // (admin/auditor-only — this page is) the note beneath it, rather
+    // than growing a sixth column. Fix round 1 item 3: the actor is
+    // named the same way the target is — a resolved name first, the
+    // identifier beneath it — rather than shown as a bare id.
+    //
+    // The fix round's own text asked for the truncated identifier's
+    // full value in a `title` too; deliberately not done — `title` is
+    // a hover-only tooltip, and Q3's own
+    // `no_hover_only_tooltip_anywhere` already refuses one anywhere on
+    // this page. Nothing is lost: `.cell-id-inline`'s CSS truncation
+    // is visual only (`text-overflow: ellipsis`, not `text-overflow:
+    // clip`) — the full text is still in the DOM, so "select all" and
+    // a screen reader both see it whole, and the row's own copy
+    // button carries it too.
     view! {
         <tr>
             <td class="muted cell-nowrap">{fmt_time(e.at)}</td>
-            <td class="cell-nowrap"><span class="code">{actor_str}</span></td>
             <td class="cell-wrap">
+                {e.actor_name.map(|n| view! { <div>{n}</div> })}
+                <span class="code cell-id-inline">{actor_str}</span>
+            </td>
+            <td class="cell-wrap cell-min-16">
                 {label.map(|l| view! { <div>{l}</div> })}
                 <div class="muted text-caption"><span class="code">{e.action}</span></div>
                 {e.note.map(|n| view! { <div class="muted text-caption">{t.audit_col_note} ": " {n}</div> })}
             </td>
             <td class="cell-wrap">
-                <span class="code cell-id-inline">{e.target.clone().unwrap_or_default()}</span>
-                {e.target_name.map(|n| view! { <div class="muted text-caption">{n}</div> })}
+                {e.target_name.map(|n| view! { <div>{n}</div> })}
+                <span class="code cell-id-inline">{target_str}</span>
                 {copy_btn(t, row_id, t.copy_noun_audit_row_id)}
             </td>
             <td class="cell-nowrap">{outcome_view}</td>

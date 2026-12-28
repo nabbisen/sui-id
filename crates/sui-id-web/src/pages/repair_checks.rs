@@ -342,6 +342,7 @@ fn the_audit_header_heads_every_cell_of_an_audit_row() {
     let entry = sui_id_shared::api::AuditLogEntryDto {
         at: chrono::Utc::now(),
         actor: None,
+        actor_name: None,
         action: "user.create".into(),
         target: Some("00000000-0000-0000-0000-000000000000".into()),
         result: "ok".into(),
@@ -370,6 +371,7 @@ fn the_copied_row_identifier_carries_the_code_not_the_label() {
     let entry = sui_id_shared::api::AuditLogEntryDto {
         at: chrono::Utc::now(),
         actor: None,
+        actor_name: None,
         action: "user.create".into(),
         target: Some("00000000-0000-0000-0000-000000000000".into()),
         result: "ok".into(),

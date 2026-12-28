@@ -18,6 +18,7 @@
 //! | `.cell-nowrap` | Explicit nowrap for documentation/intent  |
 //! | `.cell-id`     | Monospace; suitable for UUIDs / hashes    |
 //! | `.cell-actions`| Right-align; never wraps                 |
+//! | `.cell-min-16` | A floor of `16rem`, for a column of stacked lines that would otherwise be squeezed to unreadable width |
 
 pub const TABLES_CSS: &str = r#"
 /* ------------------------------------------------------------------ */
@@ -99,16 +100,31 @@ thead th.cell-actions {
 
 /* ── RFC 149 Q5 §3: the audit log's target cell truncates its own text  */
 /* inline, beside its copy button, rather than owning a cell-id column  */
-/* of its own. */
+/* of its own. RFC 104 fix round 1 item 5: narrowed from 16rem to 9rem  */
+/* -- at 16rem the Action column had nowhere left to fit at 1280px once */
+/* an identifier sat on its own line beneath a resolved name. The whole */
+/* identifier stays reachable: the truncation is visual only (ellipsis, */
+/* not clip), so select-all and a screen reader still see it whole, and */
+/* the row's own copied text never truncates it either. No `title` --  */
+/* Q3's `no_hover_only_tooltip_anywhere` refuses one anywhere on this  */
+/* page. */
 .cell-id-inline {
   display: inline-block;
   vertical-align: middle;
   font-family: var(--font-mono);
   font-size: var(--font-size-caption);
-  max-width: 16rem;
+  max-width: 9rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* RFC 104 fix round 1 item 5: the audit log's Action column, holding a */
+/* label, a code and sometimes a note stacked, needs room of its own -- */
+/* at 1280px it was squeezed until Japanese text broke one character to */
+/* a line. */
+.cell-min-16 {
+  min-width: 16rem;
 }
 
 /* ── RFC 149 Q5 §3: a bounded, independently-scrolling table whose own */

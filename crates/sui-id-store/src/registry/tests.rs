@@ -302,3 +302,48 @@ async fn required_when_unmet_rolls_back() {
         "expected the transaction to roll back with a StoreError::Integrity mentioning \"proof\""
     );
 }
+
+/// RFC 104 fix round 1, item 2: the one "is this typed text?" decision,
+/// exercised directly rather than only through its callers.
+mod target_is_nameable_tests {
+    use super::super::target_is_nameable;
+
+    #[test]
+    fn a_plain_account_target_is_always_nameable() {
+        assert!(target_is_nameable("user.create", None));
+    }
+
+    #[test]
+    fn a_matched_account_login_failure_is_nameable() {
+        assert!(target_is_nameable("auth.login.failure", Some("count=2")));
+    }
+
+    #[test]
+    fn a_typed_text_login_failure_is_never_nameable() {
+        assert!(!target_is_nameable("auth.login.failure", None));
+        assert!(!target_is_nameable(
+            "auth.login.failure",
+            Some("reason=unknown_user")
+        ));
+    }
+
+    #[test]
+    fn an_app_or_provider_target_is_nameable() {
+        assert!(target_is_nameable("client.create", None));
+        assert!(target_is_nameable("federation.provider.enabled", None));
+    }
+
+    #[test]
+    fn a_target_kind_with_no_name_is_never_nameable() {
+        assert!(!target_is_nameable("signing_key.rotate", None));
+        assert!(!target_is_nameable(
+            "settings.default_language.changed",
+            None
+        ));
+    }
+
+    #[test]
+    fn an_unregistered_action_is_never_nameable() {
+        assert!(!target_is_nameable("ghost.event", Some("count=1")));
+    }
+}

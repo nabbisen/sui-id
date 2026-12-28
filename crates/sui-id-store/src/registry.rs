@@ -1406,6 +1406,27 @@ pub fn event_meaning(name: &str) -> Option<EventMeaning> {
         .or_else(|| retired_event_meaning(name))
 }
 
+/// RFC 104 D5, fix round 1 item 2: whether a row's own `target` may be
+/// looked up as the name of the thing it names at all — never true for a
+/// typed-text `auth.login.failure` row (`TargetKind::AccountOrTyped`
+/// without a `count=` note attribute proving the matched-account shape).
+///
+/// **The one place this decision is made.** A lookup (batched by target
+/// text, one query per page) and the per-row rendering that applies its
+/// result must call this *same* function — a lookup keyed by text alone
+/// would otherwise lend a genuine row's name to a different row that
+/// merely shares that text, which is exactly evidence item 5's fault.
+pub fn target_is_nameable(action: &str, note: Option<&str>) -> bool {
+    match event_meaning(action) {
+        Some(meaning) => match meaning.target {
+            TargetKind::Account | TargetKind::App | TargetKind::Provider => true,
+            TargetKind::AccountOrTyped => note.and_then(|n| note_field(n, "count")).is_some(),
+            TargetKind::SigningKey | TargetKind::Other | TargetKind::None => false,
+        },
+        None => false,
+    }
+}
+
 /// The registry entry for one [`AuditEventKind`]. `descriptor()` on a
 /// command's event type maps every variant to exactly one of these by
 /// exhaustive match — see [`CommandSpec::descriptor`].

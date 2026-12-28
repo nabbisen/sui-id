@@ -48,6 +48,56 @@ pub use webauthn::*;
 
 // ---------- umbrella-level helpers ----------
 
+/// RFC 104 fix round 1, items 2 and 3: the one place a page turns a
+/// resolved id into display text, for a target or an actor alike.
+///
+/// An actor is always a real account id or absent — never the
+/// ambiguous shape a target can have — so it is nameable whenever
+/// present. A target is nameable only when
+/// `sui_id_store::registry::target_is_nameable` says so for *this
+/// row's own* action and note: a typed-text `auth.login.failure` row
+/// must never show a name it merely shares the text of with some
+/// other, genuine row on the same page (that sharing is exactly
+/// evidence item 5's fault — the lookup is batched by text, but
+/// whether to use it is decided per row, here).
+pub(crate) fn resolved_actor_name(
+    names: &std::collections::HashMap<String, sui_id_store::repos::audit_target_names::TargetName>,
+    actor: Option<sui_id_shared::ids::UserId>,
+    status_deleted: &'static str,
+) -> Option<String> {
+    let id = actor?;
+    names
+        .get(&id.to_string())
+        .map(|n| format_resolved_name(n, status_deleted))
+}
+
+pub(crate) fn resolved_target_name(
+    names: &std::collections::HashMap<String, sui_id_store::repos::audit_target_names::TargetName>,
+    action: &str,
+    target: Option<&str>,
+    note: Option<&str>,
+    status_deleted: &'static str,
+) -> Option<String> {
+    let target = target?;
+    if !sui_id_store::registry::target_is_nameable(action, note) {
+        return None;
+    }
+    names
+        .get(target)
+        .map(|n| format_resolved_name(n, status_deleted))
+}
+
+fn format_resolved_name(
+    n: &sui_id_store::repos::audit_target_names::TargetName,
+    status_deleted: &'static str,
+) -> String {
+    if n.deleted {
+        format!("{} ({})", n.name, status_deleted)
+    } else {
+        n.name.clone()
+    }
+}
+
 /// Attach a `Set-Cookie` header for the CSRF token to a response.
 ///
 /// Used by every screen that renders a form (login, settings, user

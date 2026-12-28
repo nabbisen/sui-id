@@ -203,6 +203,7 @@ pub async fn sessions_tab_get(
     let holds_second_factor = sui_id_store::repos::users::holds_second_factor(&app.db, user_id)
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)))?;
+    let source = user.source.clone();
     let shell = MeShellData {
         username: user.username,
         role: user.role,
@@ -227,7 +228,7 @@ pub async fn sessions_tab_get(
             let auth_methods = if s.auth_methods.is_empty() {
                 t.empty_dash.to_owned()
             } else {
-                describe_auth_methods(t, &s.auth_methods, s.authenticated_by)
+                describe_auth_methods(t, &s.auth_methods, s.authenticated_by, &source)
             };
             let is_current = s.id.to_string() == current_session_id;
             sui_id_web::MeSessionDescriptor {

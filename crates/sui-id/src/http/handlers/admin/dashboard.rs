@@ -180,18 +180,11 @@ pub async fn dashboard(
     let audit_rows = sui_id_store::repos::audit::recent_important(&app.db, 5)
         .await
         .unwrap_or_default();
-    // Best-effort: resolve actor IDs to usernames.
-    let actor_ids: Vec<_> = audit_rows
-        .iter()
-        .filter_map(|r| r.actor)
-        .collect::<std::collections::HashSet<_>>()
-        .into_iter()
-        .collect();
-    let actor_map = sui_id_store::repos::users::resolve_usernames(&app.db, &actor_ids)
-        .await
-        .unwrap_or_default();
     // RFC 104 D8: whom it concerns, not just who (if anyone) did it — a
-    // system-triggered row such as a lockout has no actor at all.
+    // system-triggered row such as a lockout has no actor at all. Fix
+    // round 1 items 3 and 4: the same lookup and the same per-row
+    // nameability decision the audit log and user detail pages use, so
+    // a deleted actor or target is marked here too.
     let target_names =
         sui_id_store::repos::audit_target_names::resolve_target_names(&app.db, &audit_rows)
             .await
@@ -199,26 +192,21 @@ pub async fn dashboard(
     let recent_important: Vec<sui_id_web::DashboardEventRow> = audit_rows
         .into_iter()
         .map(|r| {
-            let target_label = r
-                .target
-                .as_deref()
-                .and_then(|target| {
-                    target_names.get(target).map(|n| {
-                        if n.deleted {
-                            format!("{} ({})", n.name, lang.strings().status_deleted)
-                        } else {
-                            n.name.clone()
-                        }
-                    })
-                })
+            let status_deleted = lang.strings().status_deleted;
+            let target_label = super::resolved_target_name(
+                &target_names,
+                &r.action,
+                r.target.as_deref(),
+                r.note.as_deref(),
+                status_deleted,
+            )
+            .unwrap_or_default();
+            let actor_label = super::resolved_actor_name(&target_names, r.actor, status_deleted)
                 .unwrap_or_default();
             sui_id_web::DashboardEventRow {
                 at: r.at,
                 action: r.action,
-                actor_label: r
-                    .actor
-                    .and_then(|id| actor_map.get(&id).cloned())
-                    .unwrap_or_default(),
+                actor_label,
                 target_label,
                 result: r.result,
             }

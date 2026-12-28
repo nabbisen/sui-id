@@ -108,7 +108,6 @@ pub struct Strings {
     // ---- Navigation ----
     pub nav_dashboard: &'static str,
     pub nav_users: &'static str,
-    pub nav_clients: &'static str,
     pub nav_signing_keys: &'static str,
     /// RFC 096-B2 S5.
     pub nav_federation_providers: &'static str,

@@ -109,18 +109,20 @@ pub async fn audit_get(
     let dtos: Vec<AuditLogEntryDto> = entries
         .into_iter()
         .map(|r| {
-            let target_name = r.entry.target.as_deref().and_then(|target| {
-                target_names.get(target).map(|n| {
-                    if n.deleted {
-                        format!("{} ({})", n.name, lang.strings().status_deleted)
-                    } else {
-                        n.name.clone()
-                    }
-                })
-            });
+            let status_deleted = lang.strings().status_deleted;
+            let target_name = super::resolved_target_name(
+                &target_names,
+                &r.entry.action,
+                r.entry.target.as_deref(),
+                r.entry.note.as_deref(),
+                status_deleted,
+            );
+            let actor_name =
+                super::resolved_actor_name(&target_names, r.entry.actor, status_deleted);
             AuditLogEntryDto {
                 at: r.entry.at,
                 actor: r.entry.actor,
+                actor_name,
                 action: r.entry.action,
                 target: r.entry.target,
                 result: r.entry.result,
