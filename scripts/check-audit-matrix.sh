@@ -85,6 +85,18 @@ fi
 # 2. Source literals: audit-namespaced strings, excluding test-only fixtures
 #    (test fixtures use names like "admin.test_action", "admin.should_not_appear",
 #    "act.before" etc. that begin with test-specific prefixes or are in cfg(test) blocks)
+#
+#    RFC 104 D1: `registry::retired_event_meaning` (sui-id-store) holds the
+#    eight retired names as literal match keys -- a closed, fixed list
+#    (nothing is ever added to it; a ninth retired name is a new line here
+#    too), not a new write this gate should detect. `cargo xtask audit-
+#    structure` (G23) is the real coverage authority and does not scan this
+#    function's shape at all (its own doc: `EventDescriptor`/`MustAttempt
+#    Descriptor` statics, `fn name(&self)` arms, `AuditLogRow{action:}`
+#    literals -- a bare `"name" => ...` match key is none of those), so
+#    this exclusion only keeps G13's broader, string-only scan from a
+#    false positive G23 was already built to not have.
+RETIRED_EVENTS='user\.create_warned_hibp|user\.reset_password|mfa\.disable|webauthn\.credential\.delete|setup\.create_initial_admin|federation\.provider\.allowed_origins_changed|auth\.sessions\.bulk_revoke_self|settings\.first_run\.opened'
 SRC_LITERALS=$(grep -rh \
   --include="*.rs" --exclude='tests.rs' --exclude='tests_*.rs' --exclude-dir='tests' \
   -oE "\"($NAMESPACES)\\.[a-z_.A-Z]+\"" \
@@ -92,6 +104,7 @@ SRC_LITERALS=$(grep -rh \
   | tr -d '"' \
   | grep -Ev '\.(test_|should_not_appear|before|after|within|format\()' \
   | grep -v 'tests_rfc085\|state_machine\|test_action' \
+  | grep -vE "^($RETIRED_EVENTS)\$" \
   | sort -u)
 
 # 3. Forward check

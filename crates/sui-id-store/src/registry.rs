@@ -621,10 +621,7 @@ pub enum AuditEventKind {
     AuthTokensEndedAtUpgrade,
     /// `auth.email.verified` — `U42` (RFC 101 R3, D5). The person's own
     /// action: consuming a verification link while signed in as the
-    /// account it was issued for. The three Class-B request/mail events
-    /// (`auth.email.verification_requested`, `_email_sent`, `_email_
-    /// failed`) are not sealed commands and own no variant here —
-    /// `sui_id_core::events::SecurityEvent` writes them directly.
+    /// account it was issued for.
     AuthEmailVerified,
     /// `auth.email.change_requested` — `U11`, the person's own request
     /// (RFC 101 series 2, R4).
@@ -640,6 +637,37 @@ pub enum AuditEventKind {
     AuthEmailChangeCancelled,
     /// `user.email_change_cancelled` — `U45`, an administrator's cancel.
     UserEmailChangeCancelled,
+    /// `auth.password.reset_requested` — RFC 104 stage 1. Not a sealed
+    /// command: `sui_id_core::events::SecurityEvent` writes this and the
+    /// other ten variants below it directly, user-enumeration neutral
+    /// regardless of whether an account matched. This variant, and these
+    /// ten, exist only so [`meaning_of`] can give every written event
+    /// name a declared outcome and target kind (RFC 104 D1-D5) — they are
+    /// never a `kind` field on a [`MustAttemptDescriptor`] or
+    /// `declare_write_command!` command.
+    AuthPasswordResetRequested,
+    /// `auth.password.reset_throttled` — RFC 104 stage 1.
+    AuthPasswordResetThrottled,
+    /// `auth.password.reset_email_sent` — RFC 104 stage 1.
+    AuthPasswordResetEmailSent,
+    /// `auth.password.reset_email_failed` — RFC 104 stage 1.
+    AuthPasswordResetEmailFailed,
+    /// `auth.email.verification_requested` — RFC 104 stage 1. Shared by
+    /// `SecurityEvent::EmailVerificationIssued` (Done) and
+    /// `::EmailVerificationRefused` (Refused) — D1's "Done or Refused".
+    AuthEmailVerificationRequested,
+    /// `auth.email.verification_email_sent` — RFC 104 stage 1.
+    AuthEmailVerificationEmailSent,
+    /// `auth.email.verification_email_failed` — RFC 104 stage 1.
+    AuthEmailVerificationEmailFailed,
+    /// `auth.email.change_email_sent` — RFC 104 stage 1.
+    AuthEmailChangeEmailSent,
+    /// `auth.email.change_email_failed` — RFC 104 stage 1.
+    AuthEmailChangeEmailFailed,
+    /// `auth.email.change_notice_sent` — RFC 104 stage 1.
+    AuthEmailChangeNoticeSent,
+    /// `auth.email.change_notice_failed` — RFC 104 stage 1.
+    AuthEmailChangeNoticeFailed,
     // `settings.first_run.opened` (S12, RFC 156 D1) was removed by RFC 155's
     // option C (`0.100.0`): the wizard's first-run window is gone, so
     // nothing constructs this kind anymore. Retired, following
@@ -647,6 +675,735 @@ pub enum AuditEventKind {
     // `docs/src/reference/audit-events.md`'s "Retired events" section, not
     // kept here. An old row's own stored name is plain text already; it
     // renders with no dependency on this enum.
+}
+
+/// RFC 104 D1-D5: what a reader of this event's row should be told, and
+/// where its target identifier lives. One declaration per event, read by
+/// every page so none of them can disagree with another — the [`meaning_of`]
+/// match is exhaustive over [`AuditEventKind`], so a new variant cannot be
+/// added without one.
+///
+/// D2: the three outcomes a reader of the audit log sees, plus
+/// `token.introspect`'s own two answers (D2: "keeps `active` and
+/// `inactive`, which are answers and not failures").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DisplayedOutcome {
+    Done,
+    Refused,
+    Failed,
+    Active,
+    Inactive,
+}
+
+/// D3: what an event's own row is allowed to decide. `Always*` events
+/// cannot record anything else: a writer with nothing to choose cannot
+/// choose wrong. `DoneOrRefused` events decide from the row's own
+/// `result` column — `"ok"` reads [`DisplayedOutcome::Done`], anything
+/// else reads [`DisplayedOutcome::Refused`] — which is also how an old
+/// row, written before `0.102.0` under one of the retired spellings
+/// (`fail`, `failure`, `error`), still reads correctly without being
+/// rewritten (D3: "No old row is changed: the chain covers it").
+/// `Answers` is `token.introspect` alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutcomeDeclaration {
+    AlwaysDone,
+    AlwaysRefused,
+    AlwaysFailed,
+    DoneOrRefused,
+    Answers,
+}
+
+impl OutcomeDeclaration {
+    /// D3's display rule: an `Always*` event's own row is never
+    /// consulted; a `DoneOrRefused` event's row decides by whether it
+    /// reads exactly `"ok"`; `Answers` passes `"active"`/anything-else
+    /// through as the two answers themselves, never as a failure.
+    pub fn displayed(self, recorded: &str) -> DisplayedOutcome {
+        match self {
+            Self::AlwaysDone => DisplayedOutcome::Done,
+            Self::AlwaysRefused => DisplayedOutcome::Refused,
+            Self::AlwaysFailed => DisplayedOutcome::Failed,
+            Self::DoneOrRefused => {
+                if recorded == "ok" {
+                    DisplayedOutcome::Done
+                } else {
+                    DisplayedOutcome::Refused
+                }
+            }
+            Self::Answers => {
+                if recorded == "active" {
+                    DisplayedOutcome::Active
+                } else {
+                    DisplayedOutcome::Inactive
+                }
+            }
+        }
+    }
+
+    /// D4: the one value an `Always*` event's own writer may record —
+    /// `None` for `DoneOrRefused`/`Answers`, whose writer still decides.
+    /// Used so a writer of an always-event takes this value rather than
+    /// typing the literal out by hand (D1: "take the parameter away
+    /// where you can, rather than check it").
+    pub fn recorded_value(self) -> Option<&'static str> {
+        match self {
+            Self::AlwaysDone => Some("ok"),
+            Self::AlwaysRefused => Some("denied"),
+            Self::AlwaysFailed => Some("failure"),
+            Self::DoneOrRefused | Self::Answers => None,
+        }
+    }
+}
+
+/// D5: what kind of thing an event's target identifies, so a page knows
+/// which table to resolve an identifier in, and whether to resolve it at
+/// all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetKind {
+    Account,
+    /// D5: `auth.login.failure` alone, the one event two writers share —
+    /// one (a matched account, wrong password) whose target is a real
+    /// account id, and one (no credential check reached: unknown,
+    /// disabled, deleted or locked) whose target is the typed username
+    /// itself. A page must not resolve the typed-text rows as if they
+    /// named the account that happens to share that text.
+    AccountOrTyped,
+    App,
+    Provider,
+    SigningKey,
+    Other,
+    None,
+}
+
+/// RFC 104 D1-D5's declaration for one event: what its outcome can be,
+/// and what its target identifies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EventMeaning {
+    pub outcome: OutcomeDeclaration,
+    pub target: TargetKind,
+}
+
+/// D1-D5's declaration for a currently-written event. Exhaustive: a new
+/// [`AuditEventKind`] variant cannot be added without one.
+pub const fn meaning_of(kind: AuditEventKind) -> EventMeaning {
+    match kind {
+        AuditEventKind::AuthLoginSuccess => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthLoginFailure => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysRefused,
+            target: TargetKind::AccountOrTyped,
+        },
+        AuditEventKind::AuthLockout => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysRefused,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthLoginPasswordOkMfaRequired => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthMfaSuccess => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthMfaFailure => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysRefused,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthMfaLockout => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysRefused,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthPasswordChangedSelf => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthPasswordResetRequested => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthPasswordResetEmailSent => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthPasswordResetEmailFailed => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysFailed,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthPasswordResetThrottled => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysRefused,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthPasswordResetCompleted => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthEmailVerificationRequested => EventMeaning {
+            outcome: OutcomeDeclaration::DoneOrRefused,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthEmailVerificationEmailSent => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthEmailVerificationEmailFailed => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysFailed,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthEmailVerified => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthEmailChangeRequested => EventMeaning {
+            outcome: OutcomeDeclaration::DoneOrRefused,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthEmailChangeEmailSent => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthEmailChangeEmailFailed => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysFailed,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthEmailChangeNoticeSent => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthEmailChangeNoticeFailed => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysFailed,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthEmailChanged => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthEmailChangeCancelled => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::RefreshRotated => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::RefreshTheftDetected => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysRefused,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthSessionRevoked => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthSessionsRevoked => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthConsentGranted => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::App,
+        },
+        AuditEventKind::AuthConsentRevoked => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::App,
+        },
+        AuditEventKind::AuthMfaFactorAdded => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthMfaFactorRemoved => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthMfaFactorRenamed => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthStepUpSuccess => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthStepUpFailure => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysRefused,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthStepUpSessionRevoked => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysRefused,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthStepUpFederatedRefused => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysRefused,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthFederationSigninSuccess => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthFederationProvisioned => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthFederationMfaRequired => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthFederationMfaSuccess => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthFederationMfaRejected => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysRefused,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthFederationMfaExhausted => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysRefused,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthFederationMfaInvalidated => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysRefused,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthFederationSigninDenied => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysRefused,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuthFederationSigninUpstreamFailure => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysFailed,
+            target: TargetKind::None,
+        },
+        AuditEventKind::AuthFederationTakeoverBlocked => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysRefused,
+            target: TargetKind::None,
+        },
+        AuditEventKind::AuthFederationLinkRequired => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysRefused,
+            target: TargetKind::None,
+        },
+        AuditEventKind::AuthSmtpConfigChanged => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::None,
+        },
+        AuditEventKind::AuthTokensEndedAtUpgrade => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::None,
+        },
+        AuditEventKind::UserCreate => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::UserDisable => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::UserEnable => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::UserDelete => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::UserRoleChange => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::UserDisplayNameChange => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::UserLanguageChange => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::UserUsernameChange => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::UserUsernameRelease => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::None,
+        },
+        AuditEventKind::UserEmailChangeRequested => EventMeaning {
+            outcome: OutcomeDeclaration::DoneOrRefused,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::UserEmailChangeCancelled => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::UserRecoveryLinkIssued => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::MfaAdminReset => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AdminUserUnlock => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::ClientCreate => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::App,
+        },
+        AuditEventKind::ClientUpdateBasic => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::App,
+        },
+        AuditEventKind::ClientUpdateForm => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::App,
+        },
+        AuditEventKind::ClientDisable => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::App,
+        },
+        AuditEventKind::ClientEnable => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::App,
+        },
+        AuditEventKind::ClientDelete => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::App,
+        },
+        AuditEventKind::ClientRotateSecret => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::App,
+        },
+        AuditEventKind::ClientDevSecretSet => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::App,
+        },
+        AuditEventKind::ClientAppIdentityChanged => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::App,
+        },
+        AuditEventKind::ClientScopeListMadeExplicit => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::App,
+        },
+        AuditEventKind::ClientDynamicRegister => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::App,
+        },
+        AuditEventKind::ClientRegistrationTokenCreated => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Other,
+        },
+        AuditEventKind::ClientRegistrationTokenRevoked => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Other,
+        },
+        AuditEventKind::SigningKeyRotate => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::SigningKey,
+        },
+        AuditEventKind::SigningKeyDelete => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::SigningKey,
+        },
+        AuditEventKind::AdminMasterKeyResealed => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::None,
+        },
+        AuditEventKind::AdminMasterKeyRotated => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::None,
+        },
+        AuditEventKind::AdminMasterKeyBackupRemoved => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::None,
+        },
+        AuditEventKind::AdminMasterKeyBackupRenewed => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::None,
+        },
+        AuditEventKind::AdminSetupCompleted => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::SettingsPendingChangeCreated => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Other,
+        },
+        AuditEventKind::SettingsPendingChangeApplied => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Other,
+        },
+        AuditEventKind::SettingsPendingChangeCancelled => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Other,
+        },
+        AuditEventKind::SettingsPendingChangeBindingFailed => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysRefused,
+            target: TargetKind::Other,
+        },
+        AuditEventKind::SettingsDefaultLanguageChanged => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::None,
+        },
+        AuditEventKind::SettingsHibpModeChanged => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::None,
+        },
+        AuditEventKind::SettingsIdleTimeoutChanged => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::None,
+        },
+        AuditEventKind::SettingsMaxSessionsChanged => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::None,
+        },
+        AuditEventKind::SettingsMetricsTokenRotated => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::None,
+        },
+        AuditEventKind::SettingsPasswordMinLenChanged => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::None,
+        },
+        AuditEventKind::FederationProviderCreate => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Provider,
+        },
+        AuditEventKind::FederationProviderPolicyUpdated => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Provider,
+        },
+        AuditEventKind::FederationProviderRemovedFromConfiguration => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Provider,
+        },
+        AuditEventKind::FederationProviderDisplayNameChanged => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Provider,
+        },
+        AuditEventKind::FederationProviderEnabled => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Provider,
+        },
+        AuditEventKind::FederationProviderDisabled => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Provider,
+        },
+        AuditEventKind::FederationProviderDeleted => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Provider,
+        },
+        AuditEventKind::FederationLinkDeleted => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        },
+        AuditEventKind::AuditChainVerificationFailed => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysFailed,
+            target: TargetKind::None,
+        },
+        AuditEventKind::Oauth2ExchangeCodeUserRevoked => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysRefused,
+            target: TargetKind::App,
+        },
+        AuditEventKind::TokenIntrospect => EventMeaning {
+            outcome: OutcomeDeclaration::Answers,
+            target: TargetKind::App,
+        },
+        AuditEventKind::TokenRevoke => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::App,
+        },
+        // Compile-fail fixtures only (`tests/compile_fail/`); never a real
+        // event name, never written outside a trybuild test.
+        AuditEventKind::ProofOnlySystemPrincipalForbidden
+        | AuditEventKind::ProofOnlyRequiredWhen => EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::None,
+        },
+    }
+}
+
+/// The reverse of every `name: "…"` a [`MustAttemptDescriptor`],
+/// [`EventDescriptor`], or `SecurityEvent::name()` declares — generated
+/// from the same RFC 104 table [`meaning_of`] is, so the two cannot drift
+/// apart. `None` for a name this build does not write: either retired
+/// (see [`retired_event_meaning`]) or genuinely unregistered.
+pub fn kind_for_name(name: &str) -> Option<AuditEventKind> {
+    match name {
+        "auth.login.success" => Some(AuditEventKind::AuthLoginSuccess),
+        "auth.login.failure" => Some(AuditEventKind::AuthLoginFailure),
+        "auth.lockout" => Some(AuditEventKind::AuthLockout),
+        "auth.login.password_ok_mfa_required" => {
+            Some(AuditEventKind::AuthLoginPasswordOkMfaRequired)
+        }
+        "auth.mfa.success" => Some(AuditEventKind::AuthMfaSuccess),
+        "auth.mfa.failure" => Some(AuditEventKind::AuthMfaFailure),
+        "auth.mfa.lockout" => Some(AuditEventKind::AuthMfaLockout),
+        "auth.password.changed_self" => Some(AuditEventKind::AuthPasswordChangedSelf),
+        "auth.password.reset_requested" => Some(AuditEventKind::AuthPasswordResetRequested),
+        "auth.password.reset_email_sent" => Some(AuditEventKind::AuthPasswordResetEmailSent),
+        "auth.password.reset_email_failed" => Some(AuditEventKind::AuthPasswordResetEmailFailed),
+        "auth.password.reset_throttled" => Some(AuditEventKind::AuthPasswordResetThrottled),
+        "auth.password.reset_completed" => Some(AuditEventKind::AuthPasswordResetCompleted),
+        "auth.email.verification_requested" => Some(AuditEventKind::AuthEmailVerificationRequested),
+        "auth.email.verification_email_sent" => {
+            Some(AuditEventKind::AuthEmailVerificationEmailSent)
+        }
+        "auth.email.verification_email_failed" => {
+            Some(AuditEventKind::AuthEmailVerificationEmailFailed)
+        }
+        "auth.email.verified" => Some(AuditEventKind::AuthEmailVerified),
+        "auth.email.change_requested" => Some(AuditEventKind::AuthEmailChangeRequested),
+        "auth.email.change_email_sent" => Some(AuditEventKind::AuthEmailChangeEmailSent),
+        "auth.email.change_email_failed" => Some(AuditEventKind::AuthEmailChangeEmailFailed),
+        "auth.email.change_notice_sent" => Some(AuditEventKind::AuthEmailChangeNoticeSent),
+        "auth.email.change_notice_failed" => Some(AuditEventKind::AuthEmailChangeNoticeFailed),
+        "auth.email.changed" => Some(AuditEventKind::AuthEmailChanged),
+        "auth.email.change_cancelled" => Some(AuditEventKind::AuthEmailChangeCancelled),
+        "auth.refresh.rotated" => Some(AuditEventKind::RefreshRotated),
+        "auth.refresh.theft_detected" => Some(AuditEventKind::RefreshTheftDetected),
+        "auth.session.revoked" => Some(AuditEventKind::AuthSessionRevoked),
+        "auth.sessions.revoked" => Some(AuditEventKind::AuthSessionsRevoked),
+        "auth.consent.granted" => Some(AuditEventKind::AuthConsentGranted),
+        "auth.consent.revoked" => Some(AuditEventKind::AuthConsentRevoked),
+        "auth.mfa.factor_added" => Some(AuditEventKind::AuthMfaFactorAdded),
+        "auth.mfa.factor_removed" => Some(AuditEventKind::AuthMfaFactorRemoved),
+        "auth.mfa.factor_renamed" => Some(AuditEventKind::AuthMfaFactorRenamed),
+        "auth.step_up.success" => Some(AuditEventKind::AuthStepUpSuccess),
+        "auth.step_up.failure" => Some(AuditEventKind::AuthStepUpFailure),
+        "auth.step_up.session_revoked" => Some(AuditEventKind::AuthStepUpSessionRevoked),
+        "auth.step_up.federated_refused" => Some(AuditEventKind::AuthStepUpFederatedRefused),
+        "auth.federation.signin.success" => Some(AuditEventKind::AuthFederationSigninSuccess),
+        "auth.federation.provisioned" => Some(AuditEventKind::AuthFederationProvisioned),
+        "auth.federation.mfa_required" => Some(AuditEventKind::AuthFederationMfaRequired),
+        "auth.federation.mfa_success" => Some(AuditEventKind::AuthFederationMfaSuccess),
+        "auth.federation.mfa_rejected" => Some(AuditEventKind::AuthFederationMfaRejected),
+        "auth.federation.mfa_exhausted" => Some(AuditEventKind::AuthFederationMfaExhausted),
+        "auth.federation.mfa_invalidated" => Some(AuditEventKind::AuthFederationMfaInvalidated),
+        "auth.federation.signin.denied" => Some(AuditEventKind::AuthFederationSigninDenied),
+        "auth.federation.signin.upstream_failure" => {
+            Some(AuditEventKind::AuthFederationSigninUpstreamFailure)
+        }
+        "auth.federation.takeover_blocked" => Some(AuditEventKind::AuthFederationTakeoverBlocked),
+        "auth.federation.link_required" => Some(AuditEventKind::AuthFederationLinkRequired),
+        "auth.smtp_config.changed" => Some(AuditEventKind::AuthSmtpConfigChanged),
+        "auth.tokens.ended_at_upgrade" => Some(AuditEventKind::AuthTokensEndedAtUpgrade),
+        "user.create" => Some(AuditEventKind::UserCreate),
+        "user.disable" => Some(AuditEventKind::UserDisable),
+        "user.enable" => Some(AuditEventKind::UserEnable),
+        "user.delete" => Some(AuditEventKind::UserDelete),
+        "user.role_change" => Some(AuditEventKind::UserRoleChange),
+        "user.display_name_change" => Some(AuditEventKind::UserDisplayNameChange),
+        "user.language_change" => Some(AuditEventKind::UserLanguageChange),
+        "user.username_change" => Some(AuditEventKind::UserUsernameChange),
+        "user.username_release" => Some(AuditEventKind::UserUsernameRelease),
+        "user.email_change_requested" => Some(AuditEventKind::UserEmailChangeRequested),
+        "user.email_change_cancelled" => Some(AuditEventKind::UserEmailChangeCancelled),
+        "user.recovery_link.issued" => Some(AuditEventKind::UserRecoveryLinkIssued),
+        "mfa.admin_reset" => Some(AuditEventKind::MfaAdminReset),
+        "admin.user.unlock" => Some(AuditEventKind::AdminUserUnlock),
+        "client.create" => Some(AuditEventKind::ClientCreate),
+        "client.update" => Some(AuditEventKind::ClientUpdateBasic),
+        "client.update_form" => Some(AuditEventKind::ClientUpdateForm),
+        "client.disable" => Some(AuditEventKind::ClientDisable),
+        "client.enable" => Some(AuditEventKind::ClientEnable),
+        "client.delete" => Some(AuditEventKind::ClientDelete),
+        "client.rotate_secret" => Some(AuditEventKind::ClientRotateSecret),
+        "client.dev_secret_set" => Some(AuditEventKind::ClientDevSecretSet),
+        "client.app_identity_changed" => Some(AuditEventKind::ClientAppIdentityChanged),
+        "client.scope_list.made_explicit" => Some(AuditEventKind::ClientScopeListMadeExplicit),
+        "client.dynamic_register" => Some(AuditEventKind::ClientDynamicRegister),
+        "client.registration_token.created" => Some(AuditEventKind::ClientRegistrationTokenCreated),
+        "client.registration_token.revoked" => Some(AuditEventKind::ClientRegistrationTokenRevoked),
+        "signing_key.rotate" => Some(AuditEventKind::SigningKeyRotate),
+        "signing_key.delete" => Some(AuditEventKind::SigningKeyDelete),
+        "admin.master_key.resealed" => Some(AuditEventKind::AdminMasterKeyResealed),
+        "admin.master_key.rotated" => Some(AuditEventKind::AdminMasterKeyRotated),
+        "admin.master_key.backup_removed" => Some(AuditEventKind::AdminMasterKeyBackupRemoved),
+        "admin.master_key.backup_renewed" => Some(AuditEventKind::AdminMasterKeyBackupRenewed),
+        "admin.setup.completed" => Some(AuditEventKind::AdminSetupCompleted),
+        "settings.pending_change.created" => Some(AuditEventKind::SettingsPendingChangeCreated),
+        "settings.pending_change.applied" => Some(AuditEventKind::SettingsPendingChangeApplied),
+        "settings.pending_change.cancelled" => Some(AuditEventKind::SettingsPendingChangeCancelled),
+        "settings.pending_change.binding_failed" => {
+            Some(AuditEventKind::SettingsPendingChangeBindingFailed)
+        }
+        "settings.default_language.changed" => Some(AuditEventKind::SettingsDefaultLanguageChanged),
+        "settings.hibp_mode.changed" => Some(AuditEventKind::SettingsHibpModeChanged),
+        "settings.idle_timeout.changed" => Some(AuditEventKind::SettingsIdleTimeoutChanged),
+        "settings.max_sessions.changed" => Some(AuditEventKind::SettingsMaxSessionsChanged),
+        "settings.metrics_token.rotated" => Some(AuditEventKind::SettingsMetricsTokenRotated),
+        "settings.password_min_len.changed" => Some(AuditEventKind::SettingsPasswordMinLenChanged),
+        "federation.provider.created" => Some(AuditEventKind::FederationProviderCreate),
+        "federation.provider.policy_updated" => {
+            Some(AuditEventKind::FederationProviderPolicyUpdated)
+        }
+        "federation.provider.removed_from_configuration" => {
+            Some(AuditEventKind::FederationProviderRemovedFromConfiguration)
+        }
+        "federation.provider.display_name_changed" => {
+            Some(AuditEventKind::FederationProviderDisplayNameChanged)
+        }
+        "federation.provider.enabled" => Some(AuditEventKind::FederationProviderEnabled),
+        "federation.provider.disabled" => Some(AuditEventKind::FederationProviderDisabled),
+        "federation.provider.deleted" => Some(AuditEventKind::FederationProviderDeleted),
+        "federation.link.deleted" => Some(AuditEventKind::FederationLinkDeleted),
+        "audit.chain.verification_failed" => Some(AuditEventKind::AuditChainVerificationFailed),
+        "oauth2.exchange_code.user_revoked" => Some(AuditEventKind::Oauth2ExchangeCodeUserRevoked),
+        "token.introspect" => Some(AuditEventKind::TokenIntrospect),
+        "token.revoke" => Some(AuditEventKind::TokenRevoke),
+        _ => None,
+    }
+}
+
+/// D1: "every *retired* event listed in `audit-events.md`" also has a
+/// declared meaning, read from this second, closed list rather than
+/// [`meaning_of`] — a retired name owns no [`AuditEventKind`] variant,
+/// since nothing writes it anymore. Upgraded installations still hold
+/// these rows.
+pub fn retired_event_meaning(name: &str) -> Option<EventMeaning> {
+    match name {
+        "user.create_warned_hibp" => Some(EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        }),
+        "user.reset_password" => Some(EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        }),
+        "mfa.disable" => Some(EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        }),
+        "webauthn.credential.delete" => Some(EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        }),
+        "setup.create_initial_admin" => Some(EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        }),
+        "federation.provider.allowed_origins_changed" => Some(EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Provider,
+        }),
+        "auth.sessions.bulk_revoke_self" => Some(EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account,
+        }),
+        "settings.first_run.opened" => Some(EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::None,
+        }),
+        _ => None,
+    }
+}
+
+/// D1's one lookup from a recorded action name to its meaning, covering
+/// both the currently-written events and the closed retired list. `None`
+/// for a name in neither: shown as its code alone, per D1.
+pub fn event_meaning(name: &str) -> Option<EventMeaning> {
+    kind_for_name(name)
+        .map(meaning_of)
+        .or_else(|| retired_event_meaning(name))
 }
 
 /// The registry entry for one [`AuditEventKind`]. `descriptor()` on a
@@ -748,6 +1505,12 @@ pub fn generate_reference_markdown(descriptors: &[&EventDescriptor]) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuditResult {
     Ok,
+    /// RFC 104 D2/D4: sui-id did not allow it. Added alongside `Ok` and
+    /// `Failure` so an *always Refused* command's `result()` can say so
+    /// directly, rather than `Ok` meaning "the record was made" the way
+    /// it did before `0.102.0` (D2's own example: "A wrong password... a
+    /// lockout read `ok`, in green").
+    Denied,
     Failure,
 }
 
@@ -755,6 +1518,7 @@ impl AuditResult {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Ok => "ok",
+            Self::Denied => "denied",
             Self::Failure => "failure",
         }
     }

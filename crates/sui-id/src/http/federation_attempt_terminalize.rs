@@ -281,6 +281,20 @@ impl TerminalFailureReason {
         }
     }
 
+    /// RFC 104 D2/D4: every reason but `UpstreamFailure` is sui-id
+    /// refusing the sign-in -- `"denied"`. A transport/token-level
+    /// failure talking to the upstream IdP tried and could not, which is
+    /// `"failure"`, not a refusal.
+    fn result_token(self) -> &'static str {
+        match self {
+            Self::UpstreamFailure(_) => "failure",
+            Self::TakeoverBlocked
+            | Self::LinkRequired
+            | Self::Denied(_)
+            | Self::StepUpRefused(_) => "denied",
+        }
+    }
+
     /// Whether this reason's `target` is the same user as its `actor`
     /// (RFC 154 stage 2 §3.2: a step-up acts on oneself, the same
     /// convention `L05_SUCCESS` already uses). `false` for the four
@@ -323,7 +337,7 @@ pub async fn terminalize_and_audit(
         at,
         actor,
         target,
-        "denied",
+        reason.result_token(),
         attributes,
     )
     .await;

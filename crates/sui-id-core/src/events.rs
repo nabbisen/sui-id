@@ -20,6 +20,10 @@ use sui_id_store::repos::audit;
 #[derive(Debug, Clone, Copy)]
 pub enum Outcome {
     Ok,
+    /// RFC 104 D2/D4: sui-id did not allow it (a throttle, a refusal).
+    /// Distinct from `Failure`, which is sui-id trying and being unable
+    /// to (a mail send).
+    Denied,
     Failure,
     Skipped,
     /// Used by introspection: the token is recognised and currently active.
@@ -33,6 +37,7 @@ impl Outcome {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Ok => "ok",
+            Self::Denied => "denied",
             Self::Failure => "failure",
             Self::Skipped => "skipped",
             Self::Active => "active",
@@ -211,16 +216,23 @@ impl SecurityEvent {
         }
     }
 
+    /// RFC 104 D2/D4: each variant is one event name, and every one of
+    /// these event names is declared `Always*` in `sui_id_store::
+    /// registry::meaning_of` except `auth.email.verification_requested`
+    /// (`DoneOrRefused`), where the variant itself — `Issued` vs.
+    /// `Refused` — is the only remaining choice. A throttle or a refusal
+    /// is sui-id not allowing something, not sui-id trying and failing:
+    /// `Denied`, not `Failure`, for `PasswordResetThrottled` and
+    /// `EmailVerificationRefused`.
     fn outcome(&self) -> Outcome {
         match self {
             Self::PasswordResetRequested { .. }
             | Self::PasswordResetEmailSent { .. }
             | Self::PasswordResetCompleted { .. } => Outcome::Ok,
-            Self::PasswordResetThrottled { .. } | Self::PasswordResetEmailFailed { .. } => {
-                Outcome::Failure
-            }
+            Self::PasswordResetThrottled { .. } => Outcome::Denied,
+            Self::PasswordResetEmailFailed { .. } => Outcome::Failure,
             Self::EmailVerificationIssued { .. } => Outcome::Ok,
-            Self::EmailVerificationRefused { .. } => Outcome::Failure,
+            Self::EmailVerificationRefused { .. } => Outcome::Denied,
             Self::EmailVerificationEmailSent { .. } => Outcome::Ok,
             Self::EmailVerificationEmailFailed { .. } => Outcome::Failure,
             Self::EmailChangeEmailSent { .. } | Self::EmailChangeNoticeSent { .. } => Outcome::Ok,

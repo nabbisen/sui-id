@@ -708,7 +708,8 @@ pub async fn federated_start(
                     at,
                     None,
                     None,
-                    "fail",
+                    // RFC 104 D4: this event is `Failed`, not `Denied`.
+                    "failure",
                     attributes,
                 )
                 .await;

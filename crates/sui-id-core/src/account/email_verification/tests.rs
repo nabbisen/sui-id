@@ -241,7 +241,8 @@ async fn request_verification_refuses_a_fourth_request_with_three_outstanding() 
         .expect("row");
     assert_eq!(tail.action, "auth.email.verification_requested");
     assert_eq!(tail.note.as_deref(), Some("outstanding=3"));
-    assert_eq!(tail.result, "failure", "a refusal row, not a success");
+    // RFC 104 D4: `"denied"`, not the retired `"failure"`.
+    assert_eq!(tail.result, "denied", "a refusal row, not a success");
 }
 
 /// Always refuses to send, for review fix round 1 E2's test: a failed
