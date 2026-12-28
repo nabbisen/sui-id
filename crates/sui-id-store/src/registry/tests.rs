@@ -1,5 +1,148 @@
 use super::*;
 
+// ── RFC 104 D1-D5: event meaning ─────────────────────────────────────
+
+/// D3's own backward-compatibility rule, and this stage's evidence item
+/// 1: an *always Refused* event's own row is never consulted, even when
+/// an old row (written before `0.102.0`) recorded `ok` -- the exact
+/// shape a pre-migration `auth.lockout` row has. Planted fault: change
+/// `AuthLockout`'s arm in `meaning_of` to `AlwaysDone`, or have
+/// `OutcomeDeclaration::displayed` read the row for `AlwaysRefused`;
+/// either turns this red.
+#[test]
+fn an_always_refused_event_ignores_an_old_rows_recorded_ok() {
+    let meaning = meaning_of(AuditEventKind::AuthLockout);
+    assert_eq!(meaning.outcome, OutcomeDeclaration::AlwaysRefused);
+    assert_eq!(meaning.outcome.displayed("ok"), DisplayedOutcome::Refused);
+}
+
+/// The same rule for `AlwaysDone` and `AlwaysFailed`: the row is never
+/// consulted either way.
+#[test]
+fn an_always_declared_event_ignores_its_own_row_either_way() {
+    let done = meaning_of(AuditEventKind::UserCreate);
+    assert_eq!(done.outcome, OutcomeDeclaration::AlwaysDone);
+    assert_eq!(done.outcome.displayed("denied"), DisplayedOutcome::Done);
+
+    let failed = meaning_of(AuditEventKind::AuditChainVerificationFailed);
+    assert_eq!(failed.outcome, OutcomeDeclaration::AlwaysFailed);
+    assert_eq!(failed.outcome.displayed("ok"), DisplayedOutcome::Failed);
+}
+
+/// D3's row-decides rule for the three `DoneOrRefused` events: `"ok"`
+/// reads `Done`, and anything else -- including the retired spellings
+/// `fail`, `failure`, `error` an old row might still hold -- reads
+/// `Refused`.
+#[test]
+fn a_done_or_refused_event_reads_ok_as_done_and_anything_else_as_refused() {
+    let meaning = meaning_of(AuditEventKind::AuthEmailChangeRequested);
+    assert_eq!(meaning.outcome, OutcomeDeclaration::DoneOrRefused);
+    assert_eq!(meaning.outcome.displayed("ok"), DisplayedOutcome::Done);
+    for old_spelling in ["denied", "fail", "failure", "error", "anything"] {
+        assert_eq!(
+            meaning.outcome.displayed(old_spelling),
+            DisplayedOutcome::Refused,
+            "recorded {old_spelling:?} must still read Refused"
+        );
+    }
+}
+
+/// D2: `token.introspect` keeps its own two answers, never folded into
+/// Done/Refused/Failed.
+#[test]
+fn token_introspect_keeps_its_own_two_answers() {
+    let meaning = meaning_of(AuditEventKind::TokenIntrospect);
+    assert_eq!(meaning.outcome, OutcomeDeclaration::Answers);
+    assert_eq!(
+        meaning.outcome.displayed("active"),
+        DisplayedOutcome::Active
+    );
+    assert_eq!(
+        meaning.outcome.displayed("inactive"),
+        DisplayedOutcome::Inactive
+    );
+}
+
+/// `kind_for_name` and `meaning_of` agree with each other, by construction,
+/// for a representative sample spanning every [`TargetKind`] and
+/// [`OutcomeDeclaration`] — not exhaustive here (the i18n binding test,
+/// RFC 104 §3, is exhaustive over the registered-event list); this guards
+/// the lookup mechanism itself.
+#[test]
+fn kind_for_name_and_meaning_of_agree_on_a_representative_sample() {
+    let cases: &[(&str, AuditEventKind, TargetKind)] = &[
+        (
+            "auth.login.failure",
+            AuditEventKind::AuthLoginFailure,
+            TargetKind::AccountOrTyped,
+        ),
+        (
+            "auth.consent.granted",
+            AuditEventKind::AuthConsentGranted,
+            TargetKind::App,
+        ),
+        (
+            "federation.provider.created",
+            AuditEventKind::FederationProviderCreate,
+            TargetKind::Provider,
+        ),
+        (
+            "signing_key.rotate",
+            AuditEventKind::SigningKeyRotate,
+            TargetKind::SigningKey,
+        ),
+        (
+            "settings.pending_change.created",
+            AuditEventKind::SettingsPendingChangeCreated,
+            TargetKind::Other,
+        ),
+        (
+            "auth.smtp_config.changed",
+            AuditEventKind::AuthSmtpConfigChanged,
+            TargetKind::None,
+        ),
+        (
+            "auth.password.reset_requested",
+            AuditEventKind::AuthPasswordResetRequested,
+            TargetKind::Account,
+        ),
+    ];
+    for (name, kind, target) in cases {
+        assert_eq!(kind_for_name(name), Some(*kind), "{name}");
+        assert_eq!(meaning_of(*kind).target, *target, "{name}");
+        assert_eq!(event_meaning(name).unwrap().target, *target, "{name}");
+    }
+}
+
+/// D1: a retired name has a meaning read from the closed list, not from
+/// `kind_for_name` (which must return `None` for it: nothing writes it
+/// anymore).
+#[test]
+fn a_retired_name_has_a_meaning_but_no_kind() {
+    assert_eq!(kind_for_name("user.reset_password"), None);
+    assert_eq!(
+        retired_event_meaning("user.reset_password"),
+        Some(EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account
+        })
+    );
+    assert_eq!(
+        event_meaning("user.reset_password"),
+        Some(EventMeaning {
+            outcome: OutcomeDeclaration::AlwaysDone,
+            target: TargetKind::Account
+        })
+    );
+}
+
+/// D1: a name in neither list -- never registered, never retired -- has
+/// no meaning at all.
+#[test]
+fn an_unregistered_name_has_no_meaning() {
+    assert_eq!(event_meaning("not.a.real.event"), None);
+}
+
 // ── Registry unit tests (Stage 1 item 5) ────────────────────────────
 // Duplicate-name, class-mismatch, missing-field, and stable-serialization
 // are checked against the slice's real descriptor table in

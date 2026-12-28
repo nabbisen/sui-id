@@ -390,7 +390,8 @@ async fn s08_binding_failure_leaves_the_row_and_smtp_config_intact_and_records_a
         .next()
         .expect("one audit row");
     assert_eq!(latest.action, "settings.pending_change.binding_failed");
-    assert_eq!(latest.result, "failure");
+    // RFC 104 D4: `"denied"`, not the retired `"failure"`.
+    assert_eq!(latest.result, "denied");
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
 }
 

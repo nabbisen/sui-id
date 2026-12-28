@@ -169,7 +169,8 @@ async fn record(db: &Database, clock: &SharedClock, check: &ChainCheck) {
                 clock.now(),
                 None,
                 None,
-                "error",
+                // RFC 104 D4: `"failure"`, not the retired `"error"`.
+                "failure",
                 attributes,
             )
             .await;

@@ -694,7 +694,22 @@ fn regex_lite_count(text: &str) -> usize {
 fn r115_s2_the_retired_event_and_the_password_field_are_gone_from_production_code() {
     // The grep-proof for D9 (`user.create_warned_hibp`) and D4 (no password
     // at creation), as a test.
+    //
+    // RFC 104 D1 (`0.102.0` stage 1) adds the one narrow, deliberate
+    // exception this proof now allows: `registry::retired_event_meaning`
+    // names every retired event, including this one, so an old row still
+    // reads as D3 says. It is a read-only lookup -- no `AuditEventKind`
+    // variant exists for `user.create_warned_hibp`, so nothing can write
+    // the event back into being. The exception is the one named match arm,
+    // not the file: anywhere else this name appears, in registry.rs or any
+    // other source file, still fails here.
+    const ALLOWED: &str = "\"user.create_warned_hibp\" => Some(EventMeaning {";
     for (rel, text) in production_sources() {
+        let text = if rel.ends_with("sui-id-store/src/registry.rs") {
+            text.replacen(ALLOWED, "", 1)
+        } else {
+            text
+        };
         assert!(
             !text.contains("create_warned_hibp") && !text.contains("CreateWarnedHibp"),
             "{rel} still mentions the retired user.create_warned_hibp"

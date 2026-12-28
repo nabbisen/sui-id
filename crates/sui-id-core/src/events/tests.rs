@@ -34,7 +34,8 @@ fn email_verification_refused_note_is_exact_per_reason() {
     for (reason, expected) in cases {
         let ev = SecurityEvent::EmailVerificationRefused { user_id, reason };
         assert_eq!(ev.note().as_deref(), Some(expected));
-        assert!(matches!(ev.outcome(), Outcome::Failure));
+        // RFC 104 D4: a refusal is `Denied`, not the retired `Failure`.
+        assert!(matches!(ev.outcome(), Outcome::Denied));
     }
 }
 

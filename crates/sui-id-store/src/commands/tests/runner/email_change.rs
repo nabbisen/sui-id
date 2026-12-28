@@ -288,14 +288,16 @@ async fn u11_refuses_a_directory_target_inside_its_own_transaction() {
 
     // Fix round G2: a directory refusal is not an enumeration
     // question (unlike `address_in_use`); the audit row must say it
-    // failed, not record it as an ordinary successful request.
+    // was refused, not record it as an ordinary successful request.
+    // RFC 104 D4: `"denied"`, not the retired `"failure"` -- sui-id
+    // refused the request, it tried nothing that could fail.
     let tail = repos::audit::recent(&db, 1)
         .await
         .expect("audit tail")
         .into_iter()
         .next()
         .expect("row");
-    assert_eq!(tail.result, "failure");
+    assert_eq!(tail.result, "denied");
 }
 
 /// Fix round F2: an administrator naming their own account is refused
@@ -332,14 +334,15 @@ async fn u11_refuses_an_administrator_naming_their_own_account() {
     assert!(live.is_none(), "no row was written");
 
     // Fix round G2: same as the directory refusal -- not an
-    // enumeration question, so the audit row must say it failed.
+    // enumeration question, so the audit row must say it was refused.
+    // RFC 104 D4: `"denied"`, not the retired `"failure"`.
     let tail = repos::audit::recent(&db, 1)
         .await
         .expect("audit tail")
         .into_iter()
         .next()
         .expect("row");
-    assert_eq!(tail.result, "failure");
+    assert_eq!(tail.result, "denied");
 }
 
 /// Fix round G2: `address_in_use` is the one outcome that must stay

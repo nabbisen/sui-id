@@ -426,10 +426,11 @@ impl SealedCommandEvent<U22> for U22Event {
     }
 
     fn result(&self) -> AuditResult {
-        // Both branches are the command *succeeding at its job* (recording
-        // the failure) — `AuditResult` describes the audit record's own
-        // outcome, not whether the login attempt itself succeeded.
-        AuditResult::Ok
+        // RFC 104 D4: both branches are a sign-in sui-id refused, not one
+        // it allowed — `AuditResult::Denied`, not `Ok`. (`Ok` recorded
+        // here, before `0.102.0`, meant only that the audit write itself
+        // succeeded; D2's own example names this exact row.)
+        AuditResult::Denied
     }
 
     fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
@@ -2738,8 +2739,10 @@ impl SealedCommandEvent<U11> for U11Event {
             RequestEmailChangeOutcome::Created(_) | RequestEmailChangeOutcome::AddressInUse => {
                 AuditResult::Ok
             }
+            // RFC 104 D4: sui-id refused the request; it tried nothing
+            // that could fail.
             RequestEmailChangeOutcome::RefusedDirectory
-            | RequestEmailChangeOutcome::RefusedOwnAccount => AuditResult::Failure,
+            | RequestEmailChangeOutcome::RefusedOwnAccount => AuditResult::Denied,
         }
     }
 
@@ -3295,10 +3298,13 @@ impl SealedCommandEvent<T04> for T04Event {
     }
 
     fn result(&self) -> AuditResult {
-        // Theft detection is this command *succeeding at its job*
-        // (recording and closing the family) — see U22's identical
-        // reasoning for why this isn't `AuditResult::Failure`.
-        AuditResult::Ok
+        // RFC 104 D4: a normal rotation is `Done`; reuse of an old token
+        // is refused, and the family revoked as a result — `Denied`, not
+        // the `Ok` both branches shared before `0.102.0`.
+        match self {
+            Self::Rotated { .. } => AuditResult::Ok,
+            Self::TheftDetected { .. } => AuditResult::Denied,
+        }
     }
 
     fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
@@ -5173,7 +5179,8 @@ impl SealedCommandEvent<L07> for L07Event {
     }
 
     fn result(&self) -> AuditResult {
-        AuditResult::Ok
+        // RFC 104 D4: a wrong second factor is refused, not recorded ok.
+        AuditResult::Denied
     }
 
     fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
@@ -5508,7 +5515,8 @@ impl SealedCommandEvent<L06> for L06Event {
     }
 
     fn result(&self) -> AuditResult {
-        AuditResult::Ok
+        // RFC 104 D4: a failed step-up confirmation is refused, not ok.
+        AuditResult::Denied
     }
 
     fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
@@ -6979,9 +6987,12 @@ impl SealedCommandEvent<S08> for S08Event {
     }
 
     fn result(&self) -> AuditResult {
+        // RFC 104 D4: a binding mismatch is refused, not a failure --
+        // sui-id did not apply the change, which is not the same as a
+        // mail server or a database refusing to cooperate.
         match self {
             Self::Applied { .. } => AuditResult::Ok,
-            Self::BindingFailed { .. } => AuditResult::Failure,
+            Self::BindingFailed { .. } => AuditResult::Denied,
         }
     }
 

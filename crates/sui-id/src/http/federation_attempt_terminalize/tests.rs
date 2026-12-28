@@ -100,34 +100,41 @@ async fn each_reason_terminalizes_and_records_its_own_event_name() {
     let step_up_user = UserId::new();
     let cases = [
         (
+            // RFC 104 D4: a transport/token-level failure is `Failed`,
+            // not `Denied` -- the one case among these six.
             TerminalFailureReason::UpstreamFailure(UpstreamFailureDetail::TokenExchangeFailed),
             "auth.federation.signin.upstream_failure",
             "token_exchange_failed",
             None,
+            "failure",
         ),
         (
             TerminalFailureReason::TakeoverBlocked,
             "auth.federation.takeover_blocked",
             "email_collision",
             None,
+            "denied",
         ),
         (
             TerminalFailureReason::LinkRequired,
             "auth.federation.link_required",
             "unlinked_identity",
             None,
+            "denied",
         ),
         (
             TerminalFailureReason::Denied(DeniedDetail::SigninCommitFailed),
             "auth.federation.signin.denied",
             "signin_commit_failed",
             None,
+            "denied",
         ),
         (
             TerminalFailureReason::StepUpRefused(StepUpRefusalDetail::OtherIdentity),
             "auth.step_up.federated_refused",
             "other_identity",
             Some(step_up_user),
+            "denied",
         ),
         (
             // Stage 2 review fix round F1: the fifth `StepUpRefusalDetail`
@@ -136,9 +143,10 @@ async fn each_reason_terminalizes_and_records_its_own_event_name() {
             "auth.step_up.federated_refused",
             "not_completed",
             Some(step_up_user),
+            "denied",
         ),
     ];
-    for (reason, event_name, reason_token, actor) in cases {
+    for (reason, event_name, reason_token, actor, result) in cases {
         let db = open_test_db();
         let provider_id = seed_provider(&db).await;
         let attempt_id = insert_attempt(&db, provider_id).await;
@@ -151,7 +159,7 @@ async fn each_reason_terminalizes_and_records_its_own_event_name() {
             .iter()
             .find(|r| r.action == event_name)
             .unwrap_or_else(|| panic!("no {event_name} row for {reason:?}: {rows:?}"));
-        assert_eq!(row.result, "denied");
+        assert_eq!(row.result, result, "{reason:?}");
         assert_eq!(
             row.note.as_deref(),
             Some(format!("provider_id={provider_id} reason={reason_token}").as_str())
