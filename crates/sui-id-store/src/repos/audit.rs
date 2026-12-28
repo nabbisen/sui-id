@@ -657,6 +657,16 @@ mod tests;
 /// (lockout, MFA reset, theft detection, …). `actor` matches the
 /// `actor` UUID column. The OR of the two captures both
 /// "things this user did" and "things done to this user".
+///
+/// RFC 104 fix round 1, item 1: `target = ?1` alone let anyone who knows
+/// (or guesses) this account's id reach this page by typing that id
+/// into the *username* field at the login prompt, over and over — the
+/// best-effort writer behind `auth.login.failure`'s unmatched shape
+/// records whatever was typed as `target`, with no `count=` attribute
+/// to prove a real account was matched. Ten such attempts could push
+/// the account's own real rows off a short page entirely. The
+/// exclusion below is `registry::target_is_nameable`'s own rule,
+/// restated in SQL since this runs inside the query, not after it.
 pub async fn recent_for_user(
     db: &Database,
     user_id: sui_id_shared::ids::UserId,
@@ -666,7 +676,8 @@ pub async fn recent_for_user(
     db.with_read(move |conn| {
         let mut stmt = conn.prepare(
             "SELECT at, actor, action, target, result, note FROM audit_log \
-             WHERE actor = ?1 OR target = ?1 \
+             WHERE actor = ?1 OR (target = ?1 AND NOT (action = 'auth.login.failure' \
+             AND (' ' || COALESCE(note, '')) NOT LIKE '% count=%')) \
              ORDER BY seq DESC LIMIT ?2",
         )?;
         let rows = stmt

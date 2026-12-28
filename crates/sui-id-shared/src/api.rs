@@ -184,6 +184,14 @@ pub struct FederationProviderSummary {
 pub struct AuditLogEntryDto {
     pub at: DateTime<Utc>,
     pub actor: Option<UserId>,
+    /// RFC 104 fix round 1, item 3: the name beside `actor`'s
+    /// identifier, already formatted for display (including a
+    /// "deleted" mark where that applies) — resolved once per page,
+    /// not once per row. `None` for a row with no actor at all (a
+    /// system-triggered event) or one whose actor's account could not
+    /// be resolved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub actor_name: Option<String>,
     pub action: String,
     pub target: Option<String>,
     pub result: String,

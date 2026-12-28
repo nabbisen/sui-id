@@ -441,6 +441,9 @@ pub fn render_dashboard(
                     } else {
                         // RFC 149 Q5 §1: an excerpt says it is one.
                         let caption = (t.dashboard_recent_events_caption)(recent_important.len());
+                        // RFC 104 fix round 1 item 4: the label above the
+                        // code, as the audit log shows it — this card had
+                        // only ever shown the bare code.
                         let rows: Vec<_> = recent_important.into_iter().map(|r| {
                             let outcome_view = match sui_id_store::registry::event_meaning(&r.action) {
                                 Some(meaning) => crate::components::badges::outcome_badge(
@@ -450,12 +453,16 @@ pub fn render_dashboard(
                                 .into_any(),
                                 None => view! { <span class="badge">{r.result.clone()}</span> }.into_any(),
                             };
+                            let label = t.audit_event_label(&r.action);
                             view! {
                                 <tr>
                                     <td class="audit-mini__time">
                                         <time>{r.at.format("%m/%d %H:%M").to_string()}</time>
                                     </td>
-                                    <td><code class="audit-action">{r.action}</code></td>
+                                    <td>
+                                        {label.map(|l| view! { <div>{l}</div> })}
+                                        <code class="audit-action">{r.action}</code>
+                                    </td>
                                     <td class="muted">{r.actor_label}</td>
                                     <td class="muted">{r.target_label}</td>
                                     <td>{outcome_view}</td>
@@ -467,6 +474,15 @@ pub fn render_dashboard(
                             <p class="muted mb-2">{caption}</p>
                             <div class="table-wrap">
                                 <table class="audit-mini">
+                                    <thead>
+                                        <tr>
+                                            <th>{t.audit_col_when}</th>
+                                            <th>{t.audit_col_action}</th>
+                                            <th>{t.audit_col_actor}</th>
+                                            <th>{t.audit_col_target}</th>
+                                            <th>{t.audit_col_outcome}</th>
+                                        </tr>
+                                    </thead>
                                     <tbody>{rows}</tbody>
                                 </table>
                             </div>

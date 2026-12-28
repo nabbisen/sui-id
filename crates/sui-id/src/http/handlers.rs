@@ -53,6 +53,10 @@ mod secret_forms_tests;
 #[path = "handlers/describe_auth_methods_tests.rs"]
 mod describe_auth_methods_tests;
 
+#[cfg(test)]
+#[path = "handlers/admin_name_resolution_tests.rs"]
+mod admin_name_resolution_tests;
+
 /// Cookie name for the in-flight WebAuthn ceremony id (used by both
 /// registration and authentication challenges). HttpOnly because the
 /// browser-side JS only needs the JSON challenge body, not the id.
@@ -1354,34 +1358,57 @@ pub fn username_conflict_refusal(
 }
 
 /// A session's auth factors, named in the reader's language (RFC 104
-/// §5c). `AuthMethod::Fed` is set by both a directory (LDAP) sign-in and
-/// one through an upstream identity provider — its own doc comment says
-/// so — so the two are told apart here by `authenticated_by`, the only
-/// place the distinction is actually recorded; the method itself is
-/// never rewritten. Used by the sessions tab and the admin user-detail
-/// page; callers decide what an empty list (a pre-migration session)
-/// shows, since the two pages chose different fallbacks before this was
-/// shared and neither choice is this function's to make.
+/// §5c; RFC 104 fix round 1 item 6). Both `AuthMethod::Pwd` and
+/// `AuthMethod::Fed` are set the same way whether the account's
+/// password (or, for `Fed`, its one sign-in method) was checked
+/// against this account's own directory bind or against an upstream
+/// identity provider — `authenticated_by` alone cannot tell them
+/// apart, because a local second factor sets it to `Credential` on
+/// *every* session, directory or not. The account's own `source` is
+/// what actually decides:
+///
+/// - `Pwd` on a directory (`UserSource::Ldap`) account reads as the
+///   directory, unconditionally — a password check against a
+///   directory bind is a directory sign-in whether or not a second
+///   factor follows it.
+/// - `Fed` reads as the directory only when it is the session's one
+///   method (no local second factor added), the account is a
+///   directory account, and `authenticated_by` is `Credential` — the
+///   shape a directory sign-in with nothing else recorded leaves.
+///   Any other combination (a local second factor present, a
+///   non-directory account, or `authenticated_by` reporting a
+///   provider) means a real upstream identity provider was involved.
+///
+/// Used by the sessions tab and the admin user-detail page; callers
+/// decide what an empty list (a pre-migration session) shows, since
+/// the two pages chose different fallbacks before this was shared and
+/// neither choice is this function's to make.
 pub(crate) fn describe_auth_methods(
     t: &'static sui_id_i18n::Strings,
     methods: &[sui_id_shared::AuthMethod],
     authenticated_by: sui_id_store::models::SignInTimeSource,
+    source: &sui_id_store::models::UserSource,
 ) -> String {
     use sui_id_shared::AuthMethod;
-    use sui_id_store::models::SignInTimeSource;
+    use sui_id_store::models::{SignInTimeSource, UserSource};
+    let is_directory_account = matches!(source, UserSource::Ldap);
+    let fed_is_the_one_method = methods.len() == 1;
     methods
         .iter()
         .map(|m| match m {
+            AuthMethod::Pwd if is_directory_account => t.auth_method_directory,
             AuthMethod::Pwd => t.auth_method_password,
             AuthMethod::Totp => t.auth_method_totp,
             AuthMethod::RecoveryCode => t.auth_method_recovery_code,
             AuthMethod::Webauthn => t.auth_method_passkey,
-            AuthMethod::Fed => match authenticated_by {
-                SignInTimeSource::Credential => t.auth_method_directory,
-                SignInTimeSource::ProviderConfirmed
-                | SignInTimeSource::ProviderReported
-                | SignInTimeSource::ProviderUnreported => t.auth_method_identity_provider,
-            },
+            AuthMethod::Fed
+                if is_directory_account
+                    && fed_is_the_one_method
+                    && matches!(authenticated_by, SignInTimeSource::Credential) =>
+            {
+                t.auth_method_directory
+            }
+            AuthMethod::Fed => t.auth_method_identity_provider,
         })
         .collect::<Vec<_>>()
         .join(" + ")

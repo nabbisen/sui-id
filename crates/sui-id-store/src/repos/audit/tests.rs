@@ -575,16 +575,19 @@ async fn emit_must_attempt_reports_failed_when_a_required_attribute_is_missing()
     );
 }
 
-/// RFC 104 Evidence 6: `auth.login.failure`'s best-effort writer records
-/// the *typed* text as `target`, never a user id — so even when that
-/// text is a real account's own username, `recent_for_user`'s
-/// `target = <uuid>` match cannot and must not pick it up as that
-/// account's own event. (D5's `AccountOrTyped` exists so a page knows
-/// *not* to resolve this row as an account at all; this test is the
-/// other half — the per-account event list itself must never surface
-/// it, typed username or not.)
+/// RFC 104 fix round 1, item 1 (evidence 6): anyone who knows or guesses
+/// an account's id can type *that id itself* into the username field at
+/// the login prompt, repeatedly. `auth.login.failure`'s best-effort
+/// writer records whatever was typed as `target`, with no `count=`
+/// attribute — before this fix, `target = <uuid>` matched these rows
+/// exactly as if they were the account's own, and ten of them pushed
+/// the one real (matched-account) row off a short page entirely.
+///
+/// One counted refusal (the real row), then ten typed-identifier
+/// attempts: `(typed shown, real shown)` must be `(0, 1)`, matching the
+/// fix round's own evidence table.
 #[tokio::test]
-async fn recent_for_user_never_surfaces_a_typed_text_row_even_when_it_spells_the_users_own_name() {
+async fn recent_for_user_excludes_ten_typed_identifier_rows_but_keeps_the_one_real_refusal() {
     let db = fresh_db();
     let mallory = UserId::new();
     append(
@@ -593,19 +596,44 @@ async fn recent_for_user_never_surfaces_a_typed_text_row_even_when_it_spells_the
             at: Utc::now(),
             actor: None,
             action: "auth.login.failure".into(),
-            // The best-effort writer's actual shape: the typed text, not
-            // an id -- here chosen to equal the account's own username.
-            target: Some("mallory".into()),
+            target: Some(mallory.to_string()),
             result: "denied".into(),
-            note: Some("unknown".into()),
+            note: Some("count=1".into()),
         },
     )
     .await
-    .expect("append");
-    let rows = recent_for_user(&db, mallory, 10).await.expect("recent");
-    assert!(
-        rows.is_empty(),
-        "a typed-text row must never surface on the account whose name it \
-         happens to spell: {rows:?}"
+    .expect("append the one real, matched-account refusal");
+    for _ in 0..10 {
+        append(
+            &db,
+            &AuditLogRow {
+                at: Utc::now(),
+                actor: None,
+                action: "auth.login.failure".into(),
+                // The best-effort writer's actual shape: the typed
+                // text as `target` -- here, mallory's own id, typed
+                // into the username field by someone who does not
+                // hold the account at all.
+                target: Some(mallory.to_string()),
+                result: "denied".into(),
+                note: Some("unknown".into()),
+            },
+        )
+        .await
+        .expect("append a typed-identifier attempt");
+    }
+    let rows = recent_for_user(&db, mallory, 20).await.expect("recent");
+    let typed_shown = rows
+        .iter()
+        .filter(|r| r.note.as_deref() == Some("unknown"))
+        .count();
+    let real_shown = rows
+        .iter()
+        .filter(|r| r.note.as_deref() == Some("count=1"))
+        .count();
+    assert_eq!(
+        (typed_shown, real_shown),
+        (0, 1),
+        "typed-identifier rows must never surface; the one real refusal must: {rows:?}"
     );
 }

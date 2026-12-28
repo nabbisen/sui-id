@@ -131,16 +131,16 @@ so confirming identity never costs the admin that work (RFC 156 D5).
 
 | Event name | Label | Description |
 |---|---|---|
-| `client.create` | Client created | Administrator created a client in the console. Requires a fresh step-up, re-checked in the same transaction, except for dev-mode's own startup seeding, which records `step_up=not_applicable:system_principal`. Attributes: `consent_policy` (the choice made at creation), `step_up`. |
-| `client.update` | Client's name or redirect URIs changed | Administrator updated an OIDC client's configuration (name and redirect URIs). Requires a fresh step-up, re-checked in the same transaction. Attributes: `step_up`. |
-| `client.delete` | Client deleted | Administrator deleted an OIDC client. All of its refresh tokens are revoked. Requires a fresh step-up, re-checked in the same transaction. The note carries the operator's `reason` when given, the count of refresh tokens revoked, and `step_up`. |
-| `client.update_form` | Client's scopes, sign-out URIs or consent setting changed | Administrator saved the client-update form: allowed scopes, the URIs a client may pass as `post_logout_redirect_uri` to `/oauth2/logout`, and the consent-screen policy. Requires a fresh step-up, re-checked in the same transaction. All three fields commit together; the note carries the scope count, the URI count, the new consent policy and `step_up`, never the lists themselves. |
-| `client.disable` | Client disabled | Administrator disabled an OIDC client. All of its refresh tokens are revoked. Requires a fresh step-up, re-checked in the same transaction. The note carries the reason, if one was given, the count of refresh tokens revoked, and `step_up`. |
-| `client.enable` | Client enabled | Administrator re-enabled a previously disabled OIDC client. Requires a fresh step-up, re-checked in the same transaction. Attributes: `step_up`. |
-| `client.rotate_secret` | Client's secret replaced | Administrator generated a new secret for a confidential client; the stored secret hash is replaced. Not available for public clients. Requires a fresh step-up, re-checked in the same transaction. The note carries the operator's `reason` when given, and `step_up`; never the new secret or its hash. |
-| `client.dev_secret_set` | Client's secret set by development mode | Dev-mode seeding patched a confidential client's secret hash to an operator-supplied, predictable value. Not an administrator action; the only caller is dev-mode startup. No note fields, and never the hash. |
-| `client.app_identity_changed` | Client's links changed | Administrator updated a client's `homepage_uri`, `privacy_policy_uri` and/or `tos_uri` (RFC 140 stage 1). Requires a fresh step-up, re-checked in the same transaction. `logo_uri` is not changed by this event — it is read fresh and carried through unchanged. The note carries three booleans, which fields actually changed, plus `step_up`, never the URLs themselves. |
-| `client.scope_list.made_explicit` | Client's empty scope list filled in by the upgrade | Migration `0056`'s own startup step gave an app whose stored scope list held no scope (empty, or whitespace only) an explicit one — `openid`, then every other scope this deployment defines (RFC 152 D9, command `C27`). No actor. Note field: `scopes`, the list given, space-separated. |
+| `client.create` | App created | Administrator created a client in the console. Requires a fresh step-up, re-checked in the same transaction, except for dev-mode's own startup seeding, which records `step_up=not_applicable:system_principal`. Attributes: `consent_policy` (the choice made at creation), `step_up`. |
+| `client.update` | App's name or redirect URIs changed | Administrator updated an OIDC client's configuration (name and redirect URIs). Requires a fresh step-up, re-checked in the same transaction. Attributes: `step_up`. |
+| `client.delete` | App deleted | Administrator deleted an OIDC client. All of its refresh tokens are revoked. Requires a fresh step-up, re-checked in the same transaction. The note carries the operator's `reason` when given, the count of refresh tokens revoked, and `step_up`. |
+| `client.update_form` | App's scopes, sign-out URIs or consent setting changed | Administrator saved the client-update form: allowed scopes, the URIs a client may pass as `post_logout_redirect_uri` to `/oauth2/logout`, and the consent-screen policy. Requires a fresh step-up, re-checked in the same transaction. All three fields commit together; the note carries the scope count, the URI count, the new consent policy and `step_up`, never the lists themselves. |
+| `client.disable` | App disabled | Administrator disabled an OIDC client. All of its refresh tokens are revoked. Requires a fresh step-up, re-checked in the same transaction. The note carries the reason, if one was given, the count of refresh tokens revoked, and `step_up`. |
+| `client.enable` | App enabled | Administrator re-enabled a previously disabled OIDC client. Requires a fresh step-up, re-checked in the same transaction. Attributes: `step_up`. |
+| `client.rotate_secret` | App's secret replaced | Administrator generated a new secret for a confidential client; the stored secret hash is replaced. Not available for public clients. Requires a fresh step-up, re-checked in the same transaction. The note carries the operator's `reason` when given, and `step_up`; never the new secret or its hash. |
+| `client.dev_secret_set` | App's secret set by development mode | Dev-mode seeding patched a confidential client's secret hash to an operator-supplied, predictable value. Not an administrator action; the only caller is dev-mode startup. No note fields, and never the hash. |
+| `client.app_identity_changed` | App's links changed | Administrator updated a client's `homepage_uri`, `privacy_policy_uri` and/or `tos_uri` (RFC 140 stage 1). Requires a fresh step-up, re-checked in the same transaction. `logo_uri` is not changed by this event — it is read fresh and carried through unchanged. The note carries three booleans, which fields actually changed, plus `step_up`, never the URLs themselves. |
+| `client.scope_list.made_explicit` | App's empty scope list filled in by the upgrade | Migration `0056`'s own startup step gave an app whose stored scope list held no scope (empty, or whitespace only) an explicit one — `openid`, then every other scope this deployment defines (RFC 152 D9, command `C27`). No actor. Note field: `scopes`, the list given, space-separated. |
 
 ## Signing key events
 
@@ -315,9 +315,9 @@ a silent drop — is the same either way.
 
 | Event name | Label | Description |
 |---|---|---|
-| `client.dynamic_register` | Client registered itself | A third-party application self-registered via `POST /oauth2/register` using a valid initial-access token. The client starts disabled; an administrator must enable it before it can obtain tokens. |
-| `client.registration_token.created` | Client registration token issued | The operator issued a client-registration (initial-access) token via `sui-id admin registration-token issue`. No actor (CLI-only, the operator's authority is possession of the master key and filesystem access). |
-| `client.registration_token.revoked` | Client registration token revoked | The operator revoked a client-registration (initial-access) token via `sui-id admin registration-token revoke`, so it can no longer be redeemed. No actor (CLI-only, the operator's authority is possession of the master key and filesystem access). |
+| `client.dynamic_register` | App registered itself | A third-party application self-registered via `POST /oauth2/register` using a valid initial-access token. The client starts disabled; an administrator must enable it before it can obtain tokens. |
+| `client.registration_token.created` | App registration token issued | The operator issued a client-registration (initial-access) token via `sui-id admin registration-token issue`. No actor (CLI-only, the operator's authority is possession of the master key and filesystem access). |
+| `client.registration_token.revoked` | App registration token revoked | The operator revoked a client-registration (initial-access) token via `sui-id admin registration-token revoke`, so it can no longer be redeemed. No actor (CLI-only, the operator's authority is possession of the master key and filesystem access). |
 
 ## External user-source events (RFC 005)
 
@@ -344,9 +344,9 @@ longer written.
 
 | Event name | Label | Description |
 |---|---|---|
-| `oauth2.exchange_code.user_revoked` | Client sign-in for a disabled or deleted account | An authorization code was presented for a user who was disabled or deleted after authorizing; the token exchange was refused. |
-| `token.introspect` | Client asked whether a token is valid | A confidential client called `/oauth2/introspect` (RFC 7662). The row's result is `active` or `inactive`. |
-| `token.revoke` | Client ended a token | A confidential client called `/oauth2/revoke` (RFC 7009). |
+| `oauth2.exchange_code.user_revoked` | App sign-in for a disabled or deleted account | An authorization code was presented for a user who was disabled or deleted after authorizing; the token exchange was refused. |
+| `token.introspect` | App asked whether a token is valid | A confidential client called `/oauth2/introspect` (RFC 7662). The row's result is `active` or `inactive`. |
+| `token.revoke` | App ended a token | A confidential client called `/oauth2/revoke` (RFC 7009). |
 
 ## Server settings events
 
