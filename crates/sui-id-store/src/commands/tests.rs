@@ -751,6 +751,8 @@ fn u09_and_u10_record_lockout_cleared_when_given_and_only_then() {
         sessions_revoked: 0,
         refresh_tokens_revoked: 0,
         lockout_cleared,
+        hibp_warned: false,
+        hibp_unavailable: false,
     };
     let names = |e: &U09Event| -> Vec<String> {
         attribute_map(&e.attributes().expect("attributes"))
@@ -800,6 +802,52 @@ fn u10_records_the_check_never_running_and_only_then() {
         vec![
             ("origin".to_owned(), "email".to_owned()),
             ("hibp".to_owned(), "unavailable".to_owned())
+        ]
+    );
+}
+
+#[test]
+fn u09_records_a_warn_mode_breach_hit_and_only_then() {
+    // RFC 104 D9: `auth.password.changed_self` carries `hibp=warned` as
+    // `auth.password.reset_completed` does -- the self-service path had
+    // no audit-note mechanism for this at all before this change.
+    let warned = U09Event::Changed {
+        user_id: UserId::new(),
+        sessions_revoked: 0,
+        refresh_tokens_revoked: 0,
+        lockout_cleared: None,
+        hibp_warned: true,
+        hibp_unavailable: false,
+    };
+    assert_eq!(
+        attribute_map(&warned.attributes().expect("attributes")),
+        vec![
+            ("sessions_revoked".to_owned(), "0".to_owned()),
+            ("refresh_tokens_revoked".to_owned(), "0".to_owned()),
+            ("hibp".to_owned(), "warned".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn u09_records_the_check_never_running_and_only_then() {
+    // RFC 104 D9, same as U10's RFC 108 commit 3 shape: `hibp=unavailable`
+    // when the breach check itself couldn't run, kept apart from
+    // `hibp=warned` and from an ordinary change's absent note.
+    let unavailable = U09Event::Changed {
+        user_id: UserId::new(),
+        sessions_revoked: 0,
+        refresh_tokens_revoked: 0,
+        lockout_cleared: None,
+        hibp_warned: false,
+        hibp_unavailable: true,
+    };
+    assert_eq!(
+        attribute_map(&unavailable.attributes().expect("attributes")),
+        vec![
+            ("sessions_revoked".to_owned(), "0".to_owned()),
+            ("refresh_tokens_revoked".to_owned(), "0".to_owned()),
+            ("hibp".to_owned(), "unavailable".to_owned()),
         ]
     );
 }

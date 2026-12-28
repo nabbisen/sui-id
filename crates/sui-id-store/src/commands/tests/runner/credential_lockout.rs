@@ -78,7 +78,7 @@ fn new_credential(id: UserId) -> crate::models::CredentialRow {
 }
 
 async fn u09(db: &Database, id: UserId) {
-    change_password_self(db, id, new_credential(id), None, false)
+    change_password_self(db, id, new_credential(id), None, false, false, false)
         .await
         .expect("U09");
 }
@@ -256,7 +256,7 @@ async fn u09_injected_failure_leaves_the_counter_and_the_lock_exactly_as_they_we
     let id = seed_locked(&db, 4, in_an_hour(), 0).await;
     let before = lock_of(&db, id).await;
     db.fault_injector().fail_before_next_append();
-    let result = change_password_self(&db, id, new_credential(id), None, false).await;
+    let result = change_password_self(&db, id, new_credential(id), None, false, false, false).await;
     assert!(result.is_err(), "injected failure must surface as Err");
     assert_eq!(lock_of(&db, id).await, before, "the clear rolled back");
     assert_eq!(

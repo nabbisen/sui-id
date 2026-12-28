@@ -386,15 +386,13 @@ pub async fn consume_and_reset_password(
     // to be discarded here. RFC 108 commit 3: a check that never ran because
     // HIBP was unreachable is recorded as such too, not silently folded into
     // "checked, not breached" — `hibp_unavailable` keeps the two apart.
-    let (hibp_warned, hibp_unavailable) =
-        match hibp::enforce_hibp(hibp_mode, hibp_client, new_password).await {
-            HibpEnforcement::Blocked { .. } => {
-                return Err(CoreError::PasswordBreached);
-            }
-            HibpEnforcement::AllowedWithWarning { .. } => (true, false),
-            HibpEnforcement::AllowedUnavailable => (false, true),
-            HibpEnforcement::Allowed => (false, false),
-        };
+    let enforcement = hibp::enforce_hibp(hibp_mode, hibp_client, new_password).await;
+    if matches!(enforcement, HibpEnforcement::Blocked { .. }) {
+        return Err(CoreError::PasswordBreached);
+    }
+    // RFC 104 D9: one definition of the two values, shared with the
+    // self-service path (`me_security::change_password_self`).
+    let (hibp_warned, hibp_unavailable) = enforcement.audit_flags();
     let hash = hash_token(plaintext_token);
     let row = password_reset_tokens::find_by_hash(db, &hash)
         .await?

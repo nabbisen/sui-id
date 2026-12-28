@@ -105,17 +105,15 @@ pub async fn change_password_self(
     //     the setup wizard. Fail-open: network errors let the change
     //     through. Block mode returns BadRequest; Warn mode proceeds but
     //     sets the flag in the report so the UI can surface a nudge.
-    let hibp_warned = match hibp::enforce_hibp(hibp_mode, hibp_client, new_password).await {
-        HibpEnforcement::Blocked { .. } => {
-            return Err(CoreError::PasswordBreached);
-        }
-        HibpEnforcement::AllowedWithWarning { .. } => true,
-        // This self-service path has no audit-note mechanism for the HIBP
-        // outcome at all (unlike U10's forgot-password completion), so
-        // `Allowed` and `AllowedUnavailable` are indistinguishable past
-        // this point either way; see the stage 1 return for RFC 108.
-        HibpEnforcement::Allowed | HibpEnforcement::AllowedUnavailable => false,
-    };
+    let enforcement = hibp::enforce_hibp(hibp_mode, hibp_client, new_password).await;
+    if matches!(enforcement, HibpEnforcement::Blocked { .. }) {
+        return Err(CoreError::PasswordBreached);
+    }
+    // RFC 104 D9: `auth.password.changed_self` now carries `hibp=warned`
+    // or `hibp=unavailable`, as `auth.password.reset_completed` does —
+    // one definition of the two values (`HibpEnforcement::audit_flags`),
+    // shared with `forgot_password::consume_and_reset_password`.
+    let (hibp_warned, hibp_unavailable) = enforcement.audit_flags();
 
     // 4-6. Hash, store, optionally sweep other live state, and append
     // the audit event — all in one Class-A transaction (RFC 094 U09).
@@ -137,6 +135,8 @@ pub async fn change_password_self(
         credential,
         keep_current_session,
         revoke_others,
+        hibp_warned,
+        hibp_unavailable,
     )
     .await?;
     let (sessions_revoked, refresh_tokens_revoked) = audited.into_inner();

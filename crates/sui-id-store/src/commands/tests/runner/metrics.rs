@@ -449,7 +449,7 @@ async fn u09_sign_out_others_with_a_refresh_token_counts_token_revoked_logout() 
         password_hash: "new-hash-placeholder".into(),
         updated_at: Utc::now(),
     };
-    change_password_self(&db, user_id, new_credential, None, true)
+    change_password_self(&db, user_id, new_credential, None, true, false, false)
         .await
         .expect("change password with sweep");
 
