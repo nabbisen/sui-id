@@ -82,9 +82,8 @@ before upgrading across more than one or two of them.
   words (`0.101.0` showed `fed` or `password + TOTP` on some pages). A session that signed in
   through a directory (LDAP) password and then added a second factor now also correctly reads as
   a directory sign-in wherever a session's method is described, rather than a plain password one.
-- The audit log's *Next* link no longer leads to an empty page with no way back on the exact last
-  page, or under a filter or a `before`/`after` link that matched nothing; both now say so
-  distinctly instead of claiming there had never been any events.
+- The audit log offers *Next* and *Previous* only when there are events in that direction. A filter
+  that matches nothing now says "No audit events match." instead of "No audit events yet."
 
 There is no migration.
 

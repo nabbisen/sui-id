@@ -57,10 +57,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   attempt appear on the account's own activity page**, as if it were the account's own row,
   repeatable by anyone who knew the identifier
   ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
-- **The audit log's *Next* link could lead to an empty page with no way back**, on the exact last
-  page, or under a filter or a `before`/`after` link that matched nothing. Both now say so
-  (*No audit events match.*) rather than claiming there had never been any, and *Next*/*Previous*
-  are offered only when a row actually exists in that direction
+- **The audit log's last page offered *Next*, which led to an empty page with no way back.**
+  *Next* and *Previous* are now offered only when there are events in that direction
+  ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
+- **An audit log filter that matched nothing said "No audit events yet."**, as if nothing had ever
+  been recorded. It now says "No audit events match."
   ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
 
 ## [0.101.0] — 2026-12-27
