@@ -256,7 +256,14 @@ fn every_bare_none_empty_state_is_on_the_named_list() {
     // this bare-`None` shape -- allowing the whole file would also
     // wave through the main list losing its "add a user" action to a
     // bare `None`, which is exactly what this test exists to catch.
-    const ALLOWED: &[&str] = &["t.empty_audit", "t.retired_names_empty"];
+    // RFC 104 fix round 2, item 4: `t.empty_audit_no_match` is the same
+    // reasoned exception as `t.empty_audit` -- a filter or cursor that
+    // matches nothing has no action to offer either.
+    const ALLOWED: &[&str] = &[
+        "t.empty_audit",
+        "t.empty_audit_no_match",
+        "t.retired_names_empty",
+    ];
 
     for (name, src) in page_sources() {
         for (line, message) in bare_none_empty_state_calls(&src) {

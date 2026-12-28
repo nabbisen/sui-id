@@ -1069,6 +1069,7 @@ pub static STRINGS_EN: Strings = Strings {
         automatically when setup completes.",
     empty_signing_keys_cta: "Signing key rotation",
     empty_audit: "No audit events yet.",
+    empty_audit_no_match: "No audit events match.",
     error_summary_heading: "Please fix the following:",
     dynamic_reg_token_issued_flash: "Registration token issued.",
     dynamic_reg_token_revoked_flash: "Registration token revoked.",

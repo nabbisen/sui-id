@@ -525,3 +525,157 @@ async fn dashboard_recent_events_say_they_are_an_excerpt_and_link_to_the_audit_l
         "and link to the full audit log: {html}"
     );
 }
+
+// ---------- RFC 104 fix round 2, item 4: Next/Previous only when a row exists ----------
+
+#[tokio::test]
+async fn a_single_page_offers_neither_next_nor_previous() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+
+    for i in 0..3 {
+        let row = sui_id_store::models::AuditLogRow {
+            at: chrono::Utc::now(),
+            actor: None,
+            action: "q5.single_page".into(),
+            target: Some(format!("s-{i}")),
+            result: "ok".into(),
+            note: None,
+        };
+        sui_id_store::repos::audit::append(&state.db, &row)
+            .await
+            .expect("seed");
+    }
+
+    let html = html_of(get(&state, "/admin/audit?q=q5.single_page", &session).await).await;
+    assert!(
+        !html.contains("Next \u{2192}"),
+        "a page with nothing older must not offer Next: {html}"
+    );
+    assert!(
+        !html.contains("\u{2190} Previous"),
+        "the first page must not offer Previous: {html}"
+    );
+}
+
+#[tokio::test]
+async fn the_last_page_offers_no_next_but_still_offers_previous() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+
+    for i in 0..80 {
+        let row = sui_id_store::models::AuditLogRow {
+            at: chrono::Utc::now(),
+            actor: None,
+            action: "q5.last_page".into(),
+            target: Some(format!("l-{i}")),
+            result: "ok".into(),
+            note: None,
+        };
+        sui_id_store::repos::audit::append(&state.db, &row)
+            .await
+            .expect("seed");
+    }
+
+    let page1_html = html_of(get(&state, "/admin/audit?q=q5.last_page", &session).await).await;
+    assert!(
+        !page1_html.contains("\u{2190} Previous"),
+        "the first page must not offer Previous: {page1_html}"
+    );
+    let older_href = find_href(&page1_html, "/admin/audit?q=q5.last_page&amp;before=")
+        .expect("a first page of 80 over a 50-row page must offer an older link");
+
+    let page2_html = html_of(get(&state, &older_href, &session).await).await;
+    assert!(
+        !page2_html.contains("Next \u{2192}"),
+        "the exact last page (the remaining 30 of 80) must not offer Next: {page2_html}"
+    );
+    assert!(
+        page2_html.contains("\u{2190} Previous"),
+        "the last page must still offer Previous, back toward the newer rows: {page2_html}"
+    );
+}
+
+#[tokio::test]
+async fn the_first_page_offers_no_previous() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+
+    for i in 0..80 {
+        let row = sui_id_store::models::AuditLogRow {
+            at: chrono::Utc::now(),
+            actor: None,
+            action: "q5.first_page".into(),
+            target: Some(format!("f-{i}")),
+            result: "ok".into(),
+            note: None,
+        };
+        sui_id_store::repos::audit::append(&state.db, &row)
+            .await
+            .expect("seed");
+    }
+
+    let page1_html = html_of(get(&state, "/admin/audit?q=q5.first_page", &session).await).await;
+    assert!(
+        !page1_html.contains("\u{2190} Previous"),
+        "the first page (nothing newer exists) must not offer Previous: {page1_html}"
+    );
+    assert!(
+        page1_html.contains("Next \u{2192}"),
+        "the first page of 80 over a 50-row page must still offer Next: {page1_html}"
+    );
+}
+
+#[tokio::test]
+async fn a_filter_matching_nothing_says_no_match_not_none_yet() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+
+    // At least one real row, so the table is not empty overall --
+    // the filter, not the whole log, is what matches nothing.
+    sui_id_store::repos::audit::append(
+        &state.db,
+        &sui_id_store::models::AuditLogRow {
+            at: chrono::Utc::now(),
+            actor: None,
+            action: "q5.exists".into(),
+            target: None,
+            result: "ok".into(),
+            note: None,
+        },
+    )
+    .await
+    .expect("seed");
+
+    let html = html_of(get(&state, "/admin/audit?q=q5.nothing_matches_this", &session).await).await;
+    assert!(
+        html.contains("No audit events match."),
+        "a filter matching nothing must say so, not \"yet\": {html}"
+    );
+    assert!(
+        !html.contains("No audit events yet."),
+        "must not claim there have never been any: {html}"
+    );
+}
+
+/// Finds the first `href="..."` in `html` that starts with `prefix`,
+/// `&amp;`-unescaped as a real browser's address bar would before the
+/// next navigation. Tests 4 and 5 above (`seq_paging_continues_
+/// exactly_where_the_previous_page_ended`, `the_filter_survives_
+/// paging_to_an_older_page`) each have their own inline copy of this;
+/// not factored out here to keep this item's own fix from touching
+/// their already-reviewed bodies.
+fn find_href(html: &str, prefix: &str) -> Option<String> {
+    let marker = "href=\"";
+    let mut from = 0usize;
+    while let Some(rel) = html[from..].find(marker) {
+        let start = from + rel + marker.len();
+        let end = start + html[start..].find('"')?;
+        let href = &html[start..end];
+        if href.starts_with(prefix) {
+            return Some(href.replace("&amp;", "&"));
+        }
+        from = end;
+    }
+    None
+}
