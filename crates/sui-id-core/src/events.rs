@@ -143,6 +143,15 @@ pub enum SecurityEvent {
         user_id: UserId,
         request_id: EmailChangeRequestId,
     },
+    /// RFC 104 fix round 2, item 3: test-only. No production code
+    /// constructs this -- it exists so a test can give [`emit`]'s own
+    /// `recorded_outcome_value_by_name` call a wrong value through
+    /// `emit`'s real path (every real variant's `outcome()` already
+    /// matches its registry declaration, so none can demonstrate the
+    /// override by itself). Shares `auth.password.reset_completed`'s
+    /// name (`AlwaysDone`, declared `ok`) but claims `Denied`.
+    #[cfg(test)]
+    TestAlwaysDoneClaimingDenied { user_id: UserId },
 }
 
 /// Why `POST /me/security/email/verification` was refused (RFC 101 R3,
@@ -193,6 +202,8 @@ impl SecurityEvent {
             Self::EmailChangeEmailFailed { .. } => "auth.email.change_email_failed",
             Self::EmailChangeNoticeSent { .. } => "auth.email.change_notice_sent",
             Self::EmailChangeNoticeFailed { .. } => "auth.email.change_notice_failed",
+            #[cfg(test)]
+            Self::TestAlwaysDoneClaimingDenied { .. } => "auth.password.reset_completed",
         }
     }
 
@@ -213,6 +224,8 @@ impl SecurityEvent {
             | Self::EmailChangeEmailFailed { user_id, .. }
             | Self::EmailChangeNoticeSent { user_id, .. }
             | Self::EmailChangeNoticeFailed { user_id, .. } => Some(user_id.to_string()),
+            #[cfg(test)]
+            Self::TestAlwaysDoneClaimingDenied { user_id } => Some(user_id.to_string()),
         }
     }
 
@@ -239,6 +252,8 @@ impl SecurityEvent {
             Self::EmailChangeEmailFailed { .. } | Self::EmailChangeNoticeFailed { .. } => {
                 Outcome::Failure
             }
+            #[cfg(test)]
+            Self::TestAlwaysDoneClaimingDenied { .. } => Outcome::Denied,
         }
     }
 

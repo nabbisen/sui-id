@@ -338,3 +338,59 @@ async fn r11_1d_the_failure_append_itself_is_logged() {
         "the submitted password leaked into the log"
     );
 }
+
+/// RFC 104 fix round 2, item 3: `build_audit_row`'s own real path --
+/// a known user's wrong password runs U22 (`commands::
+/// record_login_failure`), a real sealed Class-A command, not
+/// `recorded_outcome_value` called directly. `U22Event::result()`
+/// itself hard-codes `Denied` today, so this also guards against a
+/// future edit there reintroducing the pre-`0.102.0` `Ok`
+/// (`U22Event::result`'s own doc comment names it) by checking the
+/// stored column, which only `build_audit_row`'s declared-value
+/// override, not the command's own `result()`, can still get right if
+/// a future edit gets that hard-coded value wrong again.
+#[tokio::test]
+async fn a_known_users_wrong_password_records_the_declared_value_through_u22() {
+    let state = app_with_metrics();
+    seed_user(&state, "carol", "carol-password").await;
+
+    let (status, _body, has_session, _rid) = post_login(&state, "carol", WRONG).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(!has_session);
+
+    let rows = sui_id_store::repos::audit::recent(&state.db, 10)
+        .await
+        .expect("recent");
+    let row = rows
+        .iter()
+        .find(|r| r.action == "auth.login.failure")
+        .expect("an auth.login.failure row");
+    assert_eq!(row.result, "denied");
+}
+
+/// RFC 104 fix round 2, item 3: `record_login_failure`'s (the
+/// core-crate best-effort writer, not U22) own real path, not
+/// `recorded_outcome_value_by_name` called directly. An unknown
+/// username, through the real `/admin/login` handler, takes the
+/// `"unknown user"` branch (`session.rs`'s own `record_login_failure`,
+/// not U22) and must still record the declared value (`denied`) --
+/// `auth.login.failure` recorded `ok` before D4's table, the exact
+/// wrong value this wiring now stops a hand-typed literal from
+/// reaching.
+#[tokio::test]
+async fn an_unknown_username_records_the_declared_value_through_the_best_effort_writer() {
+    let state = app_with_metrics();
+
+    let (status, _body, has_session, _rid) = post_login(&state, "nobody-at-all", WRONG).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(!has_session);
+
+    let rows = sui_id_store::repos::audit::recent(&state.db, 10)
+        .await
+        .expect("recent");
+    let row = rows
+        .iter()
+        .find(|r| r.action == "auth.login.failure")
+        .expect("an auth.login.failure row");
+    assert_eq!(row.result, "denied");
+}

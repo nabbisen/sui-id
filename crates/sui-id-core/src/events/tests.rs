@@ -1,4 +1,38 @@
 use super::*;
+use sui_id_store::Database;
+use sui_id_store::crypto::MasterKey;
+
+fn fresh_db() -> Database {
+    Database::open_in_memory(MasterKey::generate()).expect("db")
+}
+
+/// RFC 104 fix round 2, item 3: `emit`'s own real path, not
+/// `recorded_outcome_value_by_name` called directly. A variant that
+/// claims `Denied` for an `AlwaysDone` name (`TestAlwaysDoneClaimingDenied`
+/// exists solely for this) must still produce a row recording the
+/// declaration's own value (`ok`), through the real unmutated `emit`.
+#[tokio::test]
+async fn emit_records_the_declared_value_not_the_variants_claimed_one() {
+    let db = fresh_db();
+    let clock = crate::time::system_clock();
+    let user_id = UserId::new();
+    emit(
+        &db,
+        &clock,
+        &Context::anonymous(),
+        SecurityEvent::TestAlwaysDoneClaimingDenied { user_id },
+    )
+    .await;
+
+    let rows = sui_id_store::repos::audit::recent(&db, 10)
+        .await
+        .expect("recent");
+    let row = rows
+        .iter()
+        .find(|r| r.action == "auth.password.reset_completed")
+        .expect("a row");
+    assert_eq!(row.result, "ok");
+}
 
 /// Review fix round 1, E6: every `EmailVerificationRefusalReason`
 /// has exactly one note -- there is no state, as the old
