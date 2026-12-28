@@ -5,6 +5,7 @@
 //! the caller can distinguish "not found" from real failures.
 
 pub mod audit;
+pub mod audit_target_names;
 pub mod auth_codes;
 pub mod client_registration_token;
 pub mod clients;

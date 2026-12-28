@@ -99,15 +99,34 @@ pub async fn audit_get(
         .map(|r| audit_page_href(filter.as_deref(), Some(r.seq), None));
     // RFC 121: the one shared check, not a re-decision of what an error means.
     let chain = crate::handlers::chain_status(&app, 500).await;
+    // RFC 104 D5: one lookup for the whole page's targets, not one per row.
+    let rows: Vec<sui_id_store::models::AuditLogRow> =
+        entries.iter().map(|r| r.entry.clone()).collect();
+    let target_names =
+        sui_id_store::repos::audit_target_names::resolve_target_names(&app.db, &rows)
+            .await
+            .map_err(|e| HttpError::html(CoreError::from(e)))?;
     let dtos: Vec<AuditLogEntryDto> = entries
         .into_iter()
-        .map(|r| AuditLogEntryDto {
-            at: r.entry.at,
-            actor: r.entry.actor,
-            action: r.entry.action,
-            target: r.entry.target,
-            result: r.entry.result,
-            note: r.entry.note,
+        .map(|r| {
+            let target_name = r.entry.target.as_deref().and_then(|target| {
+                target_names.get(target).map(|n| {
+                    if n.deleted {
+                        format!("{} ({})", n.name, lang.strings().status_deleted)
+                    } else {
+                        n.name.clone()
+                    }
+                })
+            });
+            AuditLogEntryDto {
+                at: r.entry.at,
+                actor: r.entry.actor,
+                action: r.entry.action,
+                target: r.entry.target,
+                result: r.entry.result,
+                note: r.entry.note,
+                target_name,
+            }
         })
         .collect();
     let token = crate::csrf::ensure_token(&jar);

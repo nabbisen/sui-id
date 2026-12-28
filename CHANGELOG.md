@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The audit log, the user detail page, and the dashboard's recent-events card show a
+  human-readable label beside every event's code**, in your language, and name the account or app
+  an event concerns — including when it has been deleted since
+  ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
+
+### Changed
+
+- **An audit row's outcome is always one of three words — Done, Refused, or Failed** (or, for a
+  client asking whether a token is valid, its own two answers) — read the same way on every page
+  that shows one, replacing each page's own guess at what a recorded result string meant. The
+  retired spellings `fail` and `error` are no longer written; an old row recorded under either
+  still reads correctly
+  ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
+- **A person's own activity list shows a label and an outcome, not the raw event code or its
+  internal note** — the note stays an admin/auditor detail
+  ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
+
 ## [0.101.0] — 2026-12-27
 
 **Added:** a control to rotate an app's secret. **Changed:** every sign-in lasts 12 hours; clearer refusals. **Fixed:**

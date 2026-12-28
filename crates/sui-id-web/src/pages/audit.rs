@@ -1,10 +1,12 @@
 //! Page renderers for the "audit" screen domain (RFC 065).
 
 use super::common::*;
+use crate::components::badges::outcome_badge;
 use crate::components::empty_state;
 use crate::layout::{Chrome, NavItem, Shell};
 use leptos::prelude::*;
 use sui_id_shared::api::AuditLogEntryDto;
+use sui_id_store::registry;
 
 /// The number of cells [`audit_row_view`] renders, and so the number of
 /// columns [`audit_table_head`] heads. A table that shows audit rows takes
@@ -39,13 +41,19 @@ pub(super) fn audit_row_view(
     t: &'static sui_id_i18n::Strings,
     e: AuditLogEntryDto,
 ) -> impl IntoView {
-    let result_badge = match e.result.as_str() {
-        "ok" => view! { <span class="badge badge--ok">"ok"</span> }.into_any(),
-        "fail" | "error" | "denied" => {
-            view! { <span class="badge badge--danger">{e.result.clone()}</span> }.into_any()
-        }
-        _ => view! { <span class="badge">{e.result.clone()}</span> }.into_any(),
+    // RFC 104 D1-D3: the recorded `result` is never shown as-is. An
+    // event not in the registry's live-or-retired list (should not
+    // happen — both lists are closed and this row was written by this
+    // code) falls back to the raw string in a neutral badge, rather
+    // than guessing at an outcome it cannot name.
+    let outcome_view = match registry::event_meaning(&e.action) {
+        Some(meaning) => outcome_badge(t, meaning.outcome.displayed(&e.result)).into_any(),
+        None => view! { <span class="badge">{e.result.clone()}</span> }.into_any(),
     };
+    // RFC 104 D1: the label comes from the one place every locale and
+    // this reference doc both read it from; a name in neither the live
+    // nor retired list shows its code alone.
+    let label = t.audit_event_label(&e.action);
     // RFC 046: stable copyable row identifier — time|actor|action|target
     let row_id = format!(
         "{}|{}|{}|{}",
@@ -59,16 +67,26 @@ pub(super) fn audit_row_view(
     // cell-id on target (opaque UUID or resource slug) — RFC 149 Q5
     // §3: that one cell now also carries the copy button, beside the
     // truncated value, rather than a `.cell-actions` column of its own.
+    //
+    // RFC 104 D1/D5/D6: the Action cell still owns one column, now
+    // stacking the label, the code, and (admin/auditor-only — this
+    // page is) the note beneath it, rather than growing a sixth
+    // column.
     view! {
         <tr>
             <td class="muted cell-nowrap">{fmt_time(e.at)}</td>
             <td class="cell-nowrap"><span class="code">{actor_str}</span></td>
-            <td class="cell-wrap">{e.action}</td>
             <td class="cell-wrap">
-                <span class="code cell-id-inline">{e.target.unwrap_or_default()}</span>
+                {label.map(|l| view! { <div>{l}</div> })}
+                <div class="muted text-caption"><span class="code">{e.action}</span></div>
+                {e.note.map(|n| view! { <div class="muted text-caption">{t.audit_col_note} ": " {n}</div> })}
+            </td>
+            <td class="cell-wrap">
+                <span class="code cell-id-inline">{e.target.clone().unwrap_or_default()}</span>
+                {e.target_name.map(|n| view! { <div class="muted text-caption">{n}</div> })}
                 {copy_btn(t, row_id, t.copy_noun_audit_row_id)}
             </td>
-            <td class="cell-nowrap">{result_badge}</td>
+            <td class="cell-nowrap">{outcome_view}</td>
         </tr>
     }
 }

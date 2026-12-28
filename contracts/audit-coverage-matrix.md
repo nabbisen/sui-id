@@ -577,7 +577,7 @@ Each row below was checked against its command's descriptor on this date.
 | `auth.mfa.failure` | Wrong second factor at sign-in, counted on the user (`L07`; note field `count`) | user id | **A** |
 | `auth.mfa.lockout` | Fifth consecutive wrong second factor: every pending-MFA row removed and the account locked with the password backoff (`L07`; note fields `count`, `locked_for_secs`) | user id | **A** |
 | `auth.lockout` | Account locked after crossing the failure threshold (`U22`; note fields `count`, `locked_for_secs`) | — | **A** |
-| `auth.password.changed_self` | Self-service password change; note field `lockout_cleared=<count>` only when the change cleared a non-zero password failure count or a live password lock (RFC 118 D5; the second-factor lock and count are never cleared) | user id | **A** |
+| `auth.password.changed_self` | Self-service password change; note field `hibp=warned` when the new password is in a known breach and the HIBP mode is `warn` (RFC 104 D9), `hibp=unavailable` when the breach check could not run at all and the password went through unchecked (RFC 104 D9), and `lockout_cleared=<count>` only when the change cleared a non-zero password failure count or a live password lock (RFC 118 D5; the second-factor lock and count are never cleared) | user id | **A** |
 | `auth.password.reset_requested` | Forgot-password flow started | — | B |
 | `auth.password.reset_email_sent` | Reset email dispatched | — | B |
 | `auth.password.reset_email_failed` | Reset email failed to send | — | B |

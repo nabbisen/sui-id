@@ -140,6 +140,12 @@ pub static STRINGS_EN: Strings = Strings {
     status_auth_method_unrecorded: "Auth method unrecorded",
     status_auth_method_unrecognized: "Auth method unrecognized",
 
+    outcome_done: "Done",
+    outcome_refused: "Refused",
+    outcome_failed: "Failed",
+    outcome_active: "Active",
+    outcome_inactive: "Inactive",
+
     // Empty placeholders (RFC 052)
     empty_dash: "—",
     empty_any: "(any)",

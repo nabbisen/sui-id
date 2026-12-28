@@ -188,6 +188,16 @@ pub struct Strings {
     /// outside the application can produce.
     pub status_auth_method_unrecognized: &'static str,
 
+    // ---- Outcome badges (RFC 104 D2/D3) ----
+    // One source of truth for an audit row's outcome word, previously
+    // duplicated across three pages. See
+    // `sui_id_web::components::badges::outcome_badge`.
+    pub outcome_done: &'static str,
+    pub outcome_refused: &'static str,
+    pub outcome_failed: &'static str,
+    pub outcome_active: &'static str,
+    pub outcome_inactive: &'static str,
+
     // ---- Empty placeholders (RFC 052) ----
     // For rendering "no value" / "any" / "fallback" cells consistently.
     // The em-dash `empty_dash` replaces the ASCII `-` previously used,

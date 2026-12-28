@@ -58,11 +58,13 @@ pub struct PendingEmailChangeDisplay {
     pub expires_at: chrono::DateTime<chrono::Utc>,
 }
 
+/// RFC 104 D7: label and outcome only — no `note`, so no later change
+/// can show it here by mistake. A person's own page is not an
+/// admin/auditor surface (D6).
 pub struct MeAuditEntry {
     pub at: chrono::DateTime<chrono::Utc>,
     pub action: String,
     pub result: String,
-    pub note: Option<String>,
 }
 
 /// The signed-in user's own most recent recovery-link event (RFC 103 5b):
@@ -104,18 +106,23 @@ pub fn render_me_overview(
         let event_rows: Vec<_> = recent_events
             .iter()
             .map(|e| {
-                let badge = match e.result.as_str() {
-                    "ok" => view! { <span class="badge badge--ok">{"ok"}</span> }.into_any(),
-                    "fail" | "denied" => {
-                        view! { <span class="badge badge--danger">{e.result.clone()}</span> }
-                            .into_any()
-                    }
-                    other => view! { <span class="badge">{other.to_string()}</span> }.into_any(),
+                // RFC 104 D7: label and outcome only.
+                let badge = match sui_id_store::registry::event_meaning(&e.action) {
+                    Some(meaning) => crate::components::badges::outcome_badge(
+                        t,
+                        meaning.outcome.displayed(&e.result),
+                    )
+                    .into_any(),
+                    None => view! { <span class="badge">{e.result.clone()}</span> }.into_any(),
                 };
+                let label = t
+                    .audit_event_label(&e.action)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| e.action.clone());
                 view! {
                     <tr>
                         <td><time>{e.at.format("%Y/%m/%d %H:%M").to_string()}</time></td>
-                        <td><code>{e.action.clone()}</code></td>
+                        <td>{label}</td>
                         <td>{badge}</td>
                     </tr>
                 }

@@ -29,6 +29,10 @@ pub struct DashboardEventRow {
     pub at: chrono::DateTime<chrono::Utc>,
     pub action: String,
     pub actor_label: String,
+    /// RFC 104 D8: whom the event concerns — the target's resolved name,
+    /// so a system-triggered row (no actor at all, such as a lockout)
+    /// still names someone.
+    pub target_label: String,
     pub result: String,
 }
 
@@ -438,10 +442,13 @@ pub fn render_dashboard(
                         // RFC 149 Q5 §1: an excerpt says it is one.
                         let caption = (t.dashboard_recent_events_caption)(recent_important.len());
                         let rows: Vec<_> = recent_important.into_iter().map(|r| {
-                            let badge_class = match r.result.as_str() {
-                                "ok"  => "badge badge--ok",
-                                "fail" | "denied" | "error" => "badge badge--danger",
-                                _ => "badge",
+                            let outcome_view = match sui_id_store::registry::event_meaning(&r.action) {
+                                Some(meaning) => crate::components::badges::outcome_badge(
+                                    t,
+                                    meaning.outcome.displayed(&r.result),
+                                )
+                                .into_any(),
+                                None => view! { <span class="badge">{r.result.clone()}</span> }.into_any(),
                             };
                             view! {
                                 <tr>
@@ -450,7 +457,8 @@ pub fn render_dashboard(
                                     </td>
                                     <td><code class="audit-action">{r.action}</code></td>
                                     <td class="muted">{r.actor_label}</td>
-                                    <td><span class=badge_class>{r.result}</span></td>
+                                    <td class="muted">{r.target_label}</td>
+                                    <td>{outcome_view}</td>
                                 </tr>
                             }
                         }).collect();

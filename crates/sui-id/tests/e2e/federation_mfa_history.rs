@@ -56,8 +56,34 @@ async fn a_rejected_federated_second_factor_appears_on_the_accounts_own_page() {
         .expect("overview page");
     assert_eq!(resp.status(), StatusCode::OK);
     let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).into_owned();
+    // RFC 104 D7: a person's own page shows a label and an outcome, never
+    // the event's code -- `auth.federation.mfa_rejected` and
+    // `auth.federation.mfa_success` share one label ("Some events come in
+    // pairs that share a label... the outcome tells them apart"), so the
+    // row this test is about is the one with that label *and* the
+    // Refused word, not merely a page that contains the label at all
+    // (the right-code row right after it shares the same label with Done
+    // instead). The default locale is Japanese (`Locale::default()`), so
+    // both words come from `Strings`, never a hardcoded English literal.
+    let t = sui_id_i18n::Locale::default().strings();
+    let label = t
+        .audit_event_label("auth.federation.mfa_rejected")
+        .expect("auth.federation.mfa_rejected has a label");
+    assert_eq!(
+        Some(label),
+        t.audit_event_label("auth.federation.mfa_success"),
+        "this test's own premise: the pair shares one label"
+    );
     assert!(
-        body.contains("auth.federation.mfa_rejected"),
-        "the earlier wrong attempt must be on this account's own page: {body}"
+        body.matches(label).count() >= 2,
+        "both the rejected and the accepted attempt must appear: {body}"
+    );
+    let rejected_row = body
+        .split("<tr>")
+        .find(|row| row.contains(label) && row.contains(t.outcome_refused));
+    assert!(
+        rejected_row.is_some(),
+        "the earlier wrong attempt must be on this account's own page, \
+         labelled and marked Refused: {body}"
     );
 }

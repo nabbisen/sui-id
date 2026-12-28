@@ -269,11 +269,16 @@ The audit log is a **forensic surface**:
 
 - **Event names are stable identifiers**, dot-separated lowercase:
   `auth.login.success`, `admin.users.disable`. They are never translated.
-  The translated human-readable label (RFC 002 § D) renders alongside.
+  The translated human-readable label (RFC 104 D1) renders alongside.
 - **Secret values are never displayed** — not in rows, details, or
   exports. Inherits RFC 016's redaction invariant.
-- **Failures show the result code, not the reason.** `result = "failure"`
-  plus an opaque `failure_kind` enum value. No free-text reason field.
+- **The free-text `note` is an admin/auditor detail** (RFC 104 D6):
+  shown on the audit log and the admin's user-detail page, never on a
+  person's own page — their page shows only the label and the outcome.
+- **An event's outcome is one of three words** (RFC 104 D2/D3: Done,
+  Refused, Failed, or `token.introspect`'s own two answers), read the
+  same way everywhere by one shared function — never the raw recorded
+  value.
 - **Hash-chain status is surfaced** as a persistent banner at the top of
   the screen: "Audit chain verified through row N (last checked HH:MM)."
   A mismatch renders in red and links to the operator runbook.
