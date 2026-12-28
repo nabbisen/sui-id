@@ -747,6 +747,52 @@ async fn fed_user_with_mfa_gets_the_mfa_step_not_a_session() {
     }
 }
 
+/// `auth.federation.mfa_required`'s own audit row, through the real
+/// federated sign-in path rather than a hand-built row: both of its
+/// required attributes, `actor` and `target`, name the signed-in account.
+#[tokio::test]
+async fn fed_mfa_required_audit_row_names_the_account_and_provider() {
+    let mut state = test_app();
+    complete_setup_and_login_without_second_factor(&state).await;
+    state.http_client = std::sync::Arc::new(Some(super::tls_mock::federation_test_client(
+        super::tls_mock::LoopbackFixtureResolver,
+    )));
+    let (issuer, nonce_slot) = mock_upstream().await;
+    add_federation_provider_config(&mut state, &issuer);
+    let user = linked_user(&state, &issuer).await;
+    exec(
+        &state,
+        format!(
+            "INSERT INTO user_webauthn_credentials \
+             (id, user_id, credential_id, passkey_enc, nickname, created_at) \
+             VALUES ('{}', '{user}', X'0304', X'00', 'test', '2026-01-01T00:00:00Z')",
+            uuid::Uuid::new_v4()
+        ),
+    )
+    .await;
+
+    let o = federated_signin(&state, &nonce_slot).await;
+    assert_eq!(o.location, "/admin/login/mfa");
+
+    let rows = sui_id_store::repos::audit::recent(&state.db, 10)
+        .await
+        .expect("recent");
+    let row = rows
+        .iter()
+        .find(|r| r.action == "auth.federation.mfa_required")
+        .expect("an auth.federation.mfa_required row");
+    assert_eq!(row.actor, Some(user));
+    assert_eq!(row.target.as_deref(), Some(user.to_string().as_str()));
+    assert!(
+        row.note
+            .as_deref()
+            .unwrap_or_default()
+            .contains("provider_id="),
+        "note: {:?}",
+        row.note
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn fed_mfa_read_error_gives_no_session() {
     let mut state = test_app();

@@ -131,17 +131,18 @@ async fn exchange_code_rejected_when_user_disabled_before_exchange() {
         "expected invalid_grant per RFC 6749"
     );
 
-    // The audit log should contain the user_revoked event.
+    // The audit log should contain the user_revoked event, naming the
+    // disabled user as actor and the client it tried to exchange a code
+    // with as target -- both required by the row's own descriptor.
     let audit = sui_id_store::repos::audit::recent(&state.db, 50)
         .await
         .expect("audit");
-    let has_event = audit
+    let row = audit
         .iter()
-        .any(|e| e.action == "oauth2.exchange_code.user_revoked");
-    assert!(
-        has_event,
-        "expected oauth2.exchange_code.user_revoked in audit log"
-    );
+        .find(|e| e.action == "oauth2.exchange_code.user_revoked")
+        .expect("expected oauth2.exchange_code.user_revoked in audit log");
+    assert_eq!(row.actor, Some(user.id));
+    assert_eq!(row.target.as_deref(), Some(client_id.as_str()));
 }
 
 /// RFC 019 § 3: auth codes are invalidated when a user is disabled,

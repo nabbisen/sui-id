@@ -125,6 +125,46 @@ async fn a_could_not_verify_result_writes_a_best_effort_audit_row() {
     assert_eq!(rows.len(), 1, "expected exactly one recorded failure row");
 }
 
+/// Both of this event's required attributes -- `limit` and `detail` --
+/// reach the row through the real writer (`check`, driven by a genuinely
+/// corrupted chain), not only through `record` called directly with a
+/// hand-built `ChainCheck`. `actor` and `target` are both `None` on this
+/// descriptor, so there is nothing to assert there.
+#[tokio::test]
+async fn a_could_not_verify_result_writes_an_audit_row_naming_the_limit_and_detail() {
+    let db = fresh_db();
+    let clock = system_clock();
+    audit::append(&db, &sample_row("a")).await.expect("append");
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE audit_log SET actor = 'not-a-uuid' WHERE seq = 1",
+            [],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("corrupt actor");
+
+    let _ = check(&db, &clock, 77).await;
+
+    let note: String = db
+        .with_conn(|c| {
+            c.query_row(
+                "SELECT note FROM audit_log WHERE action = 'audit.chain.verification_failed'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(Into::into)
+        })
+        .await
+        .expect("read note");
+    assert_eq!(registry::note_field(&note, "limit").as_deref(), Some("77"));
+    assert!(
+        registry::note_field(&note, "detail").is_some(),
+        "note: {note}"
+    );
+}
+
 #[tokio::test]
 async fn a_could_not_verify_notes_detail_encoded_so_a_forged_pair_does_not_parse() {
     // RFC 121 review: `detail` is a store error's message, and a future

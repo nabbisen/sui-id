@@ -191,4 +191,46 @@ async fn revoke_records_the_event_when_nothing_is_broken() {
         rows, 1,
         "exactly one revoke happened, so exactly one row records it"
     );
+
+    // `target` is Required (the client doing the revoking); no actor is
+    // ever expected on this event (a bearer-token request, never a signed-in
+    // user).
+    let row = sui_id_store::repos::audit::recent(&state.db, 1)
+        .await
+        .expect("recent")
+        .into_iter()
+        .next()
+        .expect("a row");
+    assert_eq!(row.action, "token.revoke");
+    assert_eq!(row.actor, None);
+    assert_eq!(row.target.as_deref(), Some(client_id.as_str()));
+}
+
+/// `token.introspect`'s own audit row, through the real endpoint: no actor
+/// (bearer-token request, `ActorRequirement::None`), `target` naming the
+/// introspecting client, and its one optional attribute (`kind`) present
+/// for a token this endpoint can classify.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn introspect_records_the_event_naming_the_client() {
+    let state = test_app();
+    let (client_id, client_secret, access) = obtain_access_token(&state).await;
+
+    let active = post_introspect(&state, &client_id, &client_secret, &access).await;
+    assert!(active, "a freshly issued access token is active");
+
+    let row = sui_id_store::repos::audit::recent(&state.db, 1)
+        .await
+        .expect("recent")
+        .into_iter()
+        .next()
+        .expect("a row");
+    assert_eq!(row.action, "token.introspect");
+    assert_eq!(row.actor, None);
+    assert_eq!(row.target.as_deref(), Some(client_id.as_str()));
+    assert_eq!(row.result, "active");
+    assert!(
+        row.note.as_deref().unwrap_or_default().contains("kind="),
+        "note: {:?}",
+        row.note
+    );
 }
