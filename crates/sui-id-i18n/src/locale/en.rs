@@ -146,6 +146,13 @@ pub static STRINGS_EN: Strings = Strings {
     outcome_active: "Active",
     outcome_inactive: "Inactive",
 
+    auth_method_password: "Password",
+    auth_method_totp: "Authenticator app",
+    auth_method_recovery_code: "Recovery code",
+    auth_method_passkey: "Passkey",
+    auth_method_directory: "Directory",
+    auth_method_identity_provider: "Identity provider",
+
     // Empty placeholders (RFC 052)
     empty_dash: "—",
     empty_any: "(any)",

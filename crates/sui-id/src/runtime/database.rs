@@ -436,7 +436,7 @@ fn refusal(path: &Path, err: &StoreError) -> Option<DatabaseRefused> {
     Some(DatabaseRefused { line })
 }
 
-const RESTORE: &str = "sui-id restore --config <config> --from <backup.tar> --force";
+const RESTORE: &str = "sui-id backup restore --config <config> --from <backup.tar> --force";
 
 /// The line for a database that is newer than this build.
 pub fn too_new_line(path: &Path, found: i64, supported: i32, stamped_by: Option<&str>) -> String {

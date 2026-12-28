@@ -593,7 +593,7 @@ and exits `65` with one line on stderr:
 sui-id: refusing to run: the database at /var/lib/sui-id/sui-id.sqlite is at schema
 version 44, but this sui-id 0.78.0 understands up to 43 (it was last migrated by
 sui-id 0.79.0). Run sui-id 0.79.0 or newer, or restore the pre-upgrade backup with
-"sui-id restore --config <config> --from <backup.tar> --force". Nothing was changed.
+"sui-id backup restore --config <config> --from <backup.tar> --force". Nothing was changed.
 Do not edit or delete the database, and do not run migrations by hand.
 ```
 

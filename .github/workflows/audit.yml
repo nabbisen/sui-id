@@ -101,6 +101,12 @@ jobs:
         # proc-macro chains -- and a lane that is permanently red for reasons
         # no one can act on is the same as no lane at all.
         #
+        # Chrono is also allowed through unmaintained today (RUSTSEC-2026-0543),
+        # but it is not one of those build-time crates nobody here can remove --
+        # it is a direct dependency, and its replacement is tracked in the
+        # ROADMAP's register. Named here so this comment stops implying every
+        # unmaintained hit is equally out of anyone's hands.
+        #
         # The policy was verified satisfiable before being adopted: it exits 0
         # on this tree as of d7959e9. A policy adopted while already violated
         # gets an allow list on day one, and allow lists grow.

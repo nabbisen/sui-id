@@ -148,6 +148,13 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     outcome_active: "有效",
     outcome_inactive: "无效",
 
+    auth_method_password: "密码",
+    auth_method_totp: "身份验证器应用",
+    auth_method_recovery_code: "恢复代码",
+    auth_method_passkey: "通行密钥",
+    auth_method_directory: "目录",
+    auth_method_identity_provider: "身份提供方",
+
     // Empty placeholders (RFC 052)
     empty_dash: "—",
     empty_any: "（全部）",

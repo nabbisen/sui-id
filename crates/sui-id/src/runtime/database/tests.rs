@@ -18,7 +18,7 @@ fn a_too_new_line_names_the_path_both_versions_the_route_and_what_not_to_do() {
         line.contains("Run sui-id 0.79.0 or newer"),
         "the route forward"
     );
-    assert!(line.contains("sui-id restore"), "the route back");
+    assert!(line.contains("sui-id backup restore"), "the route back");
     assert!(line.contains("--force"), "the route back is runnable");
     assert!(line.contains("Nothing was changed"), "{line}");
     assert!(
@@ -50,7 +50,7 @@ fn an_invalid_line_names_the_path_the_detail_and_the_table_count() {
     assert!(line.contains("24 application table(s)"), "{line}");
     assert!(line.contains("no migrations were run"), "{line}");
     assert!(line.contains("Nothing was changed"), "{line}");
-    assert!(line.contains("sui-id restore"), "{line}");
+    assert!(line.contains("sui-id backup restore"), "{line}");
     assert!(line.contains("schema") && line.contains("migrat"), "{line}");
 }
 

@@ -431,23 +431,22 @@ async fn build_user_detail_data(
         .await
         .unwrap_or_default();
 
+    let t = lang.strings();
     let sessions: Vec<UserDetailSession> = sessions_raw
         .into_iter()
         .map(|s| {
-            let factors = s
-                .auth_methods
-                .iter()
-                .map(|m| format!("{m:?}").to_lowercase())
-                .collect::<Vec<_>>()
-                .join(", ");
+            // RFC 104 §5c: pre-migration semantics unchanged (an empty
+            // list still reads as password-only), only the word is
+            // now in the reader's language.
+            let factors = if s.auth_methods.is_empty() {
+                t.auth_method_password.to_owned()
+            } else {
+                crate::handlers::describe_auth_methods(t, &s.auth_methods, s.authenticated_by)
+            };
             UserDetailSession {
                 started: s.created_at,
                 expires: s.expires_at,
-                factors: if factors.is_empty() {
-                    "password".into()
-                } else {
-                    factors
-                },
+                factors,
             }
         })
         .collect();

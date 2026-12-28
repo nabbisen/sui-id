@@ -12,10 +12,9 @@ use sui_id_store::repos::sessions;
 
 const SESSION_COOKIE: &str = "sui_id_session";
 
-use super::describe_auth_methods;
 use super::forms::*;
 use crate::handlers::admin::with_csrf_cookie;
-use crate::handlers::{AppStateExt, CurrentUser, enforce_csrf};
+use crate::handlers::{AppStateExt, CurrentUser, describe_auth_methods, enforce_csrf};
 use sui_id_web::pages::{MeShellData, MeTab};
 
 pub async fn revoke_one(
@@ -221,10 +220,15 @@ pub async fn sessions_tab_get(
         .await
         .map_err(|e| HttpError::html(e.into()))?;
 
+    let t = lang.strings();
     let sessions_view: Vec<sui_id_web::MeSessionDescriptor> = session_rows
         .into_iter()
         .map(|s| {
-            let auth_methods = describe_auth_methods(&s.auth_methods);
+            let auth_methods = if s.auth_methods.is_empty() {
+                t.empty_dash.to_owned()
+            } else {
+                describe_auth_methods(t, &s.auth_methods, s.authenticated_by)
+            };
             let is_current = s.id.to_string() == current_session_id;
             sui_id_web::MeSessionDescriptor {
                 id: s.id.to_string(),

@@ -71,26 +71,3 @@ pub async fn security_redirect(
 pub async fn admin_profile_redirect() -> Redirect {
     Redirect::permanent("/me/security/overview")
 }
-
-// ---------- shared private helpers ----------
-
-/// Format the list of authentication methods used in a session as a
-/// short human-readable string. Used by both the overview tab and
-/// the sessions tab; `pub(super)` so siblings can `use super::*;`.
-pub(super) fn describe_auth_methods(methods: &[sui_id_shared::AuthMethod]) -> String {
-    use sui_id_shared::AuthMethod;
-    if methods.is_empty() {
-        return "—".into();
-    }
-    let parts: Vec<&str> = methods
-        .iter()
-        .map(|m| match m {
-            AuthMethod::Pwd => "password",
-            AuthMethod::Totp => "TOTP",
-            AuthMethod::RecoveryCode => "recovery code",
-            AuthMethod::Webauthn => "passkey",
-            AuthMethod::Fed => "fed",
-        })
-        .collect();
-    parts.join(" + ")
-}
