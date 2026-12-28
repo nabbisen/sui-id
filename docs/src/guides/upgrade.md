@@ -78,9 +78,13 @@ before upgrading across more than one or two of them.
   change.
 - `auth.password.changed_self` now carries `hibp=warned` or `hibp=unavailable` when a breach check
   applied, the same note `auth.password.reset_completed` already carries.
-- A session that signed in through a directory (LDAP) password and then added a second factor now
-  correctly reads as a directory sign-in wherever a session's method is described, rather than a
-  plain password one.
+- A session's sign-in method is described in your language everywhere now, not in raw English
+  words (`0.101.0` showed `fed` or `password + TOTP` on some pages). A session that signed in
+  through a directory (LDAP) password and then added a second factor now also correctly reads as
+  a directory sign-in wherever a session's method is described, rather than a plain password one.
+- The audit log's *Next* link no longer leads to an empty page with no way back on the exact last
+  page, or under a filter or a `before`/`after` link that matched nothing; both now say so
+  distinctly instead of claiming there had never been any events.
 
 There is no migration.
 
