@@ -59,6 +59,7 @@ mod metrics_listener;
 mod metrics_session_validity;
 mod metrics_wiring;
 mod mfa;
+mod must_attempt_descriptor_coverage;
 mod n2b_account_menu;
 mod n2b_signed_out;
 mod n2c_account_chrome;
