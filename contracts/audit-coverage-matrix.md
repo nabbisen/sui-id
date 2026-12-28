@@ -624,7 +624,15 @@ fire-and-forget `let _ = audit::append(...)` in
 ## Event name conventions
 
 - Dot-delimited, lowercase: `<resource>.<verb>` or `<subsystem>.<event>`.
-- `result` field: always `"ok"` for success; `"denied"` for security events.
+- `result` field (RFC 104 D2, D3, D4): `"ok"` for Done, `"denied"` for
+  Refused, `"failure"` for Failed — never the retired spellings `fail` or
+  `error`. Which of the three (or, for `token.introspect`, its own
+  `active`/`inactive`) an event can ever record is declared once, in
+  `registry::meaning_of` (D3), not decided by each writer. An event
+  declared *always* one outcome ignores its own row's value when it is
+  displayed, including an old row recorded before this rule; a *Done or
+  Refused* event's row decides, with `"ok"` read as Done and anything
+  else — any past or future spelling — read as Refused.
 - `note` fields **must not** contain raw secrets. RFC 078 typed newtypes
   (e.g. `RawRefreshToken`) do not implement `Display`, so accidental
   interpolation is a compile error. Audit notes carry only non-secret
