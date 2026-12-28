@@ -131,7 +131,7 @@ async fn an_actor_is_named_and_marked_deleted_like_a_target() {
         Some("00000000-0000-0000-0000-000000000000"),
         None,
     );
-    let names = resolve_target_names(&db, &[r.clone()])
+    let names = resolve_target_names(&db, std::slice::from_ref(&r))
         .await
         .expect("resolve");
     let name = resolved_actor_name(&names, r.actor, "deleted");
