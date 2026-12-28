@@ -354,7 +354,12 @@ pub async fn emit(db: &Database, clock: &SharedClock, ctx: &Context, event: Secu
         }
     }
 
-    // Audit-log row.
+    // Audit-log row. RFC 104 fix round 1 item 8: an always-outcome
+    // event's row takes its declaration's own value, the same
+    // decision `Database::class_a`'s `build_audit_row` and
+    // `emit_must_attempt` make.
+    let recorded_result =
+        sui_id_store::registry::recorded_outcome_value_by_name(name, outcome.as_str());
     if let Err(e) = audit::append(
         db,
         &sui_id_store::models::AuditLogRow {
@@ -362,7 +367,7 @@ pub async fn emit(db: &Database, clock: &SharedClock, ctx: &Context, event: Secu
             actor,
             action: name.into(),
             target,
-            result: outcome.as_str().into(),
+            result: recorded_result,
             note,
         },
     )

@@ -73,6 +73,10 @@ async fn record_login_failure(db: &Database, clock: &SharedClock, username: &str
     // L02's `EventDescriptor` already claims this one. `tracing::error!`
     // on failure gets R1's actual requirement -- logged loudly, never
     // silently dropped -- without that collision.
+    // RFC 104 fix round 1 item 8: the declared value, not a hand-typed
+    // literal that happens to agree with it today.
+    let result =
+        sui_id_store::registry::recorded_outcome_value_by_name("auth.login.failure", "denied");
     if let Err(e) = audit::append(
         db,
         &AuditLogRow {
@@ -80,7 +84,7 @@ async fn record_login_failure(db: &Database, clock: &SharedClock, username: &str
             actor: None,
             action: "auth.login.failure".into(),
             target: Some(username.to_owned()),
-            result: "denied".into(),
+            result,
             note: Some(reason.to_owned()),
         },
     )
@@ -289,6 +293,12 @@ pub async fn login_with_mfa(
         // (the registry's one-static-per-name rule,`xtask/src/
         // columns.rs`). `tracing::error!` on failure, not a new
         // descriptor.
+        // RFC 104 fix round 1 item 8: the declared value, not a
+        // hand-typed literal that happens to agree with it today.
+        let result = sui_id_store::registry::recorded_outcome_value_by_name(
+            "auth.login.password_ok_mfa_required",
+            "ok",
+        );
         if let Err(e) = audit::append(
             db,
             &AuditLogRow {
@@ -296,7 +306,7 @@ pub async fn login_with_mfa(
                 actor: Some(user.id),
                 action: "auth.login.password_ok_mfa_required".into(),
                 target: Some(user.id.to_string()),
-                result: "ok".into(),
+                result,
                 note: None,
             },
         )

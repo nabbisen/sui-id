@@ -2386,8 +2386,50 @@ fn build_audit_row<C: CommandSpec>(
         actor: context.actor(),
         action: descriptor.name.into(),
         target: target.map(|t| t.0),
-        result: result.as_str().into(),
+        result: recorded_outcome_value(descriptor.kind, result.as_str()),
         note,
+    }
+}
+
+/// RFC 104 D3/D4, fix round 1 item 8: an *always* event's own row is
+/// never consulted at display time (`OutcomeDeclaration::displayed`
+/// above never reads the row for `AlwaysDone`/`AlwaysRefused`/
+/// `AlwaysFailed`) -- but before this, nothing stopped the row itself
+/// from being written with a *different* value than its own
+/// declaration, since every writer still typed its outcome out by
+/// hand. `recorded_value()` existed and had no caller: planting a
+/// wrong value in several writers reached a row of an always event
+/// with no test noticing, because every displaying test reads through
+/// `displayed()`, never the stored column directly.
+///
+/// This is the one place shared by every row-building path that knows
+/// a declared [`AuditEventKind`] (a sealed Class-A command's
+/// [`build_audit_row`], and a `MustAttempt` emission's
+/// `emit_must_attempt`) — it takes the declaration's own value for an
+/// always-outcome kind and ignores the writer's, so a wrong
+/// writer-given value can no longer reach the column at all, only the
+/// display path that already ignored it. [`append`] and
+/// [`append_within_tx`] deliberately do not call this: tests write
+/// pre-existing rows through them directly, including rows shaped
+/// like a retired spelling this registry no longer declares at all.
+pub(crate) fn recorded_outcome_value(kind: AuditEventKind, writer_given: &str) -> String {
+    match meaning_of(kind).outcome.recorded_value() {
+        Some(declared) => declared.into(),
+        None => writer_given.into(),
+    }
+}
+
+/// Same decision as [`recorded_outcome_value`], by event name rather
+/// than typed kind — `sui_id_core::events::emit` has only the name
+/// (its `SecurityEvent` is not an `EventDescriptor`-bearing sealed
+/// command), the same reason [`event_meaning`] itself takes a name.
+/// An unregistered name (should not happen; the whole point of the
+/// closed live/retired lists) passes the writer's value through
+/// unchanged rather than guessing.
+pub fn recorded_outcome_value_by_name(name: &str, writer_given: &str) -> String {
+    match event_meaning(name).and_then(|m| m.outcome.recorded_value()) {
+        Some(declared) => declared.into(),
+        None => writer_given.into(),
     }
 }
 
