@@ -485,6 +485,39 @@ async fn emit_must_attempt_records_a_successful_emission() {
     assert_eq!(rows[0].note.as_deref(), Some("reason=test_reason"));
 }
 
+/// RFC 104 fix round 1, item 8, through the real production path (not
+/// just the pure function it delegates to): `TEST_MUST_ATTEMPT.kind` is
+/// `AuthFederationTakeoverBlocked`, an `AlwaysRefused` event, whose only
+/// correct recorded value is `"denied"`. A wrong value planted at the
+/// call site -- `"ok"`, exactly as a writer bug would give it -- must
+/// still reach the row as `"denied"`.
+#[tokio::test]
+async fn emit_must_attempt_ignores_a_wrong_value_for_an_always_refused_event() {
+    let db = fresh_db();
+    let attributes = AuditAttributes::builder()
+        .attribute("reason", "test_reason")
+        .build();
+
+    let outcome = emit_must_attempt(
+        &db,
+        &TEST_MUST_ATTEMPT,
+        Utc::now(),
+        None,
+        None,
+        "ok",
+        attributes,
+    )
+    .await;
+
+    assert_eq!(outcome, MustAttemptOutcome::Recorded);
+    let rows = recent(&db, 1).await.expect("recent");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0].result, "denied",
+        "a planted wrong value must not reach the row of an always-outcome event"
+    );
+}
+
 /// The failure-injection test item 3/4 of the dispatch ask for: a genuine
 /// append failure reports `Failed`, and (checked at the e2e level,
 /// `tests/e2e/r096_b1_stage6b.rs`) still emits structured telemetry and

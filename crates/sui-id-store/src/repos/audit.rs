@@ -244,7 +244,11 @@ pub async fn emit_must_attempt(
         actor,
         action: descriptor.name.to_owned(),
         target: target.map(|t| t.0),
-        result: result.to_owned(),
+        // RFC 104 fix round 1 item 8: an always-outcome event's row
+        // takes its declaration's own value; `recorded_outcome_value`
+        // is the one place both this and `Database::class_a`'s
+        // `build_audit_row` make that decision.
+        result: crate::registry::recorded_outcome_value(descriptor.kind, result),
         note: crate::registry::render_note(&attributes),
     };
     match append(db, &row).await {

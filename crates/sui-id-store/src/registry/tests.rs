@@ -347,3 +347,86 @@ mod target_is_nameable_tests {
         assert!(!target_is_nameable("ghost.event", Some("count=1")));
     }
 }
+
+/// RFC 104 fix round 1, item 8: an always-outcome event's row takes its
+/// declaration's own value and ignores a wrong one from the writer --
+/// `recorded_value()` existed with no caller before this round, so a
+/// wrong value planted in any of these writers reached a row with no
+/// test noticing (measured directly in the running server for
+/// `auth.login.failure`, which read `ok`).
+mod recorded_outcome_value_tests {
+    use super::super::{AuditEventKind, recorded_outcome_value, recorded_outcome_value_by_name};
+
+    /// The fix round's own five named writers, by kind.
+    #[test]
+    fn a_wrong_value_never_reaches_the_row_of_a_named_always_event() {
+        for kind in [
+            AuditEventKind::AuthLoginFailure,
+            AuditEventKind::AuthMfaFailure,
+            AuditEventKind::AuthStepUpFailure,
+            AuditEventKind::RefreshTheftDetected,
+            AuditEventKind::AuthFederationSigninUpstreamFailure,
+        ] {
+            assert_ne!(
+                recorded_outcome_value(kind, "deliberately-wrong"),
+                "deliberately-wrong",
+                "{kind:?} must not record a planted wrong value"
+            );
+        }
+    }
+
+    /// The same five, through the name-based entry point
+    /// (`events::emit` and the two direct rows in `authn/session.rs`
+    /// use this one, not the typed-kind one).
+    #[test]
+    fn a_wrong_value_never_reaches_the_row_of_a_named_always_event_by_name() {
+        for name in [
+            "auth.login.failure",
+            "auth.mfa.failure",
+            "auth.step_up.failure",
+            "auth.refresh.theft_detected",
+            "auth.federation.signin.upstream_failure",
+        ] {
+            assert_ne!(
+                recorded_outcome_value_by_name(name, "deliberately-wrong"),
+                "deliberately-wrong",
+                "{name} must not record a planted wrong value"
+            );
+        }
+    }
+
+    #[test]
+    fn each_always_kind_records_its_own_declared_value_regardless_of_the_writer() {
+        assert_eq!(
+            recorded_outcome_value(AuditEventKind::AuthLoginFailure, "ok"),
+            "denied"
+        );
+        assert_eq!(
+            recorded_outcome_value(AuditEventKind::AuthFederationSigninUpstreamFailure, "ok"),
+            "failure"
+        );
+    }
+
+    /// A `DoneOrRefused` (or `Answers`) event's writer still decides --
+    /// this override must never silently take that authority away from
+    /// the one kind of event whose row genuinely varies.
+    #[test]
+    fn a_done_or_refused_event_keeps_the_writers_own_value() {
+        assert_eq!(
+            recorded_outcome_value(AuditEventKind::AuthEmailVerificationRequested, "ok"),
+            "ok"
+        );
+        assert_eq!(
+            recorded_outcome_value(AuditEventKind::AuthEmailVerificationRequested, "denied"),
+            "denied"
+        );
+    }
+
+    #[test]
+    fn an_unregistered_name_passes_the_writers_value_through() {
+        assert_eq!(
+            recorded_outcome_value_by_name("ghost.event", "whatever"),
+            "whatever"
+        );
+    }
+}
