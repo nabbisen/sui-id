@@ -826,6 +826,7 @@ pub const DASHBOARD_IMPORTANT_PREFIXES: &[&str] = &[
     "signing_key.rotate",
     "signing_key.delete",
     "auth.lockout",
+    "auth.mfa.lockout",
     "auth.refresh.theft_detected",
     "admin.master_key.rotated",
 ];

@@ -142,6 +142,12 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     status_auth_method_unrecorded: "认证方式未记录",
     status_auth_method_unrecognized: "认证方式无法识别",
 
+    outcome_done: "完成",
+    outcome_refused: "拒绝",
+    outcome_failed: "失败",
+    outcome_active: "有效",
+    outcome_inactive: "无效",
+
     // Empty placeholders (RFC 052)
     empty_dash: "—",
     empty_any: "（全部）",

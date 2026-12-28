@@ -390,6 +390,7 @@ pub async fn users_detail_get(
         admin_username,
         token.clone(),
         flash,
+        lang,
     )
     .await?;
     let resp = Html(render_user_detail(role.is_admin(), data, lang)).into_response();
@@ -409,6 +410,7 @@ async fn build_user_detail_data(
     admin_username: String,
     csrf_token: String,
     flash: Option<Flash>,
+    lang: sui_id_i18n::Locale,
 ) -> Result<UserDetailData, HttpError> {
     let user = users::get(&app.db, target)
         .await
@@ -455,15 +457,32 @@ async fn build_user_detail_data(
         .await
         .unwrap_or_default();
 
+    // RFC 104 D5: one lookup for this page's targets, not one per row.
+    let target_names =
+        sui_id_store::repos::audit_target_names::resolve_target_names(&app.db, &audit_rows)
+            .await
+            .map_err(|e| HttpError::html(CoreError::from(e)))?;
     let recent_audit: Vec<AuditLogEntryDto> = audit_rows
         .into_iter()
-        .map(|r| AuditLogEntryDto {
-            at: r.at,
-            actor: r.actor,
-            action: r.action,
-            target: r.target,
-            result: r.result,
-            note: r.note,
+        .map(|r| {
+            let target_name = r.target.as_deref().and_then(|target| {
+                target_names.get(target).map(|n| {
+                    if n.deleted {
+                        format!("{} ({})", n.name, lang.strings().status_deleted)
+                    } else {
+                        n.name.clone()
+                    }
+                })
+            });
+            AuditLogEntryDto {
+                at: r.at,
+                actor: r.actor,
+                action: r.action,
+                target: r.target,
+                result: r.result,
+                note: r.note,
+                target_name,
+            }
         })
         .collect();
 
@@ -1116,6 +1135,7 @@ pub async fn users_update_identity(
                     .user_detail_identity_partial_failure
                     .to_owned(),
             }),
+            lang,
         )
         .await?;
         let resp = Html(render_user_detail(true, data, lang)).into_response();

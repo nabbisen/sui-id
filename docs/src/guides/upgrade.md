@@ -56,6 +56,19 @@ before upgrading across more than one or two of them.
 
 ## Version-specific notes
 
+### v0.102.x
+
+**What else you may notice:**
+
+- The audit log, the user detail page, and the dashboard's recent-events card now show a
+  label beside every event's code, and the account or app it concerns, in your language.
+- A person's own activity list shows a label and an outcome only — no event code, no note.
+- An audit row's `result` is now always `ok`, `denied`, or `failure` (`token.introspect` keeps
+  `active`/`inactive`). The retired spellings `fail` and `error` are no longer written; a row
+  recorded under either before this release still reads correctly — nothing is rewritten.
+
+There is no migration.
+
 ### v0.101.x
 
 See the [`0.101.0` CHANGELOG

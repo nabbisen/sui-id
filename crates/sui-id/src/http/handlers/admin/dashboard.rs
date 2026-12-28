@@ -190,16 +190,38 @@ pub async fn dashboard(
     let actor_map = sui_id_store::repos::users::resolve_usernames(&app.db, &actor_ids)
         .await
         .unwrap_or_default();
+    // RFC 104 D8: whom it concerns, not just who (if anyone) did it — a
+    // system-triggered row such as a lockout has no actor at all.
+    let target_names =
+        sui_id_store::repos::audit_target_names::resolve_target_names(&app.db, &audit_rows)
+            .await
+            .unwrap_or_default();
     let recent_important: Vec<sui_id_web::DashboardEventRow> = audit_rows
         .into_iter()
-        .map(|r| sui_id_web::DashboardEventRow {
-            at: r.at,
-            action: r.action,
-            actor_label: r
-                .actor
-                .and_then(|id| actor_map.get(&id).cloned())
-                .unwrap_or_default(),
-            result: r.result,
+        .map(|r| {
+            let target_label = r
+                .target
+                .as_deref()
+                .and_then(|target| {
+                    target_names.get(target).map(|n| {
+                        if n.deleted {
+                            format!("{} ({})", n.name, lang.strings().status_deleted)
+                        } else {
+                            n.name.clone()
+                        }
+                    })
+                })
+                .unwrap_or_default();
+            sui_id_web::DashboardEventRow {
+                at: r.at,
+                action: r.action,
+                actor_label: r
+                    .actor
+                    .and_then(|id| actor_map.get(&id).cloned())
+                    .unwrap_or_default(),
+                target_label,
+                result: r.result,
+            }
         })
         .collect();
 

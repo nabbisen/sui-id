@@ -567,7 +567,6 @@ async fn render_overview_with_flash(
             at: r.at,
             action: r.action,
             result: r.result,
-            note: r.note,
         })
         .collect();
     let recovery_event = audit::most_recent_recovery_event_for_user(&app.db, user_id)

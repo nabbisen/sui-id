@@ -157,3 +157,22 @@ pub fn status_badge(t: &'static sui_id_i18n::Strings, kind: StatusKind) -> impl 
     };
     view! { <span class=class>{text}</span> }
 }
+
+/// RFC 104 D2/D3's three outcomes, plus `token.introspect`'s own two
+/// answers. One source of truth for an audit row's outcome badge;
+/// previously duplicated, each with its own text and class, across the
+/// audit log, the person's own security page, and the dashboard.
+pub fn outcome_badge(
+    t: &'static sui_id_i18n::Strings,
+    outcome: sui_id_store::registry::DisplayedOutcome,
+) -> impl IntoView {
+    use sui_id_store::registry::DisplayedOutcome as O;
+    let (class, text) = match outcome {
+        O::Done => ("badge badge--ok", t.outcome_done),
+        O::Refused => ("badge badge--danger", t.outcome_refused),
+        O::Failed => ("badge badge--danger", t.outcome_failed),
+        O::Active => ("badge badge--ok", t.outcome_active),
+        O::Inactive => ("badge badge--muted", t.outcome_inactive),
+    };
+    view! { <span class=class>{text}</span> }
+}

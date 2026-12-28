@@ -139,6 +139,12 @@ pub static STRINGS_JA: Strings = Strings {
     status_auth_method_unrecorded: "認証方式未記録",
     status_auth_method_unrecognized: "認証方式不明",
 
+    outcome_done: "完了",
+    outcome_refused: "拒否",
+    outcome_failed: "失敗",
+    outcome_active: "有効",
+    outcome_inactive: "無効",
+
     // Empty placeholders (RFC 052)
     empty_dash: "—",
     empty_any: "（すべて）",

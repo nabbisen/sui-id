@@ -189,4 +189,9 @@ pub struct AuditLogEntryDto {
     pub result: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// RFC 104 D5: the name beside `target`'s identifier, already
+    /// formatted for display (including a "deleted" mark where that
+    /// applies) — resolved once per page, not once per row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_name: Option<String>,
 }

@@ -858,6 +858,50 @@ pub async fn resolve_usernames(
     .await
 }
 
+/// RFC 104 D5: batch-resolve account IDs to their username and whether
+/// the account is deleted, for a page of audit rows whose target names
+/// it looks up once, not once per row. Unknown IDs are silently skipped
+/// — an id that matches no account at all (never existed, or the string
+/// was never an id to begin with) is left unresolved, shown as its bare
+/// identifier.
+pub async fn resolve_account_names(
+    db: &Database,
+    ids: &[UserId],
+) -> StoreResult<std::collections::HashMap<UserId, (String, bool)>> {
+    if ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let placeholders: Vec<String> = (1..=ids.len()).map(|i| format!("?{i}")).collect();
+    let sql = format!(
+        "SELECT id, username, is_deleted FROM users WHERE id IN ({})",
+        placeholders.join(", ")
+    );
+    let id_strings: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
+    db.with_read(move |conn| {
+        let mut stmt = conn.prepare(&sql)?;
+        let params: Vec<rusqlite::types::Value> = id_strings
+            .iter()
+            .map(|s| rusqlite::types::Value::Text(s.clone()))
+            .collect();
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(params.iter()), |row| {
+                let id_str: String = row.get(0)?;
+                let username: String = row.get(1)?;
+                let is_deleted: i64 = row.get(2)?;
+                Ok((id_str, username, is_deleted != 0))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut map = std::collections::HashMap::new();
+        for (id_str, username, is_deleted) in rows {
+            if let Ok(uid) = id_str.parse::<UserId>() {
+                map.insert(uid, (username, is_deleted));
+            }
+        }
+        Ok(map)
+    })
+    .await
+}
+
 /// RFC 073/155 D8: count every console account (administrator or
 /// auditor, not just administrators -- D1/D8 widened this) with no
 /// second factor, active and not deleted. Role is read the same way
