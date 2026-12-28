@@ -1031,6 +1031,7 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     empty_signing_keys: "未找到签名密钥。这不应该发生 -- 设置完成后会自动创建一个。",
     empty_signing_keys_cta: "签名密钥轮换",
     empty_audit: "暂无审计事件。",
+    empty_audit_no_match: "没有匹配的审计事件。",
     error_summary_heading: "请修正以下问题：",
     dynamic_reg_token_issued_flash: "注册令牌已签发。",
     dynamic_reg_token_revoked_flash: "注册令牌已撤销。",

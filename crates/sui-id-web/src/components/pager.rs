@@ -66,9 +66,11 @@ pub fn offset_pager_view(
 
 /// The audit log's own seq-cursor nav. `older_href`/`newer_href` are
 /// `None` exactly when there is nothing further in that direction —
-/// the caller already knows this from whether the page it read came
-/// back shorter than a full page (older) or empty (newer), so this
-/// function only renders what it's given, the same division of work
+/// the caller already knows this from a lookahead query, one row
+/// beyond the page's own last `before`/first `after` cursor (RFC 104
+/// fix round 2 item 4: a page being full or non-empty is not itself
+/// proof that another exists in either direction), so this function
+/// only renders what it's given, the same division of work
 /// [`offset_pager_view`]'s own caller keeps.
 pub fn seq_pager_view(
     t: &'static sui_id_i18n::Strings,

@@ -117,6 +117,11 @@ pub fn render_audit(
     filter_query: Option<String>,
     newer_href: Option<String>,
     older_href: Option<String>,
+    // RFC 104 fix round 2, item 4: a filter, or a `before`/`after`
+    // cursor, that matches nothing says so differently than a
+    // first-page, unfiltered empty table does -- this page has rows,
+    // just not ones the filter/cursor matched.
+    is_filtered_or_paged: bool,
     flash: Option<Flash>,
     csrf_token: String,
     dev_mode: bool,
@@ -187,8 +192,14 @@ pub fn render_audit(
                 <div class="table-wrap table-wrap--scroll">
                     <table>
                         {audit_table_head(t)}
-                        {if rows.is_empty() {
+                        {if rows.is_empty() && is_filtered_or_paged {
                             // No CTA for audit log — read-only surface.
+                            view! {
+                                <tbody><tr><td colspan=AUDIT_COLUMNS.to_string()>
+                                    {empty_state(t.empty_audit_no_match, None)}
+                                </td></tr></tbody>
+                            }.into_any()
+                        } else if rows.is_empty() {
                             view! {
                                 <tbody><tr><td colspan=AUDIT_COLUMNS.to_string()>
                                     {empty_state(t.empty_audit, None)}

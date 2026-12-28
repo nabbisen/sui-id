@@ -1053,6 +1053,7 @@ pub static STRINGS_JA: Strings = Strings {
         セットアップ完了時に自動的に作成されるはずです。",
     empty_signing_keys_cta: "署名鍵のローテーション",
     empty_audit: "まだ監査イベントがありません。",
+    empty_audit_no_match: "一致する監査イベントがありません。",
     error_summary_heading: "以下を修正してください：",
     dynamic_reg_token_issued_flash: "登録トークンを発行しました。",
     dynamic_reg_token_revoked_flash: "登録トークンを無効にしました。",

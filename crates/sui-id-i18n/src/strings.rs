@@ -1879,6 +1879,11 @@ pub struct Strings {
     /// one, since setup creates it; this names the doc that says so.
     pub empty_signing_keys_cta: &'static str,
     pub empty_audit: &'static str,
+    /// RFC 104 fix round 2, item 4: a filter or a `before`/`after`
+    /// cursor matching nothing is not the same claim as an empty
+    /// table with neither -- "none yet" says there has never been one;
+    /// this page has rows, just not ones this filter/cursor matches.
+    pub empty_audit_no_match: &'static str,
     // RFC 092: error summary heading
     pub error_summary_heading: &'static str,
     // RFC 092: copy field noun

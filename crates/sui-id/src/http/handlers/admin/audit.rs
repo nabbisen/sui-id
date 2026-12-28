@@ -87,16 +87,36 @@ pub async fn audit_get(
     )
     .await
     .map_err(|e| HttpError::html(CoreError::from(e)))?;
-    let newer_href = (query.before.is_some() || query.after.is_some())
-        .then(|| {
-            entries
-                .first()
-                .map(|r| audit_page_href(filter.as_deref(), None, Some(r.seq)))
-        })
-        .flatten();
-    let older_href = entries
-        .last()
-        .map(|r| audit_page_href(filter.as_deref(), Some(r.seq), None));
+    // RFC 104 fix round 2, item 4: offer a Next/Previous link only if a
+    // row actually exists behind it -- one row beyond the page's own
+    // first `after` cursor for "newer", one beyond its last `before`
+    // cursor for "older". Entries being non-empty is not itself proof
+    // of either direction: the last page's own rows are non-empty too,
+    // and it has neither.
+    let newer_href = match entries.first() {
+        Some(r) => {
+            let has_newer = !audit::page_filtered(&app.db, filter.clone(), None, Some(r.seq), 1)
+                .await
+                .map_err(|e| HttpError::html(CoreError::from(e)))?
+                .is_empty();
+            has_newer.then(|| audit_page_href(filter.as_deref(), None, Some(r.seq)))
+        }
+        None => None,
+    };
+    let older_href = match entries.last() {
+        Some(r) => {
+            let has_older = !audit::page_filtered(&app.db, filter.clone(), Some(r.seq), None, 1)
+                .await
+                .map_err(|e| HttpError::html(CoreError::from(e)))?
+                .is_empty();
+            has_older.then(|| audit_page_href(filter.as_deref(), Some(r.seq), None))
+        }
+        None => None,
+    };
+    // RFC 104 fix round 2, item 4: an empty page reached by a filter or
+    // a before/after cursor says "no match", not "none yet" -- the two
+    // are not the same claim.
+    let is_filtered_or_paged = filter.is_some() || query.before.is_some() || query.after.is_some();
     // RFC 121: the one shared check, not a re-decision of what an error means.
     let chain = crate::handlers::chain_status(&app, 500).await;
     // RFC 104 D5: one lookup for the whole page's targets, not one per row.
@@ -140,6 +160,7 @@ pub async fn audit_get(
         filter,
         newer_href,
         older_href,
+        is_filtered_or_paged,
         None,
         token.clone(),
         app.is_dev_mode,
