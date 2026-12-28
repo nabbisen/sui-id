@@ -4,6 +4,8 @@
 **Status.** **Ready to start.** [RFC 104](../../accepted/104-audit-event-labels.md) is Accepted. It is the authority; this file says how to build it.
 **Baseline.** `main` with this file. **Branch.** `0.102.0-stage-1`, pushed; not `main`.
 **One series, one review.** Five commits, in this order, each green by itself. Return once, at the end.
+**Returned and reviewed** 2026-12-28: [fix round 1](0.102.0-stage-1-fix-round-1-2026-12-28.md). It corrects two things here: the labels that said *Client* where the console says *App*, and §5's rule for a directory sign-in.
+**Why the labels are shown at all.** They were once unused strings. Deleting them was the alternative, rejected on 2026-09-16; this file said so until its rewrite of 2026-12-28 (`0c15ecaa` has the text).
 
 ## 1. What an event means, in one place (D2, D3, D4, D5)
 
@@ -35,7 +37,7 @@ The tables below are the source for the English text. Challenge a label that you
 
 - The two refusals of an unusable database, their tests and `deployment.md` give `sui-id backup restore --config <config> --from <backup.tar> --force`.
 - `audit.yml`'s comment: the sentence about build-time crates that nobody here can remove is no longer the whole truth. `chrono` is a direct dependency, and its replacement is in the ROADMAP's register. Leave the policy and its attribution as they are.
-- Session lists (account overview, sessions, user detail) name the sign-in method in the reader's language. An account signed in with a directory password reads as a directory, and through an identity provider as that: `Fed` with `authenticated_by` *credential* is the directory. The recorded method does not change. Check what `authenticated_by` holds in rows from before it existed, and say in the return what those show.
+- Session lists (account overview, sessions, user detail) name the sign-in method in the reader's language. An account signed in with a directory password reads as a directory, and through an identity provider as that; [fix round 1, item 6](0.102.0-stage-1-fix-round-1-2026-12-28.md) gives the rule. The recorded method does not change. Check what `authenticated_by` holds in rows from before it existed, and say in the return what those show.
 
 ## Also change
 
@@ -135,19 +137,19 @@ Routine `auth.refresh.rotated` events stay on a person's own page as they are. W
 | `user.recovery_link.issued` | Recovery link issued | Done | account |
 | `mfa.admin_reset` | User's second sign-in methods removed | Done | account |
 | `admin.user.unlock` | Account unlocked | Done | account |
-| `client.create` | Client created | Done | app |
-| `client.update` | Client's name or redirect URIs changed | Done | app |
-| `client.update_form` | Client's scopes, sign-out URIs or consent setting changed | Done | app |
-| `client.disable` | Client disabled | Done | app |
-| `client.enable` | Client enabled | Done | app |
-| `client.delete` | Client deleted | Done | app |
-| `client.rotate_secret` | Client's secret replaced | Done | app |
-| `client.dev_secret_set` | Client's secret set by development mode | Done | app |
-| `client.app_identity_changed` | Client's links changed | Done | app |
-| `client.scope_list.made_explicit` | Client's empty scope list filled in by the upgrade | Done | app |
-| `client.dynamic_register` | Client registered itself | Done | app |
-| `client.registration_token.created` | Client registration token issued | Done | other |
-| `client.registration_token.revoked` | Client registration token revoked | Done | other |
+| `client.create` | App created | Done | app |
+| `client.update` | App's name or redirect URIs changed | Done | app |
+| `client.update_form` | App's scopes, sign-out URIs or consent setting changed | Done | app |
+| `client.disable` | App disabled | Done | app |
+| `client.enable` | App enabled | Done | app |
+| `client.delete` | App deleted | Done | app |
+| `client.rotate_secret` | App's secret replaced | Done | app |
+| `client.dev_secret_set` | App's secret set by development mode | Done | app |
+| `client.app_identity_changed` | App's links changed | Done | app |
+| `client.scope_list.made_explicit` | App's empty scope list filled in by the upgrade | Done | app |
+| `client.dynamic_register` | App registered itself | Done | app |
+| `client.registration_token.created` | App registration token issued | Done | other |
+| `client.registration_token.revoked` | App registration token revoked | Done | other |
 | `signing_key.rotate` | New signing key created | Done | signing key |
 | `signing_key.delete` | Signing key deleted | Done | signing key |
 | `admin.master_key.resealed` | Stored secrets sealed under a new master key | Done | none |
@@ -174,9 +176,9 @@ Routine `auth.refresh.rotated` events stay on a person's own page as they are. W
 | `federation.provider.deleted` | Federation provider deleted | Done | provider |
 | `federation.link.deleted` | User unlinked from an identity provider | Done | account |
 | `audit.chain.verification_failed` | Checking the audit log | Failed | none |
-| `oauth2.exchange_code.user_revoked` | Client sign-in for a disabled or deleted account | Refused | app |
-| `token.introspect` | Client asked whether a token is valid | its answer | app |
-| `token.revoke` | Client ended a token | Done | app |
+| `oauth2.exchange_code.user_revoked` | App sign-in for a disabled or deleted account | Refused | app |
+| `token.introspect` | App asked whether a token is valid | its answer | app |
+| `token.revoke` | App ended a token | Done | app |
 
 **An e-mail change to a taken address** is recorded as done, and *Sending a message to the new email address* covers both messages that sui-id sends. Neither label may hint at which.
 
