@@ -436,18 +436,22 @@ async fn build_user_detail_data(
         .into_iter()
         .map(|s| {
             // RFC 104 §5c: pre-migration semantics unchanged (an empty
-            // list still reads as password-only), only the word is
-            // now in the reader's language.
-            let factors = if s.auth_methods.is_empty() {
-                t.auth_method_password.to_owned()
+            // list still reads as a single base credential), routed
+            // through the same directory-aware describe_auth_methods as
+            // a non-empty list — an empty list on a directory account
+            // must read as a directory sign-in too, not unconditionally
+            // as a password one.
+            let methods: &[sui_id_shared::AuthMethod] = if s.auth_methods.is_empty() {
+                &[sui_id_shared::AuthMethod::Pwd]
             } else {
-                crate::handlers::describe_auth_methods(
-                    t,
-                    &s.auth_methods,
-                    s.authenticated_by,
-                    &user.source,
-                )
+                &s.auth_methods
             };
+            let factors = crate::handlers::describe_auth_methods(
+                t,
+                methods,
+                s.authenticated_by,
+                &user.source,
+            );
             UserDetailSession {
                 started: s.created_at,
                 expires: s.expires_at,
