@@ -66,6 +66,21 @@ before upgrading across more than one or two of them.
 - An audit row's `result` is now always `ok`, `denied`, or `failure` (`token.introspect` keeps
   `active`/`inactive`). The retired spellings `fail` and `error` are no longer written; a row
   recorded under either before this release still reads correctly — nothing is rewritten.
+- **If you alert or count by the raw `result` value** (not by event name) **for any of these
+  events, check your query:** `auth.login.failure`, `auth.lockout`, `auth.mfa.failure`,
+  `auth.mfa.lockout`, `auth.step_up.failure`, `auth.step_up.session_revoked`, and
+  `auth.refresh.theft_detected` now record `denied` where they recorded `ok`;
+  `settings.pending_change.binding_failed`, `auth.password.reset_throttled`, and a refused
+  `auth.email.change_requested`/`user.email_change_requested`/`auth.email.verification_requested`
+  now record `denied` where they recorded `failure`; `auth.federation.signin.upstream_failure` now
+  records `failure` (it recorded `fail` or `denied`); `audit.chain.verification_failed` now
+  records `failure` (it recorded `error`). A query or alert keyed on the event name alone needs no
+  change.
+- `auth.password.changed_self` now carries `hibp=warned` or `hibp=unavailable` when a breach check
+  applied, the same note `auth.password.reset_completed` already carries.
+- A session that signed in through a directory (LDAP) password and then added a second factor now
+  correctly reads as a directory sign-in wherever a session's method is described, rather than a
+  plain password one.
 
 There is no migration.
 

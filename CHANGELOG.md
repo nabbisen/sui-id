@@ -25,6 +25,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A person's own activity list shows a label and an outcome, not the raw event code or its
   internal note** — the note stays an admin/auditor detail
   ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
+- **What several events record in their `result` column has changed, to match what the row always
+  meant:** `auth.login.failure` (a wrong password), `auth.lockout`, `auth.mfa.failure`,
+  `auth.mfa.lockout`, `auth.step_up.failure`, `auth.step_up.session_revoked`, and
+  `auth.refresh.theft_detected` now record `denied` where they recorded `ok`.
+  `settings.pending_change.binding_failed`, `auth.password.reset_throttled`, and a refused request
+  in `auth.email.change_requested`, `user.email_change_requested`, or
+  `auth.email.verification_requested` now record `denied` where they recorded `failure`.
+  `auth.federation.signin.upstream_failure` now records `failure` (it recorded `fail` or `denied`).
+  `audit.chain.verification_failed` now records `failure` (it recorded `error`). **A tool that
+  alerts or counts by event name needs no change** — only a tool reading the raw `result` value of
+  one of these specific events does
+  ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
+- **`auth.password.changed_self` now carries `hibp=warned` or `hibp=unavailable`** when a breach
+  check applied, the same note `auth.password.reset_completed` already carries
+  ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
+
+### Fixed
+
+- **A session that signed in through a directory (LDAP) password and then added a second factor
+  read as a plain password sign-in**, on `/me/security/sessions` and wherever else a session's
+  method is described — it now reads as a directory sign-in, the same as one with no second
+  factor.
 
 ## [0.101.0] — 2026-12-27
 

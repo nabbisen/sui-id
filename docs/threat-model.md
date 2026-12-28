@@ -716,7 +716,7 @@ read both files.
 - **Audit hash chain** (3.4). Even if the attacker writes
   to the DB after compromise, the chain breaks at the first
   unauthorized append; an operator running
-  `sui-id verify-backup` or comparing two snapshots over
+  `sui-id backup verify` or comparing two snapshots over
   time can detect the tampering.
 - **Refresh-token rotation + theft detection** (2.2). A
   stolen refresh token presented after the legitimate
@@ -869,7 +869,7 @@ permissions on a shared backup target, etc.
   (i.e. it includes the master key file by design —
   restore must be one-step).
 - **Verify-without-restore** workflow
-  (`sui-id verify-backup`). Operators can sanity-check a
+  (`sui-id backup verify`). Operators can sanity-check a
   tarball before relying on it, surfacing tampering or
   corruption.
 - **Mode-0600 output file** on the host that wrote the

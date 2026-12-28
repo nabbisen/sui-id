@@ -46,7 +46,7 @@ Every dangerous action is gated by:
 3. **The action.** Only after both gates pass does the use case
    function in `sui-id-core` execute.
 4. **Audit row with note.** The action writes one row to the audit
-   log with `result="ok"`. For disable user, delete user, reset MFA,
+   log, shown on the page as *Done*. For disable user, delete user, reset MFA,
    rotate signing key and issue recovery link, the row is committed in the same
    transaction as the action, and its note is a list of `key=value` fields: the
    operator-supplied reason as `reason=…` when one was given (always, for a
