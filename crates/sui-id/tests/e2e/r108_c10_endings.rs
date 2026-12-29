@@ -479,3 +479,288 @@ async fn auditor_no_destination_via_federated_provider_with_totp_lands_on_the_co
     let resp = super::r096_b1_stage12b::post_mfa_code(&state, &setup_fed, &code, &admin_csrf).await;
     assert_lands_on(&resp, "/admin", "auditor, federated provider with TOTP");
 }
+
+// ── RFC 097 stage 2 held fix round, §3's own row: "a passkey" still
+//    works with `cookie_secure = true` ─────────────────────────────────
+
+/// [`password_login_direct`]/[`register_passkey`]/[`login_to_pending`]/
+/// [`complete_passkey`] above all call `build_router` directly with
+/// plain cookie names, so they bypass `cookie_prefix` under
+/// `cookie_secure = true`. These local duplicates route through
+/// `cookie_secure_browser_shim` instead, leaving the existing call
+/// sites above untouched. Fault to plant: delete the `cookie_prefix`
+/// layer from `with_common_layers` (`router.rs`).
+async fn password_login_direct_secure(state: &AppState, username: &str, password: &str) -> String {
+    let body = format!(
+        "username={}&password={}",
+        urlencode(username),
+        urlencode(password)
+    );
+    let resp = cookie_secure_browser_shim(
+        state,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/admin/login")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(body))
+            .expect("req"),
+    )
+    .await;
+    assert_eq!(
+        resp.status(),
+        StatusCode::SEE_OTHER,
+        "password_login_direct_secure: expected a direct sign-in for an account with no factor yet"
+    );
+    extract_set_cookie(resp.headers(), "sui_id_session")
+        .expect("password_login_direct_secure: session cookie set")
+}
+
+async fn fetch_csrf_secure(state: &AppState, session_cookie: &str) -> String {
+    let resp = cookie_secure_browser_shim(
+        state,
+        Request::builder()
+            .method(Method::GET)
+            .uri("/me/security/overview")
+            .header(header::COOKIE, format!("sui_id_session={session_cookie}"))
+            .body(Body::empty())
+            .expect("req"),
+    )
+    .await;
+    extract_set_cookie(resp.headers(), "sui_id_csrf").expect("csrf cookie on overview GET")
+}
+
+async fn register_passkey_secure(
+    state: &AppState,
+    session: &str,
+    password: &str,
+    passkey: &SoftPasskey,
+    rp_id: &str,
+    origin: &str,
+) {
+    let csrf = fetch_csrf_secure(state, session).await;
+    let start_body = format!(
+        "nickname=Test+Key&_csrf={csrf}&current_password={}",
+        urlencode(password)
+    );
+    let resp = cookie_secure_browser_shim(
+        state,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/me/security/passkeys/register/start")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(
+                header::COOKIE,
+                format!("sui_id_session={session}; sui_id_csrf={csrf}"),
+            )
+            .body(Body::from(start_body))
+            .expect("req"),
+    )
+    .await;
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "register/start must accept the current password for a user with no factor yet"
+    );
+    let webauthn_pending =
+        extract_set_cookie(resp.headers(), "sui_id_webauthn_pending").expect("pending cookie");
+    let nickname_cookie =
+        extract_set_cookie(resp.headers(), "sui_id_webauthn_nickname").expect("nickname cookie");
+    let ccr: serde_json::Value =
+        serde_json::from_slice(&read_body(resp.into_body()).await).expect("CCR JSON");
+    let challenge = ccr["publicKey"]["challenge"]
+        .as_str()
+        .expect("challenge")
+        .to_owned();
+    let credential = passkey.register(rp_id, origin, &challenge);
+
+    let resp = cookie_secure_browser_shim(
+        state,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/me/security/passkeys/register/complete")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(
+                header::COOKIE,
+                format!(
+                    "sui_id_session={session}; sui_id_csrf={csrf}; \
+                     sui_id_webauthn_pending={webauthn_pending}; \
+                     sui_id_webauthn_nickname={nickname_cookie}"
+                ),
+            )
+            .body(Body::from(format!(
+                "credential={}&_csrf={csrf}",
+                urlencode(&credential)
+            )))
+            .expect("req"),
+    )
+    .await;
+    assert!(
+        resp.status().is_success(),
+        "passkey registration must succeed, got {}",
+        resp.status()
+    );
+}
+
+async fn login_to_pending_secure(
+    state: &AppState,
+    username: &str,
+    password: &str,
+) -> (String, String) {
+    let body = format!(
+        "username={}&password={}",
+        urlencode(username),
+        urlencode(password)
+    );
+    let resp = cookie_secure_browser_shim(
+        state,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/admin/login")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(body))
+            .expect("req"),
+    )
+    .await;
+    assert_eq!(
+        resp.status(),
+        StatusCode::SEE_OTHER,
+        "login_to_pending_secure: expected the MFA challenge redirect"
+    );
+    let location = resp
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        location.ends_with("/admin/login/mfa"),
+        "login_to_pending_secure: expected the MFA challenge, got redirect to {location}"
+    );
+    let pending = extract_set_cookie(resp.headers(), "sui_id_pending_mfa")
+        .expect("login_to_pending_secure: pending-mfa cookie set");
+    let challenge_resp = cookie_secure_browser_shim(
+        state,
+        Request::builder()
+            .method(Method::GET)
+            .uri("/admin/login/mfa")
+            .header(header::COOKIE, format!("sui_id_pending_mfa={pending}"))
+            .body(Body::empty())
+            .expect("req"),
+    )
+    .await;
+    let csrf = extract_set_cookie(challenge_resp.headers(), "sui_id_csrf")
+        .expect("login_to_pending_secure: csrf cookie set");
+    (pending, csrf)
+}
+
+async fn complete_passkey_secure(
+    state: &AppState,
+    pending: &str,
+    csrf: &str,
+    passkey: &SoftPasskey,
+    rp_id: &str,
+    origin: &str,
+    counter: u32,
+) -> axum::response::Response {
+    let resp = cookie_secure_browser_shim(
+        state,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/admin/login/webauthn/start")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(
+                header::COOKIE,
+                format!("sui_id_pending_mfa={pending}; sui_id_csrf={csrf}"),
+            )
+            .body(Body::from(format!("_csrf={csrf}")))
+            .expect("req"),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK, "webauthn/start must succeed");
+    let webauthn_pending =
+        extract_set_cookie(resp.headers(), "sui_id_webauthn_pending").expect("pending cookie");
+    let rcr: serde_json::Value =
+        serde_json::from_slice(&read_body(resp.into_body()).await).expect("RCR JSON");
+    let challenge = rcr["publicKey"]["challenge"]
+        .as_str()
+        .expect("challenge")
+        .to_owned();
+    let assertion = passkey.authenticate(rp_id, origin, &challenge, counter);
+
+    cookie_secure_browser_shim(
+        state,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/admin/login/webauthn/complete")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(
+                header::COOKIE,
+                format!(
+                    "sui_id_pending_mfa={pending}; sui_id_webauthn_pending={webauthn_pending}; \
+                     sui_id_csrf={csrf}"
+                ),
+            )
+            .body(Body::from(format!(
+                "credential={}&_csrf={csrf}",
+                urlencode(&assertion)
+            )))
+            .expect("req"),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn cookie_secure_ordinary_user_no_destination_via_passkey_lands_on_their_account() {
+    let key = sui_id_store::crypto::MasterKey::generate();
+    let db = sui_id_store::Database::open_in_memory(key).expect("open db");
+    let (state, _mailer) = app_over_db_with_cookie_secure(db, true);
+    spawn_forgot_password_worker(&state);
+    let admin_session = cookie_secure_browser_shim(
+        &state,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/setup/admin")
+            .header("sec-fetch-site", "same-origin")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(format!(
+                "setup_token={}&username={}&password={}&confirm_password={}",
+                urlencode(SETUP_TOKEN),
+                urlencode(USERNAME),
+                urlencode(PASSWORD),
+                urlencode(PASSWORD),
+            )))
+            .expect("req"),
+    )
+    .await;
+    assert_eq!(
+        admin_session.status(),
+        StatusCode::SEE_OTHER,
+        "setup must succeed"
+    );
+    let admin_session = extract_set_cookie(admin_session.headers(), "sui_id_session")
+        .expect("admin session cookie");
+    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin user");
+    let admin_actor = admin_actor_on_session(admin.id, &admin_session);
+    // RFC 155 D2: creating a user now requires the acting admin's own
+    // account to hold a second factor -- a DB-backed check, not
+    // satisfied by `admin_actor_on_session`'s own flag.
+    give_second_factor_directly(&state, admin.id).await;
+
+    const PW: &str = "a-password-strong-enough-f6-u3-cs";
+    let rp_id = "idp.test";
+    let origin = "https://idp.test";
+    seed_role_account(&state, &admin_actor, "f6-user-passkey-cs", PW, false).await;
+    let session = password_login_direct_secure(&state, "f6-user-passkey-cs", PW).await;
+    let passkey = SoftPasskey::generate(vec![30, 31, 32, 33]);
+    register_passkey_secure(&state, &session, PW, &passkey, rp_id, origin).await;
+
+    let (pending, csrf) = login_to_pending_secure(&state, "f6-user-passkey-cs", PW).await;
+    let resp = complete_passkey_secure(&state, &pending, &csrf, &passkey, rp_id, origin, 1).await;
+    assert_lands_on(
+        &resp,
+        "/me/security",
+        "ordinary user, passkey, cookie_secure",
+    );
+}

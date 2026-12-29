@@ -81,7 +81,7 @@ pub fn app_over_db(
 }
 
 /// Like [`app_over_db`], but lets the caller set `cookie_secure`. RFC 097
-/// stage 2 held fix: the `__Host-` cookie-prefix layer only does anything
+/// stage 2: the `__Host-` cookie-prefix layer only does anything
 /// when this is `true`, and the suite otherwise never exercises that path.
 pub fn app_over_db_with_cookie_secure(
     db: Database,
@@ -124,6 +124,73 @@ pub fn app_over_db_with_cookie_secure(
     let caches = std::sync::Arc::new(sui_id_core::cache::Caches::new());
     let state = AppState::new(db, cfg, SETUP_TOKEN.into(), mailer_dyn, hibp_client, caches);
     (state, mailer)
+}
+
+/// RFC 097 stage 2 held fix round, §3's own instruction: a stand-in
+/// for a real browser, so an existing flow test's body -- written
+/// against the plain cookie names every one of its 337 call sites
+/// still uses -- can be driven once more with `cookie_secure = true`
+/// without touching any of them. It wraps [`build_router`], and
+/// translates names only, the same direction a browser does: `__Host-`
+/// is added to every one of our cookie names on the way in, and
+/// stripped from every one of our cookie names on the way out. Every
+/// other attribute (`Secure`, `Path=/`, `Domain`, ...) is left to the
+/// real `cookie_prefix` layer inside `build_router`, which still runs,
+/// unmocked -- this function only hides the renaming from the caller,
+/// the way a browser does.
+pub async fn cookie_secure_browser_shim(
+    state: &AppState,
+    mut req: Request<Body>,
+) -> axum::response::Response {
+    const OUR_PREFIX: &str = "sui_id_";
+    const HOST_PREFIX: &str = "__Host-";
+    if let Some(raw) = req
+        .headers()
+        .get(header::COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned)
+    {
+        let rewritten: Vec<String> = raw
+            .split(';')
+            .filter_map(|part| {
+                let part = part.trim();
+                let (name, value) = part.split_once('=')?;
+                Some(if name.starts_with(OUR_PREFIX) {
+                    format!("{HOST_PREFIX}{name}={value}")
+                } else {
+                    part.to_owned()
+                })
+            })
+            .collect();
+        if let Ok(v) = axum::http::HeaderValue::from_str(&rewritten.join("; ")) {
+            req.headers_mut().insert(header::COOKIE, v);
+        }
+    }
+    let mut resp = build_router(state.clone())
+        .oneshot(req)
+        .await
+        .expect("service");
+    let originals: Vec<axum::http::HeaderValue> = resp
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .into_iter()
+        .cloned()
+        .collect();
+    if !originals.is_empty() {
+        resp.headers_mut().remove(header::SET_COOKIE);
+        for orig in originals {
+            let rewritten = orig.to_str().ok().and_then(|s| {
+                let (name, rest) = s.split_once('=')?;
+                let plain_name = name.strip_prefix(HOST_PREFIX)?;
+                Some(format!("{plain_name}={rest}"))
+            });
+            match rewritten.and_then(|s| axum::http::HeaderValue::from_str(&s).ok()) {
+                Some(v) => resp.headers_mut().append(header::SET_COOKIE, v),
+                None => resp.headers_mut().append(header::SET_COOKIE, orig),
+            };
+        }
+    }
+    resp
 }
 
 /// Variant of `test_app_with_mailer` that returns the HIBP stub

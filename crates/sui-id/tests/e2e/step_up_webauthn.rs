@@ -10,6 +10,7 @@ use axum::http::{Method, Request, StatusCode, header};
 use sui_id::build_router;
 
 use super::common::*;
+use super::webauthn_softauth::SoftPasskey;
 use tower::ServiceExt;
 
 // ---------- v0.21.1: WebAuthn step-up ----------
@@ -199,4 +200,206 @@ async fn step_up_webauthn_start_for_user_without_passkey_returns_bad_request() {
         .expect("start POST");
     // The user has no passkey, so start_webauthn returns BadRequest.
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+}
+
+// ── RFC 097 stage 2 held fix round, §3's own row: "step-up, WebAuthn
+//    kind" with `cookie_secure = true` ─────────────────────────────────
+
+/// No success-path test for WebAuthn step-up exists elsewhere in this
+/// suite, so this is built from the same registration ceremony
+/// `r108_c10_endings.rs`'s own `register_passkey` drives, plus this
+/// file's own `/me/security/step-up/webauthn/{start,finish}` shapes --
+/// all routed through `cookie_secure_browser_shim` rather than
+/// `build_router` directly, the way `r108_c10_endings.rs`'s own
+/// `cookie_secure_*` tests already do. Fault to plant: delete the
+/// `cookie_prefix` layer from `with_common_layers` (`router.rs`).
+#[tokio::test]
+async fn cookie_secure_step_up_webauthn_flow_marks_session_fresh() {
+    let key = sui_id_store::crypto::MasterKey::generate();
+    let db = sui_id_store::Database::open_in_memory(key).expect("open db");
+    let (state, _mailer) = app_over_db_with_cookie_secure(db, true);
+    spawn_forgot_password_worker(&state);
+    let setup_resp = cookie_secure_browser_shim(
+        &state,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/setup/admin")
+            .header("sec-fetch-site", "same-origin")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(format!(
+                "setup_token={}&username={}&password={}&confirm_password={}",
+                urlencode(SETUP_TOKEN),
+                urlencode(USERNAME),
+                urlencode(PASSWORD),
+                urlencode(PASSWORD),
+            )))
+            .expect("req"),
+    )
+    .await;
+    assert_eq!(
+        setup_resp.status(),
+        StatusCode::SEE_OTHER,
+        "setup must succeed"
+    );
+    let session =
+        extract_set_cookie(setup_resp.headers(), "sui_id_session").expect("admin session cookie");
+    let rp_id = "idp.test";
+    let origin = "https://idp.test";
+    let passkey = SoftPasskey::generate(vec![40, 41, 42, 43]);
+
+    // Register the passkey (self-service), the same ceremony
+    // `r108_c10_endings.rs::register_passkey` drives.
+    let resp = cookie_secure_browser_shim(
+        &state,
+        Request::builder()
+            .method(Method::GET)
+            .uri("/me/security/overview")
+            .header(header::COOKIE, format!("sui_id_session={session}"))
+            .body(Body::empty())
+            .expect("req"),
+    )
+    .await;
+    let csrf = extract_set_cookie(resp.headers(), "sui_id_csrf").expect("csrf cookie");
+    let resp = cookie_secure_browser_shim(
+        &state,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/me/security/passkeys/register/start")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(
+                header::COOKIE,
+                format!("sui_id_session={session}; sui_id_csrf={csrf}"),
+            )
+            .body(Body::from(format!(
+                "nickname=Test+Key&_csrf={csrf}&current_password={}",
+                urlencode(PASSWORD)
+            )))
+            .expect("req"),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK, "register/start");
+    let webauthn_pending =
+        extract_set_cookie(resp.headers(), "sui_id_webauthn_pending").expect("pending cookie");
+    let nickname_cookie =
+        extract_set_cookie(resp.headers(), "sui_id_webauthn_nickname").expect("nickname cookie");
+    let ccr: serde_json::Value =
+        serde_json::from_slice(&read_body(resp.into_body()).await).expect("CCR JSON");
+    let challenge = ccr["publicKey"]["challenge"]
+        .as_str()
+        .expect("challenge")
+        .to_owned();
+    let credential = passkey.register(rp_id, origin, &challenge);
+    let resp = cookie_secure_browser_shim(
+        &state,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/me/security/passkeys/register/complete")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(
+                header::COOKIE,
+                format!(
+                    "sui_id_session={session}; sui_id_csrf={csrf}; \
+                     sui_id_webauthn_pending={webauthn_pending}; \
+                     sui_id_webauthn_nickname={nickname_cookie}"
+                ),
+            )
+            .body(Body::from(format!(
+                "credential={}&_csrf={csrf}",
+                urlencode(&credential)
+            )))
+            .expect("req"),
+    )
+    .await;
+    assert!(
+        resp.status().is_success(),
+        "registration: {}",
+        resp.status()
+    );
+
+    // Now the step-up walk itself.
+    let resp = cookie_secure_browser_shim(
+        &state,
+        Request::builder()
+            .method(Method::GET)
+            .uri("/me/security/step-up?return_to=/me/security")
+            .header(header::COOKIE, format!("sui_id_session={session}"))
+            .body(Body::empty())
+            .expect("req"),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK, "step-up GET");
+    let csrf = extract_set_cookie(resp.headers(), "sui_id_csrf").expect("csrf cookie");
+
+    let start_body = format!("_csrf={csrf}&return_to=/me/security");
+    let resp = cookie_secure_browser_shim(
+        &state,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/me/security/step-up/webauthn/start")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(
+                header::COOKIE,
+                format!("sui_id_session={session}; sui_id_csrf={csrf}"),
+            )
+            .body(Body::from(start_body))
+            .expect("req"),
+    )
+    .await;
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "webauthn/start: {}",
+        resp.status()
+    );
+    let step_up_pending = extract_set_cookie(resp.headers(), "sui_id_step_up_webauthn_pending")
+        .expect("step-up pending cookie");
+    let rcr: serde_json::Value =
+        serde_json::from_slice(&read_body(resp.into_body()).await).expect("RCR JSON");
+    let challenge = rcr["challenge_json"]
+        .as_str()
+        .map(|s| serde_json::from_str::<serde_json::Value>(s).expect("challenge_json parses"))
+        .unwrap_or(rcr);
+    let challenge = challenge["publicKey"]["challenge"]
+        .as_str()
+        .expect("challenge")
+        .to_owned();
+    let assertion = passkey.authenticate(rp_id, origin, &challenge, 1);
+
+    let finish_body = format!(
+        "_csrf={csrf}&credential={}&return_to=/me/security",
+        urlencode(&assertion)
+    );
+    let resp = cookie_secure_browser_shim(
+        &state,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/me/security/step-up/webauthn/finish")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(
+                header::COOKIE,
+                format!(
+                    "sui_id_session={session}; sui_id_csrf={csrf}; \
+                     sui_id_step_up_webauthn_pending={step_up_pending}"
+                ),
+            )
+            .body(Body::from(finish_body))
+            .expect("req"),
+    )
+    .await;
+    assert!(
+        resp.status().is_redirection(),
+        "webauthn/finish: expected redirect, got {}",
+        resp.status()
+    );
+
+    let session_id = sui_id_shared::ids::SessionId::from_uuid(
+        session.parse::<uuid::Uuid>().expect("session id is uuid"),
+    );
+    let row = sui_id_store::repos::sessions::get(&state.db, session_id)
+        .await
+        .expect("session row");
+    assert!(
+        row.last_step_up_at.is_some(),
+        "session must be marked fresh after a successful WebAuthn step-up"
+    );
 }
