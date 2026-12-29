@@ -1976,6 +1976,8 @@ keys_on = ["the computed `is_loopback` for the `--dev-bind` address", "stdin's o
 evidence = [
   "rfc:155",
   "test:sui-id::e2e::o2a_cli_registry::dev_flag_alias_prints_notice_and_actually_starts",
+  "test:sui-id::e2e::dev_mode::dev_bind_externally_with_closed_stdin_refuses_before_listening",
+  "test:sui-id::e2e::dev_mode::dev_bind_externally_with_stdin_no_refuses_before_listening",
   "code:crates/sui-id/src/runtime/dev_mode.rs::confirm_external_bind",
 ]
 
@@ -2051,6 +2053,8 @@ keys_on = ["`os_user_identity`'s uid-to-passwd-entry lookup"]
 evidence = [
   "rfc:100",
   "test:sui-id-store::commands::tests::runner::master_key::k09_removes_a_remove_after_verified_backup_and_appends_exactly_one_audit_row",
+  "test:sui-id::cli::handlers::tests::os_user_identity_reports_the_real_process_uid",
+  "test:sui-id::e2e::key_rotation::live::backup_remove_records_the_real_os_user_on_its_audit_row",
   "code:crates/sui-id/src/cli/handlers.rs::os_user_identity",
 ]
 
@@ -2058,11 +2062,12 @@ evidence = [
 id = "operator-cli-secrets-printed-exactly-once-to-the-named-stream"
 boundary = "operator-cli"
 stride = ["I"]
-claim = "Every secret this boundary generates and shows (the initial admin password, a recovery-link token, a rotated metrics bearer token, an issued registration token, `dev`'s seeded credentials) is printed exactly once, to a stream named at the call site (`println!`/`print!` to stdout for setup/recovery-link/metrics-token/registration-token; `eprintln!` to stderr for `dev`'s own seed summary), and reaches no `tracing::` call or audit `note` field."
+claim = "Every secret this boundary generates and shows (the initial admin password, a recovery-link token, a rotated metrics bearer token, an issued registration token, `dev`'s seeded credentials) has exactly one print call site, reading the source, to a stream named there (`println!`/`print!` to stdout for setup/recovery-link/metrics-token/registration-token; `eprintln!` to stderr for `dev`'s own seed summary). That the secret reaches no `tracing::` call or audit `note` field is measured for two of the five -- the initial admin password (`setup`) and `dev`'s seeded admin password and TOTP secret -- by capturing the real log and audit rows and searching them for the secret; for the recovery-link token, the metrics bearer token, and the registration token, it rests on the same single-print-call-site reading, not a fault-injected test."
 keys_on = ["each secret's own one print call site"]
 evidence = [
   "rfc:148",
   "test:sui-id::e2e::dev_mode::dev_mode_printed_secret_completes_sign_in_and_reaches_the_console",
+  "test:sui-id::e2e::dev_mode::dev_mode_seeded_secrets_reach_only_the_seed_summary_on_stderr_never_stdout",
   "test:sui-id::e2e::r155_d3_setup_deployment::sui_id_setup_then_sign_in_enroll_a_factor_and_reach_the_console",
   "code:crates/sui-id/src/runtime/dev_mode.rs::print_seed_summary",
 ]
@@ -2116,6 +2121,7 @@ claim = "The sign-in handler calls `enforce_rate_limit(..., RateLimitKey::Login,
 keys_on = ["the caller's source IP (or `X-Forwarded-For`, only via an explicit `trusted_proxies` entry)"]
 evidence = [
   "test:sui-id::e2e::oidc_flow::login_rate_limit_returns_429_with_retry_after",
+  "test:sui-id::e2e::oidc_flow::mfa_challenge_post_rate_limit_returns_429_with_retry_after",
   "code:crates/sui-id/src/http/handlers.rs::enforce_rate_limit",
 ]
 
@@ -2136,11 +2142,12 @@ evidence = [
 id = "browser-csrf-double-submit-checked-on-every-state-changing-post"
 boundary = "browser-application"
 stride = ["T"]
-claim = "`enforce_csrf` -> `csrf::check_token` is the one production call path for the double-submit comparison between the `sui_id_csrf` cookie and the form's own `_csrf` field, reached from every session-cookie-authenticated, state-changing POST handler across every admin, me-security, and account-flow file -- a sweep of every such call site found none missing it. This is a double-submit cookie, not a synchronizer token: nothing server-side remembers having issued the value."
+claim = "`enforce_csrf` -> `csrf::check_token` is the one production call path for the double-submit comparison between the `sui_id_csrf` cookie and the form's own `_csrf` field, reached (and its result propagated, via `?` or a redirect-on-`.is_err()`) from every POST handler the router declares, except nine named exceptions: the five OAuth-client-authenticated endpoints (`/oauth2/token`, `/oauth2/register`, `/oauth2/introspect`, `/oauth2/revoke`, `/oauth2/userinfo` -- no browser form, no CSRF cookie exists for an OAuth client), `/admin/login` (sets the first CSRF cookie; nothing to present back yet), and the three first-setup forms `/setup/admin`, `/setup/hibp`, `/setup/lang` (first run, no CSRF cookie exists yet). This is a double-submit cookie, not a synchronizer token: nothing server-side remembers having issued the value. The exception list and the propagation check are both derived from the router at test time, not hand-kept, so a POST route that gains or loses its check is caught without updating this list."
 keys_on = ["the sui_id_csrf cookie's value", "the form's own _csrf field"]
 evidence = [
   "test:sui-id::csrf::tests::check_token_accepts_matching_pair",
   "test:sui-id::csrf::tests::check_token_rejects_mismatch",
+  "test:sui-id::e2e::csrf_sweep::every_non_exempt_post_handler_calls_and_propagates_enforce_csrf",
   "code:crates/sui-id/src/http/csrf.rs::check_token",
   "code:crates/sui-id/src/http/handlers.rs::enforce_csrf",
 ]
