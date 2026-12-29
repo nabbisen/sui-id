@@ -611,6 +611,17 @@ mod live {
                 .map(|r| r.expect("row"))
                 .collect()
         }
+        /// The `note` of the latest row for `action`, if any.
+        fn latest_note_for(&self, action: &str) -> Option<String> {
+            let conn = rusqlite::Connection::open(self.db()).expect("raw");
+            conn.query_row(
+                "SELECT note FROM audit_log WHERE action = ?1 ORDER BY seq DESC LIMIT 1",
+                [action],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .ok()
+            .flatten()
+        }
     }
 
     fn stderr(o: &Output) -> String {
@@ -911,6 +922,73 @@ mod live {
             !stderr(&out).contains("Rotation complete"),
             "{}",
             stderr(&out)
+        );
+    }
+
+    /// RFC 097 stage 2 fix round 1, item 1 (os_user): the control
+    /// `operator-cli-backup-remove-records-the-os-user` claims K09's
+    /// audit row carries the *real* `os_user_identity()` -- through the
+    /// real `admin master-key backup remove` CLI path, not a hand-typed
+    /// string passed straight to the store command. Cross-checked
+    /// against `id -u`, a source independent of the command's own
+    /// `rustix::process::getuid` call, so a fault that fabricates a
+    /// fixed string (the review's own example: `"someone"`) is caught
+    /// here even though the store-layer `k09_...` test, which supplies
+    /// its own `"1000:alice"` directly, cannot see it.
+    #[tokio::test]
+    async fn backup_remove_records_the_real_os_user_on_its_audit_row() {
+        let h = Home::new();
+        let cfg = h.config(18945);
+        h.create(&cfg).await;
+
+        let rotate_out = h.run(
+            &[
+                "admin",
+                "master-key",
+                "rotate",
+                "--yes",
+                "--discard-backup-once-verified",
+                "--verification-reference",
+                "verified-by-test",
+                "--config",
+            ],
+            &cfg,
+        );
+        assert_eq!(rotate_out.status.code(), Some(0), "{}", stderr(&rotate_out));
+
+        let remove_out = h.run(
+            &[
+                "admin",
+                "master-key",
+                "backup",
+                "remove",
+                "--confirm-retired-or-reencrypted",
+                "--config",
+            ],
+            &cfg,
+        );
+        assert_eq!(remove_out.status.code(), Some(0), "{}", stderr(&remove_out));
+
+        let note = h
+            .latest_note_for("admin.master_key.backup_removed")
+            .expect("a backup_removed row with a note");
+        let os_user = sui_id_store::registry::note_field(&note, "os_user")
+            .expect("the row's own os_user attribute");
+
+        let real_uid = String::from_utf8(
+            std::process::Command::new("id")
+                .arg("-u")
+                .output()
+                .expect("run id -u")
+                .stdout,
+        )
+        .expect("utf8")
+        .trim()
+        .to_owned();
+        assert!(
+            os_user == real_uid || os_user.starts_with(&format!("{real_uid}:")),
+            "expected the real uid ({real_uid}) alone or as \"{{uid}}:{{name}}\" on the audit \
+             row, got {os_user:?}"
         );
     }
 }

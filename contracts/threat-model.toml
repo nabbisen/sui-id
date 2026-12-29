@@ -547,7 +547,7 @@ entry_points = [
   "cli: sui-id version",
 ]
 stride.S = { not_applicable = "No entry point here has a caller identity of its own to present or spoof: every command is a local invocation, authenticated by nothing sui-id itself checks. See stride.E for what that means for authority, and `master-key-file-mode-0600`/`fs-env-file-modes-not-enforced` (other boundaries) for what protects the files that *are* the authority." }
-stride.T = { threat = "Two first-run submissions (the CLI's `setup` and the browser wizard's equivalent) both try to create the one initial administrator; a `dev` instance binds to an externally-reachable address without the operator noticing; a destructive command (`backup restore --force`, `master-key backup remove`, `init`) overwrites or discards existing state its operator did not mean to lose; or a pre-RFC-148 command form reaches different code than its replacement, silently diverging in behavior.", controls = ["operator-cli-only-one-setup-can-win", "operator-cli-dev-external-bind-requires-explicit-confirmation", "operator-cli-init-refuses-to-overwrite", "operator-cli-restore-refuses-without-force", "operator-cli-master-key-backup-remove-refuses-without-confirmation", "operator-cli-pre-148-forms-reach-the-same-code"], residuals = ["operator-cli-dev-db-deletes-whatever-path-its-given"] }
+stride.T = { threat = "Two first-run submissions (the CLI's `setup` and the browser wizard's equivalent) both try to create the one initial administrator; a `dev` instance binds to an externally-reachable address without the operator noticing; a destructive command (`backup restore --force`, `master-key backup remove`, `init`) overwrites or discards existing state its operator did not mean to lose; or a pre-RFC-148 command form reaches different code than its replacement, silently diverging in behavior. Separately (a gap against this boundary's own consistency, not an accepted risk -- see stage 3): `sui-id dev --db PATH` deletes whatever file is already at `PATH`, with no check and no confirmation, unlike every other destructive command here.", controls = ["operator-cli-only-one-setup-can-win", "operator-cli-dev-external-bind-requires-explicit-confirmation", "operator-cli-init-refuses-to-overwrite", "operator-cli-restore-refuses-without-force", "operator-cli-master-key-backup-remove-refuses-without-confirmation", "operator-cli-pre-148-forms-reach-the-same-code"] }
 stride.R = { threat = "An administrator action taken from the command line (`unlock`, `reset-mfa`, `recovery-link`, `master-key backup remove`) is not attributably recorded, or is recorded as if no one in particular did it when something narrower was available.", controls = ["operator-cli-admin-commands-are-audited-with-whatever-provenance-exists", "operator-cli-backup-remove-records-the-os-user"] }
 stride.I = { threat = "A secret this boundary itself generates or holds (the initial admin password, a recovery link, a rotated metrics bearer token, an issued registration token, `dev`'s seeded credentials) leaks beyond the one place it is meant to be shown -- a second print, a log line, or an audit note -- or a secret given *to* this boundary (`SUI_ID_ADMIN_PASSWORD`, the backup passphrase, `dev`'s own password/client-secret flags) is exposed to another local user through a more visible channel (argv, readable by any local user via `/proc/<pid>/cmdline`) than the one it could have used (an environment variable or an interactive prompt, each readable only by the same user or root).", controls = ["operator-cli-secrets-printed-exactly-once-to-the-named-stream", "operator-cli-admin-password-and-passphrase-prefer-env-and-prompt-over-argv"] }
 stride.D = { not_applicable = "No caller-reachable request shape exists at this boundary to exhaust: every command is a single local invocation an operator runs deliberately, not a request an untrusted party can repeat or flood." }
@@ -1908,13 +1908,14 @@ evidence = [
 id = "db-writer-chain-check-unifies-three-outcomes"
 boundary = "database-writer"
 stride = ["T"]
-claim = "Every caller of `verify_chain_tail` goes through one function, `audit_chain::check`, which always returns exactly one of three outcomes (`Intact`, `Broken`, `CouldNotVerify`, RFC 121 D1) and always records a failure to verify before returning -- a caller cannot re-decide, forget, or read an unknown result as either known-good or known-bad."
-keys_on = ["`ChainCheck`'s three variants, all carrying their own `limit`"]
+claim = "`audit_chain::check` always returns exactly one of three outcomes (`Intact`, `Broken`, `CouldNotVerify`, RFC 121 D1) and always records a failure to verify before returning -- a caller of `check` cannot re-decide, forget, or read an unknown result as either known-good or known-bad. One caller of the lower-level `verify_chain_tail` bypasses `check` entirely: `admin registration-token legacy-candidates` (`run_admin_legacy_dynamic_candidates`) calls it directly for its own read-only report. That report prints `broken_at_seq` and a warning line when it is set, but never calls `check`'s own `record` -- a break this command notices is shown to the operator on this one run and nowhere else; it is not durably recorded, and the command exits 0 either way."
+keys_on = ["`ChainCheck`'s three variants, all carrying their own `limit`", "whether a caller reaches `verify_chain_tail` through `check` (records) or directly (`run_admin_legacy_dynamic_candidates`, does not)"]
 evidence = [
   "rfc:121",
   "test:sui-id-core::audit_chain::tests::a_read_error_is_could_not_verify_not_intact_and_not_broken",
   "test:sui-id-core::audit_chain::tests::a_broken_chain_names_the_row_and_carries_the_limit",
   "code:crates/sui-id-core/src/audit_chain.rs::check",
+  "code:crates/sui-id/src/cli/handlers.rs::run_admin_legacy_dynamic_candidates",
 ]
 
 [[control]]
@@ -1944,7 +1945,7 @@ evidence = [
 [[residual]]
 id = "db-writer-chain-has-no-external-anchor"
 boundary = "database-writer"
-risk = "ROADMAP S2 / RFC 094 requirement 9: no external anchoring or notarization service is introduced. The chain is tamper-evident only within its own trust boundary -- a writer with database access who knows the public algorithm can rewrite the current newest row with no trace at all (inherent to any forward hash chain, not a gap this programme can close), and a tail-only verifier cannot detect an altered row entirely outside the window it was given. Any other row's tamper requires also fixing up its immediate successor's linkage, which verification does check, one row past its own window's edge (RFC 125)."
+risk = "ROADMAP S2 / RFC 094 requirement 9: no external anchoring or notarization service is introduced, and `compute_hash` is unkeyed -- plain SHA-256 over the previous hash and the row, with no secret only sui-id holds. The chain is therefore tamper-evident only within its own trust boundary: a writer with database access, knowing the public algorithm, can alter *any* row, not only the newest one, and recompute every row's hash from there to the current tail so the whole altered range re-verifies as intact. This is not bounded by 'fixing up one immediate successor' -- recomputing the rest of the chain costs the same attacker nothing more than recomputing one row, since they already have write access and the function is public. A tail-only verifier catches this only when its own window reaches *before* the altered row; anything the attacker rewrote at or after the window's own start re-verifies clean (inherent to any forward hash chain with no external anchor, not a gap this programme can close)."
 likelihood = "low"
 impact = "high"
 rating = "high"
@@ -2075,19 +2076,9 @@ keys_on = ["`SUI_ID_ADMIN_PASSWORD`/`SUI_ID_BACKUP_PASSPHRASE`'s own env-var-fir
 evidence = [
   "rfc:148",
   "test:sui-id::e2e::r155_d3_setup_deployment::sui_id_setup_then_sign_in_enroll_a_factor_and_reach_the_console",
+  "test:sui-id::e2e::r150_r0_backup_env_key::environment_key_with_encrypt_round_trips_and_manifest_says_environment",
   "code:crates/sui-id/src/cli/handlers.rs::read_passphrase",
 ]
-
-[[residual]]
-id = "operator-cli-dev-db-deletes-whatever-path-its-given"
-boundary = "operator-cli"
-risk = "`open_dev_db` unconditionally deletes any pre-existing file at the path `--dev-db` names (a fresh master key every `dev` run can never decrypt yesterday's ciphertext, so the module's own doc comment explains why it must start empty) -- but nothing checks that the path isn't a real, production database before removing it. An operator who runs `sui-id dev --dev-db /path/to/real.db` by mistake (a typo, a copy-pasted command from the wrong terminal) loses it with no confirmation prompt at all, unlike every other destructive command this boundary has (`init`, `backup restore`, `master-key backup remove`)."
-likelihood = "low"
-impact = "high"
-rating = "high"
-accepted_by = ""
-accepted_words = ""
-revisit_when = "`open_dev_db` refuses (or asks for confirmation) when the given path already contains a database that is not itself a prior dev run's, or `dev`'s own --help text is made to say this loudly enough that the asymmetry with every other destructive command stops being silent"
 
 # ── browser-application (RFC 097 stage 2 part 5) ────────────────────────────
 
@@ -2203,6 +2194,7 @@ evidence = [
   "test:sui-id::same_site_return_path::tests::protocol_relative_double_slash_is_rejected",
   "test:sui-id::same_site_return_path::tests::backslash_anywhere_else_is_also_rejected",
   "test:sui-id::same_site_return_path::tests::a_tab_is_rejected_because_a_url_parser_deletes_it",
+  "test:sui-id::e2e::sign_in_return_path::login_post_form_next_must_be_same_site",
   "code:crates/sui-id/src/http/same_site_return_path.rs::same_site_return_path",
 ]
 
@@ -2260,10 +2252,11 @@ evidence = [
 id = "browser-sign-in-failure-branches-are-indistinguishable"
 boundary = "browser-application"
 stride = ["I"]
-claim = "Every sign-in refusal branch -- an unknown username, a disabled or federated-only account, a locked account, and a known account with the wrong password -- runs the same Argon2id verification (against a fixed decoy hash when there is no real one to check), and whatever `CoreError` `login_with_mfa` returns, `login_post`'s own catch-all renders the identical status and body for it (not special-cased per branch), so a caller cannot use the response to learn whether a username exists. Mutation note: this status/body uniformity is proven to be enforced by the HTTP handler's shared catch-all, not by `login_with_mfa`'s branch structure itself -- changing one branch's returned `CoreError` variant, or dropping its own call to the dummy verify, left this test green; only making the catch-all special-case a specific username turned it red. The dummy-verify call still exists for timing equivalence, which this status/body test does not measure."
-keys_on = ["login_post's single rendering path for every Err(_) arm, regardless of the CoreError variant"]
+claim = "Every sign-in refusal branch -- an unknown username, a disabled or federated-only account, a locked account, and a known account with the wrong password -- runs the same Argon2id verification (against a fixed decoy hash when there is no real one to check), and whatever `CoreError` `login_with_mfa` returns, `login_post`'s own catch-all renders the identical status and body for it (not special-cased per branch), so a caller cannot use the response to learn whether a username exists. The status/body uniformity is enforced by the HTTP handler's shared catch-all, not by `login_with_mfa`'s own branch structure (see the review's mutation note); the dummy-verify call exists for timing equivalence, proven separately by the thread-hop-cost test below."
+keys_on = ["login_post's single rendering path for every Err(_) arm, regardless of the CoreError variant", "every unauthenticated branch of login_with_mfa calling verify_password(_, DUMMY_PHC) (unknown user, disabled, federated-only, locked), at lines keyed on `DUMMY_PHC` itself, not a count kept here by hand"]
 evidence = [
   "test:sui-id::e2e::r11_login_failure::r11_1c_every_failure_branch_is_identical",
+  "test:sui-id::e2e::r126::d3_dummy_and_real_verification_pay_the_same_thread_hop_cost",
   "code:crates/sui-id-core/src/authn/session.rs::login_with_mfa",
   "code:crates/sui-id/src/http/handlers/admin/auth.rs::login_post",
 ]
@@ -2315,6 +2308,7 @@ evidence = [
   "test:sui-id::security_headers::tests::baseline_headers_are_set",
   "test:sui-id::security_headers::tests::hsts_set_only_when_enabled",
   "test:sui-id::security_headers::tests::handler_set_headers_are_not_overwritten",
+  "test:sui-id::e2e::sec_headers::admin_responses_carry_security_headers",
   "code:crates/sui-id/src/http/security_headers.rs::middleware",
 ]
 

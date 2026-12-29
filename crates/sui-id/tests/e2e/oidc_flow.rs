@@ -436,6 +436,44 @@ async fn login_rate_limit_returns_429_with_retry_after() {
     assert!(secs > 0 && secs <= 60);
 }
 
+/// RFC 097 stage 2 fix round 1, item 2 (browser-login-rate-limit): the
+/// claim names the second-factor POST as sharing the password step's
+/// bucket, but the only cited test drove `/admin/login`, never
+/// `/admin/login/mfa` -- deleting `enforce_rate_limit` from
+/// `mfa_challenge_post` turned no end-to-end test red. Same technique as
+/// `login_rate_limit_returns_429_with_retry_after`: burn the shared
+/// `login` bucket in-process, then one real HTTP request to the
+/// second-factor route. `enforce_rate_limit` runs before CSRF or any
+/// session check in `mfa_challenge_post`, so an otherwise-invalid form
+/// still proves the limiter is reached first.
+#[tokio::test]
+async fn mfa_challenge_post_rate_limit_returns_429_with_retry_after() {
+    let state = test_app();
+    let _session = complete_setup_and_login_without_second_factor(&state).await;
+
+    let ip: std::net::IpAddr = "127.0.0.1".parse().expect("loopback");
+    for i in 0..10 {
+        let decision = state.limiters.login.check("login", ip, state.clock.now());
+        assert!(decision.allowed, "request {i} unexpectedly throttled");
+    }
+
+    let router = build_router(state.clone());
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/admin/login/mfa")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from("code=000000&_csrf=wrong"))
+        .expect("req");
+    let resp = router.oneshot(req).await.expect("mfa challenge throttled");
+    assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+    let retry = resp
+        .headers()
+        .get(header::RETRY_AFTER)
+        .expect("retry-after header");
+    let secs: i64 = retry.to_str().expect("ascii").parse().expect("integer");
+    assert!(secs > 0 && secs <= 60);
+}
+
 #[tokio::test]
 async fn gc_purges_expired_auth_codes() {
     use chrono::{Duration, Utc};

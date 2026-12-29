@@ -358,3 +358,170 @@ async fn dev_mode_printed_secret_completes_sign_in_and_reaches_the_console() {
         "the seeded admin, having stepped up with the printed secret, reaches the console"
     );
 }
+
+/// RFC 097 stage 2 fix round 1, item 1 (secrets): the claim that dev
+/// mode's seeded credentials reach no `tracing::` call was cited against
+/// tests that never captured a log stream at all -- a planted
+/// `tracing::info!` of the seeded TOTP secret turned none of them red.
+/// `init_tracing`'s console layer always writes to stdout (`startup.rs`'s
+/// own doc comment), independent of `[log] file`, so capturing the real
+/// child process's stdout is enough to see any such call would have
+/// reached. Measured against a distinctive, operator-chosen admin
+/// password (the default `"admin"` would be too common a substring to
+/// prove anything) and the freshly-generated TOTP secret the seed summary
+/// itself prints.
+#[test]
+fn dev_mode_seeded_secrets_reach_only_the_seed_summary_on_stderr_never_stdout() {
+    use std::process::{Child, Command};
+    use std::time::{Duration, Instant};
+
+    struct KillOnDrop(Child);
+    impl Drop for KillOnDrop {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    const MARKER_PASSWORD: &str = "r097-fix-round-1-probe-pw-9f3c2a";
+
+    let dir = tempfile::tempdir().expect("tmpdir");
+    let stdout_path = dir.path().join("stdout");
+    let stderr_path = dir.path().join("stderr");
+    let _server = KillOnDrop(
+        Command::new(env!("CARGO_BIN_EXE_sui-id"))
+            .args([
+                "dev",
+                "--bind",
+                "127.0.0.1:0",
+                "--admin-password",
+                MARKER_PASSWORD,
+            ])
+            .current_dir(dir.path())
+            .stdout(std::fs::File::create(&stdout_path).expect("stdout file"))
+            .stderr(std::fs::File::create(&stderr_path).expect("stderr file"))
+            .spawn()
+            .expect("spawn sui-id dev"),
+    );
+
+    let read = |p: &std::path::Path| std::fs::read_to_string(p).unwrap_or_default();
+    let start = Instant::now();
+    let stderr_text = loop {
+        let text = read(&stderr_path);
+        if text.contains("Admin console:") {
+            break text;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "dev mode never finished printing its seed summary: stderr={text}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    // Give the console (tracing) layer a moment to flush the "sui-id
+    // (dev mode) listening" line that follows the seed summary -- the
+    // one line we *expect* to see on stdout, proving stdout is actually
+    // being read, not merely empty because nothing has run yet.
+    let stdout_text = {
+        let start = Instant::now();
+        loop {
+            let text = read(&stdout_path);
+            if text.contains("listening") || start.elapsed() > Duration::from_secs(5) {
+                break text;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let totp_secret = stderr_text
+        .lines()
+        .find_map(|l| l.strip_prefix("admin totp (base32)\t"))
+        .expect("the summary prints the admin totp (base32) line")
+        .to_owned();
+
+    assert!(
+        stderr_text.contains(MARKER_PASSWORD),
+        "the designated seed-summary line must carry the password: {stderr_text}"
+    );
+    assert!(
+        !stdout_text.contains(MARKER_PASSWORD),
+        "the admin password must never reach stdout (tracing): {stdout_text}"
+    );
+    assert!(
+        !stdout_text.contains(&totp_secret),
+        "the TOTP secret must never reach stdout (tracing): {stdout_text}"
+    );
+}
+
+/// RFC 097 stage 2 fix round 1, item 1: `confirm_external_bind` is a
+/// door, not a warning. Through the real `sui-id` binary (the cited
+/// evidence before this fix, `dev_flag_alias_prints_notice_and_actually_starts`,
+/// binds `127.0.0.1` and never reaches this function at all), a
+/// non-loopback `--bind` with stdin closed (no terminal, the
+/// non-interactive case the doc comment names) must refuse before the
+/// seed is applied or anything listens -- never print the seed summary
+/// or OIDC discovery banner that only `serve_dev`'s later lines produce.
+#[test]
+fn dev_bind_externally_with_closed_stdin_refuses_before_listening() {
+    use std::process::{Command, Stdio};
+
+    let dir = tempfile::tempdir().expect("tmpdir");
+    let output = Command::new(env!("CARGO_BIN_EXE_sui-id"))
+        .args(["dev", "--bind", "0.0.0.0:0"])
+        .current_dir(dir.path())
+        .stdin(Stdio::null())
+        .output()
+        .expect("run sui-id dev --bind 0.0.0.0:0");
+
+    assert!(
+        !output.status.success(),
+        "a non-loopback bind with no confirmation must refuse, not start: stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("aborted (no 'yes' confirmation for non-loopback dev-bind)"),
+        "expected the refusal's own text in stderr, got: {stderr}"
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        !stdout.contains("OIDC discovery") && !stdout.contains("Admin console"),
+        "the seed summary must never print once the bind is refused: {stdout}"
+    );
+}
+
+/// Same door, the interactive case: the operator is asked and types
+/// anything other than `yes` -- here, literally `no`.
+#[test]
+fn dev_bind_externally_with_stdin_no_refuses_before_listening() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let dir = tempfile::tempdir().expect("tmpdir");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sui-id"))
+        .args(["dev", "--bind", "0.0.0.0:0"])
+        .current_dir(dir.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn sui-id dev --bind 0.0.0.0:0");
+    child
+        .stdin
+        .take()
+        .expect("piped stdin")
+        .write_all(b"no\n")
+        .expect("write 'no' to stdin");
+    let output = child.wait_with_output().expect("wait for exit");
+
+    assert!(
+        !output.status.success(),
+        "typing 'no' at the confirmation must refuse, not start: stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("aborted (no 'yes' confirmation for non-loopback dev-bind)"),
+        "expected the refusal's own text in stderr, got: {stderr}"
+    );
+}
