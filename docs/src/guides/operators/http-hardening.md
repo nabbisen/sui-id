@@ -26,6 +26,27 @@ server {
 When proxying, set `cookie_secure = true` in `[server]` so the session
 cookie is only ever sent over HTTPS.
 
+### Cookies and form submissions
+
+Console forms are accepted only from sui-id's own pages: a `POST` whose
+`Sec-Fetch-Site` header says it came from another site is refused,
+before it reaches anything that would act on it.
+
+When `cookie_secure = true`, every cookie sui-id sets uses the
+`__Host-` prefix (for example `__Host-sui_id_session`). This is a
+browser-enforced name: it is only accepted over HTTPS, at `Path=/`,
+with no `Domain` attribute, which also means no other host sharing
+your domain can set it.
+
+**Your reverse proxy must not rewrite sui-id's cookies.** Do not add a
+`Domain` attribute, do not rewrite `Set-Cookie`'s `Path`, and do not
+strip or rename the `__Host-` prefix. A proxy that does any of these
+will make the browser refuse the cookie outright, and nobody will be
+able to sign in. If you operate sui-id under more than one host name
+(for example behind a second, internal name as well as its public
+one), no host name is compared anywhere in this check — only the
+`Sec-Fetch-Site` header and the cookie's own attributes matter.
+
 ## Security headers
 
 sui-id sets a fixed set of security-relevant response headers on
