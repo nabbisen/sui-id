@@ -149,15 +149,27 @@ stores = ["users", "federation_link", "retired_usernames"]
 id = "browser-application"
 name = "Browser <-> application (cookie-session web console and self-service)"
 owner = "RFC-MI-021"
-status = "inventoried"
-# RFC-MI-021 (server-rendered CSRF for shell-level forms) is the
-# closest single identifiable owner found by grepping rfcs/ for this
-# boundary's primary named control (CSRF). It does not own every
-# control here: step-up is RFC 102, admin logout/session
-# self-management is RFC 026, and the admin surface itself is built up
-# across dozens of feature RFCs. Recorded as the infrastructure owner,
-# not a claim that every control traces to it -- see this stage's own
-# review-request package.
+status = "analysed"
+# RFC 097 stage 2 part 5. RFC-MI-021 (server-rendered CSRF for
+# shell-level forms) is the closest single identifiable owner found by
+# grepping rfcs/ for this boundary's primary named control (CSRF). It
+# does not own every control here: step-up is RFC 102, admin
+# logout/session self-management is RFC 026, and the admin surface
+# itself is built up across dozens of feature RFCs. Recorded as the
+# infrastructure owner, not a claim that every control traces to it --
+# see this stage's own review-request package.
+#
+# RFC 095's carried rules 7-12 (this worksheet's own assignment):
+# rule 7 (authorize-time exact match) and rule 12 (no automatic
+# request from a dynamic client's logo_uri) are already implemented
+# and tested -- not re-entered here since `/oauth2/authorize` and the
+# consent page's logo suppression are dynamic-registration's own
+# claims, not this boundary's. Rules 8-11 (logout's legacy-URI
+# fallback, the unverified client_id substituting for a verified
+# session-bound hint, local logout's missing POST/CSRF confirmation,
+# and a disabled client's origin surviving in the CORS cache) are left
+# out of this contract, not accepted as residuals and not silently
+# treated as satisfied -- see this stage's own review-request package.
 entry_points = [
   "GET /",
   "GET /admin",
@@ -321,6 +333,12 @@ stores = [
   "clients",
   "retired_usernames",
 ]
+stride.S = { threat = "An attacker guesses or brute-forces a password or second factor to sign in as someone else, repeating attempts at whatever rate it can manage; or an anonymous caller reaches a route meant to require an authenticated actor.", controls = ["browser-anonymous-caller-refused-from-every-actor-requiring-route", "browser-password-and-second-factor-share-one-escalating-lockout"] }
+stride.T = { threat = "A cross-site page submits a form sui-id should only accept from its own pages; a double-submit CSRF pair is forged or replayed; a cookie arrives or is set under a name or attribute an attacker could also control; a privilege-sensitive write runs on a stale proof of freshness; a `next`/return-path value is crafted to carry a browser somewhere other than sui-id or a validated destination; or administrator free text is crafted to smuggle a forged attribute into the audit log.", controls = ["browser-cross-site-post-refused-before-any-handler-runs", "browser-csrf-double-submit-checked-on-every-state-changing-post", "browser-cookies-carry-the-host-prefix-when-cookie-secure", "browser-step-up-contract-matches-router-and-handler-bodies", "browser-door-and-command-routes-refuse-a-stale-proof", "browser-return-path-restricted-to-a-safe-same-site-shape", "browser-cross-origin-continuation-goes-through-an-interstitial", "browser-audit-note-free-text-cannot-smuggle-a-forged-attribute"] }
+stride.R = { threat = "A sign-in attempt or an administrator's action is not recorded as one attributable row; or a name someone merely typed, never a matched account, is recorded or later displayed as if it were a real account.", controls = ["browser-sign-in-and-admin-actions-are-audited-atomically", "browser-typed-text-is-never-silently-resolved-to-an-account"] }
+stride.I = { threat = "A sign-in refusal, a forgotten-password request, or an email-change request distinguishes an existing account or address from a nonexistent one; a password-reset token travels somewhere a caller's own tooling could observe it; or a browser-enforced response header this boundary depends on is missing from some response.", controls = ["browser-sign-in-failure-branches-are-indistinguishable", "browser-forgot-password-request-reveals-nothing-about-the-address", "browser-email-change-to-an-address-in-use-is-indistinguishable", "browser-recovery-token-travels-only-in-a-url-fragment", "browser-security-headers-sent-on-every-response"] }
+stride.D = { threat = "An unauthenticated caller drives unlimited sign-in attempts against one IP, at whatever rate it likes, before any password or second-factor verification cost is even considered.", controls = ["browser-login-rate-limit-bounds-attempts-per-ip"] }
+stride.E = { threat = "A caller with read-only (auditor) privilege reaches a mutation only an administrator should be able to perform.", controls = ["browser-auditor-cannot-mutate-enforced-at-the-type-level"] }
 
 [[boundary]]
 id = "oauth-token-endpoint"
@@ -2070,4 +2088,244 @@ rating = "high"
 accepted_by = ""
 accepted_words = ""
 revisit_when = "`open_dev_db` refuses (or asks for confirmation) when the given path already contains a database that is not itself a prior dev run's, or `dev`'s own --help text is made to say this loudly enough that the asymmetry with every other destructive command stops being silent"
+
+# ── browser-application (RFC 097 stage 2 part 5) ────────────────────────────
+
+[[control]]
+id = "browser-anonymous-caller-refused-from-every-actor-requiring-route"
+boundary = "browser-application"
+stride = ["S"]
+claim = "`r120_routes.rs` derives, from `router.rs`'s own `.route(` calls and each handler's own parameter list, every route whose handler does not take one of the five actor extractors (`CurrentUser`, `SessionContext`, `CurrentAdmin`, `CurrentAdminOrAuditor`, `CurrentAdminJson`); the derived without-actor set is diffed, both ways, against a hand-reasoned list, naming why each member needs none. Separately, every route classified as requiring an actor is driven anonymously and asserted to be refused (a login redirect, 401, or 403) -- not merely trusted from its signature."
+keys_on = ["router.rs's own `.route(` text", "each handler's own parameter list"]
+evidence = [
+  "rfc:120",
+  "test:sui-id::e2e::r120_routes::the_routes_that_answer_without_an_actor_are_exactly_the_expected_set",
+  "test:sui-id::e2e::r120_routes::every_route_classified_as_requiring_an_actor_turns_an_anonymous_caller_away",
+]
+
+[[control]]
+id = "browser-password-and-second-factor-share-one-escalating-lockout"
+boundary = "browser-application"
+stride = ["S"]
+claim = "`lockout_backoff` imposes no delay on the first two failures, then an escalating backoff from the third through the tenth-and-beyond (30s, 60s, 5m, 30m, 2h, 6h, 12h, capped at 24h). `record_second_factor_failure` feeds the identical per-account curve, so a caller guessing a second factor is throttled exactly as a password guesser is, not by a separate, weaker limit. `MFA_FAILURE_LOCKOUT_THRESHOLD` (5) separately forces a fresh sign-in once second-factor failures reach it, by deleting every pending-MFA row for the account."
+keys_on = ["the account's own escalating failure count", "the pending-MFA row's own failure count"]
+evidence = [
+  "test:sui-id::e2e::lockout::three_consecutive_wrong_passwords_lock_the_account",
+  "test:sui-id::e2e::lockout::admin_unlock_clears_an_active_lock",
+  "test:sui-id::e2e::r118::r118_a_reset_does_not_lift_the_second_factor_lock",
+  "code:crates/sui-id-core/src/authn/session.rs::lockout_backoff",
+  "code:crates/sui-id-core/src/authn/mfa.rs::record_second_factor_failure",
+]
+
+[[control]]
+id = "browser-login-rate-limit-bounds-attempts-per-ip"
+boundary = "browser-application"
+stride = ["D"]
+claim = "The sign-in handler calls `enforce_rate_limit(..., RateLimitKey::Login, ip, ...)` as its first statement -- a shared bucket for both the password and the second-factor POST, by the handler's own comment -- bounding how many sign-in attempts one IP can drive before any Argon2 or TOTP/WebAuthn verification cost is paid, independent of the account-keyed lockout above."
+keys_on = ["the caller's source IP (or `X-Forwarded-For`, only via an explicit `trusted_proxies` entry)"]
+evidence = [
+  "test:sui-id::e2e::oidc_flow::login_rate_limit_returns_429_with_retry_after",
+  "code:crates/sui-id/src/http/handlers.rs::enforce_rate_limit",
+]
+
+[[control]]
+id = "browser-cross-site-post-refused-before-any-handler-runs"
+boundary = "browser-application"
+stride = ["T"]
+claim = "A router-wide layer (`cross_site_post::middleware`) refuses any `POST` whose `Sec-Fetch-Site` header is present and is not `same-origin` or `none` -- covering the two known unsafe values and any future one this app has never seen, fail-closed rather than fail-open -- before any handler runs. Five OAuth2 protocol routes outside this boundary are exempt by name. No header at all passes, unchanged from before this control existed."
+keys_on = ["the request's own Sec-Fetch-Site header"]
+evidence = [
+  "test:sui-id::cross_site_post::tests::an_unrecognized_label_is_treated_as_cross_site",
+  "test:sui-id::e2e::form_origin_check::every_post_route_except_the_five_refuses_a_cross_site_submission",
+  "test:sui-id::e2e::form_origin_check::a_refused_cross_site_login_sets_no_cookie_and_creates_no_session",
+  "code:crates/sui-id/src/http/cross_site_post.rs::middleware",
+]
+
+[[control]]
+id = "browser-csrf-double-submit-checked-on-every-state-changing-post"
+boundary = "browser-application"
+stride = ["T"]
+claim = "`enforce_csrf` -> `csrf::check_token` is the one production call path for the double-submit comparison between the `sui_id_csrf` cookie and the form's own `_csrf` field, reached from every session-cookie-authenticated, state-changing POST handler across every admin, me-security, and account-flow file -- a sweep of every such call site found none missing it. This is a double-submit cookie, not a synchronizer token: nothing server-side remembers having issued the value."
+keys_on = ["the sui_id_csrf cookie's value", "the form's own _csrf field"]
+evidence = [
+  "test:sui-id::csrf::tests::check_token_accepts_matching_pair",
+  "test:sui-id::csrf::tests::check_token_rejects_mismatch",
+  "code:crates/sui-id/src/http/csrf.rs::check_token",
+  "code:crates/sui-id/src/http/handlers.rs::enforce_csrf",
+]
+
+[[control]]
+id = "browser-cookies-carry-the-host-prefix-when-cookie-secure"
+boundary = "browser-application"
+stride = ["T"]
+claim = "When `cookie_secure` is on, a router-wide layer (`cookie_prefix::middleware`) carries every cookie of ours under the `__Host-` prefix across the wire: outgoing, any `Set-Cookie` named `sui_id_*` is rewritten to `__Host-sui_id_*` with `Path=/` and `Secure` forced and any `Domain` dropped, regardless of what the handler asked for; incoming, `__Host-sui_id_*` is read back as the plain name every handler expects, and a *plain*, un-prefixed `sui_id_*` arriving on the wire is dropped rather than honored, including beside the real one in either order. With `cookie_secure` off, nothing changes."
+keys_on = ["the Cookie and Set-Cookie headers' own cookie names"]
+evidence = [
+  "test:sui-id::cookie_prefix::tests::a_planted_plain_cookie_beside_the_real_one_is_dropped_either_order",
+  "test:sui-id::cookie_prefix::tests::outgoing_cookie_of_ours_gets_the_host_prefix_and_forced_attributes",
+  "test:sui-id::e2e::host_cookie_prefix_flow::cookie_secure_setup_and_login_sets_every_cookie_with_the_host_prefix",
+  "test:sui-id::e2e::host_cookie_prefix_flow::oauth2_logout_recognizes_the_session_under_cookie_secure",
+  "code:crates/sui-id/src/http/cookie_prefix.rs::middleware",
+]
+
+[[control]]
+id = "browser-step-up-contract-matches-router-and-handler-bodies"
+boundary = "browser-application"
+stride = ["T"]
+claim = "`contracts/step-up-routes.toml` classifies every authenticated POST as `door` (redirects a stale proof to the fresh-proof page), `command` (re-checks freshness inside its own transaction, no redirect, preserving the caller's typed values), or `ungated` (with a stated reason naming what actually protects it). One test derives every authenticated POST from the router and diffs it, both ways, against the contract; a second parses each handler's own source body and asserts its declared classification is actually true of the code, not merely declared."
+keys_on = ["contracts/step-up-routes.toml's own per-route class and reason"]
+evidence = [
+  "rfc:156",
+  "test:sui-id::e2e::r156_routes::authenticated_post_routes_match_the_step_up_routes_contract",
+  "test:sui-id::e2e::r156_routes::every_contract_route_classification_matches_its_handlers_body",
+]
+
+[[control]]
+id = "browser-door-and-command-routes-refuse-a-stale-proof"
+boundary = "browser-application"
+stride = ["T"]
+claim = "Every door-class GET redirects a stale proof to the step-up page rather than rendering its view; every door-class POST, and the two command-class POSTs (`/admin/clients` and `/admin/clients/{id}/edit`, which instead answer 409 and keep the caller's typed values rather than losing them to a redirect round trip), refuse and write nothing to the database when the session's proof of freshness is not fresh."
+keys_on = ["the session's own proof-of-freshness timestamp"]
+evidence = [
+  "rfc:102",
+  "test:sui-id::e2e::r156_routes::every_gated_get_route_refuses_a_stale_step_up_and_the_view_route_does_not",
+  "test:sui-id::e2e::r156_routes::every_gated_post_route_refuses_a_stale_step_up_and_writes_nothing",
+  "code:crates/sui-id/src/http/handlers.rs::require_fresh_step_up",
+]
+
+[[control]]
+id = "browser-return-path-restricted-to-a-safe-same-site-shape"
+boundary = "browser-application"
+stride = ["T"]
+claim = "Every `next`/return-path value this boundary accepts is passed through `same_site_return_path`, which admits only a value starting with exactly one `/` (never `//`, a protocol-relative redirect), containing no `\\` anywhere, and no control character anywhere -- including a tab, which a URL parser silently deletes before a browser re-parses `Location`. Callers (`step_up`'s own allowlist among them) layer a further route restriction on top of this format gate, never instead of it."
+keys_on = ["the caller-supplied next/return-path value"]
+evidence = [
+  "test:sui-id::same_site_return_path::tests::protocol_relative_double_slash_is_rejected",
+  "test:sui-id::same_site_return_path::tests::backslash_anywhere_else_is_also_rejected",
+  "test:sui-id::same_site_return_path::tests::a_tab_is_rejected_because_a_url_parser_deletes_it",
+  "code:crates/sui-id/src/http/same_site_return_path.rs::same_site_return_path",
+]
+
+[[control]]
+id = "browser-cross-origin-continuation-goes-through-an-interstitial"
+boundary = "browser-application"
+stride = ["T"]
+claim = "`continue_or_redirect` is the one function every form exit that can lead to another origin calls. A destination under `/oauth2/` or an absolute URL (the only way an absolute value is ever produced here is a validated client redirect_uri, never raw caller input) gets an HTML interstitial with a `Refresh: 0;url=...` header and `Cache-Control: no-store`, rather than a 303 -- so the continuing browser's own next request makes the cross-origin jump, never sui-id's own Location header. Every other destination keeps a plain 303."
+keys_on = ["the destination's own scheme/host, or lack of one"]
+evidence = [
+  "rfc:153",
+  "test:sui-id::continue_or_redirect::tests::an_oauth2_destination_gives_the_page",
+  "test:sui-id::continue_or_redirect::tests::an_absolute_url_destination_gives_the_page",
+  "test:sui-id::continue_or_redirect::tests::a_console_destination_keeps_the_303",
+  "code:crates/sui-id/src/http/continue_or_redirect.rs::continue_or_redirect",
+]
+
+[[control]]
+id = "browser-audit-note-free-text-cannot-smuggle-a-forged-attribute"
+boundary = "browser-application"
+stride = ["T"]
+claim = "An administrator's free-text audit-note `reason` cannot smuggle a forged key=value pair into the stored note: a crafted reason is stored as one encoded value, and the CSV export shows exactly the stored, encoded form rather than re-parsing it into separate fields."
+keys_on = ["the administrator-typed reason field"]
+evidence = [
+  "rfc:105",
+  "test:sui-id::e2e::r105_escaping::r105_a_forged_reason_is_stored_as_one_encoded_value",
+  "test:sui-id::e2e::r105_escaping::r105_the_csv_shows_the_stored_form_exactly_and_the_audit_page_shows_no_note",
+]
+
+[[control]]
+id = "browser-sign-in-and-admin-actions-are-audited-atomically"
+boundary = "browser-application"
+stride = ["R"]
+claim = "A successful sign-in (L01) and a changed security setting each commit their state change and exactly one naming audit event inside the same transaction -- proven, for sign-in, by injecting a failure between the two and watching both roll back together rather than one committing without the other, and for a settings change, by asserting the expected row exists afterward."
+keys_on = ["the Class-A transaction's own atomicity"]
+evidence = [
+  "rfc:094",
+  "test:sui-id-store::commands::tests::runner::login::l01_injected_failure_before_append_rolls_back_everything",
+  "test:sui-id::e2e::session_limits::admin_settings_security_idle_timeout_change",
+]
+
+[[control]]
+id = "browser-typed-text-is-never-silently-resolved-to-an-account"
+boundary = "browser-application"
+stride = ["R"]
+claim = "A username someone merely typed during a failed sign-in attempt is recorded, and later shown on any account's own page or export, as literal typed text -- never resolved to a real account unless the attempt actually matched one (`target_is_nameable` treats an unmatched-username row as never nameable). The person's-own-page query independently excludes the same unmatched-username rows by name, closing the specific attack of repeatedly typing a known account's id as a login username to push that account's real rows off its own short page."
+keys_on = ["the audit row's own target_kind and note"]
+evidence = [
+  "rfc:104",
+  "test:sui-id-store::registry::tests::target_is_nameable_tests::a_typed_text_login_failure_is_never_nameable",
+  "test:sui-id-store::repos::audit::tests::recent_for_user_excludes_ten_typed_identifier_rows_but_keeps_the_one_real_refusal",
+]
+
+[[control]]
+id = "browser-sign-in-failure-branches-are-indistinguishable"
+boundary = "browser-application"
+stride = ["I"]
+claim = "Every sign-in refusal branch -- an unknown username, a disabled or federated-only account, a locked account, and a known account with the wrong password -- runs the same Argon2id verification (against a fixed decoy hash when there is no real one to check) and returns the identical status and body, so a caller cannot use either the response or its timing to learn whether a username exists."
+keys_on = ["the fixed decoy password hash used on every non-matching branch"]
+evidence = [
+  "test:sui-id::e2e::r11_login_failure::r11_1c_every_failure_branch_is_identical",
+  "code:crates/sui-id-core/src/authn/session.rs::login_with_mfa",
+]
+
+[[control]]
+id = "browser-forgot-password-request-reveals-nothing-about-the-address"
+boundary = "browser-application"
+stride = ["I"]
+claim = "`/forgot-password`'s POST performs no lookup and no branch on the submitted address at all -- it unconditionally records a request row and returns the same neutral page regardless of whether the address belongs to a real, verified account. Classification happens later, inside the background worker, entirely off the request/response path a caller can observe."
+keys_on = ["whether the submitted address resolves to a real, verified account"]
+evidence = [
+  "rfc:124",
+  "test:sui-id::e2e::r101_r3::forgot_password_confirmation_is_byte_identical_for_unknown_and_unverified",
+  "code:crates/sui-id/src/http/handlers/forgot_password.rs::forgot_password_post",
+]
+
+[[control]]
+id = "browser-email-change-to-an-address-in-use-is-indistinguishable"
+boundary = "browser-application"
+stride = ["I"]
+claim = "Requesting an email change to an address already in use by a different account returns the identical outcome and mail count as a genuine request for an unused address -- the caller cannot tell the two apart, and neither mailed message in the in-use case carries a usable confirmation link."
+keys_on = ["whether the requested address is already in use by a different account"]
+evidence = [
+  "test:sui-id-core::email_change::tests::request_change_an_address_already_in_use_is_enumeration_safe",
+]
+
+[[control]]
+id = "browser-recovery-token-travels-only-in-a-url-fragment"
+boundary = "browser-application"
+stride = ["I"]
+claim = "A password-reset link, whether mailed or administrator-issued, carries its token only in the URL fragment (`#t=...`), which a browser never sends to any server -- it reaches no access log, proxy log, or Referer header on the way to being used. A token arriving instead in the query string (an old-format or fragment-stripped link) is deliberately not processed at all, since by the time it reached sui-id it had already reached every access log along the way."
+keys_on = ["the token's own position in the completion URL"]
+evidence = [
+  "rfc:103",
+  "test:sui-id::e2e::r103_stage1::r103_token_appears_in_no_log_line_and_no_request_uri",
+  "test:sui-id::e2e::r103_stage1::r103_query_string_token_is_not_processed",
+  "test:sui-id::e2e::r103_stage1::r103_mail_link_carries_the_token_in_the_fragment_from_the_issuer",
+  "code:crates/sui-id-core/src/account/recovery_link.rs::completion_url",
+]
+
+[[control]]
+id = "browser-security-headers-sent-on-every-response"
+boundary = "browser-application"
+stride = ["I"]
+claim = "A single layer (`security_headers::middleware`), registered once for the whole router, post-processes every response unconditionally -- there is no route or content-type branch -- setting Content-Security-Policy, X-Frame-Options: DENY, X-Content-Type-Options: nosniff, Referrer-Policy, and a locked-down Permissions-Policy on all of them, and Strict-Transport-Security only when `cookie_secure` is on; it never overwrites a header a handler already set. A property a header only asks a browser to enforce (CSP actually blocking a script, frame-ancestors actually denying a frame) needs a browser to confirm, not a unit test -- these tests prove presence and value only."
+keys_on = ["the response's own headers, before this layer runs"]
+evidence = [
+  "rfc:006",
+  "test:sui-id::security_headers::tests::baseline_headers_are_set",
+  "test:sui-id::security_headers::tests::hsts_set_only_when_enabled",
+  "test:sui-id::security_headers::tests::handler_set_headers_are_not_overwritten",
+  "code:crates/sui-id/src/http/security_headers.rs::middleware",
+]
+
+[[control]]
+id = "browser-auditor-cannot-mutate-enforced-at-the-type-level"
+boundary = "browser-application"
+stride = ["E"]
+claim = "An auditor passes the read-only admin check but fails the full admin check; the HTTP-layer split (`CurrentAdmin` vs. `CurrentAdminOrAuditor`) hands every mutating handler an admin-only extractor and every read handler either extractor, and beneath that, no mutation function anywhere in the domain layer accepts the read-only actor type a session resolves to -- reaching one with it is a compile error, not a runtime branch that could be forgotten at a new call site. A live sweep signs in as admin, auditor, and an ordinary user and drives every reachable console form per role, asserting the auditor's own mutation attempts are refused."
+keys_on = ["the session's own resolved role", "the handler's own extractor type"]
+evidence = [
+  "rfc:108",
+  "test:sui-id::e2e::r108_c9_form_sweep::every_control_each_role_can_reach_behaves",
+  "code:crates/sui-id-core/src/identity/actor.rs::Actor",
+]
 
