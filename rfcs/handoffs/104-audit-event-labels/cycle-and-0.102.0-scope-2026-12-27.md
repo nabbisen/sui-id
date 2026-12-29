@@ -45,6 +45,8 @@ RFC 104 is **Proposed**. It covers only item 5. If §6 is accepted, I rewrite it
 
 M5's own stage 3 (how the boundaries combine, failure and rollback) follows in the next cycle.
 
+**Added 2026-12-29: stage 3**, [two fixes](../097-threat-model/0.102.0-stage-3-two-fixes-2026-12-29.md) that stage 2 found: `dev --db` deletes only what `dev` made, and a failed read of the last audit record refuses the change.
+
 ## §4: small truths, carried with stage 1
 
 - **The message for a database this sui-id cannot use** names `sui-id restore`, the form from before `0.93.0`. It works, and prints a note about the new name. An operator reads this message on a bad day: it should give the current form.

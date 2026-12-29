@@ -19,7 +19,7 @@ gate.
 
 - **Released:** `0.101.0`, published 2026-12-27 ([record](rfcs/handoffs/108-client-confirm-screens/0.101.0-released-2026-12-27.md)). Its [scope](rfcs/handoffs/108-client-confirm-screens/cycle-and-0.101.0-scope-2026-12-23.md): every control sui-id offers works, a verified backup restores, and
   one request keeps one ID. It also fixes three defects described in an [exposure note](rfcs/handoffs/097-threat-model/exposure-0.101.0-2026-12-27.md).
-- **Next:** `0.102.0`, [scope accepted](rfcs/handoffs/104-audit-event-labels/cycle-and-0.102.0-scope-2026-12-27.md) 2026-12-28. Stage 1 [landed](rfcs/handoffs/104-audit-event-labels/0.102.0-stage-1-accepted-2026-12-29.md) 2026-12-29; [stage 2](rfcs/handoffs/097-threat-model/0.102.0-m5-stage-2-part-5-the-last-three-2026-12-29.md), M5's last three worksheets, was returned 2026-12-29 and is in [fix round 1](rfcs/handoffs/097-threat-model/0.102.0-m5-stage-2-part-5-review-2026-12-29.md).
+- **Next:** `0.102.0`, [scope accepted](rfcs/handoffs/104-audit-event-labels/cycle-and-0.102.0-scope-2026-12-27.md) 2026-12-28. Stage 1 [landed](rfcs/handoffs/104-audit-event-labels/0.102.0-stage-1-accepted-2026-12-29.md) 2026-12-29; [stage 2](rfcs/handoffs/097-threat-model/0.102.0-m5-stage-2-part-5-the-last-three-2026-12-29.md), M5's last three worksheets, was returned 2026-12-29 and is in [fix round 1](rfcs/handoffs/097-threat-model/0.102.0-m5-stage-2-part-5-review-2026-12-29.md). [Stage 3](rfcs/handoffs/097-threat-model/0.102.0-stage-3-two-fixes-2026-12-29.md), two fixes that stage 2 found, follows it.
 
 What `0.101.0` carried:
 
