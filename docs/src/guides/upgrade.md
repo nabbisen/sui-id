@@ -84,6 +84,14 @@ before upgrading across more than one or two of them.
   a directory sign-in wherever a session's method is described, rather than a plain password one.
 - The audit log offers *Next* and *Previous* only when there are events in that direction. A filter
   that matches nothing now says "No audit events match." instead of "No audit events yet."
+- **If you run with `cookie_secure = true`:** every cookie sui-id sets now carries the
+  `__Host-` prefix. Everybody signs in once more right after the upgrade; a form left open
+  across the upgrade is not saved, and the sign-in page says so. A reverse proxy that adds a
+  `Domain` attribute to sui-id's cookies, or rewrites their path or name, must stop doing
+  so — with it in place, nobody can sign in. A script or integration that reads one of
+  sui-id's cookies by name needs its new, prefixed name.
+- A `POST` to a console form is now refused, as a cross-site request, when it comes from a
+  page on another host that embeds or links to one of sui-id's own forms.
 
 There is no migration.
 
