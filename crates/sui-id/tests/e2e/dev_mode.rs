@@ -359,6 +359,47 @@ async fn dev_mode_printed_secret_completes_sign_in_and_reaches_the_console() {
     );
 }
 
+/// Kills the child on drop, including on a panic unwinding through the
+/// test that owns one -- used by every test here that spawns a real
+/// `sui-id` process and might fail before it exits on its own.
+struct KillOnDrop(std::process::Child);
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// RFC 097 stage 2, part 5 review (fix-round-1 acceptance), item 5: with
+/// `confirm_external_bind`'s own check removed (the fault these two
+/// tests are mutation-proofs for), the server actually starts listening
+/// on `--bind 0.0.0.0:0`, so a plain `.output()`/`.wait_with_output()`
+/// wait would hang forever rather than fail with any signal. Polls
+/// `try_wait` with a bounded deadline instead; on the fault, `child`'s
+/// own `KillOnDrop` reaps the still-running process when the `assert!`
+/// below panics.
+fn wait_for_dev_bind_refusal(child: &mut std::process::Child) -> std::process::ExitStatus {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if let Some(status) = child.try_wait().expect("try_wait") {
+            return status;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the server started: no refusal within the deadline"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+fn read_to_string_from(stream: &mut Option<impl std::io::Read>) -> String {
+    let mut buf = String::new();
+    if let Some(s) = stream {
+        let _ = std::io::Read::read_to_string(s, &mut buf);
+    }
+    buf
+}
+
 /// RFC 097 stage 2 fix round 1, item 1 (secrets): the claim that dev
 /// mode's seeded credentials reach no `tracing::` call was cited against
 /// tests that never captured a log stream at all -- a planted
@@ -372,16 +413,8 @@ async fn dev_mode_printed_secret_completes_sign_in_and_reaches_the_console() {
 /// itself prints.
 #[test]
 fn dev_mode_seeded_secrets_reach_only_the_seed_summary_on_stderr_never_stdout() {
-    use std::process::{Child, Command};
+    use std::process::Command;
     use std::time::{Duration, Instant};
-
-    struct KillOnDrop(Child);
-    impl Drop for KillOnDrop {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
 
     const MARKER_PASSWORD: &str = "r097-fix-round-1-probe-pw-9f3c2a";
 
@@ -459,30 +492,40 @@ fn dev_mode_seeded_secrets_reach_only_the_seed_summary_on_stderr_never_stdout() 
 /// non-interactive case the doc comment names) must refuse before the
 /// seed is applied or anything listens -- never print the seed summary
 /// or OIDC discovery banner that only `serve_dev`'s later lines produce.
+///
+/// RFC 097 stage 2, part 5 review, item 5: with the door's own check
+/// removed, the process keeps running (listening), so the wait below
+/// is bounded (`wait_for_dev_bind_refusal`) rather than the plain
+/// `.output()` this test used before -- that call would otherwise
+/// block forever on the fault, hanging CI with no signal of what
+/// failed.
 #[test]
 fn dev_bind_externally_with_closed_stdin_refuses_before_listening() {
     use std::process::{Command, Stdio};
 
     let dir = tempfile::tempdir().expect("tmpdir");
-    let output = Command::new(env!("CARGO_BIN_EXE_sui-id"))
-        .args(["dev", "--bind", "0.0.0.0:0"])
-        .current_dir(dir.path())
-        .stdin(Stdio::null())
-        .output()
-        .expect("run sui-id dev --bind 0.0.0.0:0");
+    let mut child = KillOnDrop(
+        Command::new(env!("CARGO_BIN_EXE_sui-id"))
+            .args(["dev", "--bind", "0.0.0.0:0"])
+            .current_dir(dir.path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn sui-id dev --bind 0.0.0.0:0"),
+    );
+    let status = wait_for_dev_bind_refusal(&mut child.0);
+    let stdout = read_to_string_from(&mut child.0.stdout);
+    let stderr = read_to_string_from(&mut child.0.stderr);
 
     assert!(
-        !output.status.success(),
-        "a non-loopback bind with no confirmation must refuse, not start: stdout={} stderr={}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+        !status.success(),
+        "a non-loopback bind with no confirmation must refuse, not start: stdout={stdout} stderr={stderr}"
     );
-    let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         stderr.contains("aborted (no 'yes' confirmation for non-loopback dev-bind)"),
         "expected the refusal's own text in stderr, got: {stderr}"
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
         !stdout.contains("OIDC discovery") && !stdout.contains("Admin console"),
         "the seed summary must never print once the bind is refused: {stdout}"
@@ -490,36 +533,39 @@ fn dev_bind_externally_with_closed_stdin_refuses_before_listening() {
 }
 
 /// Same door, the interactive case: the operator is asked and types
-/// anything other than `yes` -- here, literally `no`.
+/// anything other than `yes` -- here, literally `no`. Bounded the same
+/// way, and for the same reason (review item 5).
 #[test]
 fn dev_bind_externally_with_stdin_no_refuses_before_listening() {
     use std::io::Write;
     use std::process::{Command, Stdio};
 
     let dir = tempfile::tempdir().expect("tmpdir");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_sui-id"))
-        .args(["dev", "--bind", "0.0.0.0:0"])
-        .current_dir(dir.path())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn sui-id dev --bind 0.0.0.0:0");
+    let mut child = KillOnDrop(
+        Command::new(env!("CARGO_BIN_EXE_sui-id"))
+            .args(["dev", "--bind", "0.0.0.0:0"])
+            .current_dir(dir.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn sui-id dev --bind 0.0.0.0:0"),
+    );
     child
+        .0
         .stdin
         .take()
         .expect("piped stdin")
         .write_all(b"no\n")
         .expect("write 'no' to stdin");
-    let output = child.wait_with_output().expect("wait for exit");
+    let status = wait_for_dev_bind_refusal(&mut child.0);
+    let stdout = read_to_string_from(&mut child.0.stdout);
+    let stderr = read_to_string_from(&mut child.0.stderr);
 
     assert!(
-        !output.status.success(),
-        "typing 'no' at the confirmation must refuse, not start: stdout={} stderr={}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+        !status.success(),
+        "typing 'no' at the confirmation must refuse, not start: stdout={stdout} stderr={stderr}"
     );
-    let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         stderr.contains("aborted (no 'yes' confirmation for non-loopback dev-bind)"),
         "expected the refusal's own text in stderr, got: {stderr}"
