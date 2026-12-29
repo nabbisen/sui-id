@@ -25,7 +25,7 @@ Separate namespaces for each customer are accepted as
 [RFC 025](https://github.com/nabbisen/sui-id/blob/main/rfcs/accepted/025-multi-tenant-expansion.md),
 and not built.
 
-## What an app may ask for
+## What `allowed_scopes` controls
 
 An app's **allowed scopes** limit what it can request. They do not limit who can
 sign in to it.
