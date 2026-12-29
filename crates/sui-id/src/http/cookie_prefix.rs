@@ -1,4 +1,4 @@
-//! RFC 097 stage 2 held fix §2.B: when `cookie_secure` is on, every
+//! RFC 097 stage 2 §2.B: when `cookie_secure` is on, every
 //! cookie of ours crosses the edge under a `__Host-` prefixed name.
 //!
 //! A browser enforces `__Host-` itself: it refuses to store a cookie
@@ -35,13 +35,15 @@
 //! deployment), this layer does nothing: `__Host-` requires `Secure`,
 //! which is meaningless to promise over plain HTTP.
 //!
-//! Applied once, as the innermost layer in [`crate::router`], so every
-//! handler -- including the two places in `/oauth2/logout` that parse
-//! the `Cookie` header and build a `Set-Cookie` string by hand, rather
-//! than through [`axum_extra::extract::cookie::CookieJar`] -- sees the
-//! same plain names on the way in and is free to build whatever
-//! `Set-Cookie` string it likes on the way out; this layer rewrites the
-//! header bytes after the fact either way.
+//! Applied once in [`crate::router`], just inside `cross_site_post` and
+//! just outside `error_locale`, so every reader of the incoming cookies
+//! -- `error_locale`'s own copy included -- and every handler, down to
+//! the two places in `/oauth2/logout` that parse the `Cookie` header
+//! and build a `Set-Cookie` string by hand rather than through
+//! [`axum_extra::extract::cookie::CookieJar`] -- sees the same plain
+//! names on the way in and is free to build whatever `Set-Cookie`
+//! string it likes on the way out; this layer rewrites the header
+//! bytes after the fact either way.
 
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, header};
@@ -65,32 +67,37 @@ pub async fn middleware(State(app): State<AppState>, mut req: Request, next: Nex
 }
 
 /// `__Host-sui_id_x` -> `sui_id_x`; a plain `sui_id_x` is dropped;
-/// anything else passes through.
+/// anything else passes through. A proxy may forward more than one
+/// `Cookie` header; every one of them is read, not only the first, and
+/// all are replaced by the single header this rewrite writes back. A
+/// header whose bytes are not a valid header string is dropped as a
+/// whole, since nothing can be read from it.
 fn rewrite_incoming(headers: &mut HeaderMap) {
-    let Some(raw) = headers
-        .get(header::COOKIE)
-        .and_then(|v| v.to_str().ok())
+    let raws: Vec<String> = headers
+        .get_all(header::COOKIE)
+        .into_iter()
+        .filter_map(|v| v.to_str().ok())
         .map(str::to_owned)
-    else {
-        return;
-    };
+        .collect();
     let mut kept: Vec<String> = Vec::new();
-    for parsed in Cookie::split_parse(raw) {
-        let Ok(c) = parsed else { continue };
-        let name = c.name();
-        if let Some(rest) = name.strip_prefix(HOST_PREFIX)
-            && rest.starts_with(OUR_PREFIX)
-        {
-            kept.push(format!("{rest}={}", c.value()));
-            continue;
+    for raw in raws {
+        for parsed in Cookie::split_parse(raw) {
+            let Ok(c) = parsed else { continue };
+            let name = c.name();
+            if let Some(rest) = name.strip_prefix(HOST_PREFIX)
+                && rest.starts_with(OUR_PREFIX)
+            {
+                kept.push(format!("{rest}={}", c.value()));
+                continue;
+            }
+            if name.starts_with(OUR_PREFIX) {
+                continue;
+            }
+            kept.push(format!("{name}={}", c.value()));
         }
-        if name.starts_with(OUR_PREFIX) {
-            continue;
-        }
-        kept.push(format!("{name}={}", c.value()));
     }
+    headers.remove(header::COOKIE);
     if kept.is_empty() {
-        headers.remove(header::COOKIE);
         return;
     }
     if let Ok(v) = HeaderValue::from_str(&kept.join("; ")) {

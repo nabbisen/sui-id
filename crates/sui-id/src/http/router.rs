@@ -603,24 +603,33 @@ pub fn build_router(app: AppState) -> Router {
 fn with_common_layers(router: Router<AppState>, app: AppState) -> Router {
     let hsts_enabled = app.config.server.cookie_secure;
     let router = router
-        // RFC 097 stage 2 held fix §2.B: innermost of all, so every
-        // handler (and every layer above it) sees the plain cookie
-        // names; `__Host-` applies only when `cookie_secure` is on.
-        .layer(axum::middleware::from_fn_with_state(
-            app.clone(),
-            crate::cookie_prefix::middleware,
-        ))
-        // RFC 097 stage 2 held fix §2.A: refuses a cross-site `POST`
-        // before it reaches a handler, or the cookie-prefix layer above
-        // gets a chance to touch its (irrelevant, since refused) cookies.
+        // RFC 097 stage 2 §2.A: refuses a cross-site `POST` before it
+        // reaches a handler. Innermost of the three below: when it
+        // refuses, it returns its own marked response directly,
+        // without calling `next` at all, so the two layers wrapping it
+        // still get to act on that response on the way back out --
+        // error_locale, just outside it, still renders the refusal
+        // page in the person's own language.
         .layer(axum::middleware::from_fn(
             crate::cross_site_post::middleware,
         ))
         // RFC 042 §2: every HTML error page is rendered in the person's
-        // own language, at the response edge.
+        // own language, at the response edge. Outside cross_site_post
+        // (so a refusal it short-circuits is still localized here) and
+        // inside cookie_prefix (so by the time it copies the request's
+        // cookies, cookie_prefix has already turned `__Host-sui_id_x`
+        // back into the plain name it reads).
         .layer(axum::middleware::from_fn_with_state(
             app.clone(),
             crate::error_locale::middleware,
+        ))
+        // RFC 097 stage 2 §2.B: outermost of the three, so every
+        // reader inside it -- error_locale's own copy of the request's
+        // cookies included -- sees the plain names; `__Host-` applies
+        // only when `cookie_secure` is on.
+        .layer(axum::middleware::from_fn_with_state(
+            app.clone(),
+            crate::cookie_prefix::middleware,
         ))
         .with_state(app.clone())
         // Security-headers middleware applies to *every* response,

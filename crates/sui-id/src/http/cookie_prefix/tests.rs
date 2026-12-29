@@ -46,6 +46,57 @@ fn a_cookie_that_is_not_ours_passes_through_untouched() {
     assert_eq!(cookie_header(&h), Some("some_other_cookie=value"));
 }
 
+/// A proxy may forward more than one `Cookie` header; a session
+/// carried in the second one is not lost.
+#[test]
+fn a_cookie_in_a_second_header_is_not_lost() {
+    let mut h = HeaderMap::new();
+    h.append(
+        header::COOKIE,
+        HeaderValue::from_str("a=1").expect("static"),
+    );
+    h.append(
+        header::COOKIE,
+        HeaderValue::from_str("__Host-sui_id_session=real").expect("static"),
+    );
+    rewrite_incoming(&mut h);
+    let result = cookie_header(&h).expect("some cookies remain");
+    assert!(result.contains("a=1"));
+    assert!(result.contains("sui_id_session=real"));
+}
+
+/// A header that cannot be read as text is dropped as a whole -- it
+/// does not abort reading the other headers, and whatever it held, a
+/// plain, un-prefixed cookie of ours in a later header is still
+/// dropped, not passed on to every later reader of the `Cookie`
+/// header (not only this layer's own, single-header `cookie_header`
+/// helper above).
+#[test]
+fn a_header_that_is_not_text_is_dropped_not_fatal() {
+    let mut h = HeaderMap::new();
+    h.append(
+        header::COOKIE,
+        HeaderValue::from_bytes(b"\xffnot-text")
+            .expect("an opaque byte sequence is still a valid header value"),
+    );
+    h.append(
+        header::COOKIE,
+        HeaderValue::from_str("sui_id_session=planted").expect("static"),
+    );
+    rewrite_incoming(&mut h);
+    let remaining: Vec<&str> = h
+        .get_all(header::COOKIE)
+        .into_iter()
+        .filter_map(|v| v.to_str().ok())
+        .collect();
+    assert!(
+        !remaining
+            .iter()
+            .any(|v| v.contains("sui_id_session=planted")),
+        "a plain sui_id_session must not survive, whatever the first header held: {remaining:?}"
+    );
+}
+
 #[test]
 fn mixed_cookies_each_handled_on_their_own_terms() {
     let mut h = headers_with_cookie(
