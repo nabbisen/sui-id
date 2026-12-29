@@ -1029,6 +1029,7 @@ pub static STRINGS_JA: Strings = Strings {
     error_403_auditor_body: "お使いのアカウントは読み取り専用（監査者）アクセスです。この操作には管理者権限が必要です。",
     error_403_title: "アクセスが拒否されました",
     error_403_body: "このページを表示する権限がありません。",
+    error_403_cross_site_body: "このフォームは別のウェブサイトから送信されたため、sui-idでは何も実行されませんでした。意図した操作であれば、sui-idを開いてそこで実行してください。",
     client_detail_readonly_title: "アプリの詳細",
     confirm_rotate_signing_key_title: "署名鍵のローテーション",
     confirm_rotate_signing_key_impact: "新しい署名鍵が発行されます。以前の鍵で署名されたトークンは有効期限まで引き続き有効です。",

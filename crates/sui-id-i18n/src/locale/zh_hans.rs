@@ -1008,6 +1008,7 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     error_403_auditor_body: "您的账户具有只读（审计员）访问权限。此操作需要管理员权限。",
     error_403_title: "拒绝访问",
     error_403_body: "您没有权限查看此页面。",
+    error_403_cross_site_body: "此表单是从其他网站提交的，因此 sui-id 未执行任何操作。如果这是您想要的操作，请打开 sui-id 并在其中执行。",
     client_detail_readonly_title: "应用详情",
     confirm_rotate_signing_key_title: "轮换签名密钥",
     confirm_rotate_signing_key_impact: "将颁发新的签名密钥。使用旧密钥签名的现有令牌在过期前仍然有效。",

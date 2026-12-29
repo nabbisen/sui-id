@@ -603,6 +603,13 @@ pub fn build_router(app: AppState) -> Router {
 fn with_common_layers(router: Router<AppState>, app: AppState) -> Router {
     let hsts_enabled = app.config.server.cookie_secure;
     let router = router
+        // RFC 097 stage 2 held fix §2.A: refuses a cross-site `POST`
+        // before it reaches a handler, innermost of all so every other
+        // layer (and the handler itself) only ever sees one it let
+        // through.
+        .layer(axum::middleware::from_fn(
+            crate::cross_site_post::middleware,
+        ))
         // RFC 042 §2: every HTML error page is rendered in the person's
         // own language, at the response edge.
         .layer(axum::middleware::from_fn_with_state(

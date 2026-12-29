@@ -1039,6 +1039,7 @@ pub static STRINGS_EN: Strings = Strings {
     error_403_auditor_body: "Your account has read-only (auditor) access. This action requires administrator privileges.",
     error_403_title: "Access denied",
     error_403_body: "You do not have permission to view this page.",
+    error_403_cross_site_body: "This form was sent from another website, so sui-id did nothing with it. If you meant to do this, open sui-id and do it there.",
     client_detail_readonly_title: "App details",
     confirm_rotate_signing_key_title: "Rotate signing key",
     confirm_rotate_signing_key_impact: "A new signing key will be issued. Existing tokens signed with the previous key remain valid until they expire.",
