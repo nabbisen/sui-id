@@ -670,3 +670,86 @@ async fn recent_for_user_excludes_ten_typed_identifier_rows_but_keeps_the_one_re
         "typed-identifier rows must never surface; the one real refusal must: {rows:?}"
     );
 }
+
+// ── RFC 097 stage 2, `database-writer`: two processes, one file ────────────
+
+/// Two separate connections to the same on-disk file, standing in for the
+/// server and an `operator-cli` command run against a live server's
+/// database -- `append_within_tx`'s chain-head read and `Database`'s own
+/// mutex only serialise writers *within one process*; nothing here
+/// serialises the two processes against each other except SQLite's own
+/// WAL-mode write lock.
+///
+/// Manually interleaved so the race is deterministic rather than
+/// hoped-for: connection B's transaction begins and reads the chain head
+/// *before* connection A's write commits, so B's own read is already
+/// stale by the time it tries to write. If nothing caught that, B would
+/// insert a second row also claiming `prev_hash = ""` -- a forked chain,
+/// silently. It does not: `append_within_tx` runs the real production
+/// SQL (not a reimplementation), and SQLite's WAL conflict detection
+/// refuses the stale writer at the `INSERT` (`SQLITE_BUSY_SNAPSHOT`,
+/// extended code 517), which `?` propagates as a genuine `StoreError`
+/// the caller must handle as a failure, not a success.
+#[tokio::test]
+async fn two_connections_on_one_file_cannot_fork_the_chain() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("two_conn.db");
+    let key_bytes = *MasterKey::generate().as_bytes();
+    // Opens the file and runs migrations once; dropped immediately so
+    // both raced connections below are on equal footing.
+    drop(Database::open(&path, MasterKey::from_bytes(key_bytes)).expect("create the file"));
+
+    let conn_a = rusqlite::Connection::open(&path).expect("open A");
+    conn_a
+        .pragma_update(None, "journal_mode", "WAL")
+        .expect("wal A");
+    let conn_b = rusqlite::Connection::open(&path).expect("open B");
+    conn_b
+        .pragma_update(None, "journal_mode", "WAL")
+        .expect("wal B");
+
+    let tx_a = conn_a.unchecked_transaction().expect("tx A");
+    let tx_b = conn_b.unchecked_transaction().expect("tx B");
+
+    // `BEGIN DEFERRED` (what `unchecked_transaction` issues) fixes no
+    // snapshot by itself -- only B's first real statement does. So B's
+    // snapshot is anchored here, with a throwaway read against the same
+    // table, *before* A writes anything -- not merely by creating the
+    // `Transaction` object early, which alone would prove nothing.
+    let _anchor: i64 = tx_b
+        .query_row("SELECT COUNT(*) FROM audit_log", [], |r| r.get(0))
+        .expect("anchor B's snapshot");
+
+    let row_a = sample_row("auth.login.success");
+    let row_b = sample_row("auth.login.success");
+
+    append_within_tx(&tx_a, &row_a).expect("A appends");
+    tx_a.commit().expect("A commits");
+
+    // B's chain-head read (inside `append_within_tx`, called next) reuses
+    // the snapshot anchored above -- SQLite's own snapshot isolation
+    // guarantees every read within one transaction sees one fixed view --
+    // so it still sees `prev_hash = ""`. The fault this test exists to
+    // catch: change `append_within_tx`'s `tx.execute("INSERT ...", ...)?`
+    // to discard the `Result` (e.g. `let _ = tx.execute(...); Ok(())`)
+    // instead of propagating it with `?`. SQLite itself still refuses B's
+    // stale write either way -- only the `?` makes that refusal visible
+    // to the caller as an `Err` rather than a silently-swallowed no-op.
+    let b_result = append_within_tx(&tx_b, &row_b);
+    assert!(
+        b_result.is_err(),
+        "B's stale write must be refused, not silently accepted: {b_result:?}"
+    );
+
+    let rows = recent(
+        &Database::open(&path, MasterKey::from_bytes(key_bytes)).expect("reopen"),
+        10,
+    )
+    .await
+    .expect("recent");
+    assert_eq!(
+        rows.len(),
+        1,
+        "the chain must hold exactly A's row, never a forked pair: {rows:?}"
+    );
+}

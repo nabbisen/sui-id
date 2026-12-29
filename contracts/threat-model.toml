@@ -528,10 +528,24 @@ stores = []
 id = "database-writer"
 name = "The database writer (sealed-command / audit-chain trust boundary)"
 owner = "RFC 094"
-status = "inventoried"
+status = "analysed"
+# RFC 097 stage 2, part 5. No HTTP/CLI entry point of its own -- every
+# call into this boundary is made from inside already-authorized
+# command code, never reachable directly. Its two distinct actors: (a)
+# sui-id's own code going wrong (a bug reintroducing a RFC 094
+# requirement this boundary once held), and (b) someone who already
+# holds write access to the database file itself -- a strictly more
+# privileged position than any caller this threat model otherwise
+# distinguishes, named explicitly per row rather than left implicit.
 entry_points = []
 outbound = []
 stores = ["audit_log"]
+stride.S = { not_applicable = "This boundary has no caller identity of its own to spoof: it is reached only from inside code that has already authorized its own caller (a sealed command, a Class-B emission site). The only 'actors' at this boundary are sui-id's own process and whoever already holds filesystem access to the database file -- a different threat (filesystem-environment boundary, and RFC 094 requirement 9 / ROADMAP S2 below), not a spoofable identity at this one." }
+stride.T = { threat = "sui-id's own code: a committed state change reaches the database without its paired success event, or the reverse (A1, A2, A5); a guarded/concurrent loser emits a false success (A5); an unregistered or wrongly-typed event kind reaches a Class-A write or a Class-B must-attempt emission (A3); or a writer-supplied outcome value overrides an always-`ok`/always-`denied` event's own declared value (A4, RFC 104 fix round 1 item 8). Separately, someone who already holds write access to the database file: a second OS process (an `operator-cli` administrator command run against a live server, RFC 148) opens its own connection to the same file and races a Class-A append against this process's own commit; or, more fundamentally, someone in that position rewrites the current newest row with no trace at all, which no detection mechanism -- today or ever, under this programme's own stated scope -- can catch (RFC 094 requirement 9 / ROADMAP S2).", controls = ["db-writer-class-a-atomic-mutation-and-event", "db-writer-class-a-only-registered-event-kinds", "db-writer-class-b-only-registered-must-attempt-kinds", "db-writer-outcome-value-forced-to-declaration", "db-writer-structural-closure-derived-from-descriptors", "db-writer-two-connections-cannot-fork-the-chain", "db-writer-rotation-requires-exclusive-lock", "db-writer-chain-check-unifies-three-outcomes"], residuals = ["db-writer-chain-has-no-external-anchor"] }
+stride.R = { threat = "sui-id's own code: a denial or detection (Class B) that must remain effective even when logging fails instead silently disappears -- or, worse, is read back as success -- because the append failure was never reported anywhere observable (A6).", controls = ["db-writer-class-b-must-attempt-fails-safe-on-append-failure", "db-writer-emit-does-not-block-caller-on-append-failure"] }
+stride.I = { threat = "sui-id's own code: a secret-shaped value reaches an `AuditAttributes` field despite the registry's own required-field and type checks, because `AuditAttributesBuilder` and `MustAttemptDescriptor`'s own required-attribute check are the only gate and a call site never populates a field the descriptor requires.", controls = ["db-writer-must-attempt-refuses-on-missing-required-attribute"] }
+stride.D = { not_applicable = "No caller-reachable request shape can exhaust this boundary on its own: every write here is already gated by its own command's rate limits (the browser-application and operator-cli boundaries own those). The one availability-shaped question specific to this boundary -- two processes contending for the same file -- resolves to a clean, bounded refusal (SQLITE_BUSY_SNAPSHOT within rusqlite's 5s busy-timeout), not an unbounded stall; see `db-writer-two-connections-cannot-fork-the-chain` under Tampering." }
+stride.E = { not_applicable = "There is no privilege level a caller could escalate across at this boundary: every call site has already resolved its own caller's authorization (a sealed command's `AuthorizedCommandContext`, a Class-B site's own policy check) before this boundary is ever reached." }
 
 [[boundary]]
 id = "master-key"
@@ -1759,4 +1773,151 @@ rating = "low"
 accepted_by = ""
 accepted_words = ""
 revisit_when = "a worker-level test drives a row through max_attempts failures and asserts the row lands in failed, and outbox.rs's own doc comment is corrected to name cli/handlers.rs"
+
+# ── database-writer (RFC 097 stage 2 part 5) ────────────────────────────────
+
+[[control]]
+id = "db-writer-class-a-atomic-mutation-and-event"
+boundary = "database-writer"
+stride = ["T"]
+claim = "A domain error, a mutation error, or an injected append failure inside `Database::class_a`/`class_a_in` rolls back both the state change and the audit event together (RFC 094 A1, A2, A5, requirement 3): `class_a_in`'s closure returns a genuine `StoreResult::Err` on every failure path, so `with_tx`'s own `?` rolls back for real."
+keys_on = ["the command's own transaction handle", "the stashed domain-error side-channel"]
+evidence = [
+  "rfc:094#security-invariants",
+  "test:sui-id-store::commands::tests::runner::login::l01_injected_failure_before_append_rolls_back_everything",
+  "code:crates/sui-id-store/src/registry.rs::class_a_in",
+]
+
+[[control]]
+id = "db-writer-class-a-only-registered-event-kinds"
+boundary = "database-writer"
+stride = ["T"]
+claim = "A Class-A path cannot supply an unregistered string as its event kind (A3) -- `declare_write_command!`'s typed `Event` binding makes an arbitrary kind a compile error, not a runtime check to bypass."
+keys_on = ["the command's typed `Event` associated type"]
+evidence = [
+  "rfc:094#security-invariants",
+  "test:sui-id-store::compile_fail::compile_fail_arbitrary_event_kind_does_not_exist",
+  "code:crates/sui-id-store/src/registry.rs::CommandSpec",
+]
+
+[[control]]
+id = "db-writer-class-b-only-registered-must-attempt-kinds"
+boundary = "database-writer"
+stride = ["T"]
+claim = "The same typed-identity guarantee for Class-B: `emit_must_attempt` takes a `&'static MustAttemptDescriptor`, not a string, so an unregistered must-attempt kind is a compile error."
+keys_on = ["the call site's `&'static MustAttemptDescriptor`"]
+evidence = [
+  "rfc:094#security-invariants",
+  "test:sui-id-store::compile_fail::compile_fail_audit_class_must_attempt_does_not_exist",
+  "code:crates/sui-id-store/src/repos/audit.rs::emit_must_attempt",
+]
+
+[[control]]
+id = "db-writer-outcome-value-forced-to-declaration"
+boundary = "database-writer"
+stride = ["T"]
+claim = "An always-`ok`/always-`denied` event's recorded `result` is forced to its own registry declaration regardless of what the writer call site passes (RFC 104 fix round 1 item 8, A4) -- one function, `recorded_outcome_value`/`recorded_outcome_value_by_name`, is the single place both `Database::class_a`'s `build_audit_row` and `emit_must_attempt`/`events::emit` make that decision."
+keys_on = ["the event kind's own `AuditEventKind` -> declared-outcome mapping"]
+evidence = [
+  "rfc:104#d1-each-event-has-a-label-and-the-label-and-the-outcome-read-as-one-true-statement",
+  "test:sui-id-store::registry::tests::recorded_outcome_value_tests::a_wrong_value_never_reaches_the_row_of_a_named_always_event_by_name",
+  "code:crates/sui-id-store/src/registry.rs::recorded_outcome_value_by_name",
+]
+
+[[control]]
+id = "db-writer-must-attempt-refuses-on-missing-required-attribute"
+boundary = "database-writer"
+stride = ["I"]
+claim = "A Class-B emission whose attribute set is missing an attribute the descriptor marks `required` is refused (reported `Failed`, never reaches the row at all) rather than recorded incomplete -- and `AuditAttributesBuilder`/`AttributeValue`'s own sealed, closed-set trait is what keeps a secret-shaped value from reaching a field in the first place."
+keys_on = ["the descriptor's own `AttributeSpec` list", "`AttributeValue`'s closed implementor set"]
+evidence = [
+  "rfc:094#security-invariants",
+  "test:sui-id-store::repos::audit::tests::emit_must_attempt_reports_failed_when_a_required_attribute_is_missing",
+  "code:crates/sui-id-store/src/repos/audit.rs::emit_must_attempt",
+]
+
+[[control]]
+id = "db-writer-class-b-must-attempt-fails-safe-on-append-failure"
+boundary = "database-writer"
+stride = ["R"]
+claim = "When `emit_must_attempt`'s own `audit::append` call fails, the caller is told `Failed` (never silently treated as recorded, never turned into a false `Recorded`) and the failure is logged via `tracing::error!` unconditionally (A6) -- proven against a real DB-level failure (a trigger that rejects every insert), not a simulated flag, so there is nothing `emit_must_attempt` could special-case to tell a genuine failure from an injected one."
+keys_on = ["the real `audit_log` insert's own `Result`"]
+evidence = [
+  "rfc:094#security-invariants",
+  "test:sui-id-store::repos::audit::tests::emit_must_attempt_reports_failed_when_the_append_itself_fails",
+  "code:crates/sui-id-store/src/repos/audit.rs::emit_must_attempt",
+]
+
+[[control]]
+id = "db-writer-emit-does-not-block-caller-on-append-failure"
+boundary = "database-writer"
+stride = ["R"]
+claim = "`events::emit`'s own fire-and-forget `audit::append` call (the one Class-B call site A6 covers that had no fault-injected test before this worksheet) returns normally, without panicking or blocking its caller, when the append fails -- logged via `tracing::warn!`, never propagated."
+keys_on = ["the real `audit_log` insert's own `Result`"]
+evidence = [
+  "rfc:094#security-invariants",
+  "test:sui-id-core::events::tests::emit_does_not_block_the_caller_when_the_append_itself_fails",
+  "code:crates/sui-id-core/src/events.rs::emit",
+]
+
+[[control]]
+id = "db-writer-structural-closure-derived-from-descriptors"
+boundary = "database-writer"
+stride = ["T"]
+claim = "The durable-write inventory (`write-commands.toml`, `write-authority.toml`) is derived from and checked against typed descriptors and registered command bindings, not source-text presence, and a new unclassified mutation cannot obtain a write transaction or pass CI (A8, RFC 094 requirement 6) -- a command's access to a raw `Connection`/`Transaction` through anything other than the enumerated `write-authority.toml` module list, or a write expressed through the read-only `ReadConn` wrapper, is a compile error."
+keys_on = ["`write-authority.toml`'s exact module list", "`write-commands.toml`'s sealed/planned rows"]
+evidence = [
+  "rfc:094#structural-coverage-gate",
+  "test:sui-id-store::compile_fail::compile_fail_read_conn_cannot_be_constructed_directly",
+  "test:sui-id-store::compile_fail::compile_fail_write_cannot_be_expressed_through_read_conn",
+  "code:xtask/src/main.rs::run_audit_structure",
+]
+
+[[control]]
+id = "db-writer-chain-check-unifies-three-outcomes"
+boundary = "database-writer"
+stride = ["T"]
+claim = "Every caller of `verify_chain_tail` goes through one function, `audit_chain::check`, which always returns exactly one of three outcomes (`Intact`, `Broken`, `CouldNotVerify`, RFC 121 D1) and always records a failure to verify before returning -- a caller cannot re-decide, forget, or read an unknown result as either known-good or known-bad."
+keys_on = ["`ChainCheck`'s three variants, all carrying their own `limit`"]
+evidence = [
+  "rfc:121",
+  "test:sui-id-core::audit_chain::tests::a_read_error_is_could_not_verify_not_intact_and_not_broken",
+  "test:sui-id-core::audit_chain::tests::a_broken_chain_names_the_row_and_carries_the_limit",
+  "code:crates/sui-id-core/src/audit_chain.rs::check",
+]
+
+[[control]]
+id = "db-writer-two-connections-cannot-fork-the-chain"
+boundary = "database-writer"
+stride = ["T"]
+claim = "A second OS process holding its own connection to the same database file (standing in for `operator-cli`, run against a live server) cannot silently fork the hash chain: a write made from a chain-head read already staled by this process's own intervening commit is refused by SQLite's own WAL conflict detection (SQLITE_BUSY_SNAPSHOT), which `append_within_tx`'s `?` propagates as a genuine `StoreError` rather than a silent no-op success."
+keys_on = ["SQLite's own WAL-mode snapshot/write-lock semantics", "rusqlite's 5s default busy timeout"]
+evidence = [
+  "rfc:094#security-invariants",
+  "test:sui-id-store::repos::audit::tests::two_connections_on_one_file_cannot_fork_the_chain",
+  "code:crates/sui-id-store/src/repos/audit.rs::append_within_tx",
+]
+
+[[control]]
+id = "db-writer-rotation-requires-exclusive-lock"
+boundary = "database-writer"
+stride = ["T"]
+claim = "The one thing that does need the database file alone is a master-key rotation: `open_checked` takes the database lock shared (so the server and an ordinary `operator-cli` command may both hold it at once, per the control above), and a rotation's own exclusive attempt refuses while anything else has the database open."
+keys_on = ["the shared-vs-exclusive database lock (`take_database_lock`)"]
+evidence = [
+  "rfc:100",
+  "test:sui-id::database::tests::open_checked_refuses_while_a_rotation_holds_the_lock_exclusively",
+  "code:crates/sui-id/src/runtime/database.rs::open_checked",
+]
+
+[[residual]]
+id = "db-writer-chain-has-no-external-anchor"
+boundary = "database-writer"
+risk = "ROADMAP S2 / RFC 094 requirement 9: no external anchoring or notarization service is introduced. The chain is tamper-evident only within its own trust boundary -- a writer with database access who knows the public algorithm can rewrite the current newest row with no trace at all (inherent to any forward hash chain, not a gap this programme can close), and a tail-only verifier cannot detect an altered row entirely outside the window it was given. Any other row's tamper requires also fixing up its immediate successor's linkage, which verification does check, one row past its own window's edge (RFC 125)."
+likelihood = "low"
+impact = "high"
+rating = "high"
+accepted_by = ""
+accepted_words = ""
+revisit_when = "an external anchoring/notarization service is introduced, or the operator need that would justify one is actually raised"
 
