@@ -544,3 +544,31 @@ async fn command_line_setup_with_padded_username_creates_the_trimmed_name() {
         "the untrimmed name must not exist"
     );
 }
+
+/// RFC 097 stage 2 fix round 1, item 1 (os_user): the cited evidence for
+/// `operator-cli-backup-remove-records-the-os-user` passed a hardcoded
+/// `"1000:alice"` directly to `remove_master_key_backup`, never calling
+/// `os_user_identity` itself -- a fault that made it always return
+/// `"someone"` would not have turned that test red. Cross-checked
+/// against the real `uid` from an independent source (`id -u`, a
+/// separate process, not this function's own `rustix::process::getuid`
+/// call) so a mutation that fabricates any fixed string is caught.
+#[test]
+fn os_user_identity_reports_the_real_process_uid() {
+    let real_uid = String::from_utf8(
+        std::process::Command::new("id")
+            .arg("-u")
+            .output()
+            .expect("run id -u")
+            .stdout,
+    )
+    .expect("utf8")
+    .trim()
+    .to_owned();
+
+    let reported = os_user_identity();
+    assert!(
+        reported == real_uid || reported.starts_with(&format!("{real_uid}:")),
+        "expected the real uid ({real_uid}) alone or as \"{{uid}}:{{name}}\", got {reported:?}"
+    );
+}

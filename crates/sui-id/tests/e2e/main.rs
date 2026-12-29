@@ -35,6 +35,7 @@ mod backup;
 mod backup_checks;
 mod clients_edit;
 mod csrf;
+mod csrf_sweep;
 mod dashboard;
 mod dev_mode;
 mod email_forgot;
