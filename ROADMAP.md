@@ -19,7 +19,7 @@ gate.
 
 - **Released:** `0.101.0`, published 2026-12-27 ([record](rfcs/handoffs/108-client-confirm-screens/0.101.0-released-2026-12-27.md)). Its [scope](rfcs/handoffs/108-client-confirm-screens/cycle-and-0.101.0-scope-2026-12-23.md): every control sui-id offers works, a verified backup restores, and
   one request keeps one ID. It also fixes three defects described in an [exposure note](rfcs/handoffs/097-threat-model/exposure-0.101.0-2026-12-27.md).
-- **Next:** `0.102.0`, [scope accepted](rfcs/handoffs/104-audit-event-labels/cycle-and-0.102.0-scope-2026-12-27.md) 2026-12-28. Stage 1 [landed](rfcs/handoffs/104-audit-event-labels/0.102.0-stage-1-accepted-2026-12-29.md) 2026-12-29; [stage 2](rfcs/handoffs/097-threat-model/0.102.0-m5-stage-2-part-5-the-last-three-2026-12-29.md), M5's last three worksheets, is dispatched.
+- **Next:** `0.102.0`, [scope accepted](rfcs/handoffs/104-audit-event-labels/cycle-and-0.102.0-scope-2026-12-27.md) 2026-12-28. Stage 1 [landed](rfcs/handoffs/104-audit-event-labels/0.102.0-stage-1-accepted-2026-12-29.md) 2026-12-29; [stage 2](rfcs/handoffs/097-threat-model/0.102.0-m5-stage-2-part-5-the-last-three-2026-12-29.md), M5's last three worksheets, was returned 2026-12-29 and is in [fix round 1](rfcs/handoffs/097-threat-model/0.102.0-m5-stage-2-part-5-review-2026-12-29.md).
 
 What `0.101.0` carried:
 
@@ -43,7 +43,7 @@ What `0.100.0` carried:
 | **Preparation items**: the mechanism-only *Security* entry for the SMTP session bound; the release check's next/session assertion; the nine unwired metrics; two code comments; `0.90.0` to `0.99.0` move to `docs/changelog/v0.90-v0.99.md` | the metrics, the comment and the release check [landed](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-before-the-preparation-landing-2026-12-21.md) 2026-12-21 (`a7265f27`); the rest [landed](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-preparation-landing-2026-12-22.md) 2026-12-22 (`9e1915c1`) | [cut plan](rfcs/handoffs/155-every-console-account-holds-a-second-factor/cycle-and-0.100.0-cut-plan-2026-12-16.md) §2, §9 |
 
 **Whose turn it is:**
-- **The implementation role's:** `0.102.0`'s [stage 2](rfcs/handoffs/097-threat-model/0.102.0-m5-stage-2-part-5-the-last-three-2026-12-29.md). Stage 1, on [RFC 104](rfcs/accepted/104-audit-event-labels.md), [landed](rfcs/handoffs/104-audit-event-labels/0.102.0-stage-1-accepted-2026-12-29.md) 2026-12-29. RFCs 106, 108 and 109 [closed](rfcs/handoffs/108-client-confirm-screens/closure-tests-accepted-2026-12-27.md) 2026-12-27; RFCs 139, 144 and 147 closed with `0.101.0`; [140](rfcs/handoffs/140-application-identity-the-operator-vouches-for/closure-assessment-2026-12-24.md) waits for its second stage.
+- **The implementation role's:** `0.102.0`'s [stage 2](rfcs/handoffs/097-threat-model/0.102.0-m5-stage-2-part-5-the-last-three-2026-12-29.md), [fix round 1](rfcs/handoffs/097-threat-model/0.102.0-m5-stage-2-part-5-review-2026-12-29.md). Stage 1, on [RFC 104](rfcs/accepted/104-audit-event-labels.md), [landed](rfcs/handoffs/104-audit-event-labels/0.102.0-stage-1-accepted-2026-12-29.md) 2026-12-29. RFCs 106, 108 and 109 [closed](rfcs/handoffs/108-client-confirm-screens/closure-tests-accepted-2026-12-27.md) 2026-12-27; RFCs 139, 144 and 147 closed with `0.101.0`; [140](rfcs/handoffs/140-application-identity-the-operator-vouches-for/closure-assessment-2026-12-24.md) waits for its second stage.
 - **Decided:** P1 joined `0.100.0` on 2026-12-19
   ([dispatch](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-error-page-language-2026-12-19.md)). The setup wizard's first-run steps were decided as C on 2026-12-16
   ([record](rfcs/handoffs/155-every-console-account-holds-a-second-factor/0.100.0-rfc-155-option-c-2026-12-16.md)).
@@ -54,7 +54,7 @@ Versions are given only to a release whose scope is decided. The order below is 
 
 | Step | What it is | Waiting on | Record |
 |---|---|---|---|
-| **M5's remainder** | the `browser-application`, `database-writer` and `operator-cli` worksheets, then stage 3 (compositions, failure and rollback) | the worksheets are `0.102.0`'s stage 2, dispatched 2026-12-29; stage 3 follows in the next cycle | [RFC 097 handoff](rfcs/handoffs/097-threat-model/README.md) |
+| **M5's remainder** | the `browser-application`, `database-writer` and `operator-cli` worksheets, then stage 3 (compositions, failure and rollback) | the worksheets are `0.102.0`'s stage 2, in fix round 1 since 2026-12-29; stage 3 follows in the next cycle | [RFC 097 handoff](rfcs/handoffs/097-threat-model/README.md) |
 | **Phase A** | the design work before storage and tenancy are built: A2 (RFC 009 stage 1, re-specified for tenants), A3 (the store-boundary RFC), and A4 (the driver measurement). A1, RFC 025's refresh, is done | A4 part 4, by the architect; then A4's amendment, for the owner | [three-themes plan](rfcs/handoffs/009-sql-backends/three-themes-plan-2026-11-28.md) |
 | **Cycle S** | RFC 009 stage 1: the database-neutral store, holding one tenant | Phase A | [three-themes plan](rfcs/handoffs/009-sql-backends/three-themes-plan-2026-11-28.md) §4 |
 | **Cycle T** | tenancy's core (RFC 025) | S; its own freeze exception, not yet granted | [three-themes plan](rfcs/handoffs/009-sql-backends/three-themes-plan-2026-11-28.md) §4 |
