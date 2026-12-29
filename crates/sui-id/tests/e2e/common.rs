@@ -77,11 +77,24 @@ pub fn app_over_db(
     AppState,
     std::sync::Arc<sui_id_core::mail::InMemoryMailSender>,
 ) {
+    app_over_db_with_cookie_secure(db, false)
+}
+
+/// Like [`app_over_db`], but lets the caller set `cookie_secure`. RFC 097
+/// stage 2 held fix: the `__Host-` cookie-prefix layer only does anything
+/// when this is `true`, and the suite otherwise never exercises that path.
+pub fn app_over_db_with_cookie_secure(
+    db: Database,
+    cookie_secure: bool,
+) -> (
+    AppState,
+    std::sync::Arc<sui_id_core::mail::InMemoryMailSender>,
+) {
     let cfg = Config {
         server: ServerConfig {
             listen_addr: "127.0.0.1:0".into(),
             issuer: "https://idp.test".into(),
-            cookie_secure: false,
+            cookie_secure,
             trusted_proxies: Vec::new(),
             metrics_enabled: false,
             metrics_listen_addr: String::new(),
