@@ -2,31 +2,30 @@
 
 ## Crate graph
 
-```
-sui-id (binary)
- ├── sui-id-web     (Leptos SSR, pages, layout, components)
- │    └── sui-id-i18n   (Locale enum, Strings, Formatters)
- ├── sui-id-core    (domain logic: passwords, JWT, OIDC, sessions, email)
- │    ├── sui-id-store  (SQLite, migrations, repositories, column encryption)
- │    │    └── sui-id-shared  (DTOs, typed IDs, error types)
- │    └── sui-id-i18n
- └── sui-id-store
-```
+| Crate | What it holds | Uses |
+|---|---|---|
+| `sui-id-shared` | Typed IDs, shared types and errors | nothing |
+| `sui-id-i18n` | Languages: every text, and dates and numbers | nothing |
+| `sui-id-store` | SQLite, migrations, repositories, write commands, column encryption | shared |
+| `sui-id-core` | The rules: passwords, tokens, OIDC, sessions, mail | shared, store, i18n |
+| `sui-id-web` | The pages, rendered on the server with Leptos | shared, store, i18n |
+| `sui-id` | The binary: HTTP server, routes, handlers, configuration, command line | all five |
 
-There are no circular dependencies. `sui-id-shared` sits at the bottom;
-`sui-id` sits at the top.
+`xtask` is a seventh member of the workspace. It holds the checks that need to read the
+source, and is not published.
 
 ## Request lifecycle
 
 ```
 Browser request
  → Axum router (crates/sui-id/src/http/router.rs)
-   → middleware (HSTS, request ID, rate limiter, session resolver)
+   → middleware (request ID, security headers, error language, …)
    → handler (crates/sui-id/src/http/handlers/)
+     → who is asking (the CurrentUser / CurrentAdmin extractors), rate limit, CSRF
      → core use-case function (crates/sui-id-core/src/)
        → repository (crates/sui-id-store/src/repos/)
          → SQLite (single connection, WAL mode)
-     → render_* function (crates/sui-id-web/src/pages.rs)
+     → render_* function (crates/sui-id-web/src/pages/)
        → Leptos SSR → HTML string
    → Response
 ```
@@ -44,8 +43,8 @@ and RFC 009's remaining steps are unscheduled.
 
 ### Column encryption
 
-Sensitive columns (refresh tokens, TOTP secrets, SMTP password, passkey
-bytes, signing-key private bytes) are sealed with XChaCha20-Poly1305.
+Sensitive columns are sealed with XChaCha20-Poly1305; the list is under
+[Rotating the master key](../guides/operators/master-key.md#rotating-the-master-key).
 Each seal call takes `(key, plaintext, aad)` where `aad` is a
 context-specific Additional Authenticated Data byte string. This binds
 the ciphertext to its table and column, preventing cross-column
@@ -56,8 +55,11 @@ transplantation attacks.
 ```
 1. SUI_ID_MASTER_KEY env var (base64-encoded 32 bytes)
 2. key_file path from config
-3. If neither: generate a new key and write to key_file
+3. If neither, and the database holds nothing sealed: generate a new key and write to key_file
 ```
+
+At every start the key is checked against a sealed value in the database, and a
+key that does not open it stops the start.
 
 ## Session lifecycle
 
@@ -91,9 +93,9 @@ directions, walked from the typed descriptors above rather than a string
 match. G13 remains registered for vocabulary-drift diagnosis.
 
 `events::emit(db, clock, ctx, event)` remains for Class-B events — the
-best-effort, non-transactional ones, six call sites, all in
-`crates/sui-id-core/src/account/forgot_password.rs`. It is no longer the
-path every mutation takes, as it was before RFC 094.
+best-effort ones outside a transaction. They are in
+`crates/sui-id-core/src/account/`: a forgotten password, verifying an address, and
+changing it.
 
 Either way a row lands in `audit_log` with a SHA-256 hash chained to the
 previous row. The audit page verifies the chain's tail on load.
@@ -106,8 +108,8 @@ then the `sui_id_lang` cookie, then the browser's `Accept-Language` header,
 then the server-wide default from `server_settings.default_lang`, then
 `Locale::default()`. The selectable locales — offered in the UI and as the
 server default — are `Locale::ALL` in `crates/sui-id-i18n`; a locale can be
-served from `Accept-Language` without being selectable, which is Simplified
-Chinese's state today.
+served from `Accept-Language` without being in that list, which is the state of
+both Chinese locales today.
 
 Every HTML error page follows the same chain. A handler does not choose an
 error page's language: `resolve_request_locale()` in

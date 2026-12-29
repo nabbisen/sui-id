@@ -39,8 +39,11 @@ that it is the upstream project.
 ## Data the binary itself collects
 
 None. sui-id does not phone home, does not send telemetry, and does not
-contact any remote service that the operator has not configured. The single
-network listener is the one defined in `[server].listen_addr`.
+contact any remote service that the operator has not configured, with one exception that the
+operator can turn off: new passwords are checked against known breaches, by sending the first five
+characters of the password's SHA-1 hash to `api.pwnedpasswords.com`. The only
+addresses it listens on are the ones the operator sets: `[server].listen_addr`, and
+`[server].metrics_listen_addr` if there is one.
 
 ## Cryptographic exports
 

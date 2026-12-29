@@ -2,108 +2,96 @@
 
 ## What sui-id does
 
-sui-id is an **OpenID Connect (OIDC) Identity Provider**. It lets your
-applications authenticate users without building a login system themselves.
+sui-id is an **OpenID Connect (OIDC) identity provider**. It lets your
+applications sign people in without building a login system themselves:
 
-A user flow with sui-id looks like this:
+1. Your application redirects the person to sui-id's `/oauth2/authorize`.
+2. sui-id signs them in: a password, then a second factor if they have one.
+3. sui-id sends them back to your application with an authorization code.
+4. Your application exchanges the code for an ID token and an access token.
+5. Your application checks the tokens against sui-id's published keys.
 
-1. Your application redirects the user to sui-id's `/oauth2/authorize`.
-2. sui-id handles login (password and, if enrolled, two-factor authentication — an authenticator app or a passkey).
-3. sui-id returns an authorization code to your application.
-4. Your application exchanges the code for an ID token and access token.
-5. The tokens are signed by sui-id's Ed25519 key, verifiable via JWKS.
+## What it is made of
 
-## What makes it different
-
-| Property | sui-id | Typical self-hosted IdP |
-|---|---|---|
-| Binary count | 1 | 3–10 (app + DB + cache + …) |
-| Runtime deps | `ca-certificates` only (downloaded static binary), or system OpenSSL/libc (built from source) | JVM / Node / container runtime |
-| Database | SQLite, bundled: nothing else to run. PostgreSQL and MariaDB/MySQL are accepted, not built yet ([FAQ](./faq.md#can-i-use-sui-id-with-postgresql)) | PostgreSQL / MariaDB, run separately |
-| Backup | `sui-id backup` (one tar file) | dump + restore procedure |
-| Sensitive-column encryption | XChaCha20-Poly1305 | depends on DB driver |
-| JWT signing | Ed25519 only | RS256 default |
+| | sui-id |
+|---|---|
+| Programs to run | One binary. |
+| Needed on the host | The system's CA certificates. A binary built from source also needs the system's OpenSSL 3. |
+| Data | One SQLite file, and one master key file. |
+| Backup | `sui-id backup create`: one file, made while the server runs. |
+| Secrets in the database | Sealed with XChaCha20-Poly1305, under the master key. |
+| Token signatures | Ed25519 (`EdDSA`) only. Check that your client library supports it. |
 
 ## Scope
 
-### Single realm
+### One realm
 
-sui-id is a **single-realm IdP**. All users share one flat namespace. There
-is no `tenant_id`, no organisation table, no group table, and no per-tenant
-scoping in the schema.
+All users share one flat namespace. There is no tenant, organisation or group
+in the schema, and every app is open to every user. This is a deliberate choice: it keeps the
+schema and the console small. Separate namespaces for each customer are
+accepted as [RFC 025](https://github.com/nabbisen/sui-id/blob/main/rfcs/accepted/025-multi-tenant-expansion.md)
+and not built; the [roadmap](https://github.com/nabbisen/sui-id/blob/main/ROADMAP.md)
+has the plan.
 
-This is a deliberate design choice: it keeps the schema and the admin UI
-minimal. If you need per-tenant user isolation, see RFC 025 in the
-[roadmap](https://github.com/nabbisen/sui-id/blob/main/ROADMAP.md).
+### Three roles
 
-### Human roles
+- **Admin:** reads and changes everything in the admin console.
+- **Auditor:** reads the admin console, and can change nothing in it.
+- **User:** has no console, only their own account page.
 
-Three human roles exist in sui-id:
+An admin or an auditor needs a second factor (an authenticator app or a
+passkey) to use the console. Without one they can still sign in, and are sent
+to their account page to set it up.
 
-- **Admin** — full read/write access to all admin surfaces. Created at
-  setup; additional administrators can be added and role-changed by any
-  existing administrator.
-- **Auditor** — read-only access to all admin surfaces. Cannot mutate any
-  state; all POST/DELETE routes return 403 for this role. Useful for
-  compliance reviewers, on-call SREs, or incident-response staff who need
-  visibility without mutation capability.
-- **User** — end-user self-service only (`/me/*`).
+Everyone has an account page, *My account* (`/me/security`), for their own password, second
+factors, passkeys, sessions, email address and language, and a list of the apps
+they gave access to (`/me/apps`).
 
-An administrator or auditor account cannot use the admin console until it
-holds a second factor (an authenticator app or a passkey) — see
-[Quick start](./quick-start.md#first-run). Signing in still succeeds; only
-the console is refused.
+An account comes into being in one of these ways:
 
-Accounts are created in these ways, each with a fixed starting role:
-
-| Path | Role assigned |
+| How | Its first role |
 |---|---|
-| Setup (`sui-id setup` or the `/setup` wizard) | Admin |
-| Admin console → Users → new user | Admin if "Grant admin privileges" is ticked, otherwise User |
-| First sign-in through an LDAP user source | User |
-| First sign-in through an upstream OIDC provider in `provision_on_first_login` mode | User |
+| Setup: `sui-id setup`, or the `/setup` page | Admin |
+| The console: *People → Users*, by an admin | User, or Admin if *Grant admin privileges* is ticked |
+| First sign-in through an LDAP directory | User |
+| First sign-in through another identity provider set to `provision_on_first_login` | User |
 
-Signing in to a relying party and granting consent creates no account. The
-Auditor role is reached only by an administrator changing an existing
-account's role.
+Only an admin can make somebody an auditor, by changing the role of an account
+that exists. Signing in to an app creates no account.
 
-All three roles have access to `/me/security/*` (password, two-factor
-authentication, passkeys, sessions, verifying their own email address, and
-changing it — RFC 101) and `/me/apps` (review and revoke OAuth consent
-grants). Changing the address needs a confirmation link to the new one; an
-account that already had an address also gets a notice at the old one, so a
-change made on their behalf — by an administrator, from the user's own page
-in the admin console — is still visible to them there.
+### Sign-in flows for applications
 
-### Supported flows
+| Flow | Supported |
+|---|---|
+| Authorization Code with PKCE (S256) | Yes. It is the only way to sign a person in. |
+| Refresh tokens | Yes. A token changes at each use, and using an old one revokes the whole family. |
+| Client Credentials (one server to another, with no person) | No |
+| Implicit, Hybrid, Device | No |
 
-- Authorization Code + PKCE (S256) — the only supported grant type for interactive login.
-- Refresh Token grant (token rotation on every use, theft-detection family revocation).
-- Client Credentials — not supported (no machine-to-machine grant).
-- Implicit / Hybrid / Device Flow — not supported.
+### Also supported
 
-### Supported (as of v0.76.x)
+- **LDAP directories** as a source of users, read-only.
+- **Other OpenID Connect providers** as a way to sign in to sui-id. If the
+  account has a second factor here, it is asked for after the provider's own sign-in.
+- **Dynamic client registration** (RFC 7591), with a token you issue. An app registered this way
+  starts disabled, until an admin enables it.
+- **Prometheus metrics**, off by default.
 
-- LDAP / Active Directory external user source (RFC 005) — read-only bind; shadow
-  rows for sessions and two-factor authentication; local-first cascade with fail-soft.
-- Dynamic client registration — RFC 7591 (RFC 008) — initial-access-token gated;
-  clients start disabled pending admin approval.
-- Federation as upstream OIDC relying party (RFC 004) — "Sign in with X" via any
-  OIDC-compliant provider; `link_only` or `provision_on_first_login` modes; local
-  two-factor authentication enforced post-callback.
-- Prometheus metrics endpoint (RFC 006) — disabled by default; session-cookie or
-  bearer-token auth.
+### Not supported
 
-### Not in scope
-
-- SAML IdP or SP
-- Multi-tenant namespacing (design in RFC 025; no schedule)
+- SAML.
+- Any database other than SQLite. PostgreSQL and MariaDB/MySQL are accepted, and
+  [not built yet](./faq.md#can-i-use-sui-id-with-postgresql).
+- More than one server on one database ([why](./faq.md#can-i-run-multiple-instances)).
+- Use as a library inside another application. A
+  [contract for it](https://github.com/nabbisen/sui-id/blob/main/rfcs/accepted/119-embedding-contract.md)
+  is accepted, and nothing is built or scheduled.
 
 ## Design principles
 
-1. **Accessible by Default** — readable labels, keyboard-first, focus-visible ring,
-   status conveyed by text not colour alone.
-2. **Minimal by Responsibility** — one screen, one task; dangerous operations
-   isolated to a step-up + confirmation flow.
-3. **Safe by Workflow** — failure modes fall to the safe side; audit log records
-   outcomes; secrets never appear in logs.
+1. **Accessible by default.** Readable labels, full use by keyboard, and no
+   meaning carried by colour alone.
+2. **One screen, one task.** Dangerous actions have a page of their own, which
+   says what will happen before it happens.
+3. **Safe when something fails.** A failure refuses rather than allows, the
+   audit log records the outcome, and secrets never appear in logs.

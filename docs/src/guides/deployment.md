@@ -1,18 +1,15 @@
 # Deployment guide
 
-This guide walks an operator from a fresh Linux server to a hardened
-production deployment of sui-id. It opinionates where it can — pick
-the alternative if you have a reason to.
+From a fresh Linux server to a hardened sui-id, in the order you do it. Where
+there is a choice, this guide makes one; take the alternative if you have a
+reason to. For what comes up later, see the [operator's guide](operators.md).
 
-If you are looking for the *reference* for individual configuration
-fields and operational tasks, that's [`operators.md`](operators.md).
-This document is the chronological "what do I run, in what order"
-companion.
+Read [Is sui-id production-ready?](../getting-started/faq.md#is-sui-id-production-ready)
+first.
 
-The example uses Debian 12 / Ubuntu 24.04 syntax; it ports cleanly to
+Commands run as `root`, unless they start with `sudo -u sui-id`. The example uses Debian 12 / Ubuntu 24.04 syntax; it ports cleanly to
 RHEL-family distributions with the obvious substitutions
-(`apt` → `dnf`, `systemctl` shape unchanged, paths under `/etc` and
-`/var/lib` identical).
+(`apt` → `dnf`; the paths and the `systemctl` commands are the same).
 
 ## What you need before you start
 
@@ -42,9 +39,8 @@ Notes:
 - `caddy` gives you HTTPS with automatic certificate renewal in one
   step. If you already run nginx and prefer to keep it that way,
   skip this and follow the nginx variant in §5 below.
-- `libssl3` is a runtime dependency of the WebAuthn path
-  (webauthn-rs links openssl). The `-dev` package is needed only at
-  build time, on a different machine.
+- `libssl3` is needed only by a binary you built yourself. The downloaded
+  one has it inside.
 - `sqlite3` is optional — for inspecting the database during
   troubleshooting. sui-id itself bundles its SQLite library.
 
@@ -76,7 +72,7 @@ toolchain on this host at all):
 
 ```bash
 install -m 0755 -o root -g root sui-id-x86_64-unknown-linux-musl /usr/local/bin/sui-id
-sui-id --version
+sui-id version
 ```
 
 Verify the download **before** this step — the checksum and the
@@ -106,12 +102,11 @@ scp target/release/sui-id deploy@idp.example.com:/tmp/sui-id
 
 # On the deployment host
 install -m 0755 -o root -g root /tmp/sui-id /usr/local/bin/sui-id
-sui-id --version
+sui-id version
 ```
 
-The glibc build's runtime needs `libssl.so.3` from the system; the
-downloaded static binary needs nothing from this list (only the CA
-bundle in §1, for outbound TLS).
+A binary you built needs `libssl.so.3` from the system. The downloaded one
+needs only the CA bundle from §1.
 
 ## 4. Configuration
 
@@ -121,9 +116,8 @@ chown root:sui-id /etc/sui-id/sui-id.toml
 chmod 0640 /etc/sui-id/sui-id.toml
 ```
 
-Edit `/etc/sui-id/sui-id.toml` to match production. The crucial
-fields are below; everything else can be left at the defaults until
-you have a reason to change them.
+Two settings in it need your own values: `issuer`, and `trusted_proxies`, which
+starts empty. The file should then read like this:
 
 ```toml
 [server]
@@ -156,10 +150,14 @@ format = "json"
 filter = "info,sui_id=info,sui_id_core=info,sui_id_store=info"
 ```
 
-There is no separate check command: `sui-id --version` does not read the
-file. The configuration is parsed at startup, and a file that does not parse
-stops the process before it opens the database, with the parse error on
-stderr — under systemd, in the journal (`journalctl -u sui-id`).
+Check it. This reads the file and says what is wrong, if anything is:
+
+```bash
+sudo -u sui-id sui-id config check --config /etc/sui-id/sui-id.toml
+```
+
+The server makes the same check when it starts. Every setting is in the
+[configuration reference](../reference/configuration.md).
 
 ## 5. HTTPS termination
 
@@ -275,12 +273,13 @@ systemctl status sui-id
 
 ### Exit codes
 
-sui-id uses three, and only three:
+sui-id uses these, and no others:
 
 | Code | Meaning |
 |---|---|
 | `0` | Success. |
 | `65` | The database is not one this build can use: its schema is **newer** than this build understands, or its schema version is **unreadable** (or missing from a database that has tables). Nothing was written to it. |
+| `2` | The command line was wrong: an unknown option, or a missing value. |
 | `1` | Everything else. |
 
 A refused pre-migration backup (not enough free space beside the
@@ -294,25 +293,27 @@ the cause is the first line on stderr and in the log. Do not add `1` to
 `Restart=on-failure` restarts a refusing service every two seconds until
 systemd's start limit stops it. The refusal is one line, first and alone on
 stderr (and one `error` event in the log where logging is configured); see
-[Upgrades](#11-upgrades).
+[A database this version cannot use](upgrade.md#a-database-this-version-cannot-use).
 
-The hardening directives here are the standard `systemd-analyze
-security` recommendations for a long-running unprivileged HTTP
-daemon. None of them is required for sui-id to work, but together
-they materially raise the cost of a successful exploit. Run
-`systemd-analyze security sui-id` after enabling to see the
-resulting score.
+### Hardening
+
+The hardening directives in the unit are the usual ones for an unprivileged
+HTTP service. sui-id works without them; together they limit what a successful
+attack could reach. `systemd-analyze security sui-id` shows the result.
+`ReadWritePaths` names the directories made in [step 2](#2-a-dedicated-user). A
+path outside them, for example for backups, has to be added there.
 
 ## 7. Bootstrap the admin
 
-There are two ways to initialize. **Option A is recommended** for
-automated or reproducible deployments.
+Create the first administrator on the command line or in a browser. The command
+line suits scripts.
 
-### Option A — headless CLI
+### Option A: on the command line
 
-Run `sui-id setup` **before** starting the service, or while it is stopped:
+Run `sui-id setup` while the service is stopped:
 
 ```bash
+systemctl stop sui-id
 sudo -u sui-id sui-id setup \
   --config /etc/sui-id/sui-id.toml \
   --admin-username admin \
@@ -320,7 +321,7 @@ sudo -u sui-id sui-id setup \
 ```
 
 A random 24-character password is printed once to stdout. Save it
-immediately. Then start (or restart) the service:
+immediately. Then start the service:
 
 ```bash
 systemctl start sui-id
@@ -344,23 +345,22 @@ with full `sudo` rights has (`sudoers(5)`: `SETENV` is implied for `ALL`);
 otherwise `sudo` refuses with an error rather than silently dropping the
 variable (`sudo(8)`, `--preserve-env=list`).
 
-### Option B — browser wizard
+There is no option that takes the password: other users of the host can read a
+command line, and it stays in the shell's history.
 
-The first start logs a one-time setup token to stderr. Capture it
-from the journal:
+### Option B: in a browser
+
+Until setup is done, every start prints a setup link. Read it from the journal:
 
 ```bash
 journalctl -u sui-id --since "1 minute ago" | grep -A2 "begin setup"
 ```
 
-Open the printed URL (`https://idp.example.com/setup?token=…`) in a browser;
-the token travels in the URL, so there is nothing to paste. Create your
-administrator account. The token is good only until
-the first successful setup; subsequent visits to `/setup` redirect
-to login.
+Open the link (`https://idp.example.com/setup?token=…`) and create your
+administrator account. It works until setup is done. After that, `/setup` leads
+to the sign-in page.
 
-If you missed the token in the journal, restart the service — a new
-token is issued on every startup until setup succeeds:
+If you cannot find it, restart the service, and it prints a new one:
 
 ```bash
 systemctl restart sui-id
@@ -369,18 +369,19 @@ journalctl -u sui-id --since "1 minute ago" | grep -A2 "begin setup"
 
 ## 8. Enable two-factor authentication on the admin account
 
-You just created the only account that can administrate this
-installation. Lock it down:
+The admin console stays closed until this account has a second factor.
 
-1. Sign in.
-2. Go to `My account`.
-3. Either set up TOTP (with an authenticator app) **and** save the
-   recovery codes, or register a passkey, or both.
-4. Sign out and sign back in to confirm the second factor works.
+1. Sign in at `https://idp.example.com/admin/login`. You arrive on your account
+   page.
+2. Set up an authenticator app **and** save the recovery codes, or register a
+   passkey, or both.
+3. Sign out and sign back in, to see that the second factor works.
+4. Open the console, at `/admin`.
 
 If a single device holds your only second factor and the device is
 lost, the recovery codes (or another passkey on a separate device)
-are how you get back in. Plan the recovery story before you need it.
+are how you get back in. Without any of them, you need
+[access to the host](operators/authentication-hardening.md#a-sole-administrator-who-lost-every-factor).
 
 ## 9. Backups
 
@@ -500,15 +501,17 @@ sui-id exposes `/healthz` over HTTP. It returns `200 OK` when the
 process can read the database and `500` otherwise. Wire it into
 whatever you use:
 
-- A systemd watchdog: extend the unit with `WatchdogSec=` and have
-  sui-id restart on stalls. (sui-id does not currently emit
-  watchdog notifications, so this only catches process death, not
-  hangs — same as `Restart=on-failure`.)
 - A Caddy / nginx upstream health probe.
 - A pull-based monitor (`curl -fsS https://idp.example.com/healthz`)
   triggered by Prometheus blackbox exporter, monit, etc.
 
-The audit log lives in the database (`audit_log` table). Useful queries:
+Do not set `WatchdogSec=` in the unit. sui-id sends no watchdog
+notifications, so systemd would treat a healthy server as stalled.
+
+For more, see [Prometheus metrics](operators/monitoring.md) and
+[what to alert on](operators/logging-and-audit.md#security-events).
+
+The audit log is a table in the database, `audit_log`. Useful queries:
 
 ```sql
 -- Recent failed sign-ins.
@@ -532,90 +535,8 @@ parse directly.
 
 ## 11. Upgrades
 
-Test the upgrade on a copy first if you can. The general flow:
-
-```bash
-# Pre-flight: scan the build's dependency tree for known
-# vulnerabilities. This catches advisories published since the
-# upstream release tagged its lockfile.
-cd /path/to/sui-id-source-of-the-new-build
-cargo install --locked cargo-audit
-cargo audit
-
-# Make a fresh backup before doing anything, as the sui-id account --
-# a backup root makes cannot be read by sui-id in the rollback below.
-sudo -u sui-id sui-id backup create --config /etc/sui-id/sui-id.toml \
-              --to /var/backups/sui-id/pre-upgrade-$(date +%Y-%m-%d).tar
-
-# Keep the current binary for a downgrade, then replace it.
-cp -p /usr/local/bin/sui-id /usr/local/bin/sui-id.bak
-install -m 0755 /tmp/new-sui-id /usr/local/bin/sui-id
-
-# Restart. Migrations run automatically on startup.
-systemctl restart sui-id
-journalctl -u sui-id --since "1 minute ago" | grep -i migrat
-systemctl status sui-id
-```
-
-The migration log lines tell you which schema versions ran. If
-something is wrong, restore the pre-upgrade backup and downgrade, **in this
-order**: restore with the new version, then put the old one back.
-
-```bash
-systemctl stop sui-id
-sudo -u sui-id sui-id backup restore --config /etc/sui-id/sui-id.toml \
-              --from /var/backups/sui-id/pre-upgrade-2026-04-15.tar --force
-install -m 0755 /usr/local/bin/sui-id.bak /usr/local/bin/sui-id
-systemctl start sui-id
-```
-
-The order matters if the server crashed. SQLite then leaves its last writes in
-a separate file beside the database. `backup restore` removes that file since
-`0.101.0`; an older version leaves it there, reports success, and the restored
-database is damaged.
-
-`--force` belongs here: the database the upgrade just migrated is still at
-that path, and `restore` otherwise refuses to overwrite a database that is
-already there. Without it, this stops with *"refusing to overwrite existing
-database at … (pass --force to override)"*, exit `1`, and nothing changes.
-
-There is no automatic schema downgrade. If a release introduces a
-schema change you cannot live with, the only path back is the
-pre-upgrade backup. Read the CHANGELOG before upgrading minor
-versions for that reason.
-
-**An older binary now refuses a database a newer one has migrated.** Start
-`sui-id.bak` against the upgraded database, without restoring first, and it
-reads the recorded schema version before it touches the file, writes nothing,
-and exits `65` with one line on stderr:
-
-```text
-sui-id: refusing to run: the database at /var/lib/sui-id/sui-id.sqlite is at schema
-version 44, but this sui-id 0.78.0 understands up to 43 (it was last migrated by
-sui-id 0.79.0). Run sui-id 0.79.0 or newer, or restore the pre-upgrade backup with
-"sui-id backup restore --config <config> --from <backup.tar> --force". Nothing was changed.
-Do not edit or delete the database, and do not run migrations by hand.
-```
-
-(On one line, in practice.) It contains "schema" and "migrat", so the
-`journalctl … | grep -i migrat` above finds it. There is **no override flag**:
-some migrations drop or rebuild columns, so an older binary can fail at run
-time on operations the operator has not tried yet, which is worse than failing
-to start. The two routes forward are the ones the line names. `sui-id backup
-create`, `backup verify` and `backup restore` are unaffected, because none of
-them opens the database through the migration runner; take a backup first if
-you have not.
-
-A schema version that is unreadable, or missing from a database that has tables
-(including a SQLite file that is not a sui-id database at all), is refused the
-same way, with the same exit code and a line that says the version could not be
-trusted and that no migrations were run.
-
-**One binary version per database at a time.** The check is made when a binary
-opens the database. A newer binary that migrates while an older one is *already
-running* is not detected by the older one. Stop the old instance before
-starting the new one against the same database file, and do not run two
-different versions against one database during a cutover.
+Follow the [upgrade guide](upgrade.md). It has the commands for the installation made here, what
+to read before you start, and the way back.
 
 ## 12. Things to verify after deployment
 
@@ -639,19 +560,17 @@ curl -fsSI https://idp.example.com/setup | head -1
 In the browser:
 
 - `https://idp.example.com/admin` should redirect to login.
-- After signing in, the dashboard renders, the user count is 1, and
-  the client count is 0.
-- Register your first relying party from `Clients`. The secret is
-  shown exactly once on the resulting page; store it where the RP
-  needs it before navigating away.
+- After signing in, the dashboard shows one user and no apps.
+- Register your first app under *Applications → Apps*. Its secret is
+  shown only once, on the page that follows; store it where the
+  application needs it before you leave that page.
 
 ## What's next
 
-- [`operators.md`](operators.md) — full reference of configuration
-  fields, the master key handling, GC behaviour, the audit log
-  schema, and routine tasks.
-- [the OIDC API reference](../reference/oidc-api.md) — how a relying
-  party hooks itself into sui-id once you've registered it as a client.
-- [`threat-model.md`](https://github.com/nabbisen/sui-id/blob/main/docs/threat-model.md) — what sui-id defends against
-  (and what it does not). Worth reading before you deploy somewhere
+- [Operator's guide](operators.md): what to do when somebody cannot sign in,
+  and everything else that comes up later.
+- [OIDC API reference](../reference/oidc-api.md): how to connect an
+  application once you have registered it.
+- [Threat model](https://github.com/nabbisen/sui-id/blob/main/docs/threat-model.md): what sui-id defends
+  against and what it does not. Worth reading before you deploy somewhere
   visible to the internet.

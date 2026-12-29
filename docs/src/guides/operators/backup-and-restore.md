@@ -1,19 +1,18 @@
 # Backup and restore
 
-## Backup and restore
-
-A working backup contains three things: a SQLite snapshot of the
+A backup is one file with three things in it: a snapshot of the
 database, a copy of the master key, and a small `MANIFEST.json`
-that records what version produced it. sui-id bundles all three
-into a single tarball:
+that says which version made it. The [deployment guide](../deployment.md#9-backups) shows how to make
+one every night. By hand:
+
+## Making a backup
 
 ```bash
-sui-id backup create --to /var/backups/sui-id-$(date +%F).tar --config /etc/sui-id/sui-id.toml
+sudo -u sui-id sui-id backup create --to /var/backups/sui-id/sui-id-$(date +%F).tar \
+  --config /etc/sui-id/sui-id.toml
 ```
 
-The output file is created with mode `0600`. The SQLite snapshot
-is produced via `VACUUM INTO`, which is safe to run while sui-id
-is serving traffic — no need to stop the daemon for backups.
+Only the account that made the file can read it. The server can keep running meanwhile.
 
 The manifest is human-readable JSON and contains:
 
@@ -45,7 +44,7 @@ sui-id backup create --to /tmp/backup.tar.enc --encrypt \
 Or non-interactively for cron / scripts:
 
 ```bash
-SUI_ID_BACKUP_PASSPHRASE='hunter2-correct-horse' \
+SUI_ID_BACKUP_PASSPHRASE="$(cat /etc/sui-id/backup.pass)" \
   sui-id backup create --to /tmp/backup.tar.enc --encrypt \
                         --config /etc/sui-id/sui-id.toml
 ```
@@ -110,7 +109,7 @@ command, and the service cannot open files that belong to `root`.
 
 ```bash
 # plain backup
-sui-id backup restore --from /var/backups/sui-id-2026-04-25.tar \
+sui-id backup restore --from /var/backups/sui-id/sui-id-2026-04-25.tar \
                        --config /etc/sui-id/sui-id.toml
 
 # encrypted backup
@@ -151,13 +150,12 @@ database file present but a `-wal`/`-shm`/`-journal` left over, is
 refused rather than silently proceeding onto an unrelated log.
 
 Backups produced by sui-id v0.12.x and earlier (no `MANIFEST.json`)
-are still accepted by v0.13+ restore — the manifest checks (format and
+are still accepted — the manifest checks (format and
 schema version, as the manifest itself claims them) are skipped in
 that case, since there is no manifest to claim anything. The database's
 own recorded schema version, the key's own form, the key against the
 database's own sentinel, and the SQLite integrity check are not
-manifest checks and still run. Upgrade-time recommendation: take a
-fresh backup with the new binary, which will write the manifest.
+manifest checks and still run.
 
 ### Migrating to a new host
 

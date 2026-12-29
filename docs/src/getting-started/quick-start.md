@@ -1,5 +1,8 @@
 # Quick start
 
+From nothing to a first sign-in and a first connected app. To look around
+first, without setting anything up, use [dev mode](dev-mode.md).
+
 Pre-1.0, under active development, not yet recommended for production — see
 the [FAQ](faq.md#is-sui-id-production-ready) for what that does and does not
 mean.
@@ -81,22 +84,21 @@ target does not support static position-independent executables yet.
 
 **The one runtime requirement**: the system's CA bundle (`ca-certificates`
 on Debian/Ubuntu, and the equivalent elsewhere). Without it sui-id still
-starts, with one warning, but HIBP breach-checks, SMTP, LDAPS and
-federation sign-in cannot verify TLS until that bundle is installed.
+starts, with one warning, but the password breach check, mail, LDAP and
+sign-in through other providers do not work until that bundle is installed.
 
 ### Build from source
 
-You need Rust 1.95 (MSRV) — newer than most distribution-packaged
-toolchains, so use [`rustup`](https://rustup.rs/) rather than your
-distro's `rustc` — and the build packages `build-essential pkg-config
-libssl-dev` (`libssl.so.3` is also needed at runtime). See the
-[Deployment guide](../guides/deployment.md) for the full package list.
+You need Rust 1.95 or newer. Most distributions package an older one, so use
+[`rustup`](https://rustup.rs/). On Debian and Ubuntu, the build also needs the packages
+`build-essential pkg-config libssl-dev`. A binary built this way uses the system's
+OpenSSL 3 (`libssl.so.3`) when it runs.
 
 ```bash
 cargo install sui-id
 ```
 
-Or build from source:
+Or from a clone of the repository; the binary is then `target/release/sui-id`:
 
 ```bash
 git clone https://github.com/nabbisen/sui-id
@@ -106,130 +108,74 @@ cargo build --release
 
 ## Configure
 
-Generate a starter config:
-
 ```bash
-sui-id config sample > sui-id.toml
+sui-id init
 ```
 
-Edit at minimum:
+This writes `sui-id.toml` in the current directory, ready for a trial on this machine: sui-id
+listens on `127.0.0.1:8801` and answers at `http://127.0.0.1:8801`. The database and the master key
+will be made beside it. You can start with it unchanged.
 
-```toml
-[server]
-listen_addr = "127.0.0.1:8801"
-issuer      = "https://id.example.com"   # must be reachable by clients
-```
-
-Leave `[storage]` alone for now — the sample config's own defaults
-(`./sui-id.sqlite`, `./sui-id.key`, both in the current directory) work as
-they are. The [Deployment guide](../guides/deployment.md) has the system
-paths (`/var/lib/sui-id/…`, `/etc/sui-id/…`) for when you run this as a
-service under a dedicated user who owns them.
+For a real server there is `sui-id init --production`, and the
+[deployment guide](../guides/deployment.md) says what to change in it.
+**Choose the address people will use, `issuer`, before real people sign in:** changing it later breaks every
+passkey and every app's connection.
 
 ## First run
 
 ```bash
-sui-id --config sui-id.toml
+sui-id serve --config sui-id.toml
 ```
 
-On first run sui-id:
+The first start does two things:
 
-1. Creates a 32-byte master key at `key_file` with permissions `0600`.
-   **Back this file up immediately.** Without it, encrypted columns cannot be read.
-2. Prints a one-time **setup token** to stderr.
-3. Waits at the setup wizard (`/setup`).
-
-**Option A — headless CLI (no browser needed):**
-
-Stop the server (Ctrl-C), then run:
-
-```sh
-sui-id setup --config ./sui-id.toml --admin-username admin
-```
-
-A random password is printed once to stdout. Then restart the server.
-
-**Option B — browser wizard:**
-
-Open the setup URL printed to stderr at startup
-(`<issuer>/setup?token=…`). The setup token travels in that URL,
-so there is nothing to type. The wizard then runs in this order:
+1. It creates the master key, `sui-id.key`, readable only by you.
+   **Back this file up now.** Without it, the encrypted parts of the database cannot be read.
+2. It prints a link, `http://127.0.0.1:8801/setup?token=…`. Open it in a browser.
 
 ![The setup wizard's welcome step](../assets/screenshot-setup.png)
 
-1. **Welcome** — a landing page.
-2. **Admin account** — create the first administrator.
-3. **Done** — a link to set up two-factor authentication.
+The setup page asks for one thing: your administrator account. The link works until that is done; if you
+lose it, restart the server and it prints a new one.
 
-The server's default language and its HIBP breach-password check are no
-longer part of the wizard; set them later under *System → General* and
-*Sign-in → Sign-in settings*.
+**Then set up a second factor**, an authenticator app or a passkey. The last setup page leads
+you there. The admin console stays closed to an administrator without one.
 
-After setup (either option), sign in and set up two-factor authentication
-at `/me/security/overview` — the admin console refuses an administrator or
-auditor account with no second factor, so it is not reachable until then.
+**Without a browser**, stop the server and run this instead. It prints a random password, once:
 
-## Try it locally (dev mode)
-
-For rapid local testing, dev mode starts without a setup wizard and seeds
-demo data:
-
-```bash
-sui-id dev
+```sh
+sui-id setup --config sui-id.toml --admin-username admin
 ```
 
-Dev mode:
-- Binds to `127.0.0.1:8801` by default.
-- Seeds an admin (`admin`), two users (`alice`, `bob`) and one OIDC client from
-  hardcoded defaults. No seed file is read automatically; `--seed PATH` is
-  the flag for one. `sui-id dev --help` lists the others: `--bind`, `--db`,
-  `--admin-password` and `--client-secret`.
-- The seeded admin already holds an authenticator app (TOTP) — every
-  admin or auditor account needs a second factor to use the console
-  (`0.100.0`), and dev mode's whole point is a console reachable without
-  clicking through enrolment first. Its secret, and an `otpauth://` URI
-  built from it, print at startup alongside the admin and user passwords.
-  The secret is public, the same as the `admin-admin-admin` default
-  password — never reuse it outside dev mode.
-- Disables `cookie_secure` and HIBP checking. Account lockout stays active.
-- Shows a **yellow banner** on every admin page as a reminder.
+Start the server again, sign in at `/admin/login`, and set up the second factor.
 
-**Never use `--dev` in production.**
-
-## OIDC endpoints
-
-| Endpoint | URL |
-|---|---|
-| Discovery | `/.well-known/openid-configuration` |
-| JWKS | `/.well-known/jwks.json` |
-| Authorization | `/oauth2/authorize` |
-| Token | `/oauth2/token` |
-| Userinfo | `/oauth2/userinfo` |
-| Revocation | `/oauth2/revoke` |
-| Introspection | `/oauth2/introspect` |
-| End session | `/oauth2/logout` |
-
-For full integration details see the [OIDC API reference](../reference/oidc-api.md).
+The server's language is under *System → General*, and the check of new passwords against
+known breaches under *Sign-in → Sign-in settings*.
 
 ## Register your first client
 
-A running server is not yet a connected application. Register one client so
-you have something to point your app at.
+A running server is not yet a connected application. An application you connect is
+an **app** in the console, and a *client* in the OpenID Connect documents.
 
-1. Sign in to the admin console (`/admin`) and go to **Apps**.
-2. Choose **Add an app**, fill in an application name and at least one
-   redirect URI (`https://...`, or `http://localhost:<port>/...` for local
-   development). Check **Confidential client** if your app is a server that
-   can hold a secret; leave it unchecked for a browser-only or native app.
-3. Click **Register**.
+1. Open the admin console (`/admin`) and go to *Applications → Apps*.
+2. Choose **Add an app**. Give it a name and at least one redirect URI: `https://…`, or
+   `http://localhost:<port>/…` while you develop.
+3. Leave **Confidential client** ticked if the application runs on a server that can keep a secret. Untick
+   it for an application that runs in a browser or on somebody's device. This cannot be changed later.
+4. Choose **Register**.
 
-sui-id shows the new client's **Client ID** and, for a confidential client,
-a **client secret** — shown only once. Save both now; the secret cannot be
-retrieved later, only reissued.
+The next page shows the **client ID** and, for a confidential app, the **client
+secret**. The secret is shown only this once. If you lose it, you can make a new one.
 
-Your application needs four values to connect: the **issuer** (`issuer` in
-your config), the **Client ID**, the **client secret** (confidential clients
-only), and the **redirect URI** you just registered. Point your OIDC client
-library at the issuer for discovery, and see the
-[OIDC API reference](../reference/oidc-api.md) for the rest — allowed
-scopes, dynamic registration, and completing the authorization code flow.
+Your application needs four values: the **issuer** (`issuer` in
+`sui-id.toml`), the **client ID**, the **client secret** if there is one, and the **redirect
+URI** you registered. Most OIDC libraries find the rest themselves, from
+`<issuer>/.well-known/openid-configuration`. The
+[OIDC API reference](../reference/oidc-api.md) has every endpoint, and the checks your
+application must make.
+
+## Next
+
+- [Deployment guide](../guides/deployment.md): a real server, with HTTPS, backups and a service.
+- [Operator's guide](../guides/operators.md): what to do when somebody cannot sign in, and everything
+  else that comes up later.

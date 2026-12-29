@@ -7,9 +7,8 @@ the adoption roadmap (§9 below).*
 
 *This is a **historical audit record**: it describes the state of
 the codebase at v0.63.1. Resolution notes (marked **✅ Fixed**) are
-added in-place as each gap is closed. Readers who only need the
-current security posture should start at §9 (roadmap) and follow
-the resolved-RFC links.*
+added in-place as each gap is closed. For what is true today, read
+the [threat model](threat-model.md).*
 
 ---
 
@@ -59,7 +58,7 @@ substantive release would defeat review.
 
 ---
 
-## 2. Current security-critical modules
+## 2. Security-critical modules at v0.63.1
 
 | Concern | Module(s) |
 |---|---|
@@ -74,7 +73,7 @@ substantive release would defeat review.
 | Audit log | `repos/audit.rs` (SHA-256 hash chain) |
 | Typed identifiers | `sui-id-shared/src/ids.rs` (UUID newtypes via macro) |
 
-## 3. Current lifecycle models
+## 3. Lifecycle models at v0.63.1
 
 **Authorization code.** Stored by SHA-256 hash (plaintext never
 persisted). `auth_codes::consume` runs a transaction:

@@ -63,7 +63,7 @@ Run `cargo test -p sui-id-i18n` to verify.
    Ko,
    ```
 
-4. **Wire the six match arms** — `tag()`, `native_name()`, `strings()`,
+4. **Add the locale to every `match`** — `tag()`, `native_name()`, `strings()`,
    `formatters()`, `direction()`, and `parse()`:
 
    ```rust
@@ -91,9 +91,9 @@ Run `cargo test -p sui-id-i18n` to verify.
 6. **Run `cargo check -p sui-id-i18n`** — the compiler will list every
    missing field.
 
-7. **Add the locale to the language picker** in
-   `crates/sui-id-web/src/pages/me_security/language.rs` (radio button)
-   and any server-settings select that lists supported locales.
+7. **Add the locale to the lists people choose from**:
+   `crates/sui-id-web/src/pages/me_security/language.rs`, and every other list
+   under `crates/sui-id-web/src/pages/` that names the languages.
 
 ## Translation guidelines
 

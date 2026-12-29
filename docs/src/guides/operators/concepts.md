@@ -1,84 +1,71 @@
-# Roles and the single-realm model
+# Roles, people and apps
 
 ## Roles
 
-sui-id has three human roles:
-
-| Role | Admin UI | Mutations | Self-service (`/me/*`) |
-|---|---|---|---|
-| **admin** | Full read + write | Yes | Yes |
-| **auditor** | Full read | No — every POST/DELETE returns 403 | Yes |
-| **user** | None | — | Yes |
-
-Admins change a user's role from the user-detail page ("Access role"
-section). The last admin account cannot be demoted — the role-change
-form refuses and shows an error.
-
-An **auditor** sees users, clients, audit log, signing keys, and
-settings in read-only form. All mutation controls (Add User, Edit,
-Delete, Disable, Rotate, Save) are hidden. Auditors authenticate via
-the same login flow as admins; they have their own `/me/*` self-service
-pages.
-
-
-
-
-This is a *reference* for the operational surface of sui-id —
-configuration fields, the master key, the audit log, GC, and routine
-tasks.
-
-If you are setting sui-id up for the first time, read
-[deployment.md](../deployment.md) first; that guide walks the
-chronological "what do I run, in what order" path from a fresh
-server to a working production install.
-
-If you are looking for how to point an application at sui-id, see
-[the OIDC API reference](../../reference/oidc-api.md).
-
-## User–client relationship and the single-realm model
-
-sui-id is a **single-realm IdP**: all users live in one namespace and all
-clients share that namespace. There is no per-client user allowlist. When a
-user authenticates with any client, they authenticate as themselves in the
-one shared realm.
-
-### What `allowed_scopes` controls
-
-`allowed_scopes` is a space-separated list of OAuth scopes a client is
-permitted to *request*. It does **not** restrict which users can authenticate
-with a given client (all users can authenticate with any client by design).
-
-| Scope | Claims returned | Typical use |
+| Role | Admin console | Own account page |
 |---|---|---|
-| `openid` | `sub`, `iss`, `aud`, `exp`, `iat` | Required for OIDC |
-| `profile` | `name`, `preferred_username`, `locale` | User display name |
-| `email` | `email`, `email_verified` | Email address |
-| `offline_access` | (enables refresh tokens) | Long-lived access |
+| **Admin** | Reads and changes everything | Yes |
+| **Auditor** | Reads the same pages. Every change is refused, and its button is not shown | Yes |
+| **User** | None | Yes |
 
-**New clients** default to `openid profile email`. Clients upgraded from
-before v0.29.12 with an empty `allowed_scopes` retain "permit any" legacy
-behaviour — review and restrict those clients. Such an app's edit page
-says so above its scopes, and starts its boxes from the new-app default:
-saving it sets exactly what is ticked.
+An admin changes somebody's role on that person's own page, under *Access
+role*. The last admin cannot be demoted.
 
-### Common error: "scope X is not permitted for this client"
+An admin or an auditor needs a second factor to use the console. Until they
+have one, every console page sends them to their account page to set it up.
 
-In the console, open **Applications → Apps**, select the app, and tick the
-scope, or add it under *Additional scopes* if it is your own API's. The
-error description includes the app's name and its current allowed list to
-make this easy to find.
+## Everybody can use every app
+
+All people and all apps share one realm. There is no list of who may
+use which app: anyone with an active account can sign in to any
+enabled app. If only some people may use an application, that application has to
+decide it, from the `sub` claim that identifies the person.
+
+Separate namespaces for each customer are accepted as
+[RFC 025](https://github.com/nabbisen/sui-id/blob/main/rfcs/accepted/025-multi-tenant-expansion.md),
+and not built.
+
+## What an app may ask for
+
+An app's **allowed scopes** limit what it can request. They do not limit who can
+sign in to it.
+
+| Scope | What the app gets | Starts ticked on a new app |
+|---|---|---|
+| `openid` | The sign-in itself, and the person's identifier (`sub`) | Always included |
+| `profile` | `name`, `preferred_username` | Yes |
+| `email` | `email`, `email_verified` | Yes |
+| `offline_access` | Nothing more, for an app made in the console: it gets a refresh token either way. An app that [registers itself](#dynamic-client-registration) needs this scope to get one | No |
+
+For your own API's scopes, use *Additional scopes*.
+
+A scope that is not in the list is refused with `invalid_scope`: *"scope X is not
+permitted for this client"*, with the app's name and its present list. To
+allow it, open *Applications → Apps*, choose the app, and edit it. A change applies at once, to
+the next sign-in and to the next refresh of a token.
 
 ### How a redirect URI is matched
 
 A sign-in request's `redirect_uri` must match one you registered for that
-client, **exactly** — scheme, host, path, query string and the absence of a
-fragment all compared as written. The one exception: a **public** client's
-own loopback redirect (`http://localhost`, `127.0.0.1` or `::1`) may use a
-different **port** each time, since native apps often pick an ephemeral one
-(RFC 8252). A **confidential** client gets no such exception, even on
-loopback.
+app **exactly**: scheme, host, path and query string are compared as
+written, and a fragment is refused. There is one exception. A **public** app's own loopback
+redirect (`http://localhost`, `127.0.0.1` or `::1`) may use a different **port**
+each time, since native apps often pick one at the start (RFC 8252). A
+**confidential** app gets no such exception, even on loopback.
 
-For multi-tenant isolation (separate user namespaces per customer) see
-RFC 025, which is the planned expansion path.
+## Dynamic client registration
 
----
+Instead of filling in the form yourself, you can let somebody else register their app
+through `POST /oauth2/register` (RFC 7591). They need a token that you issue:
+
+```sh
+sui-id admin registration-token issue --config /etc/sui-id/sui-id.toml \
+  --max-uses 1 --note "Acme Corp onboarding"
+```
+
+**An app registered this way starts disabled.** Nobody can sign in to it until
+an admin has looked at it and enabled it, under *Applications → Apps*.
+
+`sui-id admin registration-token list` shows the tokens you issued, and
+`sui-id admin registration-token revoke` ends one. The request and the answer are in the
+[OIDC API reference](../../reference/oidc-api.md#dynamic-client-registration-rfc-7591).

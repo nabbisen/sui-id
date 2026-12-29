@@ -1,9 +1,10 @@
-# Reverse proxying, security headers and CORS
+# Reverse proxy, security headers and CORS
 
 ## Reverse proxying
 
 sui-id binds plain HTTP and is intended to sit behind a reverse proxy that
-terminates TLS. A minimal nginx fragment:
+terminates TLS. The [deployment guide](../deployment.md#5-https-termination) has
+complete examples for Caddy and nginx. A minimal nginx fragment:
 
 ```nginx
 server {
@@ -37,13 +38,13 @@ program's defended posture, not policy you should tune.
 | `X-Frame-Options` | `DENY` | Belt-and-braces alongside `frame-ancestors` for older browsers. |
 | `X-Content-Type-Options` | `nosniff` | Stops MIME-sniffing. |
 | `Referrer-Policy` | `strict-origin-when-cross-origin` | Outbound navigation leaks only the origin, never the path/query. |
-| `Permissions-Policy` | camera/geolocation/microphone/payment/USB all denied | Disables browser feature APIs sui-id has no use for. |
+| `Permissions-Policy` | accelerometer, camera, geolocation, gyroscope, magnetometer, microphone, payment and USB all denied | Disables browser feature APIs sui-id has no use for. |
 | `Strict-Transport-Security` | `max-age=63072000; includeSubDomains` | **Only when `cookie_secure = true`**. Two years, no `preload` (operators opt in to preload separately if they want it). |
 
 `form-action 'self'` stays on purpose. Forms whose next step is an
 application end on a page that continues by itself, because browsers
 apply `form-action` to the redirects after a form, rather than
-widening the directive (RFC 153).
+widening the directive.
 
 If your reverse proxy adds these headers too, sui-id's middleware
 will *not* overwrite anything the inner handler already set, but a
@@ -52,12 +53,9 @@ provided the proxy's policy is at least as strict.
 
 ### CSP and the static scripts
 
-The CSP allows `script-src 'self'` so the four hand-written scripts under
-`/static/` load: `theme-init.js`, `copy.js`, `webauthn.js` and
-`step-up-webauthn.js`. There are no inline scripts and no remote scripts. If you
-deploy a custom admin theme that injects external scripts, you'll
-need to relax the policy in your proxy — sui-id itself does not
-support this.
+sui-id's own pages load a few small scripts from `/static/`, for things such as
+passkeys, copy buttons and the theme. There are no inline scripts, and none from
+other servers, so `script-src 'self'` is enough.
 
 ## CORS
 

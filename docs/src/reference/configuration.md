@@ -11,16 +11,16 @@ sui-id config sample
 
 The output expresses every default so it can be edited in place.
 
-> **Two settings live outside the TOML file** because they are secrets that
-> must not appear in plaintext config:
->
-> | Variable | Purpose |
-> |---|---|
-> | `SUI_ID_MASTER_KEY` | Base64-encoded 32-byte master encryption key. Overrides `[storage].key_file`. On first start, if neither is present, a key is generated and written to `key_file`. |
-> | `SUI_ID_SETUP_TOKEN` | Override the one-time setup token printed to stderr on first start. Optional; useful for scripted provisioning. |
-> | `SUI_ID_BACKUP_PASSPHRASE` | Passphrase for `sui-id backup create` and `sui-id backup restore`. When set, the CLI reads it instead of prompting interactively. |
+Check a file with `sui-id config check --config sui-id.toml`. sui-id makes the same check when it
+starts, and does not start with an unknown section, an unknown key or a wrong value. Changes take effect
+at the next start.
 
----
+Three things are not in this file:
+
+- **secrets**, which come from [environment variables](#environment-variables);
+- **settings you change in the console**: session limits, password rules, mail, the
+  server's language;
+- **[rate limits](#rate-limits)**, which are fixed.
 
 ## `[server]`
 
@@ -39,6 +39,9 @@ Controls the listening address and the public OIDC identity.
 Each entry in `trusted_proxies` must be a valid CIDR block.
 Startup fails with a clear error if either constraint is violated.
 
+**`trusted_proxies`.** List your proxy's own address and nothing wider, for example `["127.0.0.1/32"]` for a proxy
+on the same host. Everybody in the range can pretend to be any client.
+
 ---
 
 ## `[storage]`
@@ -50,9 +53,9 @@ File paths for the database and the master encryption key.
 | `db_path` | path | **yes** | — | Path to the SQLite database file. Created on first start if it does not exist. Relative paths are resolved from the working directory. |
 | `key_file` | path | **yes** | — | Path to a file holding the base64-encoded 32-byte master key. On first start, if the file does not exist and `SUI_ID_MASTER_KEY` is unset, a key is generated and written here with permissions `0600`. Back this file up separately from the database — without it all encrypted columns are permanently unreadable. |
 
-> **Backup.** A complete backup is two files: `db_path` + `key_file`.
-> The built-in `sui-id backup create` command creates an encrypted archive of
-> both. See the [operators reference](../guides/operators.md).
+> **Backup.** `sui-id backup create` puts both into one file, and `--encrypt`
+> protects it with a passphrase. Do not copy the files yourself while sui-id
+> runs. See [Backup and restore](../guides/operators/backup-and-restore.md).
 
 ---
 
@@ -87,8 +90,7 @@ Logging configuration via the [`tracing`](https://docs.rs/tracing) crate.
 
 ## `[security]`
 
-Security-policy knobs. Future settings (rate-limit thresholds,
-password-complexity parameters) will be added here.
+How long an account is locked after wrong passwords. The other security settings are in the console.
 
 | Field | Type | Required | Default | Valid values | Description |
 |---|---|---|---|---|---|
@@ -96,25 +98,24 @@ password-complexity parameters) will be added here.
 
 > **Session policy** (idle timeout, concurrent session cap) is configured
 > in the admin console under **Security → Sessions and lockout**, not in this
-> file. The TOML governs sign-in policy; the admin console governs session
-> policy — see
-> [Guides → Operators reference → Session policy](../guides/operators/session-policy.md).
+> file. See [Session policy](../guides/operators/session-policy.md).
 
 ---
 
 ## Rate limits
 
-The limits are fixed in the code and cannot be configured. Each counts requests in a fixed 60-second window
-(`crates/sui-id/src/runtime/ratelimit.rs`). Past a limit, the request is refused with `429 Too Many Requests` and a
+The limits are fixed and cannot be configured. Each counts requests in a fixed 60-second window. Past a limit, the request is refused with `429 Too Many Requests` and a
 `Retry-After` header.
 
 | What | Limit, per 60 seconds | Counted per |
 |---|---|---|
-| Sign-in: the password, the second-factor code, the passkey, and the password change on *My security*, counted together | 10 | client address |
+| Sign-in: the password, the second-factor code, the passkey, and the password change on *My account*, counted together | 10 | client address |
 | Step-up: re-authenticating before a sensitive action | 10 | client address |
 | The token endpoint (`/oauth2/token`) | 60 | client address |
 | The setup wizard | 20 | client address |
 | *Forgot password* | 5 | client address |
+| Asking for a link to verify an email address | 5 | client address |
+| Asking to change an email address | 5 | client address |
 | Introspection and revocation (`/oauth2/introspect`, `/oauth2/revoke`) | 300 | client address |
 | Introspection and revocation, again | 600 | the `client_id` the request claims |
 | Client registration (`/oauth2/register`) | 10 | client address |
@@ -131,20 +132,17 @@ The counters are kept in the process's memory. A restart clears them.
 | Variable | Required | Description |
 |---|---|---|
 | `SUI_ID_MASTER_KEY` | No (but recommended for containers) | Base64-encoded 32-byte master key. Overrides `[storage].key_file` when set. Preferred for container deployments where secrets are injected via environment. |
-| `SUI_ID_SETUP_TOKEN` | No | Override the one-time setup token printed to stderr on first start. Set it before starting sui-id to use a known value in scripted provisioning. |
-| `SUI_ID_BACKUP_PASSPHRASE` | No | Passphrase for `sui-id backup create` and `sui-id backup restore`. When set, skips the interactive passphrase prompt. |
+| `SUI_ID_ADMIN_PASSWORD` | No | The first administrator's password, for `sui-id setup`. Without it, a random one is made and printed once. |
+| `SUI_ID_BACKUP_PASSPHRASE` | No | Passphrase for encrypted backups: `sui-id backup create`, `verify` and `restore`. When set, there is no prompt. |
+| The names you choose | For a source or provider that needs a secret | The secret itself. `bind_password_env` and `client_secret_env` below hold the variable's **name**. |
 
 ---
 
 ## The command line
 
-`--config <path>` (default `./sui-id.toml`) and `--no-backup` (RFC 142 stage
-5: skip the automatic pre-migration snapshot) are global — valid before or
-after any command. Everything else — every command, its own options, the
-environment variables it reads, and a worked example — is the
-[CLI reference](cli.md), generated from the binary's own command registry so
-it cannot drift from what the binary actually accepts. Run `sui-id help` for
-the one-screen map, or `sui-id help COMMAND` for one command's full detail.
+`--config <path>` (default `./sui-id.toml`) works with every command. So does `--no-backup`, which skips the
+[snapshot before a migration](../guides/upgrade.md#the-pre-migration-snapshot). `sui-id help` lists the commands,
+and the [CLI reference](cli.md) has each one.
 
 ---
 
@@ -172,12 +170,12 @@ All other sections use defaults.
 listen_addr     = "127.0.0.1:8801"
 issuer          = "https://id.example.com"
 cookie_secure   = true                     # Required behind HTTPS.
-trusted_proxies = ["10.0.0.0/8"]          # Adjust to your proxy subnet.
+trusted_proxies = ["127.0.0.1/32"]         # Your proxy's address, and nothing wider.
 
 [storage]
 db_path  = "/var/lib/sui-id/sui-id.sqlite"
-key_file = "/etc/sui-id/sui-id.key"        # Back up separately from the DB.
-# Alternatively: export SUI_ID_MASTER_KEY=<base64> and omit key_file.
+key_file = "/var/lib/sui-id/sui-id.key"    # Without this file, the secrets cannot be read.
+# SUI_ID_MASTER_KEY=<base64> in the environment wins over key_file.
 
 [tokens]
 access_lifetime_secs  = 900    # 15 min — default; limits stolen-token blast radius.
@@ -193,9 +191,6 @@ file       = "/var/log/sui-id" # A new file each day, in addition to journald.
 [security]
 max_lockout = "24h"            # Default; suits most deployments.
 ```
-
----
-
 
 ---
 
@@ -247,19 +242,14 @@ providers for federated sign-in (the "Sign in with X" flow).
 | `client_id` | string | **yes** | — | OAuth 2.0 client ID registered at the upstream. |
 | `client_secret_env` | string | no | `""` | Name of the environment variable holding the client secret. Omit or set empty for public clients (no secret). Never put the secret inline. |
 | `scopes` | string | no | `"openid email"` | Space-separated scopes to request from the upstream. |
-| `provision_mode` | string | no | `"link_only"` | `"link_only"` — an upstream identity with no existing link is refused, shown the login page's generic "account link required" message; **this release has no self-service linking**, so an administrator must create the `federation_link` row directly before that user's first sign-in can succeed (a later design may restore self-service, with fresh local authentication, a local second factor, CSRF, a single-use durable intent, and explicit approval — no date is set). `"provision_on_first_login"` — a password-less local account is created, **enabled**, on first sign-in, for anyone the upstream vouches for with a verified email (`email_verified = true`). **With a public provider such as Google, that is open sign-up: anyone with an account there gets an account here**, and sui-id cannot limit it to one email domain. Choose it when that is what you want, or when the upstream's accounts are all yours (for example a single-tenant Microsoft Entra issuer) — see the [operator guide](../guides/operators/external-identity.md#federated-sign-in-upstream-oidc). |
-| `enabled` | bool | no | `false` | **No longer has any effect** (RFC 096-B2). Enabling a provider is an administrator's own action, at **Federation providers** in the admin console (`/admin/federation-providers`); the key is still accepted, and a block that sets it true logs one warning per boot saying so. |
+| `provision_mode` | string | no | `"link_only"` | `"link_only"` — somebody whose account here is not linked to the provider is refused. **There is no page for making a link**: you would have to add the `federation_link` row to the database yourself. `"provision_on_first_login"` — a password-less local account is created, **enabled**, on first sign-in, for anyone the upstream vouches for with a verified email (`email_verified = true`). **With a public provider such as Google, that is open sign-up: anyone with an account there gets an account here**, and sui-id cannot limit it to one email domain. Choose it when that is what you want, or when the upstream's accounts are all yours (for example a single-tenant Microsoft Entra issuer) — see the [operator guide](../guides/operators/external-identity.md#federated-sign-in-upstream-oidc). |
+| `enabled` | bool | no | `false` | **Has no effect.** You enable a provider in the console. The key is still accepted, and setting it true logs a warning at each start. |
 | `allowed_origins` | array of strings | no | `[]` | Canonical HTTPS origins (scheme, host, and port) this provider's discovery document may name for `authorization_endpoint`, `token_endpoint`, `userinfo_endpoint` and `jwks_uri`. Empty means the issuer's own origin alone. If you set this, list every origin you want allowed, and **include the issuer's own origin**. Write each origin exactly in canonical form: lowercase host, no path or trailing `/`, and no `:443` (`https://accounts.google.com`, not `https://Accounts.google.com/`). At most 8 entries, no duplicates. Startup refuses any other value. |
 | `id_token_algs` | array of strings | no | `["RS256"]` | The ID-token signature algorithms this provider is trusted to use: one to four of `RS256`, `PS256`, `ES256` and `EdDSA`. `none` and the `HS*` family are refused at startup. Recorded when the provider is first created; see below. |
 
-> **Security note.** Every provider is created disabled, and stays
-> disabled, regardless of what this file's `enabled` key says — RFC
-> 096-B2 makes enabling a provider an administrator's own action, at
-> **Federation providers** in the admin console (`/admin/federation-providers`).
-> **A user created by `provision_on_first_login` is enabled at once**: anyone
-> the upstream vouches for is signed in on their first visit. (Until
-> 0.90.0 this note said such a user was created disabled. That was never
-> true.)
+> **A new provider starts disabled.** An administrator enables it, under
+> *Sign-in → Federation providers* in the console. A user made by
+> `provision_on_first_login` is enabled at once.
 
 > **`email` and `email_verified` must be in the ID token.** sui-id never
 > calls the upstream's userinfo endpoint (RFC 096) — only claims present
@@ -290,12 +280,6 @@ providers for federated sign-in (the "Sign in with X" flow).
 > disables it (keeping its existing federation links) rather than
 > deleting anything. Restoring the block keeps it disabled until it is
 > checked and re-enabled.
->
-> `enabled` is never read into the stored provider at all, at creation or
-> on any later boot — RFC 096-B2 made enabling a provider an
-> administrator's own action, at **Federation providers** in the admin
-> console (`/admin/federation-providers`). A block that still sets it logs one
-> warning per boot saying the key no longer enables anything.
 
 ```toml
 [[federation_providers]]
@@ -370,6 +354,6 @@ metrics_listen_addr = "127.0.0.1:9091"   # Only reachable from localhost / monit
 
 - [Deployment guide](../guides/deployment.md) — reverse-proxy configuration,
   systemd unit, `trusted_proxies` guidance.
-- [Operators reference](../guides/operators.md) — backup procedures, session
-  policy, HIBP setup, key rotation, role management.
+- [Operator's guide](../guides/operators.md) — the settings in the console, and
+  the tasks that come up later.
 - [Upgrade guide](../guides/upgrade.md) — version-specific migration notes.

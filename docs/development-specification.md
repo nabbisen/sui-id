@@ -23,8 +23,8 @@ that held one now names where the authoritative copy lives.*
 > administrator write on clients and signing keys, federation-provider
 > creation and allowed-origins updates, the MFA and session writes, consent,
 > the registration token, and first-run setup (which now commits as one
-> transaction) onto `db.class_a`; and §7 points at a threat model that does
-> not exist yet — RFC 097 owns it and is blocked on RFC 096-B completing.
+> transaction) onto `db.class_a`; and the threat model that §7 points at is still being
+> brought up to date, by RFC 097.
 > Everything else is unverified against v0.87.0 rather than known wrong.
 > **Re-synthesis is scheduled, not forgotten.**
 
@@ -336,7 +336,8 @@ The principle is that a reader should be able to guess where something
 lives from what it does.
 
 The tree itself is authoritative and is not transcribed here: `rfcs/`'s
-layout is RFC 000, the repository layout is `README.md` §Project layout,
+layout is RFC 000, the repository layout is
+[Local development](src/contributing/local-dev.md#project-layout),
 and the CLI surface is `sui-id --help`. The v3 transcript of this tree had
 drifted in every one of those three directions.
 
@@ -347,7 +348,7 @@ drifted in every one of those three directions.
 | **`sui-id`** | Executable. `main.rs`, axum bootstrap, router, asset embedding, config load, the CLI subcommands (`sui-id --help`), `--dev` mode (`src/runtime/dev_mode.rs`), HTTP handlers (`src/http/handlers/`). Static JS lives in `crates/sui-id/static/`. |
 | **`sui-id-core`** | Use-case layer free of handler/HTTP concerns. Authn/authz, OIDC code/token/discovery/JWKS/introspection/revocation, password hashing, JWT signing, MFA (TOTP + WebAuthn + recovery codes), session lifecycle (idle timeout, concurrent-session cap), lockout, step-up, mail dispatch, HIBP client, master-key rotation, domain error types. |
 | **`sui-id-store`** | SQLite persistence, migrations, column-level encryption, repository implementations, audit-log persistence (SHA-256 hash chain). |
-| **`sui-id-web`** | Leptos SSR. Admin / setup / settings / self-service UIs, design tokens (`tokens.rs`), component CSS (`components.rs`), layout shells (`layout.rs`), per-screen render functions (`pages/`). |
+| **`sui-id-web`** | Leptos SSR. Admin / setup / settings / self-service UIs, design tokens (`tokens.rs`), component CSS (`components/`), layout shells (`layout.rs`), per-screen render functions (`pages/`). |
 | **`sui-id-i18n`** | `Locale` enum + `Strings` struct, per-locale files under `locale/`, Accept-Language negotiation. Which locales are selectable is `Locale::ALL`; §11.10 states the promotion rule. |
 | **`sui-id-shared`** | Cross-crate DTOs, typed UUID IDs (`UserId`, `ClientId`, `SessionId`, …), `AuthMethod` enum. |
 
@@ -379,10 +380,10 @@ drifted in every one of those three directions.
 - Loss of the master key is unrecoverable; this is stated
   explicitly to operators.
 - Backup guidance covers both the DB and the key.
-- A CLI rotates the master key (`sui-id admin rotate-key`): offline
+- A CLI rotates the master key (`sui-id admin master-key rotate`): offline
   flow, all encrypted columns re-sealed under the new key, old key
-  file renamed to `<original>.bak.<timestamp>`. SQLite transaction
-  rolls back partial states on failure.
+  kept at `<key_file>.pre-rotation` until the operator settles it. A failure
+  at any point changes nothing, or is finished or undone at the next start.
 
 ---
 
@@ -582,17 +583,15 @@ arm.
 
 ### 11.13 Dev mode
 
-- `--dev` skips the setup wizard entirely.
+- `sui-id dev` skips the setup wizard entirely.
 - Uses an in-memory SQLite database with an ephemeral master key.
 - Hard-coded seed: admin / alice / bob with human-recognisable
   passwords; one test OIDC client.
-- Optional hybrid seed: a TOML at `--dev-seed PATH` is meant to override
-  the hard-coded defaults, and CLI flags (e.g. `--dev-admin-password`) the
-  TOML. **Today every value-taking `--dev-*` flag is rejected at startup**,
-  so dev mode runs on the hard-coded seed only.
+- Optional hybrid seed: a TOML at `--seed PATH` overrides
+  the hard-coded defaults, and CLI flags (e.g. `--admin-password`) the
+  TOML.
 - Default bind is `127.0.0.1`; non-loopback binds require typing
-  `yes` on stdin to confirm (unreachable today, since `--dev-bind` is one of
-  the rejected flags).
+  `yes` on stdin to confirm.
 - Startup banner prints "DEV MODE" plus all plaintext credentials
   to stderr.
 - **Cryptographic invariants stay identical to production**: PKCE
@@ -602,8 +601,8 @@ arm.
   `hibp_mode = off`, and a password minimum of 8 characters instead of 12.
   Account lockout stays active. The browser banner makes dev-mode obvious to
   anyone glancing at the page (RFC 032).
-- The mechanics — seed file schema, flags, bind prompt — are the operator
-  guide's (`docs/src/guides/operators.md`, *Dev mode for local testing*).
+- The mechanics — seed file schema, flags, bind prompt — are in
+  [Dev mode](src/getting-started/dev-mode.md).
 
 ### 11.14 Backup / restore
 
@@ -817,10 +816,10 @@ a CSP-safe external script) applies the operator's choice from
 `prefers-color-scheme`. `::selection` uses `--accent-default` plus
 `--fg-on-accent` for unambiguous visibility (v0.48.2 fix).
 
-**Components** (`components.rs`, ~1000 LOC):
+**Components** (`components/`):
 
-A single hand-curated stylesheet plus one rendered component
-(`status_badge`). Component families: app chrome
+Hand-curated stylesheets, one file for each family, plus a few
+rendered components. Component families: app chrome
 (`.app-header`, `.app-nav`, `.app-main`, `.app-footer`), auth
 (`.auth-card`), cards, forms, tables, buttons, banners, badges,
 layout primitives (`.stack`, `.row`, `.grid-cards`),

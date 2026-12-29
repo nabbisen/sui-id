@@ -5,10 +5,6 @@ crates. It exists for the maintainers' benefit; users do not need it.
 
 ## Crate dependency graph
 
-*Corrected 2026-08-26. The previous graph omitted `sui-id-i18n` entirely and
-showed `sui-id-web` depending on `sui-id`, which is backwards. Derived below
-from the `[dependencies]` sections directly.*
-
 | Crate | Internal dependencies |
 |---|---|
 | `sui-id-shared` | *none* |
@@ -155,14 +151,6 @@ follow by hand if the fallback is ever needed.
 Publish strictly bottom-up. Each `cargo publish` step both uploads the
 crate *and* updates the local crates.io index, so the next step can find
 its dependency.
-
-> **Corrected 2026-08-26.** This list previously had five steps and omitted
-> `sui-id-i18n`, which `sui-id-core` and `sui-id-web` both depend on and which
-> is published on crates.io. Following it literally **would have** published
-> `sui-id-shared`, then failed at `sui-id-core`, leaving a partial release on
-> the registry that can only be yanked, not withdrawn. Caught during the 0.77.0
-> release, before anything was published. It also described `sui-id-web` as
-> depending only on `sui-id-shared`.
 
 ```bash
 # 1. Foundation: shared types (no internal deps)

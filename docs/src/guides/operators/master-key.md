@@ -1,9 +1,7 @@
 # The master key
 
-## The master key
-
-The master key is a 32-byte secret used to encrypt sensitive columns. sui-id
-resolves it in this order:
+The master key is a 32-byte secret that seals the secrets in the database. sui-id
+looks for it in this order:
 
 1. `SUI_ID_MASTER_KEY` environment variable, base64-encoded.
 2. The `key_file` path from config.
@@ -14,6 +12,9 @@ resolves it in this order:
 **The key is not stored in the SQLite file.** This is the whole point of the
 arrangement: an attacker who gets only the database file cannot decrypt
 refresh tokens or signing-key material.
+
+**There is no page for it in the setup or in the console**, on purpose: the server needs the key before
+it can show any page.
 
 **Back the key up.** Without it, the encrypted columns are unrecoverable.
 Keep at least one offline copy in your normal secrets store. Treat it the
@@ -35,7 +36,7 @@ non-secret identifier, never the key itself:
 
 ### Backing up and restoring when the key lives in `SUI_ID_MASTER_KEY`
 
-`sui-id backup create` and `sui-id backup restore` (RFC 150 R0) treat a
+`sui-id backup create` and `sui-id backup restore` treat a
 key from `SUI_ID_MASTER_KEY` differently from one in the `key_file`. A
 key file already exists on disk, in the clear, on every host that uses
 one — a plain backup copying it changes nothing about where it lives.
@@ -98,8 +99,7 @@ the server first. Use it when:
   longer trust.
 
 **The CLI runs offline.** Stop the server before invoking it. Hot
-rotation isn't supported — see the v0.26.0 CHANGELOG entry for the
-rationale. Since `0.94.0`, forgetting is caught: sui-id refuses to
+rotation isn't supported. Since `0.94.0`, forgetting is caught: sui-id refuses to
 rotate while anything else has the database open, before it prints
 anything else, and names the lock file (`<key_file>.rotation-lock`) in
 the refusal. That file is permanent and empty, and exists beside every

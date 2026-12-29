@@ -1,4 +1,17 @@
-# External user sources and federated sign-in
+# LDAP and federated sign-in
+
+Two ways to let people in who have no password here: an **LDAP directory**, whose
+passwords sui-id checks, and **federated sign-in**, where another OpenID Connect
+provider signs them in.
+
+## When a person leaves
+
+**Disable their account here too**, not only in the directory or at the provider. Open their page
+under *People → Users* and choose **Disable**. That ends their sign-ins and refresh tokens at once.
+
+Ending the account only at the other side stops new sign-ins, and nothing more. A sign-in they already have
+lasts up to 12 hours. **An app they already use can keep its access with no end**, because each time it refreshes,
+its refresh token starts a new full lifetime (14 days by default).
 
 ## External user sources — LDAP / Active Directory
 
@@ -6,25 +19,16 @@ Configure one or more `[[user_sources]]` blocks in `sui-id.toml` to authenticate
 users against an LDAP directory. See [configuration reference](../../reference/configuration.md)
 for the full field list.
 
-The login cascade is **local-first**: sui-id always checks the local `credentials`
-table before consulting LDAP. If the local check returns `InvalidCredentials` *and*
-the username is not found locally, the cascade continues to LDAP. A transport
-failure from LDAP is logged and the cascade continues — it does not lock out
-local-only accounts.
+**Local accounts come first.** Only a name that has no local account is looked up in the
+directory. If the directory cannot be reached, that is logged, and local accounts
+can still sign in.
 
 **Operational notes:**
 
-- Users who first sign in via LDAP get a *shadow row* in the `users` table for
-  sessions, second factors, and audit linkage. No local password is stored.
+- Somebody who signs in through LDAP for the first time gets an account here, for their
+  sessions, second factors and audit records. Their password is not stored.
 - An admin cannot reset the password of an LDAP-source user — the reset must
   happen in the upstream directory.
-- Disabling an LDAP user in the directory alone only prevents new sign-ins. A
-  session they already have lasts up to 12 hours from its sign-in. **An app they
-  already use can keep its access with no end**: each time it refreshes, its
-  refresh token starts a new full lifetime (14 days by default). When a person
-  leaves, disable the account in the directory **and** in sui-id: that ends
-  their sessions and refresh tokens at once. The same holds for a person whose
-  account at a federated provider ends — see below.
 - Service account must be read-only (search + bind). Write-back is not supported.
 
 ---
@@ -35,26 +39,21 @@ local-only accounts.
 
 Add a `[[federation_providers]]` block per upstream identity provider. See
 the [configuration reference](../../reference/configuration.md#federation_providers-rfc-004)
-for every field and the rules startup enforces on each of them — a block
-that fails one refuses to start, naming the provider and the field.
+for every field and its rules. A block that breaks one stops sui-id from
+starting, and the message names the provider and the field.
 
 **Provision modes:**
 
-- `link_only` (default) — an upstream identity with no existing local link
-  is refused with a generic "local account link required" result, now shown
-  to the user as a plain message on the login page (RFC 096-B1 stage 6e) —
-  but **this release has no self-service linking**: the user cannot create
-  that link themselves no matter what they do next. The only way a first
-  link comes to exist is an administrator creating the `federation_link` row
-  directly, or switching this provider to `provision_on_first_login`. A
-  later design may restore self-service linking, with fresh local
-  authentication, a local second factor, CSRF, a single-use durable intent, and explicit
-  approval — no date is set for that.
-- `provision_on_first_login` — a local account is created automatically on the
-  user's first successful federated sign-in (requires `email_verified = true`
-  from the upstream; otherwise the sign-in is rejected). **`email` and
+- `link_only` (default): only somebody whose account here is already linked to
+  their account there can sign in. Everybody else is refused, with a plain message on the
+  sign-in page. **There is no page for making a link**, neither for the person nor for you:
+  a first link exists only if you add a `federation_link` row to the database
+  yourself, or if you use the other mode.
+- `provision_on_first_login`: an account is made here, already enabled, the first time
+  somebody signs in. The provider must say `email_verified = true`, or the
+  sign-in is refused. **`email` and
   `email_verified` must be in the ID token itself** — sui-id never calls the
-  upstream's userinfo endpoint (RFC 096). Some providers send these only from
+  upstream's userinfo endpoint. Some providers send these only from
   userinfo by default; Duende IdentityServer is one, unless the client sets
   [`AlwaysIncludeUserClaimsInIdToken`](https://docs.duendesoftware.com/identityserver/fundamentals/claims-lifecycle/)
   (default `false`) to `true`.
@@ -74,34 +73,17 @@ account.
 So: if you would not let every account at that upstream sign up, use
 `link_only`, and accept its cost. Otherwise `provision_on_first_login`.
 
-**When a person's account at the upstream provider ends:** as with LDAP
-above, that alone only prevents new sign-ins, and an app they already use
-can keep its access with no end. Disable the local account in sui-id's
-admin console too, which ends the sessions and the refresh tokens at once.
-
-Every provider is created disabled. The config file's `enabled` key has no
-effect (a block that sets it true logs one warning per boot saying so) —
-enabling happens only at **Federation providers** in the admin console
-(`/admin/federation-providers`), next.
+Every provider starts disabled, whatever the file says. You enable it in the
+console, next.
 
 ### 2. Check and enable
 
-A disabled provider's row offers **Check and enable**. Pressing it has
-sui-id contact the upstream right then: fetch its discovery document,
-fetch and validate its signing keys, and enable the provider only if
-every check passes. Nothing is enabled if any check fails.
+Under *Sign-in → Federation providers*, a disabled provider offers **Check and enable**. sui-id then
+contacts the provider, fetches its discovery document and its signing keys, and
+enables it only if everything passes.
 
-**Check only** runs the identical check without enabling anything
-afterward — use it to confirm a provider is reachable and correctly
-configured before committing to turn it on, or just to re-verify an
-already-enabled provider's upstream is still healthy.
-
-**The check is time-bounded.** It captures the provider's configuration
-and the live discovery/JWKS data together; enabling (or "Check only"
-reporting success) must happen within 10 minutes of that capture, or the
-check is refused as stale and must be run again — this guards against
-enabling a provider against upstream data that is no longer fresh by the
-time you act on it.
+**Check only** makes the same check and enables nothing. The result of a check counts for
+10 minutes.
 
 ### 3. What a refusal means
 
@@ -159,32 +141,24 @@ Reordering `scopes`, `id_token_algs` or `allowed_origins` is not a change
 ### 6. Unlink a user (from that user's own admin page)
 
 An administrator can unlink one user from one federation provider. This
-ends that user's ability to sign in through that provider; it does
-**not** end any session already open through it, or any token already
-issued to an application — sessions do not record how they were opened.
-To end those, disable the user's account instead (also on that user's
-page), which revokes both. **This cannot be undone in this release**:
-there is no self-service or administrator action that re-links a user,
-so the confirmation is marked irreversible. ("This link no longer
-exists; reload the page." means someone else already unlinked it.)
+ends that user's ability to sign in through that provider. It does
+**not** end the sign-ins they already have, or the tokens an
+application already got. To end those, disable the account, on the same page.
+**You cannot undo it in this release**: there is no action that links a user again.
 
 ### 7. Audit events
 
 Every state change above writes an audit event — see the [audit-event
 reference](../../reference/audit-events.md)'s "Federation provider
-configuration events" and "Federation events" sections for the complete
-list, including which ones have no actor (startup reconciliation) and
-which carry a step-up record (every administrator action above).
+configuration events" and "Federation events" sections. Changes that sui-id makes itself, at a
+start, have no actor.
 
-**Security notes:**
+### 8. What sui-id trusts the provider for
 
-- The upstream access token is used only to fetch user claims and is then
-  discarded — it is never persisted.
-- Local two-factor authentication (TOTP / passkey) is always enforced after a
-  federated sign-in. The upstream's own multi-factor claim is never accepted
-  as a substitute.
-- Email collision protection: if a federated identity asserts an email that
-  already belongs to a local user with no link to this provider, the sign-in
-  is denied and an audit event `auth.federation.takeover_blocked` is emitted.
-
----
+- It reads who the person is from the signed ID token only. It does not use or keep the provider's access token.
+- If the person has a second factor here, it is asked for after the provider's sign-in. What the
+  provider says about its own second factor is not accepted instead. **If they have none here, nothing more is
+  asked**, except that an administrator or auditor cannot use the console without one.
+- If the provider names an email address that already belongs to an account here without a
+  link to that provider, the sign-in is refused, and `auth.federation.takeover_blocked` is
+  recorded. So nobody takes over an account by using its address elsewhere.

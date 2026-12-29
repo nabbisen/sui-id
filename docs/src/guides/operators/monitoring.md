@@ -1,8 +1,6 @@
 # Prometheus metrics
 
-## Prometheus metrics
-
-Enable the metrics endpoint in `[server]`:
+Off by default. Turn it on in `[server]`:
 
 ```toml
 [server]
@@ -10,11 +8,9 @@ metrics_enabled     = true
 metrics_listen_addr = "127.0.0.1:9091"   # Restrict to internal interface.
 ```
 
-With `metrics_listen_addr` set, point your scraper at that private
-address, not the main listener -- `GET /metrics` on the main listener
-answers 404 unconditionally, even with a valid token; it never falls back
-there. Leave `metrics_listen_addr` empty to keep `/metrics` on the main
-listener instead.
+Your scraper then reads `http://127.0.0.1:9091/metrics`. The main address answers 404 for
+`/metrics`. Without `metrics_listen_addr`, it is on the main address, where everybody who
+reaches sui-id can try it.
 
 Issue or rotate the bearer token:
 
@@ -22,9 +18,9 @@ Issue or rotate the bearer token:
 sui-id admin metrics-token rotate --config sui-id.toml
 ```
 
-The endpoint `GET /metrics` accepts either an admin session cookie or
-`Authorization: Bearer <token>`. No credential → 401. The token is stored
-hashed; if you lose it, rotate a new one.
+The scraper sends it as `Authorization: Bearer <token>`. sui-id keeps only its hash; if you lose it,
+make a new one with the same command. On the main address, a signed-in
+administrator's browser can open the page too.
 
 **What is exposed:** counters for sign-in attempts, passkey sign-ins, token
 issuance and revocation, two-factor authentication enrolment, recovery-code use, forgot-password
@@ -57,5 +53,3 @@ A few counters and gauges are worth reading precisely, not just by name:
   `/forgot-password` submission, whether or not the address turns out to
   belong to a real account -- by design, so the counter itself can never
   be used to enumerate which addresses are registered.
-
----

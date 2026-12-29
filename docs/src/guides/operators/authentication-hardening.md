@@ -1,11 +1,12 @@
-# Two-factor authentication, WebAuthn and account lockout
+# Two-factor authentication and lockout
 
 ## Two-factor authentication
 
 sui-id supports two second factors: TOTP (RFC 6238 authenticator
-app) and WebAuthn (passkeys / hardware authenticators). Either, both,
-or neither can be active per user. They are user-driven from the
-Account security page, not operator-driven from the user list.
+app) and WebAuthn (passkeys / hardware authenticators). Each person sets them up
+on their own account page, and can have both. **An administrator or an auditor needs at
+least one to use the console**; for everybody else it is their choice. There is no
+setting that requires it of all users.
 
 - **TOTP** is set up by scanning a QR code or pasting a Base32
   secret. On confirmation the user gets eight single-use recovery
@@ -15,59 +16,44 @@ Account security page, not operator-driven from the user list.
   YubiKey, a phone-based platform authenticator, and a backup
   device, for instance. Each is named by the user.
 
-Once the first factor is enabled, password-only login is no longer
-sufficient: the user must also pass the second factor. If both are
-enabled, either suffices at the challenge page.
+With a second factor set up, a password alone no longer signs the person in. If they have
+both kinds, either one is enough.
 
-Adding a second factor needs proof, through the same step-up page every other
-sensitive action uses (RFC 154 D1). A user who already has one must pass a
-fresh step-up first (a code or passkey). A user with none is asked for their
-password there (a local password, or the directory password for an LDAP
-account) — unless they signed in within the last five minutes, in which case
-that sign-in already counts and nothing more is asked. Accounts that sign in
-through an external identity provider cannot add a first factor here yet. A
-wrong password counts as a step-up failure, and five in a row sign that session
-out.
+Setting up or removing a second factor needs proof that it is really the account's owner,
+unless they gave one in the last five minutes; signing in counts. Somebody who has a second factor
+uses that. Somebody who has none uses their password, or signs in again at their
+identity provider if they have no password here.
 
-A wrong code on the step-up form is counted per session: each is an
-`auth.step_up.failure` row with the running `count`, and the fifth in a row
-revokes that session (`auth.step_up.session_revoked`). The step-up forms are
-also limited per client address, to ten attempts a minute; above that the
-server answers `429 Too Many Requests` with a `Retry-After` header. A recovery
-code is never accepted on the step-up form. A sign-in completed with a recovery
-code does not count as a fresh step-up, so the user is asked to step up before
-a dangerous action.
+Five wrong proofs in a row end that sign-in. The page also takes at most ten tries a
+minute from one client address, and then answers `429 Too Many Requests`. A recovery code
+is for signing in only: it is not accepted as proof, and a sign-in with one does not count
+as proof either.
 
 The audit log records every relevant event: `auth.mfa.factor_added`,
 `auth.mfa.factor_removed`, `auth.step_up.success`, `auth.step_up.failure`,
 `auth.step_up.session_revoked`, `auth.mfa.success`, `auth.mfa.failure`,
 `auth.login.password_ok_mfa_required`, `auth.federation.mfa_required` (the
-federated-sign-in equivalent of the previous event — no password is presented
-on that path). See the [audit event reference](../../reference/audit-events.md#self-service-two-factor-authentication-and-passkey-events)
+same, after a sign-in through an identity provider). See the [audit event reference](../../reference/audit-events.md#self-service-two-factor-authentication-and-passkey-events)
 for what each records.
 
 ### Admin-initiated MFA reset
 
-When a user has lost every second factor at once — authenticator
-gone, recovery codes lost, every passkey broken — they cannot sign
-in. Self-service recovery is impossible at that point.
+Somebody who has lost every second factor, and has no recovery code left, cannot
+sign in. **Before you help, make sure that the person asking owns the account**, for
+example by calling back a number you already have.
 
-From `/admin/users`, open the person's own page and use the **Reset
-two-factor** button there. This deletes the user's TOTP enrolment (if
+Open the person's page under *People → Users* and choose **Reset two-factor**. This deletes the user's TOTP enrolment (if
 any) and every registered passkey. The user can then sign in with
 password alone and is free to re-enrol whichever factors they want.
 
 The reset is recorded as `mfa.admin_reset` in the audit log, with
 the actor (the admin who performed it), the target (the user reset),
-and a note describing exactly what was removed. **Review this
-column periodically.** A reset is a privileged operation that
-weakens the account; legitimate uses are recoverable user lockouts,
-not routine maintenance.
+and a note of what was removed. **Look at these records from time to time**: a
+reset weakens an account, and should always have a known reason.
 
 The reset does **not** revoke the user's existing sessions or
-refresh tokens. If you also want to force a re-login, follow up
-with the Disable / Enable cycle from the same page — that revokes
-sessions.
+refresh tokens. To end those too, disable the account and enable it again,
+on the same page.
 
 ### A sole administrator who lost every factor
 
@@ -90,8 +76,8 @@ for backups (the config file and the master key):
    what it removed. The reason is required and is stored in the audit
    note. It refuses an unknown or deleted user, and changes nothing if
    the audit record cannot be written.
-3. The administrator signs in with their password and enrols new
-   factors straight away from `/me/security`.
+3. The administrator signs in with their password, and sets up a new second factor
+   straight away. The console stays closed until they have.
 4. Check the audit log. The event is `mfa.admin_reset` with no actor
    and `via=cli` in the note:
 
@@ -113,7 +99,7 @@ link from the admin console (see
 one who is locked out. For those, and as the last resort in general, issue the
 link from the host, with the same access you use for backups (the config file
 and the master key). It works for any local account, including the sole
-administrator, and it works while the server is running.
+administrator, and while the server is running.
 
 1. Confirm who is asking, through a channel that authenticates the person.
    The command trusts whoever can run it on the host.
@@ -176,8 +162,7 @@ one (and through which origin — an emailed link, an administrator's, or
 the operator's). It never shows a token, a reason, or an actor's identity.
 A user with no such event sees nothing there. This is the only place in
 the product a user sees this on their own, so if they say "I don't
-remember resetting my password", this is where to point them, alongside
-the audit log itself.
+remember resetting my password", this is where to point them.
 
 ## WebAuthn / passkey requirements
 
@@ -191,25 +176,19 @@ WebAuthn imposes two requirements on the deployment:
   it does, every passkey breaks. Treat the issuer URL as
   immutable from the moment the first user registers a passkey.
 
-If you are deploying behind a reverse proxy, make sure the proxy
-preserves the `Host` header sui-id sees as the issuer host. The
-sample Caddy and nginx configs in
-[`deployment.md`](../deployment.md) get this right.
+The proxy examples in the [deployment guide](../deployment.md#5-https-termination)
+meet both.
 
 ## Account lockout
 
-After enough consecutive failed password attempts on an account,
-sui-id locks the account temporarily — refusing further sign-in
-attempts even with the correct password. The defence is per-user
-and orthogonal to the per-IP rate limit on `/admin/login`: between
-the two, an attacker can neither hammer one account from one host
-nor spread an attack across many accounts from one host.
+After several wrong passwords in a row, sui-id locks the account for a while, and
+refuses even the correct password. This is separate from the
+[rate limit](../../reference/configuration.md#rate-limits) for each client address: the lock protects one
+account from many addresses, and the limit protects many accounts from one address.
 
 ### The backoff curve
 
-The first two failures cost an account nothing — every operator
-fat-fingers a password sometimes. From the third onward the lock
-window grows quickly:
+The first two failures cost nothing. From the third on, the lock grows quickly:
 
 | Consecutive failures | Lock window |
 | -------------------- | ----------- |
@@ -269,18 +248,13 @@ locking past two days is more likely to lock out a real user
 (post-vacation, post-weekend) than to deter an attacker, who has
 long given up by then.
 
-A lower cap (`"15min"` or `"1h"`) is reasonable for installs where
-you'd rather risk a determined attacker getting more grinding
-attempts per day than risk a real user being locked out overnight.
-A higher cap (`"24h"` or `"48h"`) is the right choice for tighter
-deployments where a real user reaching out to an admin is an
-acceptable cost.
+A lower cap lets a real user back in sooner, and gives an attacker more tries a day. A higher
+one does the opposite, and means that somebody has to unlock the account now and then.
 
 ### Recovering a locked-out user
 
-If a real user has been locked out — perhaps a typo storm, perhaps
-they're back from vacation and don't remember the password — clear
-the lock from the host:
+Clear the lock from the host. If they have forgotten the password, issue a
+[recovery link](../dangerous-operations.md#issuing-a-recovery-link) instead; using it clears the lock too.
 
 ```bash
 sui-id admin user unlock --username alice --config /etc/sui-id/sui-id.toml
@@ -304,22 +278,13 @@ The relevant events:
 | `admin.user.unlock`    | An admin cleared the lock via the CLI.            |
 | `auth.password.reset_completed`, `auth.password.changed_self` | A credential change. With `lockout_cleared=<count>`, it also cleared that many counted password failures and any live password lock. |
 
-A SIEM rule on `auth.lockout` rows in `audit_log` is a useful signal
-that something is hammering an account.
+An alert on `auth.lockout` tells you that somebody is guessing an account's password.
 
-### Timing-equivalence behaviour
+### Nobody can tell from outside
 
-To avoid leaking which accounts are locked, all of these branches
-produce the same HTTP response (`401 Unauthorized`) and very close
-to the same wall-clock time:
+The sign-in page never says that an account is locked, disabled, or does not exist.
+The answer is the same as for a wrong password (`401 Unauthorized`), and it takes about the
+same time, because sui-id checks a password in every case.
 
-- The user does not exist.
-- The user is disabled or deleted.
-- The user is locked.
-- The user exists, isn't locked, but the password is wrong.
-
-The Argon2id hash verification (~80 ms) runs on every branch — on
-the "user doesn't exist" and "user is locked" branches it's run
-against a fixed dummy PHC string that never matches anything,
-purely to keep timing equal to the real-verify path. A remote
-observer cannot tell the cases apart.
+So when somebody says that their correct password is refused, look in the audit log: the note of
+`auth.login.failure` has the reason.

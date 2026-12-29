@@ -122,6 +122,7 @@ exception above, and each missing feature needs its own. Its decisions are in th
 | [009](rfcs/accepted/009-sql-backends.md) | Pluggable SQL backends (PostgreSQL, MariaDB/MySQL) |
 | [025](rfcs/accepted/025-multi-tenant-expansion.md) | Multi-tenant expansion path |
 | [097](rfcs/accepted/097-current-threat-model.md) | Current threat model and security-assurance baseline |
+| [104](rfcs/accepted/104-audit-event-labels.md) | Audit event labels shown, and bound to the registered events |
 | [119](rfcs/accepted/119-embedding-contract.md) | What a host must promise before sui-id can be embedded in it |
 | [140](rfcs/accepted/140-application-identity-the-operator-vouches-for.md) | Application identity the operator vouches for |
 | [141](rfcs/accepted/141-publishing-is-a-workflow-not-a-credential.md) | Publishing is a workflow, not a credential |
@@ -133,7 +134,6 @@ exception above, and each missing feature needs its own. Its decisions are in th
 | RFC | Title |
 |---|---|
 | [099](rfcs/proposed/099-operational-hardening-soak-readiness.md) | Operational hardening and soak readiness |
-| [104](rfcs/accepted/104-audit-event-labels.md) | Audit event labels shown, and bound to the registered events |
 | [111](rfcs/proposed/111-rfc-template-reconciliation.md) | Reconcile `rfcs/README.md`'s template with what G11 enforces |
 | [113](rfcs/proposed/113-test-file-organization.md) | Test modules live in their own files |
 | [114](rfcs/proposed/114-ui-contract-reconciliation.md) | Reconcile `docs/ui-ux-contracts.md` with the code |
@@ -211,7 +211,7 @@ should be described.
 It means the unfixed defects — the federation ID-token signature bypass above all —
 have **no known exposed users**. They are real defects in published code, not an
 active compromise. The correct phrasing is "no known deployment", not "no
-consequence": the repository is public and carries 127 signed release tags, so it
+consequence": the repository is public and carries more than 150 signed release tags, so it
 is distributed even though the owner runs nothing.
 
 The practical effect is that **waiting for a properly independent reviewer costs
@@ -234,6 +234,8 @@ it, and the impact ratings below should be re-read.
 | R11 | Login-path error propagation is asymmetric: since the U22 conversion (`251629a`) a wrong password for a **known** user propagates a database failure, while unknown-user / disabled / already-locked still swallow it and return 401 | Low likelihood (needs the attacker to induce DB failure at will); certain to exist while the asymmetry does | Medium — a username-enumeration oracle on a live unauthenticated endpoint, observable only during a database failure | Code review; `authn::session.rs:59` helper is `let _ = audit::append(...)` at lines 132/140/156 vs `?` on the converted branch | **Ruled (a), 2026-09-16:** one uniform response. *Corrected the same day on re-reading the code:* `login_post` already maps every login error to the same 401, so the oracle described here is not observable over HTTP. The real residual is different — the error is discarded unlogged, and an audit-write failure silently stops lockout counting while correct-password sign-in still succeeds. Part 1 (measure, log, lock the uniform response with tests) **landed `e39e18b`**; **R11 is closed 2026-09-22:** RFC 102 is Implemented, so a sign-in that cannot be audited does not happen, and the discarded error is logged. Part 2 **ruled 2026-09-16: fail closed** — a sign-in that cannot be audited does not succeed — carried by a new RFC rather than an in-place amendment of RFCs 094/096 (owner, option (b)): [RFC 102](rfcs/done/102-authentication-fails-closed-without-audit.md), **Implemented, closed 2026-09-22.** Every sign-in and step-up path commits its audit event in the same transaction, or does not happen. [`r11-login-failure-accounting.md`](rfcs/handoffs/094-transactional-audit/r11-login-failure-accounting.md) | Will not resolve itself — the three sibling paths are pure deny-and-audit with no mutation, so they stay best-effort by design and the divergence is structural, not transitional | `@nabbisen` |
 | R12 | A transitive build dependency triggers a Rust future-incompatibility lint: `proc-macro-error2 v2.0.1` re-exports the private `proc_macro` crate (`E0365`), which *"will become a hard error in a future release"*. It arrives via `leptos 0.8.20` → `leptos_macro`, `reactive_stores_macro` and `syn_derive`, so it is not sui-id's code to fix | Certain (measured 2026-10-01 during the 0.79.0 publish) | Medium — a future `stable` upgrade fails the build until Leptos updates, and G05–G08 run on `stable`, so the break would land in CI rather than at a chosen moment | `cargo report future-incompatibilities` during `cargo publish`; **it does not fail any gate today**, which is why it went unnoticed until a publish surfaced it | Watch Leptos releases for a `proc-macro-error2` bump; `[patch]` is available if the Rust change lands first | Accepted: no sui-id change can resolve it, and pinning `stable` is not this project's practice. **Not a release blocker — 0.79.0 published with it** | `@nabbisen` |
 | R13 | **A `+stable` gate is not locally reproducible.** `scripts/ci-gate.sh` runs each gate's exact command, which was the fix for the G08 incident — but `+stable` resolves to whatever `rustup` has locally, while CI resolves it fresh. On 2026-10-01 local stable was 1.98.1 and CI's was 1.99.0, and a lint that exists only in 1.99 turned `main` red on `579d27e` **after both the dev team and the architect ran G07/G07b locally and passed** | Certain (measured: it happened) | Medium — a red `main` arriving from a toolchain release rather than from a change, and a false sense that a local matrix run is equivalent to CI | Only CI. No local run detects it, by construction | **A local pass on a `+stable` lane is evidence only for the resolved local version, and a claim about one states that version.** RFC 131 D2 already makes CI on the exact commit the authority for Level B, which is the structural answer; keeping local stable current narrows the window but cannot close it | Accepted: `stable` is a moving target by design and pinning it would defeat the lane's purpose. The residual is that `stable` lanes can only be *confirmed* by CI | `@nabbisen` |
+
+R4 re-measured on 2026-12-30: current stable is 1.101.0, so the headroom is six releases.
 
 
 ### Standing programme risks — detail for R1–R3
@@ -329,6 +331,8 @@ those clauses are preserved here:
   the architect role, so it is set down here as an open question for
   `@nabbisen` rather than applied. Until it is settled, 2026-08-26 governs,
   because it is the one recorded as a decision in this section.
+
+  **It is settled:** §S1a and §S1c below, 2026-10-01.
 
 #### S1a — The workflow, ruled by `@nabbisen` on 2026-10-01
 

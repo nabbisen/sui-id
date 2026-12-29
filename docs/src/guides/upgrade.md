@@ -1,58 +1,144 @@
 # Upgrade guide
 
+**You can upgrade straight to the current release from any earlier one**,
+however far behind you are. Before every release, a database at each schema
+version this project has ever shipped is brought forward to that release, and
+checked to still hold its data.
+
+- From `0.90.0` or later: read the [notes](#version-specific-notes) of every
+  version between yours and the new one, then follow the procedure.
+- From `0.89` or earlier: read the notes for [older versions](upgrade-older.md)
+  as well. **Two old migrations stop if the data breaks their rules**, and that
+  page has the queries that find such rows first.
+
 ## General procedure
 
-1. **Back up** before upgrading:
+The commands match the installation in the [deployment guide](deployment.md):
+the service, its account and its paths. Change them if yours differ.
+
+1. **Get the new binary, and [verify it](../getting-started/quick-start.md#download-the-binary-no-toolchain-needed)**
+   before you run it. If you build your own,
+   [check its dependencies](operators/dependency-auditing.md).
+
+2. **Back up.** The service can keep running.
    ```bash
-   sui-id backup create --config sui-id.toml --to sui-id-pre-upgrade.tar
+   sudo -u sui-id sui-id backup create --config /etc/sui-id/sui-id.toml \
+     --to /var/backups/sui-id/pre-upgrade-$(date +%Y-%m-%d).tar
    ```
-   Do not use `cp`: the database runs in WAL mode, so a copy of the
-   `.sqlite` file can miss committed data.
+   Do not use `cp`: a copy of the `.sqlite` file can miss the latest changes.
 
-2. **Stop** the running instance (SIGTERM; sui-id finishes in-flight requests
-   before exiting).
-
-3. **Replace** the binary with the new version.
-
-4. **Preview**, with the new binary, before starting it:
+3. **Stop the service, keep the old binary, and put the new one in its place.**
+   sui-id finishes the requests it is answering before it stops.
    ```bash
-   sui-id upgrade preview --config sui-id.toml
+   systemctl stop sui-id
+   cp -p /usr/local/bin/sui-id /usr/local/bin/sui-id.bak
+   install -m 0755 /tmp/new-sui-id /usr/local/bin/sui-id
    ```
-   Read which migrations it lists, and confirm it reports `Nothing was
-   changed.` It opens nothing for writing, needs no master key, and prints
-   the same refusal line startup would if the database is not one this
-   build can use, so you learn that here rather than from a service that
-   will not start.
 
-5. **Start** the new binary. Migrations run automatically on startup. If a
-   migration will actually run, starting also takes an automatic snapshot
-   of the database first (RFC 142 stage 5) — see "The pre-migration
-   snapshot" below. Check stderr for any migration errors.
+4. **Preview.**
+   ```bash
+   sudo -u sui-id sui-id upgrade preview --config /etc/sui-id/sui-id.toml
+   ```
+   It lists the migrations that will run, and ends with `Nothing was
+   changed.` It reads the configuration by the new version's rules, and
+   says now what would otherwise stop the start.
 
-6. **Verify** — open the admin console and confirm the version shown in
-   System → About this server.
+5. **Start.** Migrations run by themselves. If there are any, sui-id first makes
+   [a snapshot of the database](#the-pre-migration-snapshot).
+   ```bash
+   systemctl start sui-id
+   systemctl status sui-id
+   journalctl -u sui-id --since "1 minute ago" | grep -i migrat
+   ```
+
+6. **Check.** Sign in to the console, and look at the version under *System →
+   About this server*.
+
+If something is wrong, [go back](#rollback) soon: going back loses everything
+written after the start.
 
 ## Migration behaviour
 
-sui-id runs database migrations forward-only on startup. There is no
-`down` migration. The schema version is recorded in the database, and each
-migration runs once.
+Migrations go forward only; there is no way to undo one. The database records its schema
+version, and each migration runs once.
 
-**You can upgrade straight to the current release from any earlier
-one.** No upgrade has to pass through an intermediate version first,
-however far behind you are — skip as many releases as you like in one
-step. Before every release, a database populated at every schema version
-this project has ever shipped is brought forward to that release and
-checked to still hold its data, unchanged.
+An upgrade keeps the records the database holds for you: accounts and
+their second factors, credentials, apps, signing keys, scope
+definitions, settings, consents, federation providers
+and links, and revoked tokens. Short-lived state, such as an authorization code
+or a passkey sign-in in progress, is not covered, and some upgrades
+discard it. Settings in the configuration file and command-line options can also change
+between releases; the notes below and the `CHANGELOG` name those.
 
-What that covers is the records the database keeps for you: accounts and
-their two-factor authentication enrolments, credentials, clients, signing keys, scope
-definitions, server and SMTP settings, consents, federation providers
-and links, and revoked tokens. Short-lived state — an authorization code
-or a WebAuthn ceremony in flight — is not covered, and some upgrades
-discard it. Configuration-file keys and CLI flags can also change
-between releases; the `CHANGELOG` records those, and is worth reading
-before upgrading across more than one or two of them.
+**One version per database at a time.** The version is checked when a program
+opens the database. A server that is already running does not notice that a newer one has migrated
+its database, so stop the old one first.
+
+## The pre-migration snapshot
+
+When a start will run a migration on a database that holds data, sui-id first writes a complete copy beside
+it, with both schema versions in its name, for
+example `sui-id.sqlite.pre-upgrade-schema-44-to-49-20261108T091500Z.sqlite`.
+Only the account that ran sui-id can read it (mode `0600`). If there is not enough room for it, the start
+is refused and nothing is changed. `--no-backup` skips it, and the log records that you chose so.
+
+It is not encrypted as a whole, but it exposes no more than the database itself: the
+secrets in it stay sealed under the master key, which is not in it. sui-id never deletes
+it. Delete it yourself once you have checked the upgrade.
+
+## Rollback
+
+You can go back with the backup from step 2, or with the automatic snapshot. Either
+one returns to the moment before the migration.
+**Everything written after the new version started is lost**: sign-ins and
+sessions, new users and apps, changed settings, audit records.
+
+**Restore the database first, and put the old binary back second.** The order matters if the
+server had crashed: a version before `0.101.0` can leave a damaged database when it restores.
+
+1. Stop the service.
+   ```bash
+   systemctl stop sui-id
+   ```
+2. Restore, with the new binary still in place. **From the backup:**
+   ```bash
+   sudo -u sui-id sui-id backup restore --config /etc/sui-id/sui-id.toml \
+     --from /var/backups/sui-id/pre-upgrade-2026-04-15.tar --force
+   ```
+   `--force` is needed because the upgraded database is still there, and `restore` does
+   not overwrite one unless you say so.
+
+   **Or from the snapshot:** remove any `-wal` and `-shm` file beside the database,
+   then replace the database file with the snapshot. If the snapshot belongs to another account,
+   because `root` ran the command that made it, for example, give it back to `sui-id`.
+3. Put the old binary back, and start.
+   ```bash
+   install -m 0755 /usr/local/bin/sui-id.bak /usr/local/bin/sui-id
+   systemctl start sui-id
+   ```
+
+## A database this version cannot use
+
+An older version refuses a database that a newer one has migrated. It reads
+the schema version before anything else, writes nothing, and stops with exit code
+`65` and one line:
+
+```text
+sui-id: refusing to run: the database at /var/lib/sui-id/sui-id.sqlite is at schema
+version 44, but this sui-id 0.78.0 understands up to 43 (it was last migrated by
+sui-id 0.79.0). Run sui-id 0.79.0 or newer, or restore the pre-upgrade backup with
+"sui-id backup restore --config <config> --from <backup.tar> --force". Nothing was changed.
+Do not edit or delete the database, and do not run migrations by hand.
+```
+
+There are two ways on, and the line names both: run the newer version again, or
+[go back](#rollback). No option overrides the refusal, because some migrations remove or
+rebuild columns, and an older version could then fail later, in the middle of its work.
+`backup create`, `backup verify` and `backup restore` still work.
+
+A schema version that cannot be read, or is missing from a database that has
+tables, is refused in the same way. That includes a SQLite file that
+is not a sui-id database.
 
 ## Version-specific notes
 
@@ -478,8 +564,7 @@ then disable the old one.
 ### v0.94.x
 
 **Three migrations run**: `0053`, `0054` and `0055`. Starting takes an
-automatic pre-migration snapshot first, beside the database file (see
-"The pre-migration snapshot" below).
+automatic pre-migration snapshot first, beside the database file ([The pre-migration snapshot](#the-pre-migration-snapshot)).
 
 **`admin master-key rotate` now requires an old-key custody choice.**
 Without `--retain-backup-until <RFC3339_INSTANT> --custody-reference
@@ -566,8 +651,7 @@ release). At least:
 ### v0.93.x
 
 **One migration runs, `0052_master_key_sentinel`.** Starting takes an
-automatic pre-migration snapshot first, beside the database file (see
-"The pre-migration snapshot" below).
+automatic pre-migration snapshot first, beside the database file ([The pre-migration snapshot](#the-pre-migration-snapshot)).
 
 **The master key is now checked at every start.** A key that does not
 open the existing database is refused:
@@ -675,10 +759,8 @@ origins, algorithm policy, authentication method, or a safe preflight
 than trust a configuration nobody has re-verified.
 
 **Two migrations run** (`0050`, `0051`) from `0.89.x`, so starting the new
-binary **takes the automatic pre-migration snapshot** first — see "The
-pre-migration snapshot" below for where it lands, its name and mode, and
-that it is never deleted automatically. Going back to `0.89.x` means
-restoring that snapshot, exactly as "Rollback" below describes.
+binary **takes the automatic pre-migration snapshot** first (see [The pre-migration snapshot](#the-pre-migration-snapshot)). Going back to `0.89.x` means
+restoring that snapshot, as [Rollback](#rollback) describes.
 
 **Before upgrading**, check every `[[federation_providers]]` block
 against the stricter rules startup now enforces — see the [configuration
@@ -712,343 +794,3 @@ guide:
   described from the start.
 - An administrator can now delete a provider (once it is disabled and no
   longer configured), and unlink one user from one provider.
-
-### v0.89.x
-
-**Upgrading from `0.88.x` runs no migration, so no pre-migration snapshot
-is taken.** Don't look for one.
-
-**A new way to install: the static binary.** Verify it **before** running
-it — the checksum and the build-provenance attestation — exactly as the
-[Quick Start's own download
-section](../getting-started/quick-start.md#download-the-binary-no-toolchain-needed)
-does; that is not repeated here.
-
-**A host with no CA bundle (e.g. `ca-certificates`) now starts, with one
-warning, instead of crashing.** The warning means HIBP breach-checks, SMTP,
-LDAPS and federation sign-in cannot verify TLS until that bundle is
-installed — see the [Quick Start's runtime
-requirement](../getting-started/quick-start.md#download-the-binary-no-toolchain-needed)
-for what to install.
-
-### v0.88.x
-
-**Upgrading to `0.88.0` from a release with pending migrations takes the
-automatic pre-migration snapshot first** — see "The pre-migration
-snapshot" above for where it lands, its name and mode, and that it is
-never deleted automatically. If there is not enough free space beside
-the database, the start now **refuses with exit code `1`, with nothing
-changed**. Free some space and start again; start with `--no-backup` only
-if you have taken a backup yourself (General procedure, step 1).
-
-**Run `sui-id upgrade preview` first** (General procedure, step 4) — it
-now also predicts whether this snapshot will be taken and whether there
-is room for it, before you start the new binary.
-
-**Upgrading from `0.87.2` itself runs no migration, so no snapshot is
-taken.** If you are upgrading from an older release, see below for
-whether a migration (and therefore a snapshot) applies to your
-starting version.
-
-### v0.83.x
-
-**New admin subaction** (now `sui-id admin registration-token
-legacy-candidates [--config PATH]`; RFC 095). Read-only — it writes nothing. If any client ever self-registered
-through RFC 7591 dynamic registration while your instance was running a
-build between commits `48946f6` (2026-07-02) and `930513b` (2026-10-02),
-run this command once after upgrading. A bug in that window discarded the
-`registered_via` column on write, so such a client's row may still read
-`admin` today even though it was never created by an operator.
-
-**An empty result is not an all-clear.** The only admissible evidence is an
-audit-log row recorded at registration time, and that row's write was
-best-effort in the affected window — if it failed, the registration
-succeeded anyway and left nothing to find. The command says this
-explicitly every time it runs; it does not print a bare "0 candidates" the
-way a clean report normally would. Before RFC 095 M3 is considered closed,
-every candidate the command does find must be disabled, explicitly
-accepted as legacy, or have its metadata corrected under a separate audit —
-this command only lists; it decides nothing.
-
-**New migration (`0049`): `token_endpoint_auth_method`, `grant_types`,
-`response_types` on `clients` (RFC 095 M3 stage 4a).** Nullable, no
-default — **no authentication behaviour changes in this release.**
-Dynamic registration now stores what it already validated; an
-administrator-created client, and every client row that predates this
-migration, is left with all three unrecorded (not a guessed default) and
-is marked "Auth method unrecorded" wherever the admin console already shows a
-client's provenance. The migration logs how many existing rows it left
-that way — check your startup log once after upgrading.
-
-### v0.76.x
-
-**New migrations (0033–0038).** All run automatically and are backwards-compatible
-(`ADD COLUMN` with defaults, new tables):
-
-| Migration | Table | What changed |
-|---|---|---|
-| 0033 | `server_settings` | `metrics_token_hash` column for Prometheus auth |
-| 0034 | `users` | `source`, `external_stable_id` columns for LDAP shadow rows |
-| 0035 | `clients` | `registered_via`, `logo_uri`, `homepage_uri`, `privacy_policy_uri`, `tos_uri` |
-| 0036 | new: `scope_definition`, `client_registration_token` | Scope catalog (seeded) and RFC 7591 registration tokens |
-| 0037 | new: `federation_provider` | Upstream OIDC IdP configurations (encrypted secrets) |
-| 0038 | new: `federation_link` | Per-user upstream identity links |
-
-**New routes.** If you run sui-id behind a strict allowlist firewall or WAF,
-add these paths:
-
-- `GET /metrics` — Prometheus metrics (only if `metrics_enabled = true`)
-- `POST /oauth2/register` — RFC 7591 dynamic client registration
-- `GET /auth/federated/{slug}/start` — Federation sign-in initiation
-- `GET /auth/federated/callback` — Federation sign-in callback
-- `GET /auth/federated/link` — Federation link-only flow
-
-**New configuration sections.** Optional; existing deployments that do not
-add them continue to work without change:
-
-- `metrics_enabled` / `metrics_listen_addr` under `[server]` — enable Prometheus metrics endpoint
-- `[[user_sources]]` — LDAP external user source
-- `[[federation_providers]]` — upstream OIDC provider
-
-**New CLI subcommands:**
-
-- `sui-id admin rotate-metrics-token` — generate/rotate a Prometheus bearer token
-- `sui-id admin issue-registration-token` — issue an RFC 7591 initial-access token
-
-### v0.36.x
-
-- Dangerous operations (user disable/delete, MFA reset, client delete,
-  signing key delete) now require navigating to a confirmation screen
-  rather than accepting a browser `confirm()` dialog.
-- The admin console now shows operator action prompts when SMTP is
-  unconfigured, HIBP is off, or `cookie_secure` is false.
-- A `--dev` banner is displayed on every page when running in dev mode.
-
-### v0.34.x
-
-- Migration 0024 adds a `locale` column to `email_outbox`. This is a
-  backwards-compatible schema change.
-- Chinese Simplified (`zh`) locale is now supported.
-
-### v0.33.x
-
-- Migration 0023 adds the `email_outbox` table for async mail delivery.
-  The outbox worker starts automatically; no configuration change is needed.
-
-### v0.29.10 — pre-flight required for boolean CHECK constraints
-
-Migration 0022 adds `CHECK (col IN (0, 1))` constraints to five tables
-(`users`, `credentials`, `clients`, `signing_keys`, `user_totp`) and the
-`clients.confidential ↔ secret_hash` consistency CHECK.
-
-Unlike migration 0021 (which was safe with no pre-flight requirement),
-**migration 0022 will abort if any existing row has a boolean value outside
-{0, 1}**. This is deliberate: rather than silently converting a bad value
-(which could re-enable a disabled user), the migration fails so the operator
-can review and correct the data manually.
-
-Run the pre-flight script before upgrading:
-
-```bash
-sqlite3 /path/to/sui-id.db < docs/operators/preflight-0022.sql
-```
-
-All queries must return zero or empty results before upgrading.
-
-**Safe evacuation approach.** Migration 0022 uses a new `FK_DISABLE_REQUIRED`
-marker recognised by the migration runner. The runner sets
-`PRAGMA foreign_keys = OFF` *before* starting the transaction, so the
-`DROP TABLE` steps do not trigger `ON DELETE CASCADE` on child tables. After
-`COMMIT`, the runner re-enables FK enforcement and runs
-`PRAGMA foreign_key_check` to confirm integrity. This is the fix for the
-v0.29.7 data-loss scenario.
-
-**Additional improvements in migration 0022:**
-
-- `users.user_uuid CHECK (length(user_uuid) = 36)` — prevents empty-string
-  `user_uuid` at the DB layer. Migration 0022 backfills any remaining empty
-  values automatically before the table rebuild.
-- Non-partial `UNIQUE INDEX idx_users_user_uuid` — since all values are now
-  guaranteed to be 36 chars, the `WHERE user_uuid <> ''` partial condition
-  is no longer needed.
-- `signing_keys.is_active CHECK (is_active IN (0, 1))` — completes the
-  enforcement that the partial-unique index from migration 0021 began.
-- `user_totp` rebuilt with STRICT mode preserved from migration 0003.
-
----
-
-### v0.29.8 — bugfix for v0.29.7 data-loss on upgrade
-
-**If you deployed v0.29.7, do not run its migration 0021 against a production
-database.** Migration 0021 in that release deletes all credentials, sessions,
-refresh tokens, and MFA registrations for existing users (see root-cause analysis
-in CHANGELOG). Instead:
-
-1. Roll back to v0.29.6 (restore from backup if you already applied 0021)
-2. Upgrade directly to v0.29.8
-
-v0.29.8 ships a corrected migration 0021. It is safe to apply to any database
-at schema version 0020 (v0.29.6). No pre-flight checks are required beyond the
-standard backup recommendation.
-
-The migration adds:
-- `idx_signing_keys_single_active` partial unique index (at most one active signing key)
-- `consents` table redesign with proper FK constraints
-- `idx_sessions_user_active_alive` index on sessions
-
-Boolean CHECK constraints (`is_admin IN (0,1)`, etc.) and the `clients` confidential/
-secret_hash consistency CHECK are **deferred** to a future release. They were removed
-from this migration to fix the data-loss bug. The pre-flight SQL in
-`docs/operators/preflight-0021.sql` remains useful for diagnostics but is no longer
-a required step before upgrading.
-
----
-
-### v0.29.7 — RETRACTED (data-loss bug)
-
-> **Do not upgrade to v0.29.7.** See v0.29.8 for the fix.
-
-Migration 0021 in v0.29.7 used `PRAGMA foreign_keys = OFF` inside a transaction.
-SQLite treats this PRAGMA as a no-op in transaction context, so `DROP TABLE users`
-triggered `ON DELETE CASCADE` on all child tables. The following tables were wiped:
-
-- `credentials` (users could no longer log in)
-- `sessions`
-- `refresh_tokens`
-- `user_totp` (MFA registrations lost)
-- potentially `user_webauthn_credentials`, `password_reset_tokens`, and others
-
-The pre-flight section below (for v0.29.7) is retained for reference but is no
-longer relevant if you upgrade directly to v0.29.8.
-
----
-
-### ~~v0.29.7~~ — pre-flight checks required for schema hardening (retracted)
-
-Migration `0021` rebuilds five tables (`users`, `credentials`, `clients`,
-`signing_keys`, `user_totp`) and adds CHECK constraints. If any existing
-row violates a constraint (unusual boolean values, inconsistent
-`confidential` / `secret_hash`, or multiple active signing keys), the
-migration will **fail** and sui-id will refuse to start until the data is
-repaired.
-
-Run the pre-flight script before upgrading:
-
-```bash
-sqlite3 /path/to/sui-id.db < docs/operators/preflight-0021.sql
-```
-
-All queries must return empty or zero results. See the script at
-`docs/operators/preflight-0021.sql` for repair instructions.
-
-The `consents` table is dropped and rebuilt (no production data should
-exist there yet; it has no consumers until RFC 008 lands).
-
-The signing key rotation order is also reversed in this release: the
-existing active key is retired *before* the new one is inserted (both
-in one transaction). This is invisible to callers but means any manual
-direct-SQL rotation done against a pre-0.29.7 instance may need to be
-revised if you bypassed the admin console.
-
----
-
-### v0.29.6 — pre-flight check required if duplicate emails exist
-
-Migration `0020` adds a `UNIQUE INDEX` on `email_normalized`
-(the lower-cased, trimmed form of each user's email). If any two
-users share the same normalised email address (e.g. one registered as
-`alice@example.com` and another as `Alice@EXAMPLE.COM`), the migration
-will **fail with a `UNIQUE constraint failed` error** and sui-id will
-refuse to start.
-
-Run the following SQL against your database **before** upgrading to
-check for duplicates:
-
-```sql
--- Returns one row per normalised-email collision.
--- An empty result means you are safe to upgrade.
-SELECT lower(trim(email)) AS email_normalized,
-       count(*)            AS n,
-       group_concat(id)    AS user_ids
-FROM   users
-WHERE  email IS NOT NULL
-  AND  email <> ''
-GROUP  BY lower(trim(email))
-HAVING count(*) > 1;
-```
-
-If the query returns rows, resolve the conflicts before upgrading. The
-typical resolution is to delete or merge the duplicate accounts through
-the admin console while on the current version.
-
-All other changes in 0.29.6 (migration `0019`: `auth_codes` FK
-constraints and `refresh_tokens.token_hash`) are safe to apply without
-any pre-flight check. The `auth_codes` table is rebuilt by the
-migration; any rows outstanding at upgrade time are at most 60 seconds
-old and can safely be discarded (users will be asked to log in again
-for in-flight OIDC flows).
-
-
-## The pre-migration snapshot
-
-Starting a binary that will actually run a migration (`upgrade preview`
-reports `Pending`, not already at head, and not a fresh database) first
-takes an automatic, plain `VACUUM INTO` snapshot beside the database,
-named from the database's own file name and the versions it spans, for
-example `sui-id.sqlite.pre-upgrade-schema-44-to-49-20261108T091500Z.sqlite`.
-It is mode `0600`, never world-readable. Decline it with `--no-backup`
-(still logged, so the decision is on the record).
-
-**It is not encrypted, and that is not a new exposure**: it holds exactly
-what the live database file already holds — the encrypted columns stay
-sealed under the master key, which is never in it. Unlike `sui-id backup`
-(step 1 above), it needs no passphrase and no key-file copy; a restore
-needs only `sqlite3` and the file itself. It is never deleted
-automatically — once the upgrade is verified (step 6), it is safe to
-delete.
-
-## Rollback
-
-If a bad release is deployed, roll back to the pre-upgrade state with
-either the step-1 backup or the automatic pre-migration snapshot above.
-Either one takes the database back to the moment before the migration ran.
-**Everything written after the new binary started is lost**: sign-ins and
-sessions, users or applications created, settings changed, audit entries.
-Roll back as soon as you know you need to.
-
-1. Stop the new binary.
-2. Restore the pre-upgrade state, **before you put the previous binary back**,
-   as the account the service runs as. Either:
-   - the step-1 backup, with the new binary (a version before `0.101.0` can
-     leave a damaged database when the server had crashed): `sui-id backup restore --config sui-id.toml --from
-     sui-id-pre-upgrade.tar --force`; or
-   - the automatic snapshot: replace the database file with it (and
-     remove any `-wal`/`-shm` file beside the live database first — the
-     snapshot is a complete file, not a diff). The snapshot belongs to the
-     user that ran the binary that took it, so if that was not the service
-     user (an `admin` command run as root, for example), give it the
-     database's usual owner before starting.
-3. Start the previous binary.
-
-An older binary **refuses to start** against a database that a newer binary has
-migrated. It reads the recorded schema version before it touches the file, and
-stops if that version is newer than it understands; **nothing is written to the
-database** when it does. The recovery is to run the newer binary again, or to
-restore the pre-upgrade backup, as above.
-
-What the refusal looks like: one line on stderr, first and alone (`sui-id:
-refusing to run: the database at … is at schema version 44, but this sui-id
-0.78.0 understands up to 43 …`), naming the path, both versions and, when the
-database recorded it, the release that migrated it, and exit code **65**.
-The release is recorded since sui-id 0.79.0 (RFC 112); a database no build
-from before that has migrated since shows no release name, both here and in
-`upgrade preview`'s own output.
-Nothing is written to the database. There is no override flag. A schema version
-that cannot be read, or that is missing from a database that has tables, is
-refused the same way. The full text, the exit codes and the systemd setting
-(`RestartPreventExitStatus=65`) are in the
-[deployment guide](deployment.md#11-upgrades).
-
-**One binary version per database at a time**: the check is made when a binary
-opens the database, so a newer binary migrating while an older one is already
-running is not detected by the older one. Stop the old instance first.

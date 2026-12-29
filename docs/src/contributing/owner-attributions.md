@@ -3,8 +3,7 @@
 This repository has, three times, recorded a decision as the owner's that the
 owner did not make. Each was a single sentence in a single commit that nobody
 read. Lane **G16** exists so that such a sentence cannot be added *unseen*.
-It is described by [RFC 117](https://github.com/nabbisen/sui-id/blob/main/rfcs/archive/117-verifiable-owner-decisions.md)
-(stage 0) and needs no key.
+It is described by [RFC 135](https://github.com/nabbisen/sui-id/blob/main/rfcs/done/135-owner-attributions-are-visible.md).
 
 ## What it does
 
@@ -53,10 +52,7 @@ A new attribution has appeared. Read it, then do one of three things:
 
 ## What it does not do
 
-- It does not verify that a decision is real. Nothing in stage 0 can. Signed
-  ledger entries are the later stages of the RFC.
-- It does not honour a citation yet. There is no ledger, and a citation checked
-  against an unsigned file would be a hole.
+- It does not verify that a decision is real. It only makes a new sentence visible.
 - It does not stop a commit that edits the script, the policy or the baseline
   in the same change; it only shows the baseline edit. The verifier lives in the tree it verifies, as every gate
   in this repository does. A change to `scripts/check-owner-attributions.py`,

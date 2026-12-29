@@ -39,9 +39,7 @@ under `/admin/clients`. The administrator gives:
 - An **allowed scopes** list (default `openid profile email`). Any scope your
   application asks for at `/authorize` must appear in this list; a
   request that exceeds the policy is rejected with `invalid_scope`.
-  An empty list means "permit any scope" — that's the legacy fallback
-  for clients registered before the scope-policy feature shipped, but
-  new registrations should always declare what they actually need.
+  There is no way to allow every scope.
 - An optional **post-logout redirect URI** list. If provided, only
   these URIs may be used as `post_logout_redirect_uri` at
   `/oauth2/logout`. If empty, sui-id falls back to the authorization

@@ -2,8 +2,8 @@
 
 ## Prerequisites
 
-- Rust 1.95 (the workspace sets `rust-version = "1.95"`)
-- `libssl-dev` (for OpenSSL, which `webauthn-rs` links)
+- Rust 1.95 or newer (the workspace sets `rust-version = "1.95"`)
+- `build-essential`, `pkg-config` and `libssl-dev`, on Debian and Ubuntu
 
 Install Rust via [rustup](https://rustup.rs/):
 
@@ -18,8 +18,7 @@ rustup default 1.95
 cargo build
 ```
 
-The workspace builds all six crates:
-`sui-id-shared`, `sui-id-store`, `sui-id-i18n`, `sui-id-core`, `sui-id-web`, `sui-id`.
+[Architecture](architecture.md) says what each crate holds.
 
 ## Run in dev mode
 
@@ -27,8 +26,9 @@ The workspace builds all six crates:
 cargo run -- dev
 ```
 
-Opens at `http://127.0.0.1:8801`. The admin console is accessible immediately
-with the dev seed credentials printed at startup.
+Open `http://127.0.0.1:8801/admin/login`, and sign in with what it printed: the
+administrator's password, and a code from the printed authenticator secret. See
+[Dev mode](../getting-started/dev-mode.md).
 
 ## Tests
 
@@ -38,14 +38,13 @@ Run all unit tests:
 cargo test --workspace --lib
 ```
 
-Run end-to-end tests (slower — spawns a real Axum server):
+Run end-to-end tests (slower):
 
 ```bash
-CARGO_BUILD_JOBS=1 cargo test --test e2e
+cargo test --test e2e
 ```
 
-> **Note:** e2e tests require `CARGO_BUILD_JOBS=1` in memory-constrained
-> environments (the default linker uses more RAM than the test runner).
+> **Note:** if the build runs out of memory while linking, set `CARGO_BUILD_JOBS=1`.
 
 Run a single test module:
 
@@ -69,7 +68,7 @@ bash scripts/ci-gate.sh G08   # fmt
 Build the mdbook documentation:
 
 ```bash
-cargo install mdbook
+cargo install --locked mdbook
 cd docs
 mdbook build
 mdbook serve   # serves at http://localhost:3000
@@ -78,16 +77,16 @@ mdbook serve   # serves at http://localhost:3000
 ## Project layout
 
 ```
-crates/
-├── sui-id-shared   # DTOs, typed IDs, public error types
-├── sui-id-i18n     # Locale enum, Strings struct, per-locale constants
-├── sui-id-store    # SQLite, migrations, column encryption, repositories
-├── sui-id-core     # Domain logic (no HTTP, no UI)
-├── sui-id-web      # Leptos SSR pages and components
-└── sui-id          # Binary: Axum router, config, startup, asset serving
-docs/               # mdbook source
-rfcs/               # RFC documents (proposed/, accepted/, done/, archive/)
-crates/sui-id/static/  # Embedded static assets (favicon, JS for WebAuthn)
+crates/                # The six crates of the product
+crates/sui-id/static/  # Files built into the binary: icons and scripts
+xtask/                 # Checks that read the source
+contracts/             # What the CI gates compare against
+scripts/               # The gates themselves
+docs/src/              # These pages
+docs/                  # Threat model, specification, older changelogs
+rfcs/                  # Designs, by state, and handoffs/ for the work on them
+samples/               # Example files for dev mode
+fuzz/, verification/   # Fuzz targets, and the formal models
 ```
 
 ## Adding a new admin page
@@ -99,8 +98,8 @@ crates/sui-id/static/  # Embedded static assets (favicon, JS for WebAuthn)
    and the locale, and builds its view inside `render(move || …)`.
 2. Export in `crates/sui-id-web/src/lib.rs`.
 3. Add a route in `crates/sui-id/src/http/router.rs`.
-4. Write the handler in `crates/sui-id/src/http/handlers/admin.rs`.
-5. Use `resolve_admin_locale(&app, admin_id).await` for locale resolution.
+4. Write the handler under `crates/sui-id/src/http/handlers/admin/`.
+5. Take the `RequestLocale` extractor in the handler, and pass its locale to the page.
 
 ## RFC process
 

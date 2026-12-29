@@ -1,27 +1,26 @@
-# Logging and audit log integrity
+# Logging and the audit log
 
 ## Logging
 
-sui-id uses [`tracing`](https://docs.rs/tracing). Pick `format = "json"` if
-you ship logs to a log aggregator that does its own structured-field
-indexing; pick `format = "fmt"` for the development experience.
+sui-id keeps two records. The **server log** is for finding out why something went
+wrong. The **audit log** says who did what, and is a table in the database that you read under
+*Security → Audit log*.
 
-The log filter is a [`tracing-subscriber` env-filter expression](https://docs.rs/tracing-subscriber/latest/tracing_subscriber/filter/struct.EnvFilter.html).
-The defaults emit `info` for the project crates and stay quiet about
-upstream chatter.
+The server log goes to standard output, so under systemd it is in the journal
+(`journalctl -u sui-id`). `format = "json"` is for a program that collects logs, and
+`format = "fmt"` for reading. `file` writes it to a directory as well, one file a day; sui-id never
+deletes old ones. The [configuration reference](../../reference/configuration.md#log) has every setting.
 
-The setup token is **not** written through the tracing pipeline. It only
-goes to stderr so it cannot accidentally land in your log aggregator.
+The setup link goes to standard error only, not through the log. Under systemd the
+journal still receives it, until setup is done.
 
 ### Request correlation
 
-Every HTTP request gets an `X-Request-Id` header. If the caller supplies
-one (and it's reasonable — alphanumeric, dash, dot, underscore, up to 64
-chars) it is kept and echoed back on the response; otherwise sui-id
-generates a fresh UUIDv4. The id is attached to the `tracing` span that
-wraps handler execution, so every log line emitted while handling that
-request — including ones from inside use cases, repos, and middleware —
-carries it automatically.
+Every request has an ID, and every log line written while answering it carries that ID. **The error page
+shows it**, so somebody who reports an error can tell you, and you find the lines.
+
+The ID is also in the response's `X-Request-Id` header. If the request already had one
+(letters, digits, dash, dot and underscore, up to 64), that one is kept.
 
 In a JSON log line the request id appears under `spans[].request_id`,
 alongside the `method` and `path` fields:
@@ -40,18 +39,10 @@ alongside the `method` and `path` fields:
 }
 ```
 
-Every request produces at least two of these: a `request received`
-line on entry and a `request completed` line on exit (with `status`
-and `latency_ms`). Anything that happens in between — security
-events, internal warnings — picks up the same request_id from the
-ambient span.
+Every request writes at least two lines: `request received`, and `request completed` with `status`
+and `latency_ms`.
 
-A person reporting an error can quote the ID shown on the error page;
-it is this request's own ID, so it finds that request's lines in the
-log.
-
-To correlate across a reverse proxy, configure the proxy to
-generate or forward an `X-Request-Id`. Caddy:
+To have the same ID in your proxy's log, let the proxy make it. Caddy:
 
 ```
 header_up X-Request-Id {http.request.uuid}
@@ -65,16 +56,8 @@ proxy_set_header X-Request-Id $request_id;
 
 ### Security events
 
-A small number of events are *security-relevant*. The `audit_log`
-table is their record. Most of them are not written to the application
-log at all; the account e-mail events (password reset, e-mail change
-and verification) are the exception, each writing its own `tracing`
-line too. Query the table rather than filtering log output.
-
-Every canonical event name, what it means, and its note fields are in the
-[audit event reference](../../reference/audit-events.md) — this page
-doesn't keep its own copy, so it can't drift from it the way an earlier
-version of this section once did. Alert on these in particular:
+They are in the audit log, and most of them only there. So **query the table, not the server
+log**. Every event is in the [audit event reference](../../reference/audit-events.md). Alert on these:
 
 - [`auth.mfa.lockout`](../../reference/audit-events.md#authentication-events) — fifth consecutive wrong second factor; the account was locked.
 - [`auth.lockout`](../../reference/audit-events.md#authentication-events) — bursts of these mean an account is under a password-guessing attempt.
@@ -95,64 +78,33 @@ ORDER BY seq DESC;
 
 ### Reading `step_up=`
 
-Six administrator actions record what authorized them, as a `step_up=` field at
-the end of the audit row's note: disabling, re-enabling and deleting a user,
-resetting a user's MFA, rotating the signing key, and issuing a recovery link.
-The value is one of:
+Every dangerous action records in its note what authorized it:
 
 | Value | Meaning |
 |---|---|
-| `fresh:<method>:<seconds>` | The administrator re-authenticated with `<method>` (`totp`, `webauthn`, `password` — RFC 154 D1, a not-federated administrator with no second factor, satisfied by the sign-in itself within the window — or `federated` — RFC 154 stage 2 D4, a federated administrator with no second factor, satisfied by a confirmed fresh upstream sign-in) `<seconds>` seconds before the action committed. A step-up made before the method was tracked reads `fresh:unknown:<seconds>`. |
-| `not_applicable:system_principal` | The operator ran `sui-id admin user reset-mfa` or `sui-id admin user recovery-link` from the host. There is no session and no administrator; the row has no actor and `via=cli`. Only those two commands record this value. |
+| `fresh:<method>:<seconds>` | The person proved who they are, this many seconds before. `totp` is an authenticator app and `webauthn` a passkey. `password` and `federated` mean that the account had **no second factor**: the proof was its password, or a new sign-in at its identity provider |
+| `not_required:strengthening` | A setting was made stricter, which needs no proof |
+| `not_applicable:system_principal` | Done on the host with a `sui-id admin user` command. The row has no actor, and `via=cli` |
 
-**Before RFC 154**, an administrator with no second factor recorded
-`not_required:no_second_factor` here and passed the gate with no challenge
-at all. That value no longer occurs for any administrator, federated or
-not: one with no second factor now steps up with a first-factor proof
-instead — a password for a local or directory administrator, or a
-confirmed fresh upstream sign-in for a federated one (RFC 154 stage 2,
-D4) — and records `fresh:password:<seconds>` or `fresh:federated:<seconds>`
-like any other method. Issuing a recovery link still refuses an
-administrator with no second factor outright rather than letting a
-first-factor proof satisfy it — it never records `fresh:password:…` or
-`fresh:federated:…`, before or after RFC 154. Rows written before RFC 154
-still carry the old `not_required:no_second_factor` value and are not
-rewritten.
+Older rows can have `not_required:no_second_factor` (before `0.98.0`), which means that nothing was
+asked, or no `step_up` at all.
 
-The step-up is checked again as the action commits. If it lapsed between the
-confirmation page and the commit, nothing is changed and the administrator is
-sent back to re-authenticate.
-
-To review these rows, and to find administrators acting with only a password
-proof (no second factor):
+To see dangerous actions by accounts without a second factor:
 
 ```sql
 SELECT at, actor, action, target, note
 FROM audit_log
-WHERE action IN ('user.disable', 'user.enable', 'user.delete',
-                 'mfa.admin_reset', 'signing_key.rotate',
-                 'user.recovery_link.issued')
-ORDER BY seq DESC;
-
--- Only the actions taken by an account with no second factor. Before RFC
--- 154 these read 'step_up=not_required%'; a current row reads
--- 'step_up=fresh:password:%' (not federated) or 'step_up=fresh:federated:%'
--- (RFC 154 stage 2) instead.
-SELECT at, actor, action, target, note
-FROM audit_log
-WHERE note LIKE '%step_up=not_required%'
-   OR note LIKE '%step_up=fresh:password:%'
+WHERE note LIKE '%step_up=fresh:password:%'
    OR note LIKE '%step_up=fresh:federated:%'
+   OR note LIKE '%step_up=not_required:no_second_factor%'
 ORDER BY seq DESC;
 ```
 
-A reason is free text, and it is **encoded** when the note is written (RFC 105):
-every space, `=`, `%` and control character in a value is written as `%XX`, so a
-reason such as `x step_up=fresh:totp:1` is stored as `x%20step_up%3Dfresh:totp:1`
-and can neither imitate a field nor match a `LIKE '%step_up=…%'` query. The
-[note format](../../reference/audit-events.md#the-note-format) is described in the
-event reference. To search for a reason, search for its encoded form, and use
-`instr` rather than `LIKE`, because `%` is a wildcard in a `LIKE` pattern:
+### Searching for a reason
+
+A reason is free text, and is stored **encoded**: a space becomes `%20`, and `=`
+becomes `%3D`. So a reason cannot pretend to be another field. Search for the encoded
+form with `instr`, because `%` has a meaning of its own in `LIKE`:
 
 ```sql
 SELECT at, actor, action, target, note
@@ -160,107 +112,62 @@ FROM audit_log
 WHERE instr(note, 'reason=lost%20authenticator') > 0;
 ```
 
-**Rows written before this change carry the old form**: values were not encoded,
-so a reason could imitate a field. Those rows are not rewritten. In one of them
-the real fields are the *last* occurrence of each key, because every command wrote
-its free text first, so read a historical note from the end, and treat a
-`LIKE '%step_up=…%'` match on an old row as possibly a false positive.
-
-The other dangerous actions (client disable, delete and secret rotation,
-signing-key deletion, and the self-service two-factor authentication, passkey and session actions)
-still write their row after the action, without a `step_up=` field. See
-[Dangerous operations](../dangerous-operations.md). What sui-id claims about all
-of this is in the [threat model](https://github.com/nabbisen/sui-id/blob/main/docs/threat-model.md).
+[The note format](../../reference/audit-events.md#the-note-format) has the rules, and says how to
+read older rows, which were not encoded.
 
 ## Audit log integrity
 
-Every audit row carries a `prev_hash` and a `hash`, where
-`hash = SHA-256(prev_hash || canonical_bytes(row))` and
-`prev_hash` is the previous row's `hash`. To rewrite or delete
-row N you'd have to recompute every later row's hash.
+Each row holds a hash of its own content and of the row before it. Changing or deleting a
+row therefore breaks the chain, unless every later hash is computed again.
 
-**Corrected 2026-11-01. This passage used to say that recomputation
-"never" avoids leaving a detectable mismatch, because the legitimate
-code path was "the only thing that produces matching chains". That was
-wrong, and it overstated your forensic position.** The hash is
-`SHA-256(prev_hash || canonical_row_bytes)` — **no key, no secret, and
-the algorithm is in the published source.** So the computation needs
-nothing an attacker lacks: anyone who can write to the `audit_log`
-table and bothers to run it can rewrite history and leave a chain that
-verifies clean.
-
-**What the chain really catches, which is still worth having.**
-Tampering that does *not* recompute: a careless `UPDATE` or `DELETE`, a
-partial restore, file-system corruption, a backup stitched from two
-points in time. That is the overwhelming majority of real-world
-database damage, and the chain turns it from invisible into loud. What
-it does not do is resist someone who edits the table *and* reruns the
-hash.
-
-**So: a verified chain is evidence that nothing clumsy happened to this
-database. It is not proof that nothing happened.** If you need the
-stronger property, it has to be anchored somewhere the writer cannot
-reach — an external append-only sink, or signing heads with a key the
-database host does not hold. Neither exists today; external
-timestamping remains a follow-up topic.
-
-This is local tamper-evidence: it catches DB-only attackers (SQL
-injection, misconfigured backups, file-system access) **who do not
-recompute**, and not attackers who control the binary itself. For most
-self-hosted IdP deployments that is the relevant attack model.
+**A chain that verifies means that nothing careless happened. It does not prove that nothing
+happened.** It catches a stray `UPDATE` or `DELETE`, a partial restore, and damage to the file. It does
+not catch somebody who can write to the database and computes the hashes again: the
+method is public and uses no key. If you need more than that, copy the log to a place where the server cannot
+change it.
 
 ### What sui-id does on startup
 
-On every startup sui-id walks the most recent 5,000 audit rows
-newest-first and recomputes each row's hash. The result lands in
-the structured log:
+It checks the newest 5,000 rows, and writes one line to the server log:
 
-```json
-{"level": "INFO", "fields": {"event": "audit-log hash chain verified", "checked": 5000, "legacy_unhashed": 0}}
-```
+| Line | Level | Meaning |
+|---|---|---|
+| `audit-log hash chain verified` | `INFO` | The checked rows are in order |
+| `audit-log hash-chain verification FAILED — tampering or DB corruption suspected` | `ERROR` | A row does not match. `broken_at_seq` says which |
+| `audit-log chain verification could not run` | `ERROR` | The rows could not be read, so **nothing is known**. `detail` says why. Also recorded as `audit.chain.verification_failed` |
 
-If a row's stored hash disagrees with recomputation, the log
-entry is at `ERROR` level with a `broken_at_seq` field:
+sui-id starts in every case: one damaged row should not stop everybody from signing
+in. So **you** have to notice. *Security → Audit log* and *System → About this server* check the chain
+as well, and show the result.
 
-```json
-{"level": "ERROR", "fields": {"event": "audit-log hash-chain verification FAILED — tampering or DB corruption suspected", "broken_at_seq": 423}}
-```
-
-sui-id **does not refuse to start** on detection. Refusing would
-turn a one-row corruption into a denial-of-service for the entire
-IdP. The error is loud enough that an operator's monitoring
-catches it; the action is for the operator to investigate.
+`legacy_unhashed` counts rows from before `0.17.0`, which had no hash. They are not an
+error.
 
 ### Setting up an alert
 
-A SIEM or log shipper rule on the literal phrase "hash-chain
-verification FAILED" (or the structured field
-`broken_at_seq`) is the right place to fire. From the JSON log:
+Alert on both errors. In the JSON log they are the only lines at `ERROR` level from
+`sui_id_core::audit_chain`:
 
 ```bash
-jq -c 'select(.fields.broken_at_seq) | {at: .timestamp, broken_at_seq: .fields.broken_at_seq}' \
+jq -c 'select(.level == "ERROR" and .target == "sui_id_core::audit_chain")' \
    < /var/log/sui-id/sui-id.log.2026-12-26
 ```
 
-In a Loki / Grafana setup:
+In Loki:
 
 ```logql
-{job="sui-id"} | json | fields_broken_at_seq != ""
+{job="sui-id"} | json | level="ERROR" | target="sui_id_core::audit_chain"
 ```
 
-### Rows from before v0.17.0
+### If the chain is broken
 
-Rows that pre-date this feature have empty `hash` and `prev_hash`
-columns. The verifier counts them as `legacy_unhashed` and does
-**not** flag them as tampering — they were never hashed in the
-first place. Once you upgrade and the next audit event lands,
-the chain begins from there.
+1. **Keep a copy of the database file** before you do anything else. It is the evidence.
+2. Look at the row that `broken_at_seq` names, and at those around it. Was
+   there a restore, a full disk, or somebody working in the database by hand?
+3. Compare with a backup from before that row.
 
-If you want a fully hashed audit log going forward and you don't
-need the historical entries, you can re-bootstrap by truncating
-`audit_log` and restarting; new rows will form a clean chain
-from row 1. Be aware this destroys investigation evidence — only
-do it on a fresh deployment.
+**Do not empty the table to make the error go away.** The error stops by itself
+once 5,000 newer rows have been written, and the damaged row stays where it is.
 
 ## When the audit log cannot be written
 
@@ -303,11 +210,5 @@ for these messages:
 
 A burst of these with the same cause (for example a constraint error from the
 audit log, or a full disk) is the outage. Check the audit chain first: the
-startup check described above reports a broken chain, and the admin console shows
-its status. Ordinary wrong passwords are *not* logged at error level, so these
+console's audit log shows its state. Ordinary wrong passwords are *not* logged at error level, so these
 lines are a reliable signal.
-
-**Alert on.** In addition to the events above, alert on `auth.mfa.lockout` (a
-fifth consecutive wrong second factor locked an account) and
-`auth.step_up.session_revoked` (a session was signed out after five failed
-step-ups). Both mean someone holding a password, or a session, is guessing.

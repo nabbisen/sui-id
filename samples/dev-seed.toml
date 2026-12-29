@@ -1,8 +1,8 @@
 # sui-id dev-mode seed configuration
 #
-# This file is read by `sui-id --dev --dev-seed ./dev-seed.toml`
-# and replaces the hardcoded defaults (admin/admin, alice/alice,
-# bob/bob, one localhost client). Any section omitted here falls
+# This file is read by `sui-id dev --seed ./dev-seed.toml`
+# and replaces the hardcoded defaults (admin, alice, bob, one
+# localhost client). Any section omitted here falls
 # back to the hardcoded default for that section — so a file with
 # only `[admin]` reuses the default users and the default client.
 #
@@ -11,13 +11,14 @@
 # in production, and consider chmod 0600 on the file.
 #
 # Lookup order (highest priority first):
-#   1. Settings in this TOML file (when --dev-seed is passed).
-#   2. CLI flag overrides (--dev-admin-password, --dev-client-secret).
+#   1. CLI flags (--admin-password, and --client-secret for the
+#      first client).
+#   2. Settings in this TOML file (when --seed is passed).
 #   3. Hardcoded defaults.
 
 # ---------- Admin ----------
 #
-# The first user created by --dev. Always an admin. Required if
+# The first user created by `sui-id dev`. Always an admin. Required if
 # you replace the [admin] block at all.
 
 [admin]
@@ -32,9 +33,8 @@ display_name = "Admin"
 # the default users (alice, bob) are NOT seeded — supply them
 # yourself if you want them.
 #
-# Passwords must be at least 12 characters (sui-id enforces this
-# even in dev mode — cryptographic posture is not relaxed for
-# convenience). The default convention `<name>-<name>-<name>` is
+# Passwords must be at least 8 characters in dev mode (12 is the
+# minimum everywhere else). The default convention `<name>-<name>-<name>` is
 # easy to type and easy to remember.
 #
 # `preferred_lang` is an optional BCP-47 tag. Currently 'ja' or
