@@ -1,4 +1,4 @@
-//! RFC 097 stage 2 held fix §2.A: refuse a `POST` the browser's own
+//! RFC 097 stage 2 §2.A: refuse a `POST` the browser's own
 //! `Sec-Fetch-Site` header says came from another website.
 //!
 //! `SameSite=Lax` cookies already stop the textbook version of this
