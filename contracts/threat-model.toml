@@ -334,7 +334,7 @@ stores = [
   "retired_usernames",
 ]
 stride.S = { threat = "An attacker guesses or brute-forces a password or second factor to sign in as someone else, repeating attempts at whatever rate it can manage; or an anonymous caller reaches a route meant to require an authenticated actor.", controls = ["browser-anonymous-caller-refused-from-every-actor-requiring-route", "browser-password-and-second-factor-share-one-escalating-lockout"] }
-stride.T = { threat = "A cross-site page submits a form sui-id should only accept from its own pages; a double-submit CSRF pair is forged or replayed; a cookie arrives or is set under a name or attribute an attacker could also control; a privilege-sensitive write runs on a stale proof of freshness; a `next`/return-path value is crafted to carry a browser somewhere other than sui-id or a validated destination; or administrator free text is crafted to smuggle a forged attribute into the audit log.", controls = ["browser-cross-site-post-refused-before-any-handler-runs", "browser-csrf-double-submit-checked-on-every-state-changing-post", "browser-cookies-carry-the-host-prefix-when-cookie-secure", "browser-step-up-contract-matches-router-and-handler-bodies", "browser-door-and-command-routes-refuse-a-stale-proof", "browser-return-path-restricted-to-a-safe-same-site-shape", "browser-cross-origin-continuation-goes-through-an-interstitial", "browser-audit-note-free-text-cannot-smuggle-a-forged-attribute"] }
+stride.T = { threat = "A cross-site page submits a form sui-id should only accept from its own pages; a double-submit CSRF pair is forged or replayed; a cookie arrives or is set under a name or attribute an attacker could also control; a privilege-sensitive write runs on a stale proof of freshness; a `next`/return-path value is crafted to carry a browser somewhere other than sui-id or a validated destination; administrator free text is crafted to smuggle a forged attribute into the audit log; a session persists, is reused, or keeps a stale owner past the bound each of its own mechanisms (lifetime, idle timeout, the per-account cap, an explicit revocation, or a sign-in that should replace it) claims to enforce; or a password-reset token already consumed, or past its own `expires_at`, is replayed to change a password a second time.", controls = ["browser-cross-site-post-refused-before-any-handler-runs", "browser-csrf-double-submit-checked-on-every-state-changing-post", "browser-cookies-carry-the-host-prefix-when-cookie-secure", "browser-step-up-contract-matches-router-and-handler-bodies", "browser-door-and-command-routes-refuse-a-stale-proof", "browser-return-path-restricted-to-a-safe-same-site-shape", "browser-cross-origin-continuation-goes-through-an-interstitial", "browser-audit-note-free-text-cannot-smuggle-a-forged-attribute", "browser-session-lifetime-is-bounded-and-replaced-at-signin", "browser-session-idle-timeout-and-cap-are-enforced", "browser-session-revocation-takes-effect-immediately", "browser-recovery-token-is-single-use-and-time-bounded"] }
 stride.R = { threat = "A sign-in attempt or an administrator's action is not recorded as one attributable row; or a name someone merely typed, never a matched account, is recorded or later displayed as if it were a real account.", controls = ["browser-sign-in-and-admin-actions-are-audited-atomically", "browser-typed-text-is-never-silently-resolved-to-an-account"] }
 stride.I = { threat = "A sign-in refusal, a forgotten-password request, or an email-change request distinguishes an existing account or address from a nonexistent one; a password-reset token travels somewhere a caller's own tooling could observe it; or a browser-enforced response header this boundary depends on is missing from some response.", controls = ["browser-sign-in-failure-branches-are-indistinguishable", "browser-forgot-password-request-reveals-nothing-about-the-address", "browser-email-change-to-an-address-in-use-is-indistinguishable", "browser-recovery-token-travels-only-in-a-url-fragment", "browser-security-headers-sent-on-every-response"] }
 stride.D = { threat = "An unauthenticated caller drives unlimited sign-in attempts against one IP, at whatever rate it likes, before any password or second-factor verification cost is even considered.", controls = ["browser-login-rate-limit-bounds-attempts-per-ip"] }
@@ -2329,5 +2329,60 @@ evidence = [
   "test:sui-id::e2e::r108_c9_form_sweep::every_control_each_role_can_reach_behaves",
   "test:sui-id-core::actor::tests::auditor_cannot_convert_to_admin_actor",
   "code:crates/sui-id-core/src/identity/actor.rs::Actor",
+]
+
+[[control]]
+id = "browser-session-lifetime-is-bounded-and-replaced-at-signin"
+boundary = "browser-application"
+stride = ["T"]
+claim = "A session is good for exactly `SESSION_LIFETIME_HOURS`, whether the sign-in that created it used a password alone or a password and a second factor; a sign-in that supplies the id of an existing, unexpired session ends that session and its U18 audit row atomically with creating the new one, naming the old session's own owner (not the signing-in caller) so an account switch is recorded correctly -- a sign-in against an already-expired session id replaces nothing and writes no U18 row."
+keys_on = ["sui_id_core::session::SESSION_LIFETIME_HOURS", "the old session row's own expires_at/user_id read inside replace_session_within_tx's transaction"]
+evidence = [
+  "test:sui-id::e2e::auth_flow_integrity::session_length_local_password",
+  "test:sui-id::e2e::auth_flow_integrity::session_length_local_password_and_second_factor",
+  "test:sui-id-store::commands::tests::runner::login::l01_replaces_ends_the_old_session_atomically_with_the_new_one",
+  "test:sui-id-store::commands::tests::runner::login::l01_replacing_an_expired_session_records_nothing",
+  "code:crates/sui-id-store/src/commands.rs::replace_session_within_tx",
+]
+
+[[control]]
+id = "browser-session-idle-timeout-and-cap-are-enforced"
+boundary = "browser-application"
+stride = ["T"]
+claim = "When the operator-configured idle timeout is enabled, a session unused past that window is revoked on its next use rather than honored; disabled, no session is revoked for idleness. When the per-account session cap is enabled, creating one more session than the cap evicts the oldest (FIFO), never the newest; disabled, every session is kept."
+keys_on = ["the configured idle-timeout/session-cap settings read at the session's next use or at creation"]
+evidence = [
+  "test:sui-id::e2e::session_limits::session_no_idle_timeout_when_disabled",
+  "test:sui-id::e2e::session_limits::session_idle_timeout_revokes_after_window",
+  "test:sui-id::e2e::session_limits::session_cap_evicts_oldest_in_fifo",
+  "test:sui-id::e2e::session_limits::session_cap_disabled_keeps_all_sessions",
+  "code:crates/sui-id-core/src/authn/session.rs::resolve",
+  "code:crates/sui-id-store/src/commands.rs::evict_over_cap_within_tx",
+]
+
+[[control]]
+id = "browser-session-revocation-takes-effect-immediately"
+boundary = "browser-application"
+stride = ["T"]
+claim = "Revoking a session -- whether the session's own owner ends another one of their own sessions from `/me/security`, or a password reset revokes every session and refresh token for the account -- is honored on the revoked session's very next request: a revoked session id is refused, not merely marked for later cleanup, and the acting user's own current session is never the one torn down by a bulk revoke-others action."
+keys_on = ["the session row's own revoked_at column, read on every authenticated request"]
+evidence = [
+  "test:sui-id::e2e::me_security::me_security_revoke_one_signs_target_session_out",
+  "test:sui-id::e2e::me_security::me_security_revoke_all_others_keeps_current_session",
+  "test:sui-id::e2e::metrics_session_validity::a_revoked_session_is_refused",
+  "code:crates/sui-id/src/http/handlers.rs::SessionContext",
+]
+
+[[control]]
+id = "browser-recovery-token-is-single-use-and-time-bounded"
+boundary = "browser-application"
+stride = ["T"]
+claim = "A password-reset token's own completion guard -- one `UPDATE ... WHERE consumed_at IS NULL AND revoked_at IS NULL AND expires_at > ?1` -- refuses equally whether the token has already been consumed or has simply outlived its own `expires_at`, never having been used at all; either way the credential swap rolls back and nothing changes."
+keys_on = ["password_reset_tokens::mark_consumed_within_tx's single guarded UPDATE"]
+evidence = [
+  "rfc:103",
+  "test:sui-id::e2e::r103_stage1::r103_the_command_consumes_a_token_only_once",
+  "test:sui-id::e2e::r103_stage1::r103_an_expired_unconsumed_token_is_refused",
+  "code:crates/sui-id-store/src/repos/password_reset_tokens.rs::mark_consumed_within_tx",
 ]
 

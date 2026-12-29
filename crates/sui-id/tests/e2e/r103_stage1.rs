@@ -446,6 +446,47 @@ async fn r103_the_command_consumes_a_token_only_once() {
     assert_eq!(events(&state, "auth.password.reset_completed").await, 1);
 }
 
+/// RFC 103 D13's same guarded `UPDATE` also carries the token's bounded
+/// lifetime (`expires_at > consumed_at`): a token minted already past its
+/// own `expires_at`, never consumed before, is refused exactly like an
+/// already-consumed one -- the single-use check and the lifetime check
+/// are the same SQL condition, not two separate code paths that could
+/// drift apart.
+#[tokio::test]
+async fn r103_an_expired_unconsumed_token_is_refused() {
+    let (state, _mailer, admin) = reset_app().await;
+    let now = chrono::Utc::now();
+    let row = sui_id_store::models::PasswordResetTokenRow {
+        id: PasswordResetTokenId::new(),
+        user_id: admin,
+        token_hash: Sha256::digest(b"expired-token").to_vec(),
+        issued_at: now - chrono::Duration::minutes(45),
+        expires_at: now - chrono::Duration::minutes(15),
+        consumed_at: None,
+        requester_ip: None,
+        issued_via: sui_id_store::models::ResetTokenOrigin::Email,
+        issued_by: None,
+        revoked_at: None,
+    };
+    sui_id_store::repos::password_reset_tokens::insert(&state.db, &row)
+        .await
+        .expect("insert expired token");
+    let credential = sui_id_store::models::CredentialRow {
+        user_id: admin,
+        password_hash: "new".into(),
+        updated_at: now,
+    };
+    let result = sui_id_store::commands::consume_and_reset_password(
+        &state.db, admin, row.id, credential, now, false, false,
+    )
+    .await;
+    assert!(
+        matches!(result, Err(sui_id_store::StoreError::NotFound)),
+        "an expired token must be refused"
+    );
+    assert_ne!(password_hash(&state, admin).await.as_deref(), Some("new"));
+}
+
 // ── D10: the token stays out of URLs and logs ────────────────────────
 //
 // `Captured`, the capture helper every sibling module here used to
