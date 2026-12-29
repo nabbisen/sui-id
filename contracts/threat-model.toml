@@ -2260,11 +2260,12 @@ evidence = [
 id = "browser-sign-in-failure-branches-are-indistinguishable"
 boundary = "browser-application"
 stride = ["I"]
-claim = "Every sign-in refusal branch -- an unknown username, a disabled or federated-only account, a locked account, and a known account with the wrong password -- runs the same Argon2id verification (against a fixed decoy hash when there is no real one to check) and returns the identical status and body, so a caller cannot use either the response or its timing to learn whether a username exists."
-keys_on = ["the fixed decoy password hash used on every non-matching branch"]
+claim = "Every sign-in refusal branch -- an unknown username, a disabled or federated-only account, a locked account, and a known account with the wrong password -- runs the same Argon2id verification (against a fixed decoy hash when there is no real one to check), and whatever `CoreError` `login_with_mfa` returns, `login_post`'s own catch-all renders the identical status and body for it (not special-cased per branch), so a caller cannot use the response to learn whether a username exists. Mutation note: this status/body uniformity is proven to be enforced by the HTTP handler's shared catch-all, not by `login_with_mfa`'s branch structure itself -- changing one branch's returned `CoreError` variant, or dropping its own call to the dummy verify, left this test green; only making the catch-all special-case a specific username turned it red. The dummy-verify call still exists for timing equivalence, which this status/body test does not measure."
+keys_on = ["login_post's single rendering path for every Err(_) arm, regardless of the CoreError variant"]
 evidence = [
   "test:sui-id::e2e::r11_login_failure::r11_1c_every_failure_branch_is_identical",
   "code:crates/sui-id-core/src/authn/session.rs::login_with_mfa",
+  "code:crates/sui-id/src/http/handlers/admin/auth.rs::login_post",
 ]
 
 [[control]]
@@ -2326,6 +2327,7 @@ keys_on = ["the session's own resolved role", "the handler's own extractor type"
 evidence = [
   "rfc:108",
   "test:sui-id::e2e::r108_c9_form_sweep::every_control_each_role_can_reach_behaves",
+  "test:sui-id-core::actor::tests::auditor_cannot_convert_to_admin_actor",
   "code:crates/sui-id-core/src/identity/actor.rs::Actor",
 ]
 
