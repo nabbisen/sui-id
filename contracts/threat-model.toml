@@ -495,7 +495,14 @@ stride.E = { not_applicable = "There is no privilege level below \"runs this pro
 id = "operator-cli"
 name = "Operator / CLI"
 owner = "RFC 148"
-status = "inventoried"
+status = "analysed"
+# RFC 097 stage 2, part 5. `backup *`/`master-key *`'s own controls
+# already live under the `master-key` boundary
+# (master-key-file-mode-0600, master-key-journal-tamper-detected,
+# master-key-two-event-truthful-audit, master-key-liveness-lock, and
+# others) and are not repeated here. `fs-env-file-modes-not-enforced`
+# (filesystem-environment boundary) is the config/database file's own
+# analogue of master-key-file-mode-0600.
 entry_points = [
   "cli: sui-id init",
   "cli: sui-id setup",
@@ -521,6 +528,12 @@ entry_points = [
   "cli: sui-id help",
   "cli: sui-id version",
 ]
+stride.S = { not_applicable = "No entry point here has a caller identity of its own to present or spoof: every command is a local invocation, authenticated by nothing sui-id itself checks. See stride.E for what that means for authority, and `master-key-file-mode-0600`/`fs-env-file-modes-not-enforced` (other boundaries) for what protects the files that *are* the authority." }
+stride.T = { threat = "Two first-run submissions (the CLI's `setup` and the browser wizard's equivalent) both try to create the one initial administrator; a `dev` instance binds to an externally-reachable address without the operator noticing; a destructive command (`backup restore --force`, `master-key backup remove`, `init`) overwrites or discards existing state its operator did not mean to lose; or a pre-RFC-148 command form reaches different code than its replacement, silently diverging in behavior.", controls = ["operator-cli-only-one-setup-can-win", "operator-cli-dev-external-bind-requires-explicit-confirmation", "operator-cli-init-refuses-to-overwrite", "operator-cli-restore-refuses-without-force", "operator-cli-master-key-backup-remove-refuses-without-confirmation", "operator-cli-pre-148-forms-reach-the-same-code"], residuals = ["operator-cli-dev-db-deletes-whatever-path-its-given"] }
+stride.R = { threat = "An administrator action taken from the command line (`unlock`, `reset-mfa`, `recovery-link`, `master-key backup remove`) is not attributably recorded, or is recorded as if no one in particular did it when something narrower was available.", controls = ["operator-cli-admin-commands-are-audited-with-whatever-provenance-exists", "operator-cli-backup-remove-records-the-os-user"] }
+stride.I = { threat = "A secret this boundary itself generates or holds (the initial admin password, a recovery link, a rotated metrics bearer token, an issued registration token, `dev`'s seeded credentials) leaks beyond the one place it is meant to be shown -- a second print, a log line, or an audit note -- or a secret given *to* this boundary (`SUI_ID_ADMIN_PASSWORD`, the backup passphrase, `dev`'s own password/client-secret flags) is exposed to another local user through a more visible channel (argv, readable by any local user via `/proc/<pid>/cmdline`) than the one it could have used (an environment variable or an interactive prompt, each readable only by the same user or root).", controls = ["operator-cli-secrets-printed-exactly-once-to-the-named-stream", "operator-cli-admin-password-and-passphrase-prefer-env-and-prompt-over-argv"] }
+stride.D = { not_applicable = "No caller-reachable request shape exists at this boundary to exhaust: every command is a single local invocation an operator runs deliberately, not a request an untrusted party can repeat or flood." }
+stride.E = { not_applicable = "Every entry point is a local CLI command; sui-id enforces no privilege tier of its own above the host OS user able to run it (confirmed: the `admin` dispatch and every handler in `crates/sui-id/src/cli/handlers.rs` are plain functions reached only by argv dispatch, with no session or role check -- that check exists only for HTTP handlers). Authority is therefore possession of the configuration, key, and database files, not a credential this boundary itself verifies." }
 outbound = []
 stores = []
 
@@ -1920,4 +1933,141 @@ rating = "high"
 accepted_by = ""
 accepted_words = ""
 revisit_when = "an external anchoring/notarization service is introduced, or the operator need that would justify one is actually raised"
+
+# ── operator-cli (RFC 097 stage 2 part 5) ───────────────────────────────────
+
+[[control]]
+id = "operator-cli-only-one-setup-can-win"
+boundary = "operator-cli"
+stride = ["T"]
+claim = "Both first-run paths -- `setup`'s headless CLI path and the browser wizard's `POST` -- funnel into the same sealed Class-A command (`commands::complete_initial_setup`, S10), which checks `is_initialized_within_tx` and creates the admin atomically in one transaction. A concurrent second submission from either path cannot also succeed."
+keys_on = ["`state::is_initialized_within_tx`'s read inside S10's own transaction"]
+evidence = [
+  "rfc:077",
+  "test:sui-id-store::commands::tests::runner::setup::s10_concurrent_setup_attempts_only_one_succeeds",
+  "code:crates/sui-id-store/src/commands.rs::complete_initial_setup",
+]
+
+[[control]]
+id = "operator-cli-dev-external-bind-requires-explicit-confirmation"
+boundary = "operator-cli"
+stride = ["T"]
+claim = "`serve_dev` computes whether the bind address is loopback; if not, it calls `confirm_external_bind`, which blocks on an interactive `yes` and refuses (`bail!`s) on anything else -- including the empty line `read_line` returns immediately on closed/absent stdin, so a non-interactive invocation refuses rather than silently binding externally with plaintext dev credentials."
+keys_on = ["the computed `is_loopback` for the `--dev-bind` address", "stdin's own EOF behavior with no terminal"]
+evidence = [
+  "rfc:155",
+  "test:sui-id::e2e::o2a_cli_registry::dev_flag_alias_prints_notice_and_actually_starts",
+  "code:crates/sui-id/src/runtime/dev_mode.rs::confirm_external_bind",
+]
+
+[[control]]
+id = "operator-cli-init-refuses-to-overwrite"
+boundary = "operator-cli"
+stride = ["T"]
+claim = "`init` opens the new configuration file with `create_new(true)`, which is atomic at the filesystem level: a file already at that path refuses the write (`AlreadyExists`) rather than silently replacing it."
+keys_on = ["`OpenOptions::create_new`'s own atomicity"]
+evidence = [
+  "rfc:148",
+  "test:sui-id::e2e::o2b_init_and_first_run::init_never_overwrites",
+  "code:crates/sui-id/src/cli/handlers.rs::run_init",
+]
+
+[[control]]
+id = "operator-cli-restore-refuses-without-force"
+boundary = "operator-cli"
+stride = ["T"]
+claim = "`backup restore` refuses to overwrite the live database unless `--force` is given; `run_restore` takes the exclusive rotation lock first, always, so a restore can never race the server or another command for the file regardless of `--force`."
+keys_on = ["the `--force` flag", "the exclusive database lock taken before anything else"]
+evidence = [
+  "rfc:148",
+  "test:sui-id-store::backup::tests::tests_inner::restore_refuses_to_overwrite_without_force",
+  "code:crates/sui-id-store/src/backup/ops.rs::run_restore",
+]
+
+[[control]]
+id = "operator-cli-master-key-backup-remove-refuses-without-confirmation"
+boundary = "operator-cli"
+stride = ["T"]
+claim = "`admin master-key backup remove` refuses, and changes nothing, unless `--confirm-retired-or-reencrypted` is given -- a backup belonging to a key that has not actually been retired or re-encrypted elsewhere is the one copy of the data that could still be needed."
+keys_on = ["the `--confirm-retired-or-reencrypted` flag"]
+evidence = [
+  "rfc:100",
+  "test:sui-id::e2e::key_rotation::custody::backup_remove_refuses_without_the_confirmation_flag_and_changes_nothing",
+  "code:crates/sui-id/src/cli/handlers.rs::run_admin_backup_remove",
+]
+
+[[control]]
+id = "operator-cli-pre-148-forms-reach-the-same-code"
+boundary = "operator-cli"
+stride = ["T"]
+claim = "Every pre-RFC-148 command form is kept, hidden from `--help`, and prints exactly one notice to stderr (never stdout) before reaching the identical handler code its RFC-148 replacement does -- proven per alias family (config-sample, version/help, the `--dev` flag, backup-word order, and an old admin subaction), not merely asserted."
+keys_on = ["the alias-to-handler dispatch table `cli.rs` itself documents at its own module doc comment"]
+evidence = [
+  "rfc:148",
+  "test:sui-id::e2e::o2a_cli_registry::print_sample_config_alias_notice_and_byte_identical_stdout",
+  "test:sui-id::e2e::o2a_cli_registry::version_and_help_aliases_print_their_notice_to_stderr_only",
+  "test:sui-id::e2e::o2a_cli_registry::an_old_admin_subaction_alias_prints_notice_and_has_the_same_effect_as_its_new_form",
+  "code:crates/sui-id/src/cli.rs::run",
+]
+
+[[control]]
+id = "operator-cli-admin-commands-are-audited-with-whatever-provenance-exists"
+boundary = "operator-cli"
+stride = ["R"]
+claim = "Every `admin user` subcommand writes exactly one audit row naming what it did: `unlock` (U08, no caller identity and no reason to attach -- 'actorless' by the CLI's own nature, not an omission) clears the lockout; `reset-mfa` (U07) and `recovery-link` (U37) each take and record an operator-supplied `reason` even though neither can name an authenticated actor either, since the CLI never has one to give (see stride.E)."
+keys_on = ["U07/U08/U37's own `for_system_actor(None)` -- no caller identity for any admin CLI command to attach"]
+evidence = [
+  "rfc:094",
+  "test:sui-id-store::commands::tests::runner::lockout::u08_unlock_clears_lockout_and_appends_actorless_event",
+  "test:sui-id-store::commands::tests::runner::mfa::u07_reset_removes_totp_and_passkeys_and_appends_event",
+  "test:sui-id-store::commands::tests::runner::recovery::u37_operator_issues_a_link_with_no_actor_and_not_applicable",
+]
+
+[[control]]
+id = "operator-cli-backup-remove-records-the-os-user"
+boundary = "operator-cli"
+stride = ["R"]
+claim = "`admin master-key backup remove` is the one admin command that does record who ran it: `os_user_identity` (uid -> `/etc/passwd` lookup, explicitly unauthenticated -- its own doc comment names the attribute `os_user`, never `operator`) is attached to K09's audit row."
+keys_on = ["`os_user_identity`'s uid-to-passwd-entry lookup"]
+evidence = [
+  "rfc:100",
+  "test:sui-id-store::commands::tests::runner::master_key::k09_removes_a_remove_after_verified_backup_and_appends_exactly_one_audit_row",
+  "code:crates/sui-id/src/cli/handlers.rs::os_user_identity",
+]
+
+[[control]]
+id = "operator-cli-secrets-printed-exactly-once-to-the-named-stream"
+boundary = "operator-cli"
+stride = ["I"]
+claim = "Every secret this boundary generates and shows (the initial admin password, a recovery-link token, a rotated metrics bearer token, an issued registration token, `dev`'s seeded credentials) is printed exactly once, to a stream named at the call site (`println!`/`print!` to stdout for setup/recovery-link/metrics-token/registration-token; `eprintln!` to stderr for `dev`'s own seed summary), and reaches no `tracing::` call or audit `note` field."
+keys_on = ["each secret's own one print call site"]
+evidence = [
+  "rfc:148",
+  "test:sui-id::e2e::dev_mode::dev_mode_printed_secret_completes_sign_in_and_reaches_the_console",
+  "test:sui-id::e2e::r155_d3_setup_deployment::sui_id_setup_then_sign_in_enroll_a_factor_and_reach_the_console",
+  "code:crates/sui-id/src/runtime/dev_mode.rs::print_seed_summary",
+]
+
+[[control]]
+id = "operator-cli-admin-password-and-passphrase-prefer-env-and-prompt-over-argv"
+boundary = "operator-cli"
+stride = ["I"]
+claim = "`setup`'s admin password is read from `SUI_ID_ADMIN_PASSWORD` (an environment variable, visible only to the same user or root via `/proc/<pid>/environ`), never a CLI flag; the backup passphrase (`read_passphrase`) checks `SUI_ID_BACKUP_PASSPHRASE` first and otherwise prompts interactively, never taking it as an argument either. `dev`'s own `--dev-admin-password`/`--dev-client-secret` are the one exception: CLI flags, visible to any local user via `/proc/<pid>/cmdline` -- accepted here because dev mode's whole premise is ephemeral, throwaway, already-warned-about credentials, not production secrets."
+keys_on = ["`SUI_ID_ADMIN_PASSWORD`/`SUI_ID_BACKUP_PASSPHRASE`'s own env-var-first read order"]
+evidence = [
+  "rfc:148",
+  "test:sui-id::e2e::r155_d3_setup_deployment::sui_id_setup_then_sign_in_enroll_a_factor_and_reach_the_console",
+  "code:crates/sui-id/src/cli/handlers.rs::read_passphrase",
+]
+
+[[residual]]
+id = "operator-cli-dev-db-deletes-whatever-path-its-given"
+boundary = "operator-cli"
+risk = "`open_dev_db` unconditionally deletes any pre-existing file at the path `--dev-db` names (a fresh master key every `dev` run can never decrypt yesterday's ciphertext, so the module's own doc comment explains why it must start empty) -- but nothing checks that the path isn't a real, production database before removing it. An operator who runs `sui-id dev --dev-db /path/to/real.db` by mistake (a typo, a copy-pasted command from the wrong terminal) loses it with no confirmation prompt at all, unlike every other destructive command this boundary has (`init`, `backup restore`, `master-key backup remove`)."
+likelihood = "low"
+impact = "high"
+rating = "high"
+accepted_by = ""
+accepted_words = ""
+revisit_when = "`open_dev_db` refuses (or asks for confirmation) when the given path already contains a database that is not itself a prior dev run's, or `dev`'s own --help text is made to say this loudly enough that the asymmetry with every other destructive command stops being silent"
 
