@@ -45,6 +45,7 @@ mod federation_mfa_history;
 mod form_origin_check;
 mod held_finding_r_gc;
 mod hibp;
+mod host_cookie_prefix_flow;
 mod i18n_auth_flow;
 mod i18n_basic;
 mod i18n_me_security;

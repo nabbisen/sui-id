@@ -19,6 +19,8 @@ pub mod config;
 pub mod consent_state;
 #[path = "http/continue_or_redirect.rs"]
 pub mod continue_or_redirect;
+#[path = "http/cookie_prefix.rs"]
+pub mod cookie_prefix;
 #[path = "http/cors.rs"]
 pub mod cors;
 #[path = "http/cross_site_post.rs"]
