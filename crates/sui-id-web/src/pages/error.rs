@@ -12,6 +12,9 @@ pub enum ForbiddenReason {
     #[default]
     Generic,
     AuditorReadOnly,
+    /// RFC 097 stage 2 held fix §2.A: a `POST` the browser's own
+    /// `Sec-Fetch-Site` header says came from another website.
+    CrossSiteForm,
 }
 
 pub fn render_error(
@@ -27,6 +30,7 @@ pub fn render_error(
                 (t.error_403_auditor_title, t.error_403_auditor_body)
             }
             ForbiddenReason::Generic => (t.error_403_title, t.error_403_body),
+            ForbiddenReason::CrossSiteForm => (t.error_403_title, t.error_403_cross_site_body),
         },
         404 => (t.error_not_found_title, t.error_not_found_lede),
         429 => (

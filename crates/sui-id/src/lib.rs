@@ -21,6 +21,8 @@ pub mod consent_state;
 pub mod continue_or_redirect;
 #[path = "http/cors.rs"]
 pub mod cors;
+#[path = "http/cross_site_post.rs"]
+pub mod cross_site_post;
 #[path = "http/csrf.rs"]
 pub mod csrf;
 #[path = "runtime/database.rs"]
