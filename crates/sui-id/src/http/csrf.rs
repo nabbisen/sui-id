@@ -1,4 +1,4 @@
-//! CSRF protection for admin forms (synchronizer token pattern).
+//! CSRF protection for admin forms (double-submit cookie pattern).
 //!
 //! ## Threat being addressed
 //!
@@ -6,9 +6,12 @@
 //! malicious site issuing a top-level POST that smuggles the user's
 //! session cookie). This is enough today, but is brittle: any future
 //! routing change that introduces a same-site cross-origin POST, or any
-//! browser regression, would silently lose the property. We add a real
-//! synchronizer token so the CSRF defence does not depend on cookie
-//! attributes alone.
+//! browser regression, would silently lose the property. We add a
+//! double-submit check so the CSRF defence does not depend on cookie
+//! attributes alone, and [`crate::cross_site_post`] adds a third,
+//! independent layer: console forms are accepted only from sui-id's
+//! own pages, checked from the browser's own `Sec-Fetch-Site` header
+//! rather than from anything either side holds.
 //!
 //! ## Mechanism
 //!
@@ -19,6 +22,12 @@
 //! them in constant time. A missing or mismatching token returns
 //! 403 Forbidden.
 //!
+//! This is a **double-submit cookie**, not a synchronizer token: the
+//! cookie holds the same value the form echoes back, and nothing server
+//! side -- no session store, no per-user table -- remembers having
+//! issued it. [`check_token`] only ever compares the two values it is
+//! handed; it holds no state of its own between calls.
+//!
 //! ## Cookie attributes
 //!
 //! `sui_id_csrf` is **not** `HttpOnly`. The form-rendering layer needs to
@@ -28,7 +37,10 @@
 //! in the form body.
 //!
 //! `SameSite=Lax` is set on both. `Secure` follows the operator's
-//! `cookie_secure` config, the same as the session cookie.
+//! `cookie_secure` config, the same as the session cookie; when that
+//! config is on, [`crate::cookie_prefix`] also carries this cookie
+//! under the `__Host-` prefix across the wire, transparently to every
+//! reader here.
 
 use crate::handlers::AppStateExt;
 use axum::http::HeaderMap;
