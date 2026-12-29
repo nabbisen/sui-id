@@ -164,12 +164,8 @@ status = "analysed"
 # request from a dynamic client's logo_uri) are already implemented
 # and tested -- not re-entered here since `/oauth2/authorize` and the
 # consent page's logo suppression are dynamic-registration's own
-# claims, not this boundary's. Rules 8-11 (logout's legacy-URI
-# fallback, the unverified client_id substituting for a verified
-# session-bound hint, local logout's missing POST/CSRF confirmation,
-# and a disabled client's origin surviving in the CORS cache) are left
-# out of this contract, not accepted as residuals and not silently
-# treated as satisfied -- see this stage's own review-request package.
+# claims, not this boundary's. Rules 8 to 11 are not answered here;
+# see this stage's review.
 entry_points = [
   "GET /",
   "GET /admin",

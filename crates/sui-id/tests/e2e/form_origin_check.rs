@@ -1,4 +1,4 @@
-//! RFC 097 stage 2 held fix §2.A: sui-id accepts a console form only
+//! RFC 097 stage 2 §2.A: sui-id accepts a console form only
 //! from its own pages.
 //!
 //! Part of the integration test binary; helpers come from

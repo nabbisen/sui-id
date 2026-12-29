@@ -1843,7 +1843,7 @@ pub struct Strings {
     // account reaching any admin route at all).
     pub error_403_title: &'static str,
     pub error_403_body: &'static str,
-    /// RFC 097 stage 2 held fix §2.A: a `POST` refused because the
+    /// RFC 097 stage 2 §2.A: a `POST` refused because the
     /// browser's own `Sec-Fetch-Site` header said it came from another
     /// website.
     pub error_403_cross_site_body: &'static str,
