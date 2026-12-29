@@ -1,4 +1,4 @@
-//! RFC 097 stage 2 held fix §2.B: once `cookie_secure` is on, every
+//! RFC 097 stage 2 §2.B: once `cookie_secure` is on, every
 //! cookie sui-id sets uses the `__Host-` prefix.
 //!
 //! Part of the integration test binary; helpers come from
@@ -202,5 +202,177 @@ async fn oauth2_logout_recognizes_the_session_under_cookie_secure() {
     assert!(
         cleared,
         "/oauth2/logout must clear the __Host- prefixed session cookie it recognized"
+    );
+}
+
+/// The fault table's own row: with `cookie_secure` on, a 404 is still
+/// rendered in the signed-in account's own language, not the
+/// browser's -- which needs the cookie-prefix layer to have already
+/// turned `__Host-sui_id_session` back into the plain name
+/// `error_locale` reads, before `error_locale` takes its own copy of
+/// the request's cookies (RFC 097 stage 2 §2.1).
+#[tokio::test]
+async fn cookie_secure_404_still_follows_the_accounts_own_language() {
+    let key = sui_id_store::crypto::MasterKey::generate();
+    let db = sui_id_store::Database::open_in_memory(key).expect("open db");
+    let (state, _mailer) = app_over_db_with_cookie_secure(db, true);
+    spawn_forgot_password_worker(&state);
+
+    let setup_resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/setup/admin")
+                .header("sec-fetch-site", "same-origin")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!(
+                    "setup_token={}&username={}&password={}&confirm_password={}",
+                    urlencode(SETUP_TOKEN),
+                    urlencode(USERNAME),
+                    urlencode(PASSWORD),
+                    urlencode(PASSWORD),
+                )))
+                .expect("req"),
+        )
+        .await
+        .expect("service");
+    assert_eq!(
+        setup_resp.status(),
+        StatusCode::SEE_OTHER,
+        "setup must succeed"
+    );
+    let session_value = setup_resp
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .find_map(|v| {
+            v.to_str()
+                .ok()?
+                .strip_prefix("__Host-sui_id_session=")?
+                .split(';')
+                .next()
+                .map(str::to_owned)
+        })
+        .expect("a __Host- session cookie from setup");
+
+    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin")
+        .id;
+    sui_id_store::repos::users::set_preferred_lang(
+        &state.db,
+        admin,
+        Some("en"),
+        chrono::Utc::now(),
+    )
+    .await
+    .expect("set alice's preference to en");
+
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/this-route-does-not-exist")
+                .header(
+                    header::COOKIE,
+                    format!("__Host-sui_id_session={session_value}"),
+                )
+                .header(header::ACCEPT_LANGUAGE, "ja")
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("service");
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).to_string();
+    assert!(
+        body.contains("<html lang=\"en\""),
+        "alice's own preference (en) must win over Accept-Language (ja) even with \
+         cookie_secure on: {}",
+        &body[..200.min(body.len())]
+    );
+}
+
+/// The fault table's own row: the CSRF cookie carries the `__Host-`
+/// prefix in a whole request/response cycle through the real router,
+/// not only in `cookie_prefix`'s own unit test against a hand-built
+/// header.
+#[tokio::test]
+async fn csrf_cookie_carries_the_host_prefix_in_a_real_response() {
+    let key = sui_id_store::crypto::MasterKey::generate();
+    let db = sui_id_store::Database::open_in_memory(key).expect("open db");
+    let (state, _mailer) = app_over_db_with_cookie_secure(db, true);
+    spawn_forgot_password_worker(&state);
+
+    let setup_resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/setup/admin")
+                .header("sec-fetch-site", "same-origin")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!(
+                    "setup_token={}&username={}&password={}&confirm_password={}",
+                    urlencode(SETUP_TOKEN),
+                    urlencode(USERNAME),
+                    urlencode(PASSWORD),
+                    urlencode(PASSWORD),
+                )))
+                .expect("req"),
+        )
+        .await
+        .expect("service");
+    assert_eq!(
+        setup_resp.status(),
+        StatusCode::SEE_OTHER,
+        "setup must succeed"
+    );
+    let session_value = setup_resp
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .find_map(|v| {
+            v.to_str()
+                .ok()?
+                .strip_prefix("__Host-sui_id_session=")?
+                .split(';')
+                .next()
+                .map(str::to_owned)
+        })
+        .expect("a __Host- session cookie from setup");
+
+    // `/me/security/overview`, not `/admin/login`: the CSRF
+    // double-submit cookie protects authenticated forms, not the
+    // unauthenticated sign-in page -- and a session fresh out of setup,
+    // with no second factor yet, lands here rather than the dashboard.
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/me/security/overview")
+                .header(
+                    header::COOKIE,
+                    format!("__Host-sui_id_session={session_value}"),
+                )
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("service");
+    let csrf_cookie = resp
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .find_map(|v| {
+            let s = v.to_str().ok()?;
+            (s.starts_with("__Host-sui_id_csrf=") || s.starts_with("sui_id_csrf="))
+                .then(|| s.to_owned())
+        });
+    assert!(
+        csrf_cookie
+            .as_deref()
+            .is_some_and(|c| c.starts_with("__Host-sui_id_csrf=")),
+        "the CSRF cookie set on a real /admin response must carry the __Host- \
+         prefix when cookie_secure is on, got {csrf_cookie:?}"
     );
 }
