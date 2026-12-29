@@ -34,6 +34,7 @@ mod authorize_locale;
 mod backup;
 mod backup_checks;
 mod clients_edit;
+mod cookie_secure_flows;
 mod csrf;
 mod csrf_sweep;
 mod dashboard;

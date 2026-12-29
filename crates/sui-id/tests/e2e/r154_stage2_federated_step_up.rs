@@ -1451,3 +1451,200 @@ async fn d5_a_federated_console_account_is_refused_then_admitted_once_it_holds_a
         "now holding a factor, the same session reaches the console"
     );
 }
+
+// ── RFC 097 stage 2 held fix round, §3's own row: the walk still works
+//    with `cookie_secure = true` ───────────────────────────────────────
+
+/// [`post_me`]/[`get_me`]/[`start_step_up`]/[`callback_as`] above all
+/// call `build_router` directly with plain cookie names, so they
+/// bypass `cookie_prefix` under `cookie_secure = true`. These local
+/// duplicates route through
+/// [`cookie_secure_browser_shim`] instead,
+/// leaving the 337 existing call sites above untouched. Fault to
+/// plant: delete the `cookie_prefix` layer from `with_common_layers`
+/// (`router.rs`).
+async fn me_csrf_secure(state: &AppState, session: SessionId) -> String {
+    let resp = cookie_secure_browser_shim(
+        state,
+        Request::builder()
+            .method(Method::GET)
+            .uri("/me/security/overview")
+            .header(header::COOKIE, format!("sui_id_session={session}"))
+            .body(Body::empty())
+            .expect("req"),
+    )
+    .await;
+    extract_set_cookie(resp.headers(), "sui_id_csrf").expect("csrf cookie")
+}
+
+async fn post_me_secure(
+    state: &AppState,
+    path: &str,
+    session: SessionId,
+    extra_body: &str,
+) -> Resp {
+    let csrf = me_csrf_secure(state, session).await;
+    let body = format!("_csrf={csrf}&{extra_body}");
+    let resp = cookie_secure_browser_shim(
+        state,
+        Request::builder()
+            .method(Method::POST)
+            .uri(path)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(
+                header::COOKIE,
+                format!("sui_id_session={session}; sui_id_csrf={csrf}"),
+            )
+            .body(Body::from(body))
+            .expect("req"),
+    )
+    .await;
+    let status = resp.status();
+    let headers = resp.headers().clone();
+    let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).into_owned();
+    Resp {
+        status,
+        headers,
+        body,
+    }
+}
+
+async fn start_step_up_secure(
+    state: &AppState,
+    session: SessionId,
+    slot: &NonceSlot,
+    return_to: &str,
+) -> Resp {
+    let r = post_me_secure(
+        state,
+        &format!("/me/security/step-up/federated/{SLUG}"),
+        session,
+        &format!("return_to={}", urlencode(return_to)),
+    )
+    .await;
+    if r.status.is_redirection() {
+        let location = r
+            .headers
+            .get(header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default();
+        if let Some(nonce_param) = location
+            .split(['?', '&'])
+            .find_map(|kv| kv.strip_prefix("nonce="))
+        {
+            let nonce_param = percent_encoding::percent_decode_str(nonce_param)
+                .decode_utf8()
+                .expect("nonce is valid UTF-8")
+                .into_owned();
+            *slot.lock().expect("lock") = Some(nonce_param);
+        }
+    }
+    r
+}
+
+async fn callback_as_secure(
+    state: &AppState,
+    location: &str,
+    browser_binding_cookie: &str,
+    presented_session: Option<SessionId>,
+) -> Resp {
+    let state_param = location
+        .split(['?', '&'])
+        .find_map(|kv| kv.strip_prefix("state="))
+        .expect("state parameter");
+    let mut cookie = format!("sui_id_fed_browser_binding={browser_binding_cookie}");
+    if let Some(s) = presented_session {
+        cookie.push_str(&format!("; sui_id_session={s}"));
+    }
+    let resp = cookie_secure_browser_shim(
+        state,
+        Request::builder()
+            .method(Method::GET)
+            .uri(format!(
+                "/auth/federated/callback?code=the-code&state={state_param}"
+            ))
+            .header(header::COOKIE, cookie)
+            .body(Body::empty())
+            .expect("req"),
+    )
+    .await;
+    let status = resp.status();
+    let headers = resp.headers().clone();
+    let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).into_owned();
+    Resp {
+        status,
+        headers,
+        body,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cookie_secure_the_walk_a_federated_account_steps_up_and_the_action_completes() {
+    let key = sui_id_store::crypto::MasterKey::generate();
+    let db = sui_id_store::Database::open_in_memory(key).expect("open db");
+    let (mut state, _mailer) = app_over_db_with_cookie_secure(db, true);
+    spawn_forgot_password_worker(&state);
+    let body = format!(
+        "setup_token={}&username={}&password={}&confirm_password={}",
+        urlencode(SETUP_TOKEN),
+        urlencode(USERNAME),
+        urlencode(PASSWORD),
+        urlencode(PASSWORD),
+    );
+    let setup_resp = cookie_secure_browser_shim(
+        &state,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/setup/admin")
+            .header("sec-fetch-site", "same-origin")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(body))
+            .expect("req"),
+    )
+    .await;
+    assert_eq!(
+        setup_resp.status(),
+        StatusCode::SEE_OTHER,
+        "setup must succeed"
+    );
+
+    let (issuer, slot) = mock_upstream(SUB, Arc::new(Mutex::new(AuthTime::Now))).await;
+    state.http_client = std::sync::Arc::new(Some(super::tls_mock::federation_test_client(
+        super::tls_mock::LoopbackFixtureResolver,
+    )));
+    add_federation_provider_config(&mut state, &issuer).await;
+    let provider_id = seed_provider(&state.db, &issuer).await;
+    let (_user_id, session) = seed_federated_user_and_session(&state.db, provider_id, SUB).await;
+
+    let r = post_me_secure(
+        &state,
+        "/me/security/sessions/revoke-all-others",
+        session,
+        &format!("current_session={session}"),
+    )
+    .await;
+    assert!(redirected_to_step_up(&r), "{}", r.status);
+
+    let started = start_step_up_secure(&state, session, &slot, "/me/security/mfa").await;
+    assert!(started.status.is_redirection(), "{}", started.status);
+    let location = location_of(&started);
+    let browser_binding =
+        extract_set_cookie(&started.headers, "sui_id_fed_browser_binding").expect("binding cookie");
+    let callback = callback_as_secure(&state, &location, &browser_binding, Some(session)).await;
+    assert!(callback.status.is_redirection(), "{}", callback.status);
+    assert_eq!(location_of(&callback), "/me/security/mfa");
+
+    let row = session_row_of(&state, session).await;
+    assert_eq!(row.last_step_up_method.as_deref(), Some("federated"));
+    assert!(row.last_step_up_at.is_some());
+
+    let r = post_me_secure(
+        &state,
+        "/me/security/sessions/revoke-all-others",
+        session,
+        &format!("current_session={session}"),
+    )
+    .await;
+    assert!(!redirected_to_step_up(&r), "{}", r.status);
+    assert_eq!(step_up_success_count(&state).await, 1);
+}
