@@ -22,10 +22,10 @@
 //!    - Use Taiwan / Hong Kong conventions where they differ from Mainland.
 //!    - Adjust the `zh_hant_fmt_relative` function for Traditional phrasing
 //!      if needed (e.g. "分鐘前" rather than "分钟前").
-//! 4. Add `Locale::ZhHant` to [`crate::Locale::ALL`].
-//! 5. Add `ZhHant` radio button to the language picker in
-//!    `sui-id-web/src/pages/me_security/language.rs`.
-//! 6. Run `cargo test -p sui-id-i18n` to verify completeness.
+//! 4. Add `Locale::ZhHant` to [`crate::Locale::ALL`] -- the language
+//!    picker (`sui-id-web/src/pages/common.rs`'s `language_choices`)
+//!    reads that list directly, so no page needs a new radio button.
+//! 5. Run `cargo test -p sui-id-i18n` to verify completeness.
 
 // Delegate to Simplified Chinese until real translations are contributed.
 pub use crate::locale::zh_hans::FORMATTERS_ZH_HANS as FORMATTERS_ZH_HANT;

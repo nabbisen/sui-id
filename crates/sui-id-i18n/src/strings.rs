@@ -39,16 +39,11 @@ pub struct Strings {
     pub muted_none: &'static str,
 
     // ---- Language native names (RFC 051) ----
-    // Each language's name in its own script. These values are
-    // intentionally the SAME across all three locale files: a Japanese
-    // user sees "日本語" exactly as a French user would, since this is
-    // how the language refers to itself. Routing through `Strings`
-    // makes the convention explicit and silences the CJK grep.
-    pub locale_native_ja: &'static str,
-    pub locale_native_en: &'static str,
-    /// Name of the Simplified Chinese locale in the current locale's language.
-    /// Used by the language picker.
-    pub locale_native_zh_hans: &'static str,
+    // RFC 150 stage 3 (language-lists addition): the language picker no
+    // longer names a locale by hand -- it reads `Locale::ALL` and labels
+    // each with `Locale::native_name()` (`pages/common.rs`'s
+    // `language_choices`), so `locale_native_ja`/`locale_native_en`/
+    // `locale_native_zh_hans` were removed as dead fields.
     /// Name of the Traditional Chinese locale in the current locale's language.
     /// Used by the language picker once zh-Hant translations are complete.
     pub locale_native_zh_hant: &'static str,

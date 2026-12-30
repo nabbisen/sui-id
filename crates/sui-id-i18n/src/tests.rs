@@ -87,13 +87,13 @@ fn native_names_are_in_their_own_script() {
 
 #[test]
 fn locale_native_names_in_strings_tables() {
-    // Every locale's strings table carries names for both zh variants.
+    // Every locale's strings table still carries a name for zh-Hant --
+    // the one variant with no `Locale::native_name()`-driven picker
+    // entry yet (RFC 150 stage 3 removed the ja/en/zh-Hans fields this
+    // test used to also check, once the language picker started
+    // reading `Locale::ALL` and `native_name()` directly instead).
     for &loc in &[Locale::Ja, Locale::En, Locale::ZhHans] {
         let s = loc.strings();
-        assert!(
-            !s.locale_native_zh_hans.is_empty(),
-            "{loc:?}.locale_native_zh_hans empty"
-        );
         assert!(
             !s.locale_native_zh_hant.is_empty(),
             "{loc:?}.locale_native_zh_hant empty"

@@ -173,6 +173,32 @@ pub(super) fn kv_row(k: &str, v: impl IntoView + 'static) -> impl IntoView {
     }
 }
 
+/// RFC 150 stage 3 (language-lists addition): the language radio
+/// choices every language-picking page offers, as `(value, label)`
+/// pairs -- `Locale::ALL`, labelled with [`sui_id_i18n::Locale::native_name`],
+/// then (RFC 150's own rule) one more choice if `stored` parses to a
+/// locale not already in that list, so a person who already holds a
+/// choice `Locale::ALL` no longer offers (Chinese, today) keeps seeing
+/// it. That extra choice's value is `stored` exactly as it is on
+/// record (a legacy `"zh"` tag, say) — never the parsed/normalized
+/// tag, since sending that back would itself record a change on a
+/// page visit that touches nothing else. A `stored` value
+/// `Locale::parse` does not recognise adds nothing, the same as
+/// before this existed. Neither page names a language by hand.
+pub(super) fn language_choices(stored: &str) -> Vec<(String, &'static str)> {
+    let mut choices: Vec<(String, &'static str)> = sui_id_i18n::Locale::ALL
+        .iter()
+        .map(|&l| (l.tag().to_string(), l.native_name()))
+        .collect();
+    if !stored.is_empty()
+        && let Some(parsed) = sui_id_i18n::Locale::parse(stored)
+        && !sui_id_i18n::Locale::ALL.contains(&parsed)
+    {
+        choices.push((stored.to_owned(), parsed.native_name()));
+    }
+    choices
+}
+
 pub(super) fn kv_text(k: &str, v: String) -> impl IntoView {
     kv_row(k, view! { <span>{v}</span> })
 }

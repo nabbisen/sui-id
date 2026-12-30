@@ -50,6 +50,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   matching the console's own page; the Japanese and Simplified Chinese federation-provider,
   two-step, and identity-provider labels now match their own pages' wording too
   ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
+- **The language lists on the account page and on a user's page no longer offer Simplified
+  Chinese, whose translation has not yet been reviewed by a native speaker. Anyone who chose it
+  keeps it**
+  ([RFC 150](rfcs/done/150-an-administrator-can-edit-a-user.md)).
 
 ### Fixed
 

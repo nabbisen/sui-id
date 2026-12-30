@@ -1101,6 +1101,23 @@ pub async fn users_update_identity(
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
 
+    // RFC 150 stage 3 (language-lists addition): accept only what the
+    // page itself could have rendered -- empty, a tag in `Locale::ALL`,
+    // or the value already on record -- and refuse, changing nothing,
+    // before the display name below is written, so a bad `language`
+    // field on a forged or malformed POST cannot let a display-name
+    // change through alongside it.
+    if let Some(lang_value) = new_language.as_deref()
+        && new_language != user.preferred_lang
+        && !sui_id_i18n::Locale::ALL
+            .iter()
+            .any(|l| l.tag() == lang_value)
+    {
+        return Err(HttpError::html(CoreError::BadRequest(
+            "unsupported language".into(),
+        )));
+    }
+
     if let Some(new_display_name) = requested_display_name
         && new_display_name != user.display_name
     {

@@ -28,9 +28,21 @@ pub fn render_me_language(
             just_saved,
         } = data;
         let cur = current_preferred_lang.clone().unwrap_or_default();
-        let cur2 = cur.clone();
-        let cur3 = cur.clone();
-        let cur4 = cur.clone();
+        let default_checked = cur.is_empty();
+        let radios: Vec<_> = language_choices(&cur)
+            .into_iter()
+            .map(|(value, label)| {
+                let checked_against = value.clone();
+                let cur = cur.clone();
+                view! {
+                    <label class="row row-gap2-center">
+                        <input type="radio" name="locale" value=value.clone()
+                               checked=move || cur == checked_against/>
+                        {label}
+                    </label>
+                }
+            })
+            .collect();
         view! {
             <Shell title=t.me_language_title.to_string() nav=Chrome::for_person(shell.username, shell.role, shell.holds_second_factor) lang=lang csrf_token=csrf_token.clone()>
                 <header class="page-header">
@@ -51,24 +63,10 @@ pub fn render_me_language(
                             <div class="stack gap-2">
                                 <label class="row row-gap2-center">
                                     <input type="radio" name="locale" value=""
-                                           checked=move || cur.is_empty()/>
+                                           checked=default_checked/>
                                     {t.me_language_use_default}
                                 </label>
-                                <label class="row row-gap2-center">
-                                    <input type="radio" name="locale" value="ja"
-                                           checked=move || cur2 == "ja"/>
-                                    {t.locale_native_ja}
-                                </label>
-                                <label class="row row-gap2-center">
-                                    <input type="radio" name="locale" value="en"
-                                           checked=move || cur3 == "en"/>
-                                    {t.locale_native_en}
-                                </label>
-                                <label class="row row-gap2-center">
-                                    <input type="radio" name="locale" value="zh-Hans"
-                                           checked=move || cur4 == "zh-Hans"/>
-                                    {t.locale_native_zh_hans}
-                                </label>
+                                {radios}
                             </div>
                         </div>
                         <div>

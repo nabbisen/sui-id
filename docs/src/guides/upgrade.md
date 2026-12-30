@@ -186,6 +186,9 @@ is not a sui-id database.
   log; it is now refused, with its own message (see
   [When the audit log cannot be written](operators/logging-and-audit.md#when-the-audit-log-cannot-be-written)).
   You would only see this if the database was already corrupt.
+- The language lists on the account page and on a user's page no longer offer Simplified
+  Chinese, whose translation has not yet been reviewed by a native speaker. Anyone who chose
+  it keeps it.
 
 There is no migration.
 
