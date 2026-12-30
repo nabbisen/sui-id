@@ -2461,9 +2461,11 @@ keys_on = ["the configured idle-timeout/session-cap settings read at the session
 evidence = [
   "test:sui-id::e2e::session_limits::session_no_idle_timeout_when_disabled",
   "test:sui-id::e2e::session_limits::session_idle_timeout_revokes_after_window",
+  "test:sui-id::e2e::session_limits::authorize_past_the_idle_limit_sends_to_sign_in_then_the_app",
+  "test:sui-id::e2e::session_limits::authorize_past_the_idle_limit_with_prompt_none_gets_login_required",
   "test:sui-id::e2e::session_limits::session_cap_evicts_oldest_in_fifo",
   "test:sui-id::e2e::session_limits::session_cap_disabled_keeps_all_sessions",
-  "code:crates/sui-id-core/src/authn/session.rs::resolve",
+  "code:crates/sui-id-core/src/authn/session.rs::resolve_row",
   "code:crates/sui-id-store/src/commands.rs::evict_over_cap_within_tx",
 ]
 
