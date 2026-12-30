@@ -298,10 +298,9 @@ fn is_numeric_loopback_http_str(uri: &str) -> bool {
 }
 
 /// Check the requested scope string against the client's `allowed_scopes`
-/// policy. An empty policy is the legacy "permit any" mode (rows from
-/// before migration 0002) and skips the check. Otherwise the requested
-/// scope tokens must all appear in the policy. Returns `invalid_scope`
-/// per RFC 6749 §5.2 when a request exceeds the policy.
+/// policy: every requested scope token must appear in the policy, and an
+/// empty policy permits nothing. Returns `invalid_scope` per RFC 6749
+/// §5.2 when a request exceeds the policy.
 ///
 /// The error description (RFC 027) names the offending scope and the
 /// client's current allowed list so operators can identify and fix the

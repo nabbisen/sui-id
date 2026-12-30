@@ -82,7 +82,7 @@ pub(super) const COMMAND_NOTES: &[(&str, &[&str], &str)] = &[
     (
         "admin user recovery-link",
         &["SUI_ID_MASTER_KEY"],
-        "sui-id admin user recovery-link --username alice --reason \"sole admin, lost MFA\"",
+        "sui-id admin user recovery-link --username alice --reason \"forgot password, no mail set up\"",
     ),
     (
         "admin master-key rotate",

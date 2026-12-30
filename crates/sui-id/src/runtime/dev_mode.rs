@@ -371,7 +371,7 @@ pub async fn print_seed_summary(seed: &DevSeed, outcome: &SeedOutcome, listen_ad
 /// The reason for stricter handling than a plain warning: dev mode
 /// already promises ephemeral data and weak defaults. Letting it
 /// bind to `0.0.0.0` without an explicit "yes" makes it too easy
-/// for someone running `sui-id --dev --dev-bind 0.0.0.0` from a
+/// for someone running `sui-id dev --bind 0.0.0.0` from a
 /// shell history command to expose plaintext credentials to a
 /// LAN they didn't expect to be on.
 pub fn confirm_external_bind(bind: &str) -> Result<()> {
@@ -379,7 +379,7 @@ pub fn confirm_external_bind(bind: &str) -> Result<()> {
     let mut stderr = std::io::stderr();
     eprintln!();
     eprintln!("================================================================");
-    eprintln!("  WARNING: --dev-bind {bind} exposes dev-mode sui-id beyond");
+    eprintln!("  WARNING: --bind {bind} exposes dev-mode sui-id beyond");
     eprintln!("  127.0.0.1. Plaintext seed credentials WILL be reachable from");
     eprintln!("  every host on your network. This is almost never what you");
     eprintln!("  want; reasons it might be (Docker container, LAN demo, ...)");
@@ -677,7 +677,7 @@ pub async fn apply_seed(
 
 // ---------- Utility ----------
 
-/// Resolve `--dev-seed` CLI arg + `--dev-admin-password` etc.
+/// Resolve `sui-id dev`'s `--seed` CLI arg + `--admin-password` etc.
 /// into a final `DevSeed`. Order: TOML (if provided) overrides
 /// hardcoded defaults; flag overrides apply on top of the
 /// resulting seed.

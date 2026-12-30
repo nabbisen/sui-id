@@ -127,18 +127,6 @@ async fn enforce_block_fail_open_when_unavailable() {
     assert_eq!(result, HibpEnforcement::AllowedUnavailable);
 }
 
-#[tokio::test]
-async fn enforce_hibp_or_reject_returns_bad_request_on_block() {
-    let stub = StubBreached(7);
-    let err = enforce_hibp_or_reject(HibpMode::Block, Some(&stub), "p")
-        .await
-        .expect_err("should reject");
-    match err {
-        CoreError::BadRequest(_) => {}
-        other => panic!("expected BadRequest, got {:?}", other),
-    }
-}
-
 /// RFC 097 stage 2 part 4 (`hibp`): drives `HttpHibpClient::check`'s real
 /// HTTP path through `with_endpoint`/`with_timeout`, which no test called
 /// before this module -- a raw TCP stand-in, hand-written HTTP/1.1

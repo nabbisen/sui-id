@@ -479,9 +479,10 @@ pub struct ClientRow {
     pub confidential: bool,
     pub secret_hash: Option<String>,
     pub redirect_uris: Vec<String>,
-    /// Space-separated list of permitted scope values. Empty string means
-    /// "no policy configured" — interpreted as "permit any scope" for
-    /// backwards compatibility with rows created before migration 0002.
+    /// Space-separated list of permitted scope values. RFC 152 D9 (Q6a):
+    /// an empty string permits nothing — migration `0056`'s `CHECK`
+    /// refuses writing one, and every row from before it was backfilled
+    /// with an explicit list.
     pub allowed_scopes: String,
     /// Logout return URIs registered for this client. Independent of
     /// `redirect_uris`. An empty list triggers a fall-back to
