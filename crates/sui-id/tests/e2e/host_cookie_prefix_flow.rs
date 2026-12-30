@@ -293,6 +293,147 @@ async fn cookie_secure_404_still_follows_the_accounts_own_language() {
     );
 }
 
+/// Shared by the 405 and refused-cross-site-form tests below: an admin
+/// set up over a `cookie_secure = true` router, preference set to
+/// `en`, with the `__Host-` session cookie value from that setup.
+async fn setup_admin_with_host_session_in_en() -> (sui_id::AppState, String) {
+    let key = sui_id_store::crypto::MasterKey::generate();
+    let db = sui_id_store::Database::open_in_memory(key).expect("open db");
+    let (state, _mailer) = app_over_db_with_cookie_secure(db, true);
+    spawn_forgot_password_worker(&state);
+
+    let setup_resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/setup/admin")
+                .header("sec-fetch-site", "same-origin")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!(
+                    "setup_token={}&username={}&password={}&confirm_password={}",
+                    urlencode(SETUP_TOKEN),
+                    urlencode(USERNAME),
+                    urlencode(PASSWORD),
+                    urlencode(PASSWORD),
+                )))
+                .expect("req"),
+        )
+        .await
+        .expect("service");
+    assert_eq!(
+        setup_resp.status(),
+        StatusCode::SEE_OTHER,
+        "setup must succeed"
+    );
+    let session_value = setup_resp
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .find_map(|v| {
+            v.to_str()
+                .ok()?
+                .strip_prefix("__Host-sui_id_session=")?
+                .split(';')
+                .next()
+                .map(str::to_owned)
+        })
+        .expect("a __Host- session cookie from setup");
+
+    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin")
+        .id;
+    sui_id_store::repos::users::set_preferred_lang(
+        &state.db,
+        admin,
+        Some("en"),
+        chrono::Utc::now(),
+    )
+    .await
+    .expect("set alice's preference to en");
+
+    (state, session_value)
+}
+
+/// Addendum correction: the 404 row above was the only error-page
+/// localization under `cookie_secure` the fault table had a test for.
+/// A 405 (right path, wrong method) goes through the exact same
+/// `cookie_prefix` / `error_locale` ordering, so it needs its own
+/// proof, not an inference from the 404 case. Fault: delete the
+/// `cookie_prefix` layer from `with_common_layers` (`router.rs`).
+#[tokio::test]
+async fn cookie_secure_405_still_follows_the_accounts_own_language() {
+    let (state, session_value) = setup_admin_with_host_session_in_en().await;
+
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri("/admin/users")
+                .header(
+                    header::COOKIE,
+                    format!("__Host-sui_id_session={session_value}"),
+                )
+                .header(header::ACCEPT_LANGUAGE, "ja")
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("service");
+    assert_eq!(resp.status(), StatusCode::METHOD_NOT_ALLOWED);
+    let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).to_string();
+    assert!(
+        body.contains("<html lang=\"en\""),
+        "alice's own preference (en) must win over Accept-Language (ja) on a 405, \
+         even with cookie_secure on: {}",
+        &body[..200.min(body.len())]
+    );
+}
+
+/// Addendum correction: a refused cross-site form POST is rendered by
+/// `error_locale` from a response `cross_site_post` already produced,
+/// which only works if `cookie_prefix` (outermost) has already turned
+/// the incoming `__Host-sui_id_session` back into the plain name
+/// `error_locale` reads its own copy of -- not exercised by the 404 or
+/// 405 rows above, since neither goes through `cross_site_post`.
+/// Fault: delete the `cookie_prefix` layer from `with_common_layers`
+/// (`router.rs`).
+#[tokio::test]
+async fn cookie_secure_refused_cross_site_form_still_follows_the_accounts_own_language() {
+    let (state, session_value) = setup_admin_with_host_session_in_en().await;
+
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/admin/login")
+                .header("sec-fetch-site", "cross-site")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header(
+                    header::COOKIE,
+                    format!("__Host-sui_id_session={session_value}"),
+                )
+                .header(header::ACCEPT_LANGUAGE, "ja")
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("service");
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).to_string();
+    assert!(
+        body.contains("This form was sent from another website"),
+        "expected the cross-site refusal page, got: {}",
+        &body[..200.min(body.len())]
+    );
+    assert!(
+        body.contains("<html lang=\"en\""),
+        "alice's own preference (en) must win over Accept-Language (ja) on a refused \
+         cross-site form, even with cookie_secure on: {}",
+        &body[..200.min(body.len())]
+    );
+}
+
 /// The fault table's own row: the CSRF cookie carries the `__Host-`
 /// prefix in a whole request/response cycle through the real router,
 /// not only in `cookie_prefix`'s own unit test against a hand-built

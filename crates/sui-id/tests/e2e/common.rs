@@ -126,7 +126,7 @@ pub fn app_over_db_with_cookie_secure(
     (state, mailer)
 }
 
-/// RFC 097 stage 2 held fix round, §3's own instruction: a stand-in
+/// RFC 097 stage 2, fix round 1, §3's own instruction: a stand-in
 /// for a real browser, so an existing flow test's body -- written
 /// against the plain cookie names every one of its 337 call sites
 /// still uses -- can be driven once more with `cookie_secure = true`

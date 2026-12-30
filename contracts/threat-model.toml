@@ -543,7 +543,7 @@ entry_points = [
   "cli: sui-id version",
 ]
 stride.S = { not_applicable = "No entry point here has a caller identity of its own to present or spoof: every command is a local invocation, authenticated by nothing sui-id itself checks. See stride.E for what that means for authority, and `master-key-file-mode-0600`/`fs-env-file-modes-not-enforced` (other boundaries) for what protects the files that *are* the authority." }
-stride.T = { threat = "Two first-run submissions (the CLI's `setup` and the browser wizard's equivalent) both try to create the one initial administrator; a `dev` instance binds to an externally-reachable address without the operator noticing; a destructive command (`backup restore --force`, `master-key backup remove`, `init`) overwrites or discards existing state its operator did not mean to lose; or a pre-RFC-148 command form reaches different code than its replacement, silently diverging in behavior. Separately (a gap against this boundary's own consistency, not an accepted risk -- see stage 3): `sui-id dev --db PATH` deletes whatever file is already at `PATH`, with no check and no confirmation, unlike every other destructive command here.", controls = ["operator-cli-only-one-setup-can-win", "operator-cli-dev-external-bind-requires-explicit-confirmation", "operator-cli-init-refuses-to-overwrite", "operator-cli-restore-refuses-without-force", "operator-cli-master-key-backup-remove-refuses-without-confirmation", "operator-cli-pre-148-forms-reach-the-same-code"] }
+stride.T = { threat = "Two first-run submissions (the CLI's `setup` and the browser wizard's equivalent) both try to create the one initial administrator; a `dev` instance binds to an externally-reachable address without the operator noticing; a destructive command (`backup restore --force`, `master-key backup remove`, `init`, `dev --db PATH`) overwrites or discards existing state its operator did not mean to lose; or a pre-RFC-148 command form reaches different code than its replacement, silently diverging in behavior.", controls = ["operator-cli-only-one-setup-can-win", "operator-cli-dev-external-bind-requires-explicit-confirmation", "operator-cli-init-refuses-to-overwrite", "operator-cli-restore-refuses-without-force", "operator-cli-master-key-backup-remove-refuses-without-confirmation", "operator-cli-pre-148-forms-reach-the-same-code", "operator-cli-dev-deletes-only-what-it-made"] }
 stride.R = { threat = "An administrator action taken from the command line (`unlock`, `reset-mfa`, `recovery-link`, `master-key backup remove`) is not attributably recorded, or is recorded as if no one in particular did it when something narrower was available.", controls = ["operator-cli-admin-commands-are-audited-with-whatever-provenance-exists", "operator-cli-backup-remove-records-the-os-user"] }
 stride.I = { threat = "A secret this boundary itself generates or holds (the initial admin password, a recovery link, a rotated metrics bearer token, an issued registration token, `dev`'s seeded credentials) leaks beyond the one place it is meant to be shown -- a second print, a log line, or an audit note -- or a secret given *to* this boundary (`SUI_ID_ADMIN_PASSWORD`, the backup passphrase, `dev`'s own password/client-secret flags) is exposed to another local user through a more visible channel (argv, readable by any local user via `/proc/<pid>/cmdline`) than the one it could have used (an environment variable or an interactive prompt, each readable only by the same user or root).", controls = ["operator-cli-secrets-printed-exactly-once-to-the-named-stream", "operator-cli-admin-password-and-passphrase-prefer-env-and-prompt-over-argv"] }
 stride.D = { not_applicable = "No caller-reachable request shape exists at this boundary to exhaust: every command is a single local invocation an operator runs deliberately, not a request an untrusted party can repeat or flood." }
@@ -568,8 +568,8 @@ entry_points = []
 outbound = []
 stores = ["audit_log"]
 stride.S = { not_applicable = "This boundary has no caller identity of its own to spoof: it is reached only from inside code that has already authorized its own caller (a sealed command, a Class-B emission site). The only 'actors' at this boundary are sui-id's own process and whoever already holds filesystem access to the database file -- a different threat (filesystem-environment boundary, and RFC 094 requirement 9 / ROADMAP S2 below), not a spoofable identity at this one." }
-stride.T = { threat = "sui-id's own code: a committed state change reaches the database without its paired success event, or the reverse (A1, A2, A5); a guarded/concurrent loser emits a false success (A5); an unregistered or wrongly-typed event kind reaches a Class-A write or a Class-B must-attempt emission (A3); or a writer-supplied outcome value overrides an always-`ok`/always-`denied` event's own declared value (A4, RFC 104 fix round 1 item 8). Separately, someone who already holds write access to the database file: a second OS process (an `operator-cli` administrator command run against a live server, RFC 148) opens its own connection to the same file and races a Class-A append against this process's own commit; or, more fundamentally, someone in that position rewrites the current newest row with no trace at all, which no detection mechanism -- today or ever, under this programme's own stated scope -- can catch (RFC 094 requirement 9 / ROADMAP S2).", controls = ["db-writer-class-a-atomic-mutation-and-event", "db-writer-class-a-only-registered-event-kinds", "db-writer-class-b-only-registered-must-attempt-kinds", "db-writer-outcome-value-forced-to-declaration", "db-writer-structural-closure-derived-from-descriptors", "db-writer-two-connections-cannot-fork-the-chain", "db-writer-rotation-requires-exclusive-lock", "db-writer-chain-check-unifies-three-outcomes"], residuals = ["db-writer-chain-has-no-external-anchor"] }
-stride.R = { threat = "sui-id's own code: a denial or detection (Class B) that must remain effective even when logging fails instead silently disappears -- or, worse, is read back as success -- because the append failure was never reported anywhere observable (A6).", controls = ["db-writer-class-b-must-attempt-fails-safe-on-append-failure", "db-writer-emit-does-not-block-caller-on-append-failure"] }
+stride.T = { threat = "sui-id's own code: a committed state change reaches the database without its paired success event, or the reverse (A1, A2, A5); a guarded/concurrent loser emits a false success (A5); an unregistered or wrongly-typed event kind reaches a Class-A write or a Class-B must-attempt emission (A3); a writer-supplied outcome value overrides an always-`ok`/always-`denied` event's own declared value (A4, RFC 104 fix round 1 item 8); or a failed read of the chain's own last hash is treated as the legitimate empty-table answer, silently restarting the chain with no refusal (RFC 094 requirement 3). Separately, someone who already holds write access to the database file: a second OS process (an `operator-cli` administrator command run against a live server, RFC 148) opens its own connection to the same file and races a Class-A append against this process's own commit; or, more fundamentally, someone in that position rewrites the current newest row with no trace at all, which no detection mechanism -- today or ever, under this programme's own stated scope -- can catch (RFC 094 requirement 9 / ROADMAP S2).", controls = ["db-writer-class-a-atomic-mutation-and-event", "db-writer-class-a-only-registered-event-kinds", "db-writer-class-b-only-registered-must-attempt-kinds", "db-writer-outcome-value-forced-to-declaration", "db-writer-structural-closure-derived-from-descriptors", "db-writer-two-connections-cannot-fork-the-chain", "db-writer-rotation-requires-exclusive-lock", "db-writer-chain-check-unifies-three-outcomes", "db-writer-refuses-rather-than-restarts-the-chain-on-an-unreadable-head"], residuals = ["db-writer-chain-has-no-external-anchor"] }
+stride.R = { threat = "sui-id's own code: a denial or detection (Class B) that must remain effective even when logging fails instead silently disappears -- or, worse, is read back as success -- because the append failure was never reported anywhere observable (A6); or a failed read of the chain's own last hash leaves a Class-B event unrecorded with nothing said about why.", controls = ["db-writer-class-b-must-attempt-fails-safe-on-append-failure", "db-writer-emit-does-not-block-caller-on-append-failure", "db-writer-refuses-rather-than-restarts-the-chain-on-an-unreadable-head"] }
 stride.I = { threat = "sui-id's own code: a secret-shaped value reaches an `AuditAttributes` field despite the registry's own required-field and type checks, because `AuditAttributesBuilder` and `MustAttemptDescriptor`'s own required-attribute check are the only gate and a call site never populates a field the descriptor requires.", controls = ["db-writer-must-attempt-refuses-on-missing-required-attribute"] }
 stride.D = { not_applicable = "No caller-reachable request shape can exhaust this boundary on its own: every write here is already gated by its own command's rate limits (the browser-application and operator-cli boundaries own those). The one availability-shaped question specific to this boundary -- two processes contending for the same file -- resolves to a clean, bounded refusal (SQLITE_BUSY_SNAPSHOT within rusqlite's 5s busy-timeout), not an unbounded stall; see `db-writer-two-connections-cannot-fork-the-chain` under Tampering." }
 stride.E = { not_applicable = "There is no privilege level a caller could escalate across at this boundary: every call site has already resolved its own caller's authorization (a sealed command's `AuthorizedCommandContext`, a Class-B site's own policy check) before this boundary is ever reached." }
@@ -1938,6 +1938,23 @@ evidence = [
   "code:crates/sui-id/src/runtime/database.rs::open_checked",
 ]
 
+[[control]]
+id = "db-writer-refuses-rather-than-restarts-the-chain-on-an-unreadable-head"
+boundary = "database-writer"
+stride = ["T", "R"]
+claim = "`append` and `append_within_tx` used to end the chain-head read with `.unwrap_or_default()`, which cannot tell a real read failure from the query's own legitimate empty-table answer `''` -- a damaged or unreadable last hash was silently treated as an empty chain, and the next row started a second chain with no refusal and no log line naming why. Both now propagate the read's own error via `?` as `StoreError::AuditChainReadFailed`, so a Class-A command's state change rolls back with its unrecorded event (`append_within_tx`), and a Class-B emission reports `Failed` (`append`); the one truly empty table still chains from `''`, not a refusal, so the fix does not break the genuine first-row case it must still allow."
+keys_on = ["the chain-head `SELECT ... COALESCE(..., '')` query's own success/failure, not its text"]
+evidence = [
+  "rfc:097",
+  "test:sui-id-store::repos::audit::tests::append_within_tx_refuses_and_rolls_back_when_the_last_hash_is_unreadable",
+  "test:sui-id-store::repos::audit::tests::emit_must_attempt_reports_failed_when_the_last_hash_is_unreadable",
+  "test:sui-id-store::repos::audit::tests::append_within_tx_still_chains_from_empty_prev_hash_on_a_truly_empty_table",
+  "test:sui-id-store::repos::audit::tests::the_read_failure_names_the_audit_record",
+  "test:sui-id-store::repos::audit::tests::append_names_the_cause_in_its_own_error_text",
+  "code:crates/sui-id-store/src/repos/audit.rs::append",
+  "code:crates/sui-id-store/src/repos/audit.rs::append_within_tx",
+]
+
 [[residual]]
 id = "db-writer-chain-has-no-external-anchor"
 boundary = "database-writer"
@@ -2079,6 +2096,25 @@ evidence = [
   "test:sui-id::e2e::r155_d3_setup_deployment::sui_id_setup_then_sign_in_enroll_a_factor_and_reach_the_console",
   "test:sui-id::e2e::r150_r0_backup_env_key::environment_key_with_encrypt_round_trips_and_manifest_says_environment",
   "code:crates/sui-id/src/cli/handlers.rs::read_passphrase",
+]
+
+[[control]]
+id = "operator-cli-dev-deletes-only-what-it-made"
+boundary = "operator-cli"
+stride = ["T"]
+claim = "`sui-id dev --db PATH` used to remove whatever was at `PATH` unconditionally. `open_dev_db` now stamps a mark in `sui_meta` right after creating a file, and before deleting anything at a pre-existing `PATH` checks for that mark, through a real connection (a killed server can leave the main file as small as its empty-header size, with real data still in its `-wal` sibling -- a raw-bytes check would find nothing and refuse `dev`'s own file). The mark check runs only on a regular file: a named pipe, a device, or a directory is refused without ever being opened, since opening a special file through SQLite can block on a peer that will never arrive. An empty regular file is accepted without the mark, since there is nothing in it to protect; anything else without the mark is left byte for byte unchanged."
+keys_on = ["the mark's presence in `PATH`'s own `sui_meta` table, read through `open_preview_connection`", "the file's type (regular vs. special), checked before any open"]
+evidence = [
+  "rfc:097",
+  "test:sui-id::e2e::dev_mode::dev_mode_pinned_db_creates_and_marks_a_fresh_file",
+  "test:sui-id::e2e::dev_mode::dev_mode_pinned_db_reopens_its_own_marked_file",
+  "test:sui-id::e2e::dev_mode::dev_mode_pinned_db_accepts_an_empty_file",
+  "test:sui-id::e2e::dev_mode::dev_mode_pinned_db_refuses_a_foreign_file_unchanged",
+  "test:sui-id::e2e::dev_mode::dev_mode_pinned_db_refuses_an_empty_named_pipe_unchanged",
+  "test:sui-id::e2e::dev_mode::dev_db_cli_refuses_a_foreign_file_before_listening",
+  "test:sui-id::e2e::dev_mode::dev_db_cli_reopens_its_own_file_after_being_killed",
+  "code:crates/sui-id/src/runtime/dev_mode.rs::open_dev_db",
+  "code:crates/sui-id-store/src/dev_mode_marker.rs::path_has_dev_mode_mark",
 ]
 
 # ── browser-application (RFC 097 stage 2 part 5) ────────────────────────────

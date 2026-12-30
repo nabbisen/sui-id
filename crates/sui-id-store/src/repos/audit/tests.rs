@@ -725,6 +725,31 @@ async fn the_read_failure_names_the_audit_record() {
     );
 }
 
+/// Review correction: `append`'s own error text must also name the
+/// cause, not just that an audit record was unreadable -- the review
+/// found the `#[error(...)]` format ended before `{source}`, so an
+/// operator reading the log line saw the context but not why. Tested
+/// against `append` directly (not through `emit_must_attempt`, whose
+/// `Failed` variant carries no text of its own -- the failure is only
+/// ever logged via `tracing::error!`, which this test cannot capture).
+/// Mutation: remove `: {source}` from the `#[error(...)]` string.
+#[tokio::test]
+async fn append_names_the_cause_in_its_own_error_text() {
+    let db = fresh_db();
+    append(&db, &sample_row("seed")).await.expect("seed append");
+    corrupt_last_hash(&db).await;
+
+    let err = append(&db, &sample_row("second"))
+        .await
+        .expect_err("a corrupt chain head must refuse");
+    let text = err.to_string();
+    assert!(text.contains("audit record"), "got: {text}");
+    assert!(
+        text.contains("Invalid column type"),
+        "the text must also name the cause, not stop at the context: {text}"
+    );
+}
+
 /// `AuditAttributesBuilder::build()` itself catches duplicates, too many
 /// entries, and an over-long value — not "a required one was never
 /// added", since the builder alone has no descriptor to check against.
