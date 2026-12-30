@@ -975,6 +975,80 @@ async fn disabling_a_client_removes_its_cors_origin_and_enabling_brings_it_back(
 /// token works -- through the real binary, since the fault is in
 /// `serve_dev`'s own wiring, not in any function an in-process test
 /// could call around it.
+/// A minimal HTTP/1.1 client over a raw socket, for the one test that
+/// drives a real subprocess (`dev_mode_sign_out_with_an_id_token_works`,
+/// below). RFC 134 D4 (G19) forbids `reqwest::Client::builder()` anywhere
+/// under `crates/sui-id/tests/` -- a hand-rolled client there would be a
+/// second, unreviewed federation-style egress client -- and this flow
+/// needs each hop's own status and headers without reqwest's default
+/// redirect-following (which would try to actually reach
+/// `http://localhost:3000/callback`, nothing's there). `Connection:
+/// close` makes "read to EOF" a correct way to read the whole response.
+struct RawResponse {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl RawResponse {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+async fn raw_http(
+    addr: &str,
+    method: &str,
+    path: &str,
+    cookie: Option<&str>,
+    form_body: Option<&str>,
+) -> RawResponse {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(addr).await.expect("connect");
+    let body = form_body.unwrap_or("").as_bytes();
+    let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n");
+    if let Some(c) = cookie {
+        req.push_str(&format!("Cookie: {c}\r\n"));
+    }
+    if form_body.is_some() {
+        req.push_str(&format!(
+            "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n",
+            body.len()
+        ));
+    }
+    req.push_str("\r\n");
+    stream.write_all(req.as_bytes()).await.expect("write head");
+    stream.write_all(body).await.expect("write body");
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).await.expect("read");
+    let split_at = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .expect("header/body separator");
+    let head = String::from_utf8_lossy(&raw[..split_at]).into_owned();
+    let resp_body = raw[split_at + 4..].to_vec();
+    let mut lines = head.lines();
+    let status_line = lines.next().expect("status line");
+    let status: u16 = status_line
+        .split_whitespace()
+        .nth(1)
+        .expect("status code")
+        .parse()
+        .expect("parse status");
+    let headers = lines
+        .filter_map(|l| l.split_once(": "))
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+    RawResponse {
+        status,
+        headers,
+        body: resp_body,
+    }
+}
+
 #[test]
 fn dev_mode_sign_out_with_an_id_token_works() {
     use std::io::Read;
@@ -1066,45 +1140,46 @@ fn dev_mode_sign_out_with_an_id_token_works() {
     let rt = tokio::runtime::Runtime::new().expect("rt");
     let err_buf_for_debug = err_buf.clone();
     rt.block_on(async move {
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .expect("client");
-        let base = format!("http://{bind}");
-
-        let login = client
-            .post(format!("{base}/admin/login"))
-            .form(&[("username", "alice"), ("password", "alice-alice-alice")])
-            .send()
-            .await
-            .expect("login");
-        assert!(login.status().is_redirection(), "login: {}", login.status());
+        let login = raw_http(
+            &bind,
+            "POST",
+            "/admin/login",
+            None,
+            Some(&format!(
+                "username={}&password={}",
+                urlencode("alice"),
+                urlencode("alice-alice-alice"),
+            )),
+        )
+        .await;
+        assert!(
+            (300..400).contains(&login.status),
+            "login: {}",
+            login.status
+        );
         let session_cookie = login
-            .headers()
-            .get_all(header::SET_COOKIE)
+            .headers
             .iter()
-            .find_map(|v| v.to_str().ok()?.strip_prefix("sui_id_session=")?.split(';').next())
+            .filter(|(k, _)| k.eq_ignore_ascii_case("set-cookie"))
+            .find_map(|(_, v)| v.strip_prefix("sui_id_session=")?.split(';').next())
             .expect("session cookie")
             .to_owned();
 
         let (verifier, challenge) = pkce_pair();
-        let auth_url = format!(
-            "{base}/oauth2/authorize?client_id={client_id}&redirect_uri={}\
+        let auth_path = format!(
+            "/oauth2/authorize?client_id={client_id}&redirect_uri={}\
              &response_type=code&scope=openid&code_challenge={challenge}&code_challenge_method=S256",
             urlencode(redirect_uri),
         );
-        let authorize = client
-            .get(&auth_url)
-            .header(header::COOKIE, format!("sui_id_session={session_cookie}"))
-            .send()
-            .await
-            .expect("authorize");
-        let location = authorize
-            .headers()
-            .get(header::LOCATION)
-            .and_then(|v| v.to_str().ok())
-            .expect("authorize redirect")
-            .to_owned();
+        let authorize = raw_http(
+            &bind,
+            "GET",
+            &auth_path,
+            Some(&format!("sui_id_session={session_cookie}")),
+            None,
+        )
+        .await;
+        let location = authorize.header("location").expect("authorize redirect").to_owned();
         let code = Url::parse(&location)
             .expect("url")
             .query_pairs()
@@ -1112,48 +1187,50 @@ fn dev_mode_sign_out_with_an_id_token_works() {
             .map(|(_, v)| v.into_owned())
             .expect("code");
 
-        let token_resp = client
-            .post(format!("{base}/oauth2/token"))
-            .form(&[
-                ("grant_type", "authorization_code"),
-                ("code", &code),
-                ("redirect_uri", redirect_uri),
-                ("client_id", client_id),
-                ("client_secret", client_secret),
-                ("code_verifier", &verifier),
-            ])
-            .send()
-            .await
-            .expect("token");
-        assert_eq!(token_resp.status(), reqwest::StatusCode::OK, "token exchange");
-        let token_json: serde_json::Value = token_resp.json().await.expect("json");
+        let token_resp = raw_http(
+            &bind,
+            "POST",
+            "/oauth2/token",
+            None,
+            Some(&format!(
+                "grant_type=authorization_code&code={}&redirect_uri={}&client_id={}&client_secret={}&code_verifier={}",
+                urlencode(&code),
+                urlencode(redirect_uri),
+                urlencode(client_id),
+                urlencode(client_secret),
+                urlencode(&verifier),
+            )),
+        )
+        .await;
+        assert_eq!(token_resp.status, 200, "token exchange");
+        let token_json: serde_json::Value =
+            serde_json::from_slice(&token_resp.body).expect("json");
         let id_token = token_json["id_token"].as_str().expect("id_token").to_owned();
 
         // The fault ("put back `Caches::new()`") leaves the JWKS cache
         // empty, so this ID token never verifies, and logout only
         // asks (200) instead of ending the session at once (303).
-        let logout_url = format!(
-            "{base}/oauth2/logout?id_token_hint={}&post_logout_redirect_uri={}",
+        let logout_path = format!(
+            "/oauth2/logout?id_token_hint={}&post_logout_redirect_uri={}",
             urlencode(&id_token),
             urlencode(redirect_uri),
         );
-        let logout = client
-            .get(&logout_url)
-            .header(header::COOKIE, format!("sui_id_session={session_cookie}"))
-            .send()
-            .await
-            .expect("logout");
-        let logout_status = logout.status();
-        if logout_status != reqwest::StatusCode::SEE_OTHER {
-            let body = logout.text().await.unwrap_or_default();
-            let err_text = String::from_utf8_lossy(&err_buf_for_debug.lock().expect("lock")).into_owned();
-            panic!("logout: expected 303, got {logout_status}: {body}\nstderr:\n{err_text}");
+        let logout = raw_http(
+            &bind,
+            "GET",
+            &logout_path,
+            Some(&format!("sui_id_session={session_cookie}")),
+            None,
+        )
+        .await;
+        if logout.status != 303 {
+            let body = String::from_utf8_lossy(&logout.body).into_owned();
+            let err_text =
+                String::from_utf8_lossy(&err_buf_for_debug.lock().expect("lock")).into_owned();
+            let status = logout.status;
+            panic!("logout: expected 303, got {status}: {body}\nstderr:\n{err_text}");
         }
-        let loc = logout
-            .headers()
-            .get(header::LOCATION)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("");
+        let loc = logout.header("location").unwrap_or("");
         assert!(loc.starts_with(redirect_uri), "{loc}");
     });
 }
