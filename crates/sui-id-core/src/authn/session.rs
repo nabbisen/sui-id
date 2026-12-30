@@ -364,10 +364,9 @@ pub async fn login_with_mfa(
 
 /// Resolve a session id to its user, if the session is still active.
 ///
-/// The one place that decides whether a session is good (stage 5 fix
-/// 1): every caller that needs to know goes through this or
-/// [`resolve_row`], never through a second, divergent reading of the
-/// `sessions` table.
+/// The one place that decides whether a session is good: every caller
+/// that needs to know goes through this or [`resolve_row`], never
+/// through a second, divergent reading of the `sessions` table.
 pub async fn resolve(db: &Database, clock: &SharedClock, id: SessionId) -> CoreResult<UserId> {
     resolve_row(db, clock, id).await.map(|row| row.user_id)
 }
@@ -501,10 +500,11 @@ pub async fn logout(db: &Database, id: SessionId) -> CoreResult<()> {
 /// run after the session revoke commits, exactly as before this stage.
 ///
 /// The sign-out design: a caller only ever reaches this with `user_id`
-/// established by a validated browser session (RFC 097 stage 4 §1 — an
-/// `id_token_hint` alone, with no session to end, takes the separate
-/// [`revoke_refresh_tokens_only`] path below instead), so the actor is
-/// always proven.
+/// established by a validated browser session -- an `id_token_hint`
+/// alone, with no session to end, ends nothing here or anywhere else.
+/// An ID token is not a secret (it outlives its own expiry in logs and
+/// browser histories), so it is never, on its own, proof enough to act
+/// against the person it names.
 pub async fn logout_user(db: &Database, clock: &SharedClock, user_id: UserId) -> CoreResult<()> {
     sui_id_store::commands::revoke_all_sessions_for_user_as_user(
         db,
@@ -513,17 +513,6 @@ pub async fn logout_user(db: &Database, clock: &SharedClock, user_id: UserId) ->
         clock.now(),
     )
     .await?;
-    sui_id_store::repos::refresh_tokens::revoke_all_for_user(db, user_id).await?;
-    Ok(())
-}
-
-/// RFC 097 stage 4 fix round 1: a trustworthy `id_token_hint` (not
-/// forged, not disagreeing with an explicit `client_id`) names a real
-/// person even when their browser has no live session to end -- the
-/// token itself is proof enough that this app's hold on that person's
-/// access should end too. Revokes only the refresh tokens; there is no
-/// session row to touch.
-pub async fn revoke_refresh_tokens_only(db: &Database, user_id: UserId) -> CoreResult<()> {
     sui_id_store::repos::refresh_tokens::revoke_all_for_user(db, user_id).await?;
     Ok(())
 }
@@ -540,18 +529,25 @@ pub async fn revoke_refresh_tokens_only(db: &Database, user_id: UserId) -> CoreR
 /// the caller has established the token is trustworthy for this request
 /// (RFC 097 stage 4 §1: not forged, and not naming a different app than
 /// an explicitly supplied `client_id` disagrees with).
+///
+/// `Ok(None)` is the ordinary "no app, or the one named cannot be
+/// used" outcome -- an unknown id, one that is disabled or deleted, or
+/// one a bare `client_id` cannot speak for. `Err` is reserved for a
+/// genuine failure to read the `clients` table: that is the ordinary
+/// error page, never "unknown app", since nothing about the app was
+/// actually determined (review round 2, item 3).
 pub async fn resolve_logout_app_identity(
     db: &Database,
     token_aud: Option<&str>,
     explicit_client_id: Option<&str>,
-) -> Option<(sui_id_store::models::ClientRow, bool)> {
+) -> CoreResult<Option<(sui_id_store::models::ClientRow, bool)>> {
     if let Some(aud) = token_aud {
         let Ok(cid) = aud.parse() else {
             tracing::warn!("logout: refused -- the token's aud is not a valid client id");
-            return None;
+            return Ok(None);
         };
         return match sui_id_store::repos::clients::get(db, cid).await {
-            Ok(client) if !client.is_disabled && !client.is_deleted => Some((client, true)),
+            Ok(client) if !client.is_disabled && !client.is_deleted => Ok(Some((client, true))),
             Ok(client) => {
                 tracing::warn!(
                     client_id = %client.id,
@@ -560,18 +556,19 @@ pub async fn resolve_logout_app_identity(
                     deleted = client.is_deleted,
                     "logout: refused -- the token's own app is disabled or deleted"
                 );
-                None
+                Ok(None)
             }
-            Err(_) => {
+            Err(sui_id_store::StoreError::NotFound) => {
                 tracing::warn!(client_id = %cid, "logout: refused -- the token names an unknown app");
-                None
+                Ok(None)
             }
+            Err(other) => Err(CoreError::from(other)),
         };
     }
     if let Some(cid_str) = explicit_client_id {
         let Ok(cid) = cid_str.parse() else {
             tracing::warn!("logout: refused -- client_id is not a valid identifier");
-            return None;
+            return Ok(None);
         };
         return match sui_id_store::repos::clients::get(db, cid).await {
             Ok(client)
@@ -579,7 +576,7 @@ pub async fn resolve_logout_app_identity(
                     && !client.is_deleted
                     && client.registered_via == sui_id_store::models::RegistrationSource::Admin =>
             {
-                Some((client, false))
+                Ok(Some((client, false)))
             }
             Ok(client)
                 if client.registered_via == sui_id_store::models::RegistrationSource::Dynamic =>
@@ -590,7 +587,7 @@ pub async fn resolve_logout_app_identity(
                     "logout: refused -- a self-registered app's bare client_id proves nothing \
                      without its own token"
                 );
-                None
+                Ok(None)
             }
             Ok(client) => {
                 tracing::warn!(
@@ -600,15 +597,16 @@ pub async fn resolve_logout_app_identity(
                     deleted = client.is_deleted,
                     "logout: refused -- this app is disabled or deleted"
                 );
-                None
+                Ok(None)
             }
-            Err(_) => {
+            Err(sui_id_store::StoreError::NotFound) => {
                 tracing::warn!(client_id = %cid, "logout: refused -- client_id names an unknown app");
-                None
+                Ok(None)
             }
+            Err(other) => Err(CoreError::from(other)),
         };
     }
-    None
+    Ok(None)
 }
 
 /// Resolve the registered post-logout return address for `client`,
@@ -672,3 +670,7 @@ mod session_limit_tests;
 #[cfg(test)]
 #[path = "session/tests_federated_login.rs"]
 mod tests_federated_login;
+
+#[cfg(test)]
+#[path = "session/logout_identity_tests.rs"]
+mod logout_identity_tests;

@@ -1,12 +1,10 @@
-//! RFC 071, stage 5 fix 2: somebody who can sign in stays an
-//! administrator.
+//! RFC 071: somebody who can sign in stays an administrator.
 //!
 //! The safeguard before taking the admin role from somebody is whether
 //! *another* admin is neither deleted nor disabled -- not a count of
 //! non-deleted admins, which also counts disabled ones and so would
 //! wrongly refuse taking the role from a *disabled* admin when one
-//! enabled admin remains (that harms nobody). Each test here is named
-//! after one row of the review's own fault table.
+//! enabled admin remains (that harms nobody).
 //!
 //! Every acting admin here is bootstrapped via `/setup/admin` (no
 //! factor), then given a real confirmed TOTP secret and signed in

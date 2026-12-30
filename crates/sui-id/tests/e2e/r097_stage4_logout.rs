@@ -290,10 +290,10 @@ async fn a_token_naming_someone_else_asks_naming_the_browsers_own_person() {
     let resp = router.oneshot(req).await.expect("logout");
     assert_eq!(resp.status(), StatusCode::OK, "the ask page");
     let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).to_string();
-    // Fix round 1, item 4: the username ("bob"), not the display name
-    // ("Bob") -- the account menu shows the username, and nothing else
-    // on this page does, so the display name would be new information
-    // an attacker-controlled request could use to confirm an account.
+    // The username ("bob"), not the display name ("Bob") -- the
+    // account menu shows the username, and nothing else on this page
+    // does, so the display name would be new information an
+    // attacker-controlled request could use to confirm an account.
     assert!(
         body.contains("bob"),
         "the page must name the browser's own person by username, not the token's: {body}"
@@ -978,37 +978,94 @@ async fn disabling_a_client_removes_its_cors_origin_and_enabling_brings_it_back(
     );
 }
 
-// ---------- RFC 097 stage 4, fix round 1 ----------
+// ---------- RFC 097 stage 4 §1's own narrowing of client_id ----------
 
-/// Fault: let `client_id` count whenever the token was not accepted.
-/// A forged token, and a token that disagrees with `client_id`: no
-/// return and no app named, with nobody signed in and after the
-/// button (the one case `agreed = true` could leak into).
+/// Create a registered client named `name`, otherwise identical to
+/// [`create_client`] (same redirect URI, same default scopes) --
+/// needed wherever a test must tell two real, registered apps apart on
+/// the page, rather than naming one that does not exist (review round
+/// 2, item 2).
+async fn create_named_client(
+    state: &sui_id::AppState,
+    session: &str,
+    name: &str,
+) -> (String, String) {
+    refresh_step_up(state, session).await;
+    let router = build_router(state.clone());
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri("/admin/clients/new")
+        .header(header::COOKIE, format!("sui_id_session={session}"))
+        .body(Body::empty())
+        .expect("req");
+    let resp = router.oneshot(req).await.expect("clients/new GET");
+    let csrf = extract_set_cookie(resp.headers(), "sui_id_csrf").expect("csrf cookie set on GET");
+
+    let router = build_router(state.clone());
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/admin/clients")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header(
+            header::COOKIE,
+            format!("sui_id_session={session}; sui_id_csrf={csrf}"),
+        )
+        .body(Body::from(format!(
+            "name={}&redirect_uri_0={}&confidential=true&scope_profile=true&scope_email=true&_csrf={csrf}&save=1",
+            urlencode(name),
+            urlencode("https://rp.test/cb"),
+        )))
+        .expect("req");
+    let resp = router.oneshot(req).await.expect("create client");
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "expected 200 from clients page"
+    );
+    let html = String::from_utf8_lossy(&read_body(resp.into_body()).await).to_string();
+    let mut codes: Vec<String> = Vec::new();
+    let mut rest = html.as_str();
+    while let Some(start) = rest.find("class=\"code\">") {
+        rest = &rest[start + "class=\"code\">".len()..];
+        if let Some(end) = rest.find("</span>") {
+            codes.push(rest[..end].to_owned());
+            rest = &rest[end..];
+        } else {
+            break;
+        }
+    }
+    assert!(
+        codes.len() >= 2,
+        "expected client id and secret in HTML, found {codes:?}"
+    );
+    (codes[0].clone(), codes[1].clone())
+}
+
+/// Review round 2, item 2: the previous version of this test could
+/// pass for reasons that have nothing to do with `decide_logout` --
+/// a `client_id` repeated twice in one query string (`400`, before any
+/// handler runs) and a `client_id` naming no registered app at all
+/// (nothing to return to regardless). Rewritten with two real,
+/// differently-named apps, A and B, both registered at the same
+/// address, so a return or a name on the page can only come from this
+/// code's own decision.
 #[tokio::test]
 async fn a_forged_or_mismatched_token_with_client_id_has_no_return_or_app_name() {
     let state = test_app();
-    let session = complete_setup_and_login(&state).await;
-    let (client_id, client_secret) = create_client(&state, &session).await;
-    let id_token = id_token_for(
-        &state,
-        &session,
-        &client_id,
-        &client_secret,
-        "https://rp.test/cb",
-    )
-    .await;
-    let forged = format!("{id_token}x");
+    let (session, totp_secret) = complete_setup_and_login_with_secret(&state).await;
+    let (client_a, secret_a) = create_named_client(&state, &session, "app-a").await;
+    let (client_b, _secret_b) = create_named_client(&state, &session, "app-b").await;
+    let token_a = id_token_for(&state, &session, &client_a, &secret_a, "https://rp.test/cb").await;
+    let forged = format!("{token_a}x");
 
     // Nobody signed in: `NothingToEnd`'s own `redirect`/`app_name`.
-    for hint in [
-        format!("id_token_hint={}", utf8_encode(&forged)),
-        format!(
-            "id_token_hint={}&client_id=not-the-real-client",
-            utf8_encode(&id_token)
-        ),
-    ] {
+    // Pair 1: A's real token, naming B as the explicit `client_id` --
+    // disagreement, not absence of a token.
+    // Pair 2: a forged token, naming A -- unverifiable, not absence.
+    for (hint_token, explicit_client_id) in [(&token_a, &client_b), (&forged, &client_a)] {
         let url = format!(
-            "/oauth2/logout?{hint}&client_id={client_id}&post_logout_redirect_uri=https%3A%2F%2Frp.test%2Fcb"
+            "/oauth2/logout?id_token_hint={}&client_id={explicit_client_id}&post_logout_redirect_uri=https%3A%2F%2Frp.test%2Fcb",
+            utf8_encode(hint_token)
         );
         let router = build_router(state.clone());
         let req = Request::builder()
@@ -1017,65 +1074,72 @@ async fn a_forged_or_mismatched_token_with_client_id_has_no_return_or_app_name()
             .body(Body::empty())
             .expect("req");
         let resp = router.oneshot(req).await.expect("logout");
-        assert!(
-            !resp.status().is_redirection(),
+        assert_eq!(
+            resp.status(),
+            StatusCode::OK,
             "{url}: a forged or mismatched token's client_id must not fall back to a return"
         );
         let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).to_string();
-        assert!(!body.contains("test-rp"), "no app named: {body}");
+        assert!(!body.contains("app-a"), "app A not named: {body}");
+        assert!(!body.contains("app-b"), "app B not named: {body}");
     }
 
-    // The button: `agreed = true` ends the browser's own session, but
-    // still must not return to or name the falsely claimed app.
-    let url = format!(
-        "/oauth2/logout?id_token_hint={}&client_id=not-the-real-client&post_logout_redirect_uri=https%3A%2F%2Frp.test%2Fcb",
-        utf8_encode(&id_token)
-    );
-    let router = build_router(state.clone());
-    let req = Request::builder()
-        .method(Method::GET)
-        .uri(&url)
-        .header(header::COOKIE, format!("sui_id_session={session}"))
-        .body(Body::empty())
-        .expect("req");
-    let resp = router.oneshot(req).await.expect("logout ask");
-    assert_eq!(resp.status(), StatusCode::OK, "the ask page");
-    let csrf_cookie = extract_csrf_cookie(resp.headers()).expect("csrf cookie");
-    let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).to_string();
-    let csrf = extract_csrf_token(&body);
+    // The button: `agreed = true` ends the browser's own session (it
+    // is live and nobody else's), but still must not return to or name
+    // the falsely claimed app -- for each pair, its own fresh session.
+    for (hint_token, explicit_client_id) in [(&token_a, &client_b), (&forged, &client_a)] {
+        let session = login_with_totp(&state, USERNAME, PASSWORD, &totp_secret).await;
+        let url = format!(
+            "/oauth2/logout?id_token_hint={}&client_id={explicit_client_id}&post_logout_redirect_uri=https%3A%2F%2Frp.test%2Fcb",
+            utf8_encode(hint_token)
+        );
+        let router = build_router(state.clone());
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri(&url)
+            .header(header::COOKIE, format!("sui_id_session={session}"))
+            .body(Body::empty())
+            .expect("req");
+        let resp = router.oneshot(req).await.expect("logout ask");
+        assert_eq!(resp.status(), StatusCode::OK, "the ask page");
+        let csrf_cookie = extract_csrf_cookie(resp.headers()).expect("csrf cookie");
+        let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).to_string();
+        let csrf = extract_csrf_token(&body);
 
-    let router = build_router(state.clone());
-    let req = Request::builder()
-        .method(Method::POST)
-        .uri("/oauth2/logout/confirm")
-        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-        .header(
-            header::COOKIE,
-            format!("sui_id_session={session}; sui_id_csrf={csrf_cookie}"),
-        )
-        .body(Body::from(format!(
-            "_csrf={csrf}&id_token_hint={}&client_id=not-the-real-client\
-             &post_logout_redirect_uri=https%3A%2F%2Frp.test%2Fcb",
-            utf8_encode(&id_token)
-        )))
-        .expect("req");
-    let resp = router.oneshot(req).await.expect("confirm");
-    assert!(
-        !resp.status().is_redirection(),
-        "the button ends the session but must not return to the falsely claimed app: {}",
-        resp.status()
-    );
-    let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).to_string();
-    assert!(!body.contains("test-rp"), "no app named: {body}");
-    assert!(
-        !session_is_live(&state, &session).await,
-        "the button still ends it"
-    );
+        let router = build_router(state.clone());
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/oauth2/logout/confirm")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(
+                header::COOKIE,
+                format!("sui_id_session={session}; sui_id_csrf={csrf_cookie}"),
+            )
+            .body(Body::from(format!(
+                "_csrf={csrf}&id_token_hint={}&client_id={explicit_client_id}\
+                 &post_logout_redirect_uri=https%3A%2F%2Frp.test%2Fcb",
+                utf8_encode(hint_token)
+            )))
+            .expect("req");
+        let resp = router.oneshot(req).await.expect("confirm");
+        assert_eq!(
+            resp.status(),
+            StatusCode::OK,
+            "the button ends the session but must not return to the falsely claimed app"
+        );
+        let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).to_string();
+        assert!(!body.contains("app-a"), "app A not named: {body}");
+        assert!(!body.contains("app-b"), "app B not named: {body}");
+        assert!(
+            !session_is_live(&state, &session).await,
+            "the button still ends it"
+        );
+    }
 }
 
 /// Fault: refuse `client_id` always. With no token at all, a bare
 /// `client_id` for an admin-registered app still returns, unchanged by
-/// fix round 1's own narrowing.
+/// the narrowing that applies only once a token is present.
 #[tokio::test]
 async fn client_id_alone_still_returns_when_no_token_is_sent() {
     use sui_id_core::admin::CreateClientSpec;
@@ -1383,19 +1447,60 @@ async fn each_refused_identity_logs_its_own_reason_never_the_token() {
         .expect("logout 4");
     let rid4 = request_id_of(resp.headers());
 
-    for (rid, label) in [
-        (&rid1, "disabled"),
-        (&rid2, "unknown"),
-        (&rid3, "self-registered, no token"),
-        (&rid4, "token not accepted"),
+    // 5. A forged token -- cannot even be parsed as a real person's,
+    // so this refusal is logged before `resolve_logout_app_identity`
+    // runs at all. The cause comes from the verification error, never
+    // the token (review round 2, item 3).
+    let forged = format!("{id_token}x");
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri(format!(
+            "/oauth2/logout?id_token_hint={}",
+            utf8_encode(&forged)
+        ))
+        .body(Body::empty())
+        .expect("req");
+    let resp = build_router(state.clone())
+        .oneshot(req)
+        .await
+        .expect("logout 5");
+    let rid5 = request_id_of(resp.headers());
+
+    for (rid, label, reason) in [
+        (
+            &rid1,
+            "disabled",
+            "logout: refused -- the token's own app is disabled or deleted",
+        ),
+        (
+            &rid2,
+            "unknown",
+            "logout: refused -- client_id names an unknown app",
+        ),
+        (
+            &rid3,
+            "self-registered, no token",
+            "logout: refused -- a self-registered app's bare client_id proves nothing \
+             without its own token",
+        ),
+        (
+            &rid4,
+            "token not accepted",
+            "logout: refused -- the id_token_hint names a different app than client_id",
+        ),
+        (
+            &rid5,
+            "forged",
+            "logout: refused -- the id_token_hint was not accepted",
+        ),
     ] {
         let log = captured.lines_for(rid).join("\n");
         assert!(
-            log.contains("logout: refused"),
-            "{label}: no refusal line:\n{log}"
+            log.contains(reason),
+            "{label}: expected its own reason, not just any refusal:\n{log}"
         );
         assert!(
-            !log.contains(&id_token),
+            !log.contains(&id_token) && !log.contains(&forged),
             "{label}: the token itself must never be logged:\n{log}"
         );
     }
@@ -1619,16 +1724,16 @@ async fn a_sign_out_ends_the_persons_refresh_tokens() {
     assert_ne!(resp.status(), StatusCode::OK, "refused after the sign-out");
 }
 
-/// Fault: revoke the refresh tokens of the token's `sub`, i.e. remove
-/// that call. An ID token with no session cookie ends no session (as
-/// before), but still revokes that person's refresh tokens -- the
-/// original design asked for this; the existing session-only test
-/// never looked at refresh tokens at all.
-#[tokio::test]
-async fn an_id_token_with_no_session_still_revokes_its_refresh_tokens() {
-    let state = test_app();
-    let session = complete_setup_and_login(&state).await;
-    let (client_id, client_secret) = create_client(&state, &session).await;
+/// Authorizes and exchanges a code for an admin-created client, over an
+/// already-live session, returning `(id_token, refresh_token)`. Shared
+/// by both halves of
+/// [`an_id_token_with_no_session_leaves_the_refresh_token_working`].
+async fn issue_id_and_refresh_tokens(
+    state: &sui_id::AppState,
+    session: &str,
+    client_id: &str,
+    client_secret: &str,
+) -> (String, String) {
     let (verifier, challenge) = pkce_pair();
     let auth_url = format!(
         "/oauth2/authorize?client_id={client_id}&redirect_uri=https%3A%2F%2Frp.test%2Fcb\
@@ -1677,8 +1782,56 @@ async fn an_id_token_with_no_session_still_revokes_its_refresh_tokens() {
         .as_str()
         .expect("refresh_token")
         .to_owned();
+    (id_token, refresh_token)
+}
 
-    // No session cookie at all -- `NothingToEnd`, not `EndAndGo`.
+/// Asserts a refresh token still works (`200`, a fresh access token).
+async fn refresh_still_works(
+    state: &sui_id::AppState,
+    refresh_token: &str,
+    client_id: &str,
+    client_secret: &str,
+    address: &str,
+) {
+    let refresh_body = format!(
+        "grant_type=refresh_token&refresh_token={}&client_id={client_id}&client_secret={client_secret}",
+        urlencode(refresh_token)
+    );
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/oauth2/token")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(refresh_body))
+        .expect("req");
+    let resp = build_router(state.clone())
+        .oneshot(req)
+        .await
+        .expect("refresh after");
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "{address}: an id_token_hint with no session cookie ends nothing -- \
+         the refresh token still works"
+    );
+}
+
+/// Review round 2, item 1: the accepted design says an `id_token_hint`
+/// with no session cookie "ends nothing: the person's sessions and
+/// refresh tokens still work" -- an ID token is not a secret proof of
+/// anything on its own (it outlives its own expiry in logs and browser
+/// histories), so it must never, alone, let anyone end another
+/// person's refresh tokens. Both addresses: the plain `GET` and the
+/// confirm button's `POST`, each with its own token so one address's
+/// request can never be mistaken for the other's effect.
+#[tokio::test]
+async fn an_id_token_with_no_session_leaves_the_refresh_token_working() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let (client_id, client_secret) = create_client(&state, &session).await;
+
+    // `GET /oauth2/logout`, no session cookie at all -- `NothingToEnd`.
+    let (id_token, refresh_token) =
+        issue_id_and_refresh_tokens(&state, &session, &client_id, &client_secret).await;
     let logout_url = format!("/oauth2/logout?id_token_hint={}", utf8_encode(&id_token));
     let req = Request::builder()
         .method(Method::GET)
@@ -1698,26 +1851,39 @@ async fn an_id_token_with_no_session_still_revokes_its_refresh_tokens() {
         session_is_live(&state, &session).await,
         "nothing to end: no session was touched"
     );
+    refresh_still_works(&state, &refresh_token, &client_id, &client_secret, "GET").await;
 
-    let refresh_body = format!(
-        "grant_type=refresh_token&refresh_token={}&client_id={client_id}&client_secret={client_secret}",
-        urlencode(&refresh_token)
-    );
+    // The confirm button's `POST`, same shape, a fresh token pair, and
+    // its own double-submit CSRF pair -- `check_token` only ever
+    // compares the cookie against the form field, so nothing need have
+    // issued either of them first.
+    let (id_token, refresh_token) =
+        issue_id_and_refresh_tokens(&state, &session, &client_id, &client_secret).await;
+    let csrf = "test-csrf-token-for-no-session-logout";
     let req = Request::builder()
         .method(Method::POST)
-        .uri("/oauth2/token")
+        .uri("/oauth2/logout/confirm")
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-        .body(Body::from(refresh_body))
+        .header(header::COOKIE, format!("sui_id_csrf={csrf}"))
+        .body(Body::from(format!(
+            "_csrf={csrf}&id_token_hint={}",
+            utf8_encode(&id_token)
+        )))
         .expect("req");
     let resp = build_router(state.clone())
         .oneshot(req)
         .await
-        .expect("refresh after");
-    assert_ne!(
+        .expect("logout confirm");
+    assert_eq!(
         resp.status(),
         StatusCode::OK,
-        "the token's own person's refresh tokens are revoked even with no session to end"
+        "no registered address, the last page"
     );
+    assert!(
+        session_is_live(&state, &session).await,
+        "nothing to end: no session was touched"
+    );
+    refresh_still_works(&state, &refresh_token, &client_id, &client_secret, "POST").await;
 }
 
 /// Fault: delete the `cookie_prefix` layer. With `cookie_secure =
