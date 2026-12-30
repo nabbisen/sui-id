@@ -49,8 +49,9 @@ the next sign-in and to the next refresh of a token.
 A sign-in request's `redirect_uri` must match one you registered for that
 app **exactly**: scheme, host, path and query string are compared as
 written, and a fragment is refused. There is one exception. A **public** app's own loopback
-redirect (`http://localhost`, `127.0.0.1` or `::1`) may use a different **port**
-each time, since native apps often pick one at the start (RFC 8252). A
+redirect to `http://127.0.0.1` or `http://[::1]` may use a different **port**
+each time, since native apps often pick one at the start (RFC 8252). The name `localhost`
+does not count: with it, the port must match too. A
 **confidential** app gets no such exception, even on loopback.
 
 ## Dynamic client registration

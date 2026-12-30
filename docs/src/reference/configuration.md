@@ -66,7 +66,7 @@ are in seconds.
 
 | Field | Type | Required | Default | Notes |
 |---|---|---|---|---|
-| `access_lifetime_secs` | integer | no | `900` (15 min) | Lifetime of access tokens. Short by design — access tokens are bearer tokens with no server-side revocation; a shorter window limits blast radius. Must be > 0. |
+| `access_lifetime_secs` | integer | no | `900` (15 min) | Lifetime of access tokens. Short by design — an application that checks the token by itself accepts it until it expires, even after `/oauth2/revoke`. Only sui-id's own endpoints (introspection and userinfo) refuse a revoked one. Must be > 0. |
 | `id_token_lifetime_secs` | integer | no | `900` (15 min) | Lifetime of ID tokens included in the token response. Should be close to `access_lifetime_secs`. Must be > 0. |
 | `refresh_lifetime_secs` | integer | no | `1209600` (14 days) | Lifetime of refresh tokens. Rotated on every use: the old token is immediately revoked when a new one is issued. Must exceed `access_lifetime_secs`. |
 

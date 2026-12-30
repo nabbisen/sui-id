@@ -95,7 +95,7 @@ A user who has forgotten their password and has no verified email address
 cannot use `/forgot-password`. An administrator can issue them a recovery
 link from the admin console (see
 [Dangerous operations](../dangerous-operations.md#issuing-a-recovery-link)), but
-**not** for another administrator, and not when the only administrator is the
+**not** for another administrator whose account has been used, and not when the only administrator is the
 one who is locked out. For those, and as the last resort in general, issue the
 link from the host, with the same access you use for backups (the config file
 and the master key). It works for any local account, including the sole

@@ -26,5 +26,6 @@ on until the application ends it or asks sui-id again.
   setting, with `old`, `new` and `step_up`.
 - `auth.session.revoked`: a sign-in ended. `trigger=idle_timeout` is this page's
   timeout.
-- `auth.login.success` with `evicted=N`: the new sign-in ended N older ones, because of the
-  number of sessions.
+- `evicted=N`: the new sign-in ended N older ones, because of the number of sessions. It is in the
+  record of the sign-in: `auth.login.success`, `auth.mfa.success` after a second factor, or
+  `auth.federation.signin.success` through an identity provider.

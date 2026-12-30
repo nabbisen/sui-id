@@ -90,7 +90,7 @@ When they are done, all their old sign-ins have ended, and the audit log has
 | Whose link | What to do instead |
 |---|---|
 | Your own | Change your password on your account page |
-| Another administrator's | [Issue it from the host](operators/authentication-hardening.md#issuing-a-recovery-link-from-the-host) |
+| Another administrator's, unless the account has never been used | [Issue it from the host](operators/authentication-hardening.md#issuing-a-recovery-link-from-the-host) |
 | Somebody who signs in through a directory or a provider | Their password is not kept here. Reset it there |
 | A disabled or deleted account | Enable the account first. A deleted one cannot come back |
 

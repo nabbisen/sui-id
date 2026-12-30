@@ -439,7 +439,8 @@ drifted in every one of those three directions.
 ### 11.4 Step-up authentication
 
 - Re-authenticate immediately before high-impact actions.
-- TOTP code **or** passkey.
+- TOTP code **or** passkey. An account with no second factor proves its first
+  one instead: the password, or a fresh sign-in at its provider (RFC 154).
 - Valid for 5 minutes.
 - Only irreversible / system-wide-impact actions trigger it
   (password change is deliberately exempt).
@@ -490,8 +491,7 @@ history.
 - Client management.
 - Signing-key management (generation rollover, retirement).
 - Settings inspection.
-- Safe settings editing organised into six tabs:
-  `basic / authentication / email / security / logs / other`.
+- Safe settings editing, one page for each subject (RFC 149).
 - Dangerous-operation confirmation screens (RFC 030).
 - Audit log viewer.
 
@@ -515,8 +515,8 @@ history.
 - Concurrent-session cap (configurable; `0` disables) — FIFO
   expiry of the oldest session.
 - `last_used_at` is updated with 60-second throttling.
-- Expiry attempts are best-effort; failures do not block the user
-  experience.
+- The oldest sessions are ended in the same transaction as the sign-in, so the
+  cap always holds (RFC 102).
 
 ### 11.10 Internationalisation
 
@@ -633,11 +633,9 @@ arm.
 ### 12.3 Initial settings collected
 
 - Administrator account (≥12-character password)
-- Display language
-- Logging policy
 - Master-key generation or injection (out-of-band)
-- HIBP mode
-- Basic operational settings
+
+The language and the HIBP mode are set in the console afterwards (§11.12).
 
 ---
 

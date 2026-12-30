@@ -15,6 +15,9 @@ its refresh token starts a new full lifetime (14 days by default).
 
 ## External user sources — LDAP / Active Directory
 
+The downloaded binary can do this. If you build sui-id yourself, add `--features ldap` to `cargo build`
+or `cargo install`; without it, the blocks below are ignored, with a warning in the server log.
+
 Configure one or more `[[user_sources]]` blocks in `sui-id.toml` to authenticate
 users against an LDAP directory. See [configuration reference](../../reference/configuration.md)
 for the full field list.
