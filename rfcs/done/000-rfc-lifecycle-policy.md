@@ -385,6 +385,33 @@ in `proposed/` indefinitely just because one open question
 remains**. Move it to `done/` when the design has shipped, and
 record what didn't make it.
 
+### Every requirement names its code and its test
+
+**Added 2026-12-30.** Before an RFC is closed, its closure
+assessment lists **each** requirement in it: every rule, default,
+limit, and thing it says a person sees. Beside each one stand
+
+- the code that does it,
+- the test that fails when that code is taken away, and
+- the date on which somebody compared the two.
+
+A requirement without a test says why, and how it was checked
+instead. A requirement that was not built is one of two things: a
+follow-up with a number, or a recorded decision to drop it. It is
+never left out silently.
+
+Why: documents written from the code repeat the code's mistakes.
+A requirement that nobody built is then missing from both, and only
+the RFC still knows it. [RFC 156](./156-every-dangerous-administrator-action-asks-for-a-proof.md)
+§6 is an example of such a list.
+
+For the same reason, when a document and the code disagree, look for
+the requirement first. The code may be the one that is wrong.
+
+This applies to every RFC closed from this date. RFCs closed earlier
+are not reopened by it: a review on the same date compared them with
+the code, and what it found is `0.103.0`'s scope.
+
 ## README integrity
 
 The `rfcs/README.md` file serves as the index. It should:

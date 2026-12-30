@@ -1016,7 +1016,8 @@ security-sensitive design or its closure evidence.
 The closure record uses `**Closure reviewed on.**`,
 `**Closure approved by.**`, and `**Closure evidence.**`. The evidence is a
 resolvable repository-relative durable artifact or review reference; a release
-version alone is insufficient.
+version alone is insufficient. It names the code and the test for each
+requirement (RFC 000, *Every requirement names its code and its test*).
 
 A material change to an Accepted RFC's security invariants, public behavior,
 scope, or prerequisites moves it back to Proposed for review in one change:
