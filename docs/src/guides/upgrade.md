@@ -96,6 +96,10 @@ before upgrading across more than one or two of them.
   without checking it first. It now refuses and leaves the file alone unless `dev` itself made
   it (an empty file is still accepted). If you pointed `--db` at a file you did not create with
   `dev`, choose another path or delete it yourself before restarting.
+- A failure to read the audit log's own hash chain used to be silently treated as an empty
+  log; it is now refused, with its own message (see
+  [When the audit log cannot be written](operators/logging-and-audit.md#when-the-audit-log-cannot-be-written)).
+  You would only see this if the database was already corrupt.
 
 There is no migration.
 

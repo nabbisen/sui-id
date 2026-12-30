@@ -544,6 +544,187 @@ async fn emit_must_attempt_reports_failed_when_the_append_itself_fails() {
     assert_eq!(outcome, MustAttemptOutcome::Failed);
 }
 
+// ── RFC 097 stage 3 fix 2: a real read failure on the hash chain's head
+// must refuse, not silently reuse the empty-table answer `.unwrap_or_
+// default()` used to give it a real error and the same value alike. ──
+
+/// Corrupts the last row's `hash` to a BLOB: `TEXT` affinity does not
+/// convert a `BLOB` value on insert, so `rusqlite`'s `.get::<_,
+/// String>` on it fails with a real `FromSqlConversionFailure`, not an
+/// empty-table answer -- the read error this fix exists to stop
+/// `.unwrap_or_default()` from swallowing.
+async fn corrupt_last_hash(db: &Database) {
+    db.with_conn(|conn| {
+        conn.execute(
+            "UPDATE audit_log SET hash = X'00FF' WHERE seq = (SELECT MAX(seq) FROM audit_log)",
+            [],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("corrupt the last row's hash");
+}
+
+/// Fault table item 1: a Class-A command's state change and its audit
+/// record share one transaction (`append_within_tx`'s own doc
+/// comment); a corrupt chain head must fail *before* either commits,
+/// not just the audit half.
+#[tokio::test]
+async fn append_within_tx_refuses_and_rolls_back_when_the_last_hash_is_unreadable() {
+    let db = fresh_db();
+    append(&db, &sample_row("seed")).await.expect("seed append");
+    corrupt_last_hash(&db).await;
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT OR REPLACE INTO sui_meta(key, value) VALUES ('rfc097_f2_marker', 'before')",
+            [],
+        )?;
+        Ok(())
+    })
+    .await
+    .expect("seed marker");
+
+    let result = db
+        .with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            // The command's own state change, sharing the transaction
+            // `append_within_tx` is called in -- the atomicity the
+            // fault proves is still intact.
+            tx.execute(
+                "UPDATE sui_meta SET value = 'after' WHERE key = 'rfc097_f2_marker'",
+                [],
+            )?;
+            append_within_tx(&tx, &sample_row("state-change"))?;
+            tx.commit()?;
+            Ok(())
+        })
+        .await;
+
+    let err = result.expect_err("a corrupt chain head must refuse the command, not proceed");
+    assert!(
+        err.to_string()
+            .contains("could not read the last audit record, so the change was not made"),
+        "expected the fix's own message, got: {err}"
+    );
+    let marker: String = db
+        .with_conn(|c| {
+            c.query_row(
+                "SELECT value FROM sui_meta WHERE key = 'rfc097_f2_marker'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(Into::into)
+        })
+        .await
+        .expect("read marker");
+    assert_eq!(
+        marker, "before",
+        "the state change must roll back with the refused audit write"
+    );
+    let count: i64 = db
+        .with_conn(|c| {
+            c.query_row("SELECT COUNT(*) FROM audit_log", [], |r| r.get(0))
+                .map_err(Into::into)
+        })
+        .await
+        .expect("count");
+    assert_eq!(count, 1, "only the seed row may remain");
+}
+
+/// Fault table item 2: the same failure through `append`'s own
+/// transaction (no caller state to roll back, since it is Class-B
+/// fire-and-forget) -- `emit_must_attempt` reports `Failed`, and no
+/// row is written.
+#[tokio::test]
+async fn emit_must_attempt_reports_failed_when_the_last_hash_is_unreadable() {
+    let db = fresh_db();
+    append(&db, &sample_row("seed")).await.expect("seed append");
+    corrupt_last_hash(&db).await;
+    let attributes = AuditAttributes::builder()
+        .attribute("reason", "test_reason")
+        .build();
+
+    let outcome = emit_must_attempt(
+        &db,
+        &TEST_MUST_ATTEMPT,
+        Utc::now(),
+        None,
+        None,
+        "denied",
+        attributes,
+    )
+    .await;
+
+    assert_eq!(outcome, MustAttemptOutcome::Failed);
+    let count: i64 = db
+        .with_conn(|c| {
+            c.query_row("SELECT COUNT(*) FROM audit_log", [], |r| r.get(0))
+                .map_err(Into::into)
+        })
+        .await
+        .expect("count");
+    assert_eq!(count, 1, "only the seed row may remain");
+}
+
+/// Fault table item 3: the empty-table answer this fix must not break
+/// -- the very first row's `prev_hash` is still `''`, not a refusal.
+/// (`first_row_chains_from_empty_prev_hash` above already checks this
+/// through `append`; repeated here as the twin of the two tests above,
+/// against `append_within_tx`.)
+#[tokio::test]
+async fn append_within_tx_still_chains_from_empty_prev_hash_on_a_truly_empty_table() {
+    let db = fresh_db();
+    db.with_conn(|conn| {
+        let tx = conn.unchecked_transaction()?;
+        append_within_tx(&tx, &sample_row("first"))?;
+        tx.commit()?;
+        Ok(())
+    })
+    .await
+    .expect("append_within_tx on an empty table");
+
+    let prev_hash: String = db
+        .with_conn(|c| {
+            c.query_row(
+                "SELECT prev_hash FROM audit_log ORDER BY seq ASC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(Into::into)
+        })
+        .await
+        .expect("read prev_hash");
+    assert_eq!(
+        prev_hash, "",
+        "the chain root's prev_hash must still be empty"
+    );
+}
+
+/// Fault table item 4: the fix's own error message names the record it
+/// could not read -- not a generic `rusqlite::Error` display, so an
+/// operator reading the log can tell this failure apart from any other
+/// database error without decoding it.
+#[tokio::test]
+async fn the_read_failure_names_the_audit_record() {
+    let db = fresh_db();
+    append(&db, &sample_row("seed")).await.expect("seed append");
+    corrupt_last_hash(&db).await;
+
+    let result = db
+        .with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            append_within_tx(&tx, &sample_row("state-change"))?;
+            tx.commit()?;
+            Ok(())
+        })
+        .await;
+    let err = result.expect_err("a corrupt chain head must refuse");
+    assert!(
+        err.to_string().contains("audit record"),
+        "the log must name the audit record, got: {err}"
+    );
+}
+
 /// `AuditAttributesBuilder::build()` itself catches duplicates, too many
 /// entries, and an over-long value — not "a required one was never
 /// added", since the builder alone has no descriptor to check against.

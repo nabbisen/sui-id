@@ -74,6 +74,24 @@ pub enum StoreError {
     #[error("invalid data: {0}")]
     InvalidData(String),
 
+    /// RFC 097 stage 3 fix 2: reading the audit hash chain's current
+    /// head (`append`/`append_within_tx`'s own first step) failed. This
+    /// used to be swallowed by `.unwrap_or_default()`, which could not
+    /// tell a real read error apart from the legitimate empty-table
+    /// answer `''` -- both looked the same, so a transient read failure
+    /// quietly minted a row chained onto an empty `prev_hash`, exactly
+    /// as if the table really were empty. `context` names which of the
+    /// two call sites failed and what that means for the caller: a
+    /// `Class A` command's own state change is refused along with it
+    /// (`append_within_tx`), or only the one Class-B event goes
+    /// unrecorded (`append`, fire-and-forget).
+    #[error("could not read the last audit record, so {context}")]
+    AuditChainReadFailed {
+        context: &'static str,
+        #[source]
+        source: rusqlite::Error,
+    },
+
     /// RFC 102 B4: a step-up-gated command found, inside its transaction,
     /// that the acting session is no longer fresh (or no longer live) while
     /// the user has a second factor. Nothing was written; the caller sends

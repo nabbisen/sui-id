@@ -307,6 +307,26 @@ startup check described above reports a broken chain, and the admin console show
 its status. Ordinary wrong passwords are *not* logged at error level, so these
 lines are a reliable signal.
 
+**Reading the last hash itself can fail**, separately from writing the new row
+-- a corrupt `hash` column, for example. Before RFC 097 stage 3 this was
+silently treated as an empty audit log, which could mint a row chained onto an
+empty `prev_hash` as though nothing had come before it. It now refuses instead,
+with its own message:
+
+- `could not read the last audit record, so the change was not made` -- a
+  Class-A command's own state change (user disable, client mutation, signing-key
+  rollover, and the sign-in/step-up events above) and its audit record share one
+  transaction; neither reaches the database.
+- `could not read the last audit record, so this event was not recorded` -- a
+  Class-B (fire-and-forget) event could not be recorded; whatever it was
+  reporting on already happened and is not undone.
+
+If you see either message: stop the server before anything else writes to the
+database. Keep a copy of the database file exactly as it is -- do not run
+`VACUUM`, a backup tool that rewrites the file, or anything else that touches
+it -- so the corruption can be inspected rather than overwritten. Then restore
+from your most recent known-good backup.
+
 **Alert on.** In addition to the events above, alert on `auth.mfa.lockout` (a
 fifth consecutive wrong second factor locked an account) and
 `auth.step_up.session_revoked` (a session was signed out after five failed
