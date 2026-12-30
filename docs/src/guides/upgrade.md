@@ -92,6 +92,10 @@ before upgrading across more than one or two of them.
   sui-id's cookies by name needs its new, prefixed name.
 - A `POST` to a console form is now refused, as a cross-site request, when it comes from a
   page on another host that embeds or links to one of sui-id's own forms.
+- **Dev mode only:** `sui-id dev --db PATH` used to delete any pre-existing file at `PATH`
+  without checking it first. It now refuses and leaves the file alone unless `dev` itself made
+  it (an empty file is still accepted). If you pointed `--db` at a file you did not create with
+  `dev`, choose another path or delete it yourself before restarting.
 
 There is no migration.
 

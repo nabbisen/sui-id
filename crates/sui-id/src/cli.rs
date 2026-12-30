@@ -132,7 +132,8 @@ enum Command {
         #[arg(long)]
         bind: Option<String>,
         /// Pin the dev-mode database to a file path (default:
-        /// in-memory). The file is truncated each restart.
+        /// in-memory). The file is made new at each start; a file
+        /// that `dev` did not make is refused.
         #[arg(long)]
         db: Option<PathBuf>,
         /// TOML file describing dev-mode admin / users / OIDC clients to

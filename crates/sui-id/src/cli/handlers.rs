@@ -1686,7 +1686,7 @@ pub(crate) async fn serve_dev(dev: DevArgs) -> Result<()> {
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| std::path::PathBuf::from(":memory:"));
 
-    let db = dev_mode::open_dev_db(dev_db.as_deref())?;
+    let db = dev_mode::open_dev_db(dev_db.as_deref()).await?;
     let setup_token = {
         use base64ct::Encoding;
         let mut buf = [0u8; 24];

@@ -15,7 +15,7 @@
 async fn dev_mode_default_seed_creates_admin_users_and_client() {
     use sui_id::dev_mode::{DevSeed, apply_seed, open_dev_db};
 
-    let db = open_dev_db(None).expect("open in-memory dev db");
+    let db = open_dev_db(None).await.expect("open in-memory dev db");
     let setup_token = "test-dev-setup-token";
     let seed = DevSeed::default();
     let clock = sui_id_core::time::system_clock();
@@ -60,7 +60,7 @@ async fn dev_mode_default_seed_creates_admin_users_and_client() {
 async fn dev_mode_seed_client_secret_patch_is_audited() {
     use sui_id::dev_mode::{DevSeed, apply_seed, open_dev_db};
 
-    let db = open_dev_db(None).expect("open in-memory dev db");
+    let db = open_dev_db(None).await.expect("open in-memory dev db");
     let setup_token = "test-dev-setup-token";
     let seed = DevSeed::default();
     let clock = sui_id_core::time::system_clock();
@@ -101,7 +101,7 @@ async fn dev_mode_seed_client_secret_patch_is_audited() {
 async fn dev_mode_flag_overrides_apply_to_seed() {
     use sui_id::dev_mode::{DevFlagOverrides, DevSeed, apply_seed, open_dev_db};
 
-    let db = open_dev_db(None).expect("open");
+    let db = open_dev_db(None).await.expect("open");
     let setup_token = "test-dev-setup-token";
     let mut seed = DevSeed::default();
     seed.apply_overrides(DevFlagOverrides {
@@ -179,7 +179,7 @@ client_secret = "api-secret-strong"
     assert_eq!(seed.users.len(), 1);
     assert_eq!(seed.clients.len(), 2);
 
-    let db = open_dev_db(None).expect("open");
+    let db = open_dev_db(None).await.expect("open");
     let clock = sui_id_core::time::system_clock();
     let outcome = apply_seed(&db, &clock, "test-dev-setup-token", &seed)
         .await
@@ -227,25 +227,228 @@ client_secret = "api-secret-strong"
     );
 }
 
-/// Pinning the dev DB to a path: the file is created, and a
-/// pre-existing file is truncated each restart.
+/// Pinning the dev DB to a path, first use: no file exists yet, so
+/// there is nothing to protect -- `open_dev_db` creates it and stamps
+/// it with the dev-mode mark (RFC 097 stage 3 fix 1).
 #[tokio::test]
-async fn dev_mode_pinned_db_truncates_existing_file() {
+async fn dev_mode_pinned_db_creates_and_marks_a_fresh_file() {
     use sui_id::dev_mode::open_dev_db;
 
     let dir = tempfile::tempdir().expect("tmpdir");
     let path = dir.path().join("dev.sqlite");
-    // Pre-create the file with junk content.
-    std::fs::write(&path, b"junk").expect("pre-create");
-    assert_eq!(std::fs::metadata(&path).unwrap().len(), 4);
+    assert!(!path.exists());
 
-    // open_dev_db should remove and re-create.
-    let db = open_dev_db(Some(&path)).expect("open with path");
+    let db = open_dev_db(Some(&path)).await.expect("open with path");
     drop(db);
-    // The file now exists and is a real SQLite DB (size > 4 bytes
-    // due to the migrations applied at open time).
     let size = std::fs::metadata(&path).unwrap().len();
-    assert!(size > 4, "expected SQLite file, size = {size}");
+    assert!(size > 0, "expected a real SQLite file, size = {size}");
+    assert!(
+        sui_id_store::dev_mode_marker::path_has_dev_mode_mark(&path),
+        "a file dev just created must carry its own mark"
+    );
+}
+
+/// Restarting on the same path: the mark from the first run lets the
+/// second one truncate and recreate the file, rather than refusing
+/// it. This is the fault table's item 3 at the library level -- the
+/// CLI-level twin, `dev_db_cli_reopens_its_own_file_after_being_killed`
+/// below, additionally crashes the first run instead of dropping it
+/// cleanly, which is the only way to leave data in a `-wal` sibling
+/// for the second run's mark check to have to see through.
+#[tokio::test]
+async fn dev_mode_pinned_db_reopens_its_own_marked_file() {
+    use sui_id::dev_mode::open_dev_db;
+
+    let dir = tempfile::tempdir().expect("tmpdir");
+    let path = dir.path().join("dev.sqlite");
+
+    let db = open_dev_db(Some(&path)).await.expect("first open");
+    drop(db);
+    let db = open_dev_db(Some(&path))
+        .await
+        .expect("a second open of dev's own file must succeed, not refuse");
+    drop(db);
+}
+
+/// RFC 097 stage 3 fix 1, fault table item 4: an empty file is
+/// accepted without the mark check -- there is nothing in it dev
+/// could be deleting.
+#[tokio::test]
+async fn dev_mode_pinned_db_accepts_an_empty_file() {
+    use sui_id::dev_mode::open_dev_db;
+
+    let dir = tempfile::tempdir().expect("tmpdir");
+    let path = dir.path().join("dev.sqlite");
+    std::fs::write(&path, b"").expect("pre-create empty file");
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
+
+    let db = open_dev_db(Some(&path))
+        .await
+        .expect("an empty file must be accepted");
+    drop(db);
+}
+
+/// RFC 097 stage 3 fix 1, fault table item 1: "dev deletes only what
+/// dev made" -- a plain file, and a real sui-id database that `dev`
+/// never marked (as one `setup` made would be), are both refused and
+/// left byte for byte unchanged.
+#[tokio::test]
+async fn dev_mode_pinned_db_refuses_a_foreign_file_unchanged() {
+    use sui_id::dev_mode::open_dev_db;
+
+    let dir = tempfile::tempdir().expect("tmpdir");
+
+    let text_path = dir.path().join("notes.txt");
+    std::fs::write(&text_path, b"do not delete me").expect("pre-create text file");
+    let before = std::fs::read(&text_path).expect("read before");
+    let err = open_dev_db(Some(&text_path))
+        .await
+        .map(|_| ())
+        .expect_err("a plain file dev never made must be refused");
+    assert!(
+        err.to_string().contains("was not made by `sui-id dev`"),
+        "expected the refusal's own text, got: {err}"
+    );
+    let after = std::fs::read(&text_path).expect("read after");
+    assert_eq!(
+        before, after,
+        "a refused file must be left byte for byte unchanged"
+    );
+
+    let db_path = dir.path().join("made-by-setup.sqlite");
+    {
+        let key = sui_id_store::crypto::MasterKey::generate();
+        let db = sui_id_store::db::Database::open(&db_path, key).expect("open a real database");
+        drop(db);
+    }
+    let before = std::fs::read(&db_path).expect("read before");
+    let err = open_dev_db(Some(&db_path))
+        .await
+        .map(|_| ())
+        .expect_err("a database dev never marked must be refused");
+    assert!(
+        err.to_string().contains("was not made by `sui-id dev`"),
+        "expected the refusal's own text, got: {err}"
+    );
+    let after = std::fs::read(&db_path).expect("read after");
+    assert_eq!(
+        before, after,
+        "a refused database must be left byte for byte unchanged"
+    );
+}
+
+/// RFC 097 stage 3 fix 1, fault table item 2, through the real
+/// binary: a foreign file at `--db PATH` is refused before anything
+/// is seeded or listens -- the refusal's own text on stderr, a
+/// non-zero exit, and the seed summary never printed.
+#[test]
+fn dev_db_cli_refuses_a_foreign_file_before_listening() {
+    use std::process::{Command, Stdio};
+
+    let dir = tempfile::tempdir().expect("tmpdir");
+    let db_path = dir.path().join("notes.txt");
+    std::fs::write(&db_path, b"do not delete me").expect("pre-create");
+
+    let mut child = KillOnDrop(
+        Command::new(env!("CARGO_BIN_EXE_sui-id"))
+            .args(["dev", "--bind", "127.0.0.1:0", "--db"])
+            .arg(&db_path)
+            .current_dir(dir.path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn sui-id dev --db"),
+    );
+    let status = wait_for_dev_bind_refusal(&mut child.0);
+    let stdout = read_to_string_from(&mut child.0.stdout);
+    let stderr = read_to_string_from(&mut child.0.stderr);
+
+    assert!(
+        !status.success(),
+        "a foreign --db file must refuse, not start: stdout={stdout} stderr={stderr}"
+    );
+    assert!(
+        stderr.contains("was not made by `sui-id dev`"),
+        "expected the refusal's own text in stderr, got: {stderr}"
+    );
+    assert!(
+        !stdout.contains("OIDC discovery") && !stdout.contains("Admin console"),
+        "the seed summary must never print once --db is refused: {stdout}"
+    );
+    assert_eq!(
+        std::fs::read(&db_path).expect("read after"),
+        b"do not delete me",
+        "the refused file must be left unchanged"
+    );
+}
+
+/// RFC 097 stage 3 fix 1, fault table item 3, through the real
+/// binary: a `dev --db PATH` run that is killed rather than exiting
+/// cleanly leaves the real data sitting in `PATH-wal`, with the main
+/// file as small as SQLite's own empty-database header -- a mark
+/// check against the main file's raw bytes alone would find nothing
+/// and refuse. A second run at the same path must still see the mark
+/// (through a real SQLite connection, which merges the `-wal` back
+/// in) and succeed.
+#[test]
+fn dev_db_cli_reopens_its_own_file_after_being_killed() {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    fn spawn_dev(db_path: &std::path::Path, dir: &std::path::Path) -> std::process::Child {
+        Command::new(env!("CARGO_BIN_EXE_sui-id"))
+            .args(["dev", "--bind", "127.0.0.1:0", "--db"])
+            .arg(db_path)
+            .current_dir(dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn sui-id dev --db")
+    }
+
+    fn wait_for_seed_summary(stderr: &mut impl std::io::Read) -> String {
+        let mut buf = [0u8; 4096];
+        let mut text = String::new();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            if text.contains("Admin console:") {
+                return text;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "dev mode never finished printing its seed summary: stderr={text}"
+            );
+            if let Ok(n) = stderr.read(&mut buf)
+                && n > 0
+            {
+                text.push_str(&String::from_utf8_lossy(&buf[..n]));
+                continue;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    let dir = tempfile::tempdir().expect("tmpdir");
+    let db_path = dir.path().join("dev.sqlite");
+
+    let mut first = spawn_dev(&db_path, dir.path());
+    let mut first_stderr = first.stderr.take().expect("piped stderr");
+    wait_for_seed_summary(&mut first_stderr);
+    // An unclean kill, not `first.wait()` -- a clean exit would let
+    // SQLite checkpoint the WAL back into the main file on close,
+    // which would not exercise the fault this test is for.
+    first.kill().expect("kill first run");
+    first.wait().expect("reap first run");
+
+    let mut second = KillOnDrop(spawn_dev(&db_path, dir.path()));
+    let mut second_stderr = second.0.stderr.take().expect("piped stderr");
+    let stderr_text = wait_for_seed_summary(&mut second_stderr);
+    assert!(
+        !stderr_text.contains("was not made by `sui-id dev`"),
+        "a second start on dev's own (killed) file must not refuse: {stderr_text}"
+    );
 }
 
 /// resolve_seed: TOML overrides defaults, flag overrides apply
@@ -285,7 +488,7 @@ password = "toml-pw-strong"
 async fn dev_mode_seed_stores_hibp_mode_off() {
     use sui_id::dev_mode::{DevSeed, apply_seed, open_dev_db};
 
-    let db = open_dev_db(None).expect("open in-memory dev db");
+    let db = open_dev_db(None).await.expect("open in-memory dev db");
     let setup_token = "test-dev-setup-token";
     let seed = DevSeed::default();
     let clock = sui_id_core::time::system_clock();
@@ -317,7 +520,7 @@ async fn dev_mode_printed_secret_completes_sign_in_and_reaches_the_console() {
     use sui_id::dev_mode::{DevSeed, SeedOutcome, apply_seed, open_dev_db, seed_summary_lines};
     use tower::ServiceExt;
 
-    let db = open_dev_db(None).expect("open in-memory dev db");
+    let db = open_dev_db(None).await.expect("open in-memory dev db");
     let setup_token = "test-dev-setup-token";
     let seed = DevSeed::default();
     let clock = sui_id_core::time::system_clock();

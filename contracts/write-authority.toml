@@ -100,6 +100,15 @@ allowed_files = [
     # run inside K08's and K05's own transactions in `commands.rs`, the
     # same relationship `master_key_check.rs` has to K08.
     "crates/sui-id-store/src/master_key_rotation.rs",
+    # RFC 097 stage 3 fix 1 (2026-12-30): the dev-mode mark in
+    # `sui_meta` that lets `sui-id dev --db PATH` tell its own
+    # leftover file apart from one it never made -- the same
+    # read-only preview-connection path as the two entries above
+    # (asking before `Database::open` would decide anything), plus
+    # one write (`mark_dev_mode_made`) through `Database::with_conn`,
+    # not a transaction of its own, since the mark is not a sealed
+    # command and has no audit row to match.
+    "crates/sui-id-store/src/dev_mode_marker.rs",
     # Held finding R (0.97.0): the sealed-column registry's two
     # function-pointer field types name `&rusqlite::Transaction`/
     # `&rusqlite::Connection` directly, matching the signatures of the
@@ -211,4 +220,11 @@ write_by_design_exempt = [
     # fixtures under `crates/*/src/**/tests.rs`, already outside this
     # check's own file scope.
     "crates/sui-id-store/src/repos/user_totp.rs::seed_enabled",
+    # `dev_mode_marker::mark_dev_mode_made`: stamps `sui_meta` with the
+    # mark RFC 097 stage 3 fix 1 uses to tell a file `sui-id dev` made
+    # apart from one it did not -- dev-mode-only, no sealed command, no
+    # audit row, same role `user_totp::seed_enabled` above has. Its one
+    # production caller is `sui-id/src/runtime/dev_mode.rs`'s
+    # `open_dev_db`.
+    "crates/sui-id-store/src/dev_mode_marker.rs::mark_dev_mode_made",
 ]
