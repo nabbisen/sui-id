@@ -9,17 +9,18 @@
 //!
 //! | Attempt | Delay before retry |
 //! |---|---|
-//! | 1 | 30 seconds |
-//! | 2 | 2 minutes |
-//! | 3 | 10 minutes |
-//! | 4 | 1 hour |
-//! | 5 | 6 hours |
-//! | (final) | → `failed`, no further retries |
+//! | 1 | 2 minutes |
+//! | 2 | 10 minutes |
+//! | 3 | 1 hour |
+//! | 4 | 6 hours |
+//! | 5 (final) | → `failed`, no further retries |
 //!
-//! The schedule is not configurable: the delays are `BACKOFF_SECS` below, and
-//! `max_attempts` is fixed at 5 where the worker is constructed
-//! (`crates/sui-id/src/main.rs`). Dev mode starts no `OutboxWorker` at all; it
-//! sends through the direct `SmtpMailSender`, with no retry.
+//! The schedule is not configurable: the delays are `BACKOFF_SECS` below --
+//! indexed by the *next* attempt number, so `BACKOFF_SECS[0]` (30 seconds)
+//! is never read -- and `max_attempts` is fixed at 5 where the worker is
+//! constructed (`crates/sui-id/src/main.rs`). Dev mode starts no
+//! `OutboxWorker` at all; it sends through the direct `SmtpMailSender`,
+//! with no retry.
 
 use std::sync::Arc;
 use std::time::Duration;

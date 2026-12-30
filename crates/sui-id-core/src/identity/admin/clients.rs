@@ -21,11 +21,13 @@ pub struct CreateClientSpec<'a> {
     pub name: &'a str,
     pub redirect_uris: &'a [String],
     pub confidential: bool,
-    /// Space-separated list of allowed scopes. Empty → permit any
-    /// scope, unchanged. A *non-empty* value gets `openid` added if
-    /// missing (RFC 149 Q4 §1) — OpenID Connect requires it whenever
-    /// the caller names scopes at all. The admin form (this stage's
-    /// own scope) never submits an empty string here.
+    /// Space-separated list of allowed scopes. RFC 152 D9 (Q6a): empty
+    /// permits nothing, not "permit any" — migration `0056`'s `CHECK`
+    /// refuses an empty value at the database itself. A *non-empty*
+    /// value gets `openid` added if missing (RFC 149 Q4 §1) — OpenID
+    /// Connect requires it whenever the caller names scopes at all. The
+    /// admin form (this stage's own scope) never submits an empty
+    /// string here.
     pub allowed_scopes: &'a str,
     /// RP-initiated logout return URIs. Empty → fall back to
     /// `redirect_uris` at logout time (with a deprecation warning logged).
@@ -440,13 +442,13 @@ pub fn check_redirect_uris(uris: &[String]) -> Vec<Result<(), RedirectUriError>>
 /// already contains — RFC 149 Q4 §1: OpenID Connect requires it, and
 /// this is never decided by the caller. A no-op if already present
 /// (whitespace-split, exact token match, so `"topenid"` is not
-/// mistaken for it). A genuinely empty `raw` is left empty: that is
-/// this function's caller's own "permit any scope" legacy meaning
-/// (`CreateClientSpec::allowed_scopes`'s own doc comment), which
-/// predates this stage and is not this stage's to end — the admin
-/// form (this stage's own scope) never sends an empty string in the
-/// first place, since it always lists `openid` itself before calling
-/// either `create_client` or `update_client`.
+/// mistaken for it). A genuinely empty `raw` is left empty: RFC 152
+/// D9 (Q6a) made that mean "permit nothing" at `allowed_scopes`
+/// (`CreateClientSpec::allowed_scopes`'s own doc comment), not this
+/// function's to add a scope to — the admin form (this stage's own
+/// scope) never sends an empty string in the first place, since it
+/// always lists `openid` itself before calling either `create_client`
+/// or `update_client`.
 pub fn ensure_openid_scope(raw: &str) -> String {
     if raw.trim().is_empty() || raw.split_whitespace().any(|tok| tok == "openid") {
         raw.to_owned()

@@ -140,7 +140,7 @@ enum Command {
         /// seed. See samples/dev-seed.toml.
         #[arg(long)]
         seed: Option<PathBuf>,
-        /// Override the dev-mode admin password (default: 'admin').
+        /// Override the dev-mode admin password (default: 'admin-admin-admin').
         #[arg(long)]
         admin_password: Option<String>,
         /// Override the first dev-mode client's secret (default:

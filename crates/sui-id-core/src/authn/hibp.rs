@@ -47,7 +47,6 @@
 //! out of password operations. This explicit trade-off is
 //! restated in migration 0017's comment.
 
-use crate::errors::{CoreError, CoreResult};
 use sha1::{Digest, Sha1};
 use std::time::Duration;
 use sui_id_store::models::HibpMode;
@@ -300,25 +299,6 @@ pub async fn enforce_hibp(
             HibpMode::Warn => HibpEnforcement::AllowedWithWarning { count },
             HibpMode::Block => HibpEnforcement::Blocked { count },
         },
-    }
-}
-
-/// Convenience: convert [`HibpEnforcement::Blocked`] into a
-/// `CoreError::BadRequest` with a friendly message; pass-through
-/// otherwise. Caller picks the audit-event handling for `Allowed`
-/// / `AllowedWithWarning`.
-pub async fn enforce_hibp_or_reject(
-    mode: HibpMode,
-    client: Option<&dyn HibpClient>,
-    password: &str,
-) -> CoreResult<HibpEnforcement> {
-    let result = enforce_hibp(mode, client, password).await;
-    match result {
-        HibpEnforcement::Blocked { .. } => Err(CoreError::BadRequest(
-            "このパスワードは過去のデータ漏洩で確認されています。別のものを選んでください。"
-                .to_owned(),
-        )),
-        other => Ok(other),
     }
 }
 

@@ -9,7 +9,7 @@
 //! | `/.well-known/jwks.json`            | `*` | Public keys. Same reasoning as discovery. |
 //! | `/oauth2/userinfo`                  | `*` | Bearer-authenticated; CORS doesn't carry credentials with `*`, but `Authorization` is set explicitly by the SPA so it works regardless. |
 //! | `/oauth2/token`                     | client redirect_uri origin allowlist | A public client running entirely in the browser exchanges a code via fetch. We allow only the origins of registered redirect_uris so that one client's CORS configuration cannot be abused to grind tokens from another. |
-//! | `/oauth2/introspection` / `/oauth2/revocation` | none | Server-to-server. CORS not relevant; not setting a header is the right answer. |
+//! | `/oauth2/introspect` / `/oauth2/revoke` | none | Server-to-server. CORS not relevant; not setting a header is the right answer. |
 //! | `/oauth2/authorize` / `/oauth2/logout`         | none | Top-level redirects, not fetched. CORS does not apply. |
 //! | `/admin/*`                                     | none | Same-origin admin UI. |
 //!

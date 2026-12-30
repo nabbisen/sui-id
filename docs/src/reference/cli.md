@@ -201,7 +201,7 @@ Environment:
 Example:
 
 ```sh
-sui-id admin user recovery-link --username alice --reason "sole admin, lost MFA"
+sui-id admin user recovery-link --username alice --reason "forgot password, no mail set up"
 ```
 
 ### `sui-id admin master-key rotate` {#admin-master-key-rotate}
