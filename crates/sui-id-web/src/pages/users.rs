@@ -210,11 +210,10 @@ pub struct UserDetailData {
     pub preferred_lang: Option<String>,
     /// RFC 071: explicit role for display and the role-change form.
     pub role: sui_id_store::models::Role,
-    /// Stage 5 fix 2: this user is an administrator, and no other
-    /// administrator can currently sign in (neither deleted nor
-    /// disabled) -- the role-change section shows the explanatory
-    /// sentence instead of the form, since any attempt would only be
-    /// refused.
+    /// This user is an administrator, and no other administrator can
+    /// currently sign in (neither deleted nor disabled) -- the
+    /// role-change section shows the explanatory sentence instead of
+    /// the form, since any attempt would only be refused.
     pub is_only_signinable_admin: bool,
     pub is_disabled: bool,
     /// Whether to offer "Issue recovery link" (RFC 103): a local, active user
@@ -621,9 +620,8 @@ pub fn render_user_detail(
                     view! {
                         <section class="form-section">
                             <h2 class="form-section__title">{t.user_detail_role_section}</h2>
-                            // Stage 5 fix 2: offered today only to refuse --
-                            // show the explanation instead of a form that
-                            // can only ever be refused.
+                            // Show the explanation instead of a form
+                            // that can only ever be refused.
                             {if is_only_signinable_admin {
                                 view! {
                                     <p>{t.user_detail_role_last_admin}</p>

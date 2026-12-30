@@ -365,9 +365,9 @@ pub async fn authorize(
                 }
             }
         };
-    // Stage 5 fix 1: going to an app is use. `prompt=none` is the
-    // exception -- the app sent it on its own, with nobody there, and
-    // must not be able to keep a session alive by polling silently.
+    // Going to an app is use. `prompt=none` is the exception -- the
+    // app sent it on its own, with nobody there, and must not be able
+    // to keep a session alive by polling silently.
     if !prompt_values.contains(&"none") {
         let _ = sui_id_core::session::touch_last_used(&app.db, &app.clock, session_id).await;
     }
@@ -652,9 +652,9 @@ fn send_to_login_as(
     Redirect::to(&format!("/admin/login?next={encoded}&reauth=1")).into_response()
 }
 
-/// Stage 5 fix 1: `sui_id_core::session::resolve_row` is the one place
-/// that decides whether a session is good -- idle-timeout included --
-/// so this no longer reads the `sessions` table itself. `Ok(None)`
+/// `sui_id_core::session::resolve_row` is the one place that decides
+/// whether a session is good -- idle-timeout included -- so this no
+/// longer reads the `sessions` table itself. `Ok(None)`
 /// means nobody is signed in (no cookie, a cookie that is not an ID,
 /// or `CoreError::Unauthenticated`); any other `Err` is a genuine
 /// failure to read the session, which the caller must show as the
@@ -1169,14 +1169,16 @@ enum LogoutOutcome {
         app_name: Option<String>,
     },
     /// No session to end. Go, if a registered address resolved,
-    /// otherwise the ordinary "you are signed out" page. `revoke_for`
-    /// names a person whose refresh tokens must still be revoked, even
-    /// with no session: a trustworthy `id_token_hint` is proof enough
-    /// on its own (fix round 1).
+    /// otherwise the ordinary "you are signed out" page. Ends nothing
+    /// else either: an `id_token_hint` with no session cookie is not
+    /// proof enough on its own to revoke that person's refresh
+    /// tokens -- an ID token is not a secret, it outlives its own
+    /// expiry in logs and browser histories, and treating it as proof
+    /// here would let anyone holding an old one cut that person off
+    /// from every app, repeatedly, from any computer.
     NothingToEnd {
         redirect: Option<(String, Option<String>)>,
         app_name: Option<String>,
-        revoke_for: Option<sui_id_shared::ids::UserId>,
     },
 }
 
@@ -1193,11 +1195,11 @@ enum LogoutOutcome {
 /// and always passes `false`.
 ///
 /// Returns `Err` only for a genuine failure to read the session or the
-/// account (fix round 1, item 5): "no such session, or no longer
-/// valid" (`CoreError::Unauthenticated`) is the ordinary *nothing to
-/// end* case below, but any other error -- a database that cannot be
-/// read -- must reach the caller as the ordinary error page, never as
-/// "you are signed out", since nothing was actually confirmed ended.
+/// account: "no such session, or no longer valid"
+/// (`CoreError::Unauthenticated`) is the ordinary *nothing to end*
+/// case below, but any other error -- a database that cannot be read
+/// -- must reach the caller as the ordinary error page, never as "you
+/// are signed out", since nothing was actually confirmed ended.
 async fn decide_logout(
     app: &crate::state::AppState,
     jar: &axum_extra::extract::cookie::CookieJar,
@@ -1222,8 +1224,11 @@ async fn decide_logout(
                 .await
             {
                 Ok(c) => Some(c),
-                Err(_) => {
-                    tracing::warn!("logout: id_token_hint failed signature verification");
+                Err(e) => {
+                    tracing::warn!(
+                        cause = %e,
+                        "logout: refused -- the id_token_hint was not accepted"
+                    );
                     None
                 }
             }
@@ -1249,10 +1254,10 @@ async fn decide_logout(
     } else {
         None
     };
-    // Fix round 1, item 1: a token was sent but is not trustworthy
-    // (forged, or disagreeing with `client_id`) -- that is no app at
-    // all, never a fallback to the bare `client_id` the caller also
-    // sent. `client_id` alone counts only when no token was sent.
+    // A token was sent but is not trustworthy (forged, or disagreeing
+    // with `client_id`) -- that is no app at all, never a fallback to
+    // the bare `client_id` the caller also sent. `client_id` alone
+    // counts only when no token was sent.
     let explicit_client_id = if params.id_token_hint.is_none() {
         params.client_id.as_deref()
     } else {
@@ -1261,7 +1266,7 @@ async fn decide_logout(
 
     let identity =
         sui_id_core::session::resolve_logout_app_identity(&app.db, token_aud, explicit_client_id)
-            .await;
+            .await?;
     let app_name = identity.as_ref().map(|(c, _)| c.name.clone());
     let redirect = match &identity {
         Some((client, identity_proven)) => match params.post_logout_redirect_uri.as_deref() {
@@ -1306,22 +1311,7 @@ async fn decide_logout(
         });
     }
 
-    // Fix round 1, item 6: no browser session to end, but a
-    // trustworthy token still names a real person -- their refresh
-    // tokens are revoked all the same, even with nothing to clear.
-    let revoke_for = if token_trustworthy {
-        claims
-            .as_ref()
-            .and_then(|c| c.sub.parse::<sui_id_shared::ids::UserId>().ok())
-    } else {
-        None
-    };
-
-    Ok(LogoutOutcome::NothingToEnd {
-        redirect,
-        app_name,
-        revoke_for,
-    })
+    Ok(LogoutOutcome::NothingToEnd { redirect, app_name })
 }
 
 /// `state`, percent-encoded and appended to `url`'s query string, same
@@ -1379,25 +1369,14 @@ pub async fn logout(
             account_name,
             app_name,
         } => render_logout_ask_page(&app, &jar, lang, account_name, app_name, &params),
-        LogoutOutcome::NothingToEnd {
-            redirect,
-            revoke_for,
-            ..
-        } => {
-            if let Some(uid) = revoke_for {
-                sui_id_core::session::revoke_refresh_tokens_only(&app.db, uid)
-                    .await
-                    .map_err(HttpError::html)?;
+        LogoutOutcome::NothingToEnd { redirect, .. } => match redirect {
+            Some((url, state)) => {
+                Redirect::to(&append_state(&url, state.as_deref())).into_response()
             }
-            match redirect {
-                Some((url, state)) => {
-                    Redirect::to(&append_state(&url, state.as_deref())).into_response()
-                }
-                None => crate::handlers::admin::render_signed_out_page(&app, lang)
-                    .await
-                    .into_response(),
-            }
-        }
+            None => crate::handlers::admin::render_signed_out_page(&app, lang)
+                .await
+                .into_response(),
+        },
     };
 
     if clear
@@ -1519,27 +1498,16 @@ pub async fn logout_confirm(
         LogoutOutcome::Ask { .. } => crate::handlers::admin::render_signed_out_page(&app, lang)
             .await
             .into_response(),
-        LogoutOutcome::NothingToEnd {
-            redirect,
-            app_name,
-            revoke_for,
-        } => {
-            if let Some(uid) = revoke_for {
-                sui_id_core::session::revoke_refresh_tokens_only(&app.db, uid)
-                    .await
-                    .map_err(HttpError::html)?;
-            }
-            match redirect {
-                Some((url, state)) => crate::continue_or_redirect::continue_or_redirect(
-                    &append_state(&url, state.as_deref()),
-                    app_name.as_deref(),
-                    lang,
-                ),
-                None => crate::handlers::admin::render_signed_out_page(&app, lang)
-                    .await
-                    .into_response(),
-            }
-        }
+        LogoutOutcome::NothingToEnd { redirect, app_name } => match redirect {
+            Some((url, state)) => crate::continue_or_redirect::continue_or_redirect(
+                &append_state(&url, state.as_deref()),
+                app_name.as_deref(),
+                lang,
+            ),
+            None => crate::handlers::admin::render_signed_out_page(&app, lang)
+                .await
+                .into_response(),
+        },
     };
 
     if clear

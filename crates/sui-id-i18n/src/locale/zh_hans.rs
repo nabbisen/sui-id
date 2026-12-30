@@ -1059,7 +1059,7 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     user_detail_role_section: "访问角色",
     user_detail_role_change: "更改角色",
     user_detail_role_saved: "角色已更新。",
-    user_detail_role_last_admin: "此人是唯一能够登录的管理员,因此无法更改权限。请先将其他人设为管理员,或启用一个已停用的管理员。",
+    user_detail_role_last_admin: "此人是唯一能够登录的管理员，因此无法更改权限。请先将其他人设为管理员，或启用一个已停用的管理员。",
     user_detail_identity_section: "身份信息",
     user_detail_display_name_label: "显示名称",
     user_detail_language_label: "语言",

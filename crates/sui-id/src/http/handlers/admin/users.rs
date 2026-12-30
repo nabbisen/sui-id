@@ -528,9 +528,9 @@ async fn build_user_detail_data(
         false
     };
 
-    // Stage 5 fix 2: the role-change section shows the explanation
-    // instead of the form when this administrator is the only one who
-    // can still sign in -- the form could only ever be refused.
+    // The role-change section shows the explanation instead of the
+    // form when this administrator is the only one who can still sign
+    // in -- the form could only ever be refused.
     let is_only_signinable_admin = user.role.is_admin()
         && !sui_id_store::repos::users::another_admin_can_sign_in(&app.db, user.id)
             .await

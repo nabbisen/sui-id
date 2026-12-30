@@ -1458,15 +1458,14 @@ pub fn release_deleted_users_name_within_tx(
     Ok(())
 }
 
-/// RFC 071, stage 5 fix 2: whether some admin *other than* `excluding`
-/// can still sign in -- neither deleted nor disabled. The last-admin
-/// safeguard before a demotion is this, not a count of non-deleted
-/// admins: a count also counts disabled ones, so with one enabled and
-/// one disabled admin it reads 1, and a bare "`<= 1`" refusal would
-/// block taking the role from the *disabled* one too, which helps
-/// nobody and leaves the console unreachable with no repair command
-/// (a disabled account's recovery link is refused, and `unlock`
-/// doesn't re-enable).
+/// Whether some admin *other than* `excluding` can still sign in --
+/// neither deleted nor disabled. The last-admin safeguard before a
+/// demotion is this, not a count.
+///
+/// Not a count. A count that includes disabled administrators would
+/// let the only one who can sign in give up the role, and nobody
+/// could then use the console. A count of enabled ones would refuse
+/// to take the role from a disabled one, which harms nobody.
 pub async fn another_admin_can_sign_in(db: &Database, excluding: UserId) -> StoreResult<bool> {
     db.with_read(move |conn| {
         let exists: bool = conn

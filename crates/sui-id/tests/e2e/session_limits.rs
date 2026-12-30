@@ -416,7 +416,7 @@ async fn admin_settings_security_max_sessions_change() {
     assert_eq!(row.max_concurrent_sessions, 5);
 }
 
-// ---------- stage 5 fix 1: `/oauth2/authorize` obeys the idle timeout ----------
+// ---------- `/oauth2/authorize` obeys the idle timeout ----------
 //
 // Before this fix, `/oauth2/authorize`'s own `resolve_session` read the
 // `sessions` table directly and checked only revoked/expired -- never the
@@ -470,8 +470,8 @@ fn redirect_location(resp: &axum::response::Response) -> String {
         .to_owned()
 }
 
-/// Stage 5 fix 1: `/oauth2/authorize` must enforce the idle timeout the
-/// same way every other session-checking route does, through
+/// `/oauth2/authorize` must enforce the idle timeout the same way
+/// every other session-checking route does, through
 /// `sui_id_core::session::resolve_row` -- not through a second,
 /// idle-timeout-blind read of the `sessions` table.
 ///
