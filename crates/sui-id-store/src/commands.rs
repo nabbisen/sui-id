@@ -6264,19 +6264,18 @@ fn replace_session_within_tx(
 // sessions") appended the best-effort `auth.sessions.bulk_revoke_self`.
 // One event covers both surfaces now; that name is retired (`CHANGELOG`).
 //
-// RP-initiated logout can identify the user one of two ways — a validated
-// session, or `id_token_hint` alone — and the end-session handler is the
-// only place that knows which one ran. Only the session-backed path has a
-// provable actor, so (like U18) this command permits the system
-// principal, and gains the same two-entry-function split: no caller can
-// reach the unattributed path with an actor, or the attributed path
-// without one. Self-service always holds a validated session.
+// RFC 097 stage 4 §1: RP-initiated logout now only ever ends a session
+// this browser's own cookie named -- never one identified by
+// `id_token_hint` alone -- so both surfaces have a provable actor, the
+// session's own user. The system principal is never this command's
+// caller any more; `revoke_all_sessions_for_user_unattributed` (the one
+// caller that was) is removed.
 
 static U19_SESSIONS_REVOKED: EventDescriptor = EventDescriptor {
     kind: AuditEventKind::AuthSessionsRevoked,
     name: "auth.sessions.revoked",
     class: AuditClass::Atomic,
-    actor: ActorRequirement::Optional,
+    actor: ActorRequirement::Required,
     target: TargetRequirement::Required,
     attributes: &[
         AttributeSpec {
@@ -6293,7 +6292,9 @@ static U19_SESSIONS_REVOKED: EventDescriptor = EventDescriptor {
         },
         AttributeSpec {
             name: "identified_by",
-            description: "how the user was identified: `session` or `id_token_hint`",
+            description: "how the user was identified: `session` for every row since \
+                `0.102.0`; `id_token_hint` is a historical value still readable on rows \
+                written before then",
             required: true,
             required_when: None,
         },
@@ -6332,28 +6333,32 @@ impl SessionsRevokeTrigger {
 /// set, the same shape [`SessionsRevokeTrigger`] already gives `trigger` —
 /// so the distinction is in the row, not only in the actor column being
 /// empty.
+///
+/// RFC 097 stage 4 §1: a request with no validated browser session now
+/// only ever asks or does nothing — `/oauth2/logout` never revokes by
+/// `id_token_hint` alone — so the one remaining variant is also the
+/// only one new rows ever write. Kept, rather than removed outright,
+/// because an *old* row's `identified_by` column can still read
+/// `id_token_hint`; `docs/src/reference/audit-events.md` explains that
+/// value for a reader of one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionsIdentifiedBy {
-    /// A validated session: self-service, or RP-initiated logout via the
-    /// session-cookie fallback.
+    /// A validated session: self-service, or RP-initiated logout.
     Session,
-    /// `id_token_hint` alone, with no session involved.
-    IdTokenHint,
 }
 
 impl SessionsIdentifiedBy {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Session => "session",
-            Self::IdTokenHint => "id_token_hint",
         }
     }
 }
 
 // `0.99.0` stage 1 (B4): only the self-service surface is gated by a
-// step-up proof — RP-initiated logout (`revoke_all_sessions_for_user_as_user`,
-// `revoke_all_sessions_for_user_unattributed`) ends a session on OIDC
-// logout, never behind `require_fresh_step_up`. `RevokedBySelfService`
+// step-up proof — RP-initiated logout (`revoke_all_sessions_for_user_as_user`)
+// ends a session on OIDC logout, never behind `require_fresh_step_up`.
+// `RevokedBySelfService`
 // re-checks freshness and maps to the same `U19_SESSIONS_REVOKED`
 // descriptor as `Revoked`: an earlier draft gave it its own descriptor,
 // with `STEP_UP_ATTRIBUTE` (`required: true`), so the one event name
@@ -6378,7 +6383,7 @@ crate::declare_write_command! {
     /// `0.99.0` stage 1: the self-service surface's own variant,
     /// `RevokedBySelfService`, now re-checks step-up freshness.
     command U19 = "U19" {
-        system_principal: permitted;
+        system_principal: forbidden;
         actor: self_service;
         enum U19Event {
             Revoked { user_id: UserId, trigger: SessionsRevokeTrigger, count: usize, identified_by: SessionsIdentifiedBy } => &U19_SESSIONS_REVOKED,
@@ -6439,33 +6444,6 @@ pub async fn revoke_all_sessions_for_user_as_user(
                 trigger,
                 count,
                 identified_by: SessionsIdentifiedBy::Session,
-            },
-        ))
-    })
-    .await
-}
-
-/// Run U19 for RP-initiated logout when identity was established by
-/// `id_token_hint` alone, with no session. The system principal —
-/// `identified_by` is fixed here, not a parameter, so no caller can reach
-/// an actor through this function (the same discipline U18's
-/// `revoke_session_idle_timeout` uses).
-pub async fn revoke_all_sessions_for_user_unattributed(
-    db: &crate::Database,
-    user_id: UserId,
-    trigger: SessionsRevokeTrigger,
-    now: DateTime<Utc>,
-) -> StoreResult<crate::registry::Audited<usize>> {
-    let context = AuthorizedCommandContext::<U19>::for_system_actor(None);
-    db.class_a(context, move |tx: &mut ClassATx<'_, U19>| {
-        let count = crate::repos::sessions::revoke_all_for_user_within_tx(tx.tx(), user_id, now)?;
-        Ok((
-            count,
-            U19Event::Revoked {
-                user_id,
-                trigger,
-                count,
-                identified_by: SessionsIdentifiedBy::IdTokenHint,
             },
         ))
     })

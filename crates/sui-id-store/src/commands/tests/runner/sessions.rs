@@ -253,41 +253,6 @@ async fn u19_rp_initiated_via_session_records_the_user_as_actor() {
 }
 
 #[tokio::test]
-async fn u19_rp_initiated_via_id_token_hint_records_no_actor() {
-    let db = fresh_db();
-    let user = a_user();
-    repos::users::create(&db, &user).await.expect("create user");
-    seed_active_session(&db, user.id).await;
-
-    let audited = revoke_all_sessions_for_user_unattributed(
-        &db,
-        user.id,
-        SessionsRevokeTrigger::RpInitiatedLogout,
-        Utc::now(),
-    )
-    .await
-    .expect("revoke via id_token_hint alone");
-    assert_eq!(audited.into_inner(), 1, "the session is still counted");
-
-    let tail = repos::audit::recent(&db, 1)
-        .await
-        .expect("audit tail")
-        .into_iter()
-        .next()
-        .expect("row");
-    assert_eq!(tail.action, "auth.sessions.revoked");
-    assert_eq!(
-        tail.actor, None,
-        "identity came from id_token_hint alone, with no validated session \
-         behind it, so no actor is recorded"
-    );
-    assert_eq!(
-        tail.note.as_deref(),
-        Some("trigger=rp_initiated_logout count=1 identified_by=id_token_hint")
-    );
-}
-
-#[tokio::test]
 async fn u19_self_service_except_keeps_the_named_session_and_counts_the_rest() {
     let db = fresh_db();
     let t = Utc::now();

@@ -189,6 +189,11 @@ is not a sui-id database.
 - The language lists on the account page and on a user's page no longer offer Simplified
   Chinese, whose translation has not yet been reviewed by a native speaker. Anyone who chose
   it keeps it.
+- Signing a person out now needs their own browser: an app that sends no ID token to
+  `/oauth2/logout` is asked to confirm first, rather than being signed out at once.
+- **If your app calls `/oauth2/logout` from its own server, or in a hidden frame, instead of
+  sending the person's browser there, it no longer ends their session.** Send the browser to
+  the address instead, as the integrator's guide has always said to.
 
 There is no migration.
 

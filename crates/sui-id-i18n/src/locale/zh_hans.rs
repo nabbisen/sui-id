@@ -1226,6 +1226,14 @@ pub static STRINGS_ZH_HANS: Strings = Strings {
     consent_policy_first_time: "仅首次询问",
     consent_policy_always: "每次询问",
 
+    // RP 发起的退出登录确认 (RFC 097 stage 4 §2)
+    logout_confirm_title: "退出 sui-id 登录？",
+    logout_confirm_app_asked: "{app} 要求 sui-id 将您退出登录。",
+    logout_confirm_signed_in_as: "您正以 {name} 身份登录。",
+    logout_confirm_everywhere: "这会使您在所有设备上退出登录。",
+    logout_confirm_submit: "退出登录",
+    logout_confirm_stay_signed_in: "保持登录",
+
     // 设置: 页面标题 (RFC 039)
     settings_title_email: "设置 — 邮件",
     // 设置: 认证选项卡正文 (RFC 039)

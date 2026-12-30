@@ -1273,6 +1273,14 @@ pub static STRINGS_EN: Strings = Strings {
     consent_policy_first_time: "First time only",
     consent_policy_always: "Always prompt",
 
+    // RP-initiated logout confirmation (RFC 097 stage 4 §2)
+    logout_confirm_title: "Sign out of sui-id?",
+    logout_confirm_app_asked: "{app} asked sui-id to sign you out.",
+    logout_confirm_signed_in_as: "You are signed in as {name}.",
+    logout_confirm_everywhere: "This signs you out on all your devices.",
+    logout_confirm_submit: "Sign out",
+    logout_confirm_stay_signed_in: "Stay signed in",
+
     // Settings: page titles (RFC 039)
     settings_title_email: "Settings — Email",
     // Settings: auth tab body (RFC 039)

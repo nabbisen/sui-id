@@ -149,6 +149,10 @@ async fn an_id_token_issued_before_auth_time_existed_still_identifies_its_user_a
     let pre_upgrade_token =
         sui_id_core::jwt::sign(&active.id.to_string(), &sk, &claims).expect("sign");
 
+    // RFC 097 stage 4 §1: ending the session at once needs the
+    // browser's own session cookie, matched against the token's
+    // `sub` -- presenting both proves the pre-`auth_time` token still
+    // decodes and still identifies its own person.
     let logout_url = format!(
         "/oauth2/logout?id_token_hint={}",
         utf8_encode(&pre_upgrade_token)
@@ -157,21 +161,24 @@ async fn an_id_token_issued_before_auth_time_existed_still_identifies_its_user_a
     let req = Request::builder()
         .method(Method::GET)
         .uri(&logout_url)
+        .header(header::COOKIE, format!("sui_id_session={session}"))
         .body(Body::empty())
         .expect("req");
     router.oneshot(req).await.expect("logout");
 
     let row = last_sessions_revoked(&state).await;
     assert_eq!(
-        row.actor, None,
-        "identity came from the hint, not a validated session"
+        row.actor,
+        Some(user.id),
+        "a pre-auth_time token still identifies its own person, matching the \
+         session and ending it at once"
     );
     assert!(
         row.note
             .as_deref()
             .unwrap_or("")
-            .contains("identified_by=id_token_hint"),
-        "a pre-auth_time token must still be accepted as id_token_hint: {:?}",
+            .contains("identified_by=session"),
+        "note must say the identity came from the session: {:?}",
         row.note
     );
 }
@@ -629,11 +636,12 @@ async fn delete_confirm_names_when_a_retired_keys_tokens_may_still_be_valid() {
 /// Cycle I stage 2b: `auth.sessions.revoked` records an actor only when a
 /// validated session proved who was there.
 ///
-/// The distinction lives in two constants in the `/oauth2/logout` handler,
-/// and the store-level tests exercise the two entry functions directly —
-/// so they cannot see the handler picking the wrong one. Swapping those two
-/// constants left the entire workspace suite green, which is what these two
-/// tests exist to stop.
+/// RFC 097 stage 4 §1: the session is now the only way `/oauth2/logout`
+/// ever ends anything, so every row this finds has an actor by
+/// construction -- the store-level tests exercise
+/// `commands::revoke_all_sessions_for_user_as_user` directly, which
+/// cannot see the handler getting the decision wrong; the HTTP-level
+/// tests below exist to catch that.
 async fn last_sessions_revoked(state: &sui_id::AppState) -> sui_id_store::models::AuditLogRow {
     sui_id_store::repos::audit::recent(&state.db, 50)
         .await
@@ -643,16 +651,18 @@ async fn last_sessions_revoked(state: &sui_id::AppState) -> sui_id_store::models
         .expect("an auth.sessions.revoked row")
 }
 
+/// RFC 097 stage 4 §1: a session cookie alone, with no ID token at
+/// all, no longer ends the sign-out by itself -- it only asks. Named
+/// `..._records_no_actor` because that is the behaviour it now
+/// proves, the reverse of what it asserted before this stage (every
+/// session the browser holds is still live afterward).
 #[tokio::test]
-async fn logout_identified_by_the_session_cookie_records_the_user_as_actor() {
+async fn logout_by_the_session_cookie_alone_asks_and_records_no_actor() {
     let state = test_app();
     let session = complete_setup_and_login(&state).await;
-    let user = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
-        .await
-        .expect("find user");
 
-    // No id_token_hint: the cookie fallback is the only thing that can
-    // identify the user, and it is validated by `session::resolve`.
+    // No id_token_hint: nothing proves this request is the person's
+    // own agreement, so it asks rather than ending anything.
     let router = build_router(state.clone());
     let req = Request::builder()
         .method(Method::GET)
@@ -660,28 +670,43 @@ async fn logout_identified_by_the_session_cookie_records_the_user_as_actor() {
         .header(header::COOKIE, format!("sui_id_session={session}"))
         .body(Body::empty())
         .expect("req");
-    router.oneshot(req).await.expect("logout");
-
-    let row = last_sessions_revoked(&state).await;
+    let resp = router.oneshot(req).await.expect("logout");
     assert_eq!(
-        row.actor,
-        Some(user.id),
-        "a validated session proves who was there, so the actor is recorded"
+        resp.status(),
+        StatusCode::OK,
+        "the ask page, not a redirect"
     );
+
+    let rows = sui_id_store::repos::audit::recent(&state.db, 50)
+        .await
+        .expect("audit list");
     assert!(
-        row.note
-            .as_deref()
-            .unwrap_or("")
-            .contains("identified_by=session"),
-        "note must say the identity came from a session: {:?}",
-        row.note
+        !rows.iter().any(|r| r.action == "auth.sessions.revoked"),
+        "nothing has changed yet: no auth.sessions.revoked row at all"
+    );
+
+    // The session itself is still live.
+    let sid: sui_id_shared::ids::SessionId = session.parse().expect("session id");
+    assert!(
+        sui_id_core::session::resolve(&state.db, &state.clock, sid)
+            .await
+            .is_ok(),
+        "the session the browser holds is still valid"
     );
 }
 
+/// RFC 097 stage 4 §1: with the session cookie and a token naming the
+/// same person both present, the session -- not the token -- is what
+/// the audit row now attributes to, the reverse of what this asserted
+/// before this stage (the token used to be preferred, and no actor
+/// was recorded even though a live session sat right there).
 #[tokio::test]
-async fn logout_identified_by_an_id_token_hint_records_no_actor() {
+async fn logout_with_a_matching_token_and_session_both_present_records_the_session_as_actor() {
     let state = test_app();
     let session = complete_setup_and_login(&state).await;
+    let user = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("find user");
     let (client_id, client_secret) = create_client(&state, &session).await;
 
     // Drive an authorization to obtain a real id_token.
@@ -727,8 +752,9 @@ async fn logout_identified_by_an_id_token_hint_records_no_actor() {
     let json: serde_json::Value = serde_json::from_slice(&body_bytes).expect("json");
     let id_token = json["id_token"].as_str().expect("id_token").to_owned();
 
-    // The hint is preferred over the cookie, so this is the unattributed
-    // path even though a session cookie is also presented.
+    // The token names the same person the session cookie does, so
+    // this is the "end at once" path -- and the session, present and
+    // matching, is what gets attributed.
     let logout_url = format!("/oauth2/logout?id_token_hint={}", utf8_encode(&id_token));
     let router = build_router(state.clone());
     let req = Request::builder()
@@ -741,15 +767,16 @@ async fn logout_identified_by_an_id_token_hint_records_no_actor() {
 
     let row = last_sessions_revoked(&state).await;
     assert_eq!(
-        row.actor, None,
-        "identity came from a token, not a validated session, so no actor is recorded"
+        row.actor,
+        Some(user.id),
+        "a validated session matching the token's own person is recorded as the actor"
     );
     assert!(
         row.note
             .as_deref()
             .unwrap_or("")
-            .contains("identified_by=id_token_hint"),
-        "note must say the identity came from the hint: {:?}",
+            .contains("identified_by=session"),
+        "note must say the identity came from the session: {:?}",
         row.note
     );
 }

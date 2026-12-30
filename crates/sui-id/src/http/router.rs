@@ -92,6 +92,8 @@ pub fn build_router(app: AppState) -> Router {
         .route("/oauth2/consent", post(oidc::consent_post)) // RFC 038: consent gate
         .route("/oauth2/select_account", post(oidc::select_account_post)) // RFC 152 D3 (Q6c): select_account
         .route("/oauth2/logout", get(oidc::logout))
+        // RFC 097 stage 4 §8.1: the *ask* page's own "Sign out" button.
+        .route("/oauth2/logout/confirm", post(oidc::logout_confirm))
         .route(
             "/oauth2/introspect",
             post(crate::handlers::oauth_token::introspect).layer(axum::middleware::from_fn(

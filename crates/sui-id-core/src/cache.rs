@@ -52,7 +52,8 @@ fn origin_from_uri(uri: &str) -> Option<String> {
 ///
 /// An origin is considered allowed if it is a prefix of a registered
 /// `redirect_uri`; concretely, the cache stores the `scheme://host[:port]`
-/// prefix of every redirect URI across all non-deleted clients.
+/// prefix of every redirect URI across all non-deleted, non-disabled
+/// clients (RFC 097 stage 4 §5/§6).
 #[derive(Debug, Default)]
 pub struct RedirectOriginsCache {
     inner: RwLock<HashSet<String>>,
@@ -65,11 +66,17 @@ impl RedirectOriginsCache {
 
     /// Re-build from the current client list. Called at startup and after
     /// any client mutation.
+    ///
+    /// RFC 097 stage 4 §5/§6: a disabled client's origin is left out --
+    /// its token requests are refused already, so a stale entry here
+    /// gives it nothing -- and `set_client_disabled`'s own rebuild call
+    /// brings an origin straight back the moment the client is
+    /// re-enabled.
     pub async fn rebuild(&self, db: &Database) -> Result<(), sui_id_store::StoreError> {
         let clients = sui_id_store::repos::clients::list(db).await?;
         let origins: HashSet<String> = clients
             .iter()
-            .filter(|c| !c.is_deleted)
+            .filter(|c| !c.is_deleted && !c.is_disabled)
             .flat_map(|c| c.redirect_uris.iter())
             .filter_map(|uri| origin_from_uri(uri))
             .collect();

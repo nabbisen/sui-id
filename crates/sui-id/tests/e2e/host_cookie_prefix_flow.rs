@@ -132,10 +132,14 @@ async fn cookie_secure_false_leaves_names_and_paths_unchanged() {
     );
 }
 
-/// The fault table's own row: `/oauth2/logout` identifies the person by
-/// the prefixed cookie -- it parses the `Cookie` header by hand, not
-/// through the normal jar, and must still see the plain name after the
-/// edge layer rewrites it.
+/// The fault table's own row (RFC 097 stage 4 §8.4): all of it, with
+/// `cookie_secure = true`, through the shim fix round 1 added.
+/// `/oauth2/logout` reads the session through the ordinary cookie jar
+/// (RFC 097 stage 4 §1) -- recognizing the `__Host-` prefixed cookie
+/// proves the edge layer's rewrite still reaches it. A session with no
+/// ID token only asks (nothing ends by a session cookie alone), and
+/// the ask page's own fresh CSRF cookie must be set under the same
+/// `__Host-` prefix too.
 #[tokio::test]
 async fn oauth2_logout_recognizes_the_session_under_cookie_secure() {
     let key = sui_id_store::crypto::MasterKey::generate();
@@ -188,20 +192,27 @@ async fn oauth2_logout_recognizes_the_session_under_cookie_secure() {
         )
         .await
         .expect("service");
-    // `/oauth2/logout`'s hand-parsed branch must have matched the
-    // session (not silently found nothing): it clears the cookie it
-    // recognized, under the same prefixed name it was set with.
-    let cleared = logout_resp
+    // A session with no ID token only asks -- it must have recognized
+    // the session (the ask page, not the plain "nothing to end" page)
+    // and its own fresh CSRF cookie must carry the same __Host- prefix
+    // every cookie of ours does under cookie_secure.
+    assert_eq!(
+        logout_resp.status(),
+        StatusCode::OK,
+        "the ask page, since a live session was recognized but nothing proves agreement yet"
+    );
+    let csrf_set = logout_resp
         .headers()
         .get_all(header::SET_COOKIE)
         .iter()
         .any(|v| {
-            let s = v.to_str().unwrap_or_default();
-            s.starts_with("__Host-sui_id_session=") && s.contains("Max-Age=0")
+            v.to_str()
+                .unwrap_or_default()
+                .starts_with("__Host-sui_id_csrf=")
         });
     assert!(
-        cleared,
-        "/oauth2/logout must clear the __Host- prefixed session cookie it recognized"
+        csrf_set,
+        "/oauth2/logout's ask page must set its CSRF cookie under the __Host- prefix too"
     );
 }
 

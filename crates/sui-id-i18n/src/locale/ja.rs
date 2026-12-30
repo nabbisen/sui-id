@@ -1256,6 +1256,14 @@ pub static STRINGS_JA: Strings = Strings {
     consent_policy_first_time: "初回のみ",
     consent_policy_always: "毎回確認",
 
+    // RP主導のサインアウト確認 (RFC 097 stage 4 §2)
+    logout_confirm_title: "sui-id からサインアウトしますか？",
+    logout_confirm_app_asked: "{app} が sui-id にあなたのサインアウトを求めました。",
+    logout_confirm_signed_in_as: "{name} としてサインインしています。",
+    logout_confirm_everywhere: "これにより、すべてのデバイスでサインアウトします。",
+    logout_confirm_submit: "サインアウト",
+    logout_confirm_stay_signed_in: "サインインを続ける",
+
     // 設定: ページタイトル (RFC 039)
     settings_title_email: "設定 — メール",
     // 設定: 認証タブ本文 (RFC 039)

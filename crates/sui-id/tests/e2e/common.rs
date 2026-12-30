@@ -564,6 +564,63 @@ pub async fn create_client_with_scopes(
     (codes[0].clone(), codes[1].clone())
 }
 
+/// Drive a full authorization-code flow for `client_id` against
+/// `session_cookie`'s account and return the resulting ID token.
+/// `redirect_uri` must be one of the client's own registered
+/// `redirect_uris` -- `"https://rp.test/cb"` for a client made by
+/// [`create_client`] or [`create_client_with_scopes`].
+pub async fn id_token_for(
+    state: &AppState,
+    session_cookie: &str,
+    client_id: &str,
+    client_secret: &str,
+    redirect_uri: &str,
+) -> String {
+    let (verifier, challenge) = pkce_pair();
+    let auth_url = format!(
+        "/oauth2/authorize?client_id={client_id}&redirect_uri={}\
+         &response_type=code&scope=openid&code_challenge={challenge}&code_challenge_method=S256",
+        urlencode(redirect_uri),
+    );
+    let router = build_router(state.clone());
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri(&auth_url)
+        .header(header::COOKIE, format!("sui_id_session={session_cookie}"))
+        .body(Body::empty())
+        .expect("req");
+    let resp = router.oneshot(req).await.expect("authorize");
+    let location = resp
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_owned();
+    let code = url::Url::parse(&location)
+        .expect("redirect")
+        .query_pairs()
+        .find(|(k, _)| k == "code")
+        .map(|(_, v)| v.into_owned())
+        .expect("code");
+
+    let body = format!(
+        "grant_type=authorization_code&code={code}&redirect_uri={}\
+         &client_id={client_id}&client_secret={client_secret}&code_verifier={verifier}",
+        urlencode(redirect_uri),
+    );
+    let router = build_router(state.clone());
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/oauth2/token")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(body))
+        .expect("req");
+    let resp = router.oneshot(req).await.expect("token");
+    let body_bytes = read_body(resp.into_body()).await;
+    let json: serde_json::Value = serde_json::from_slice(&body_bytes).expect("json");
+    json["id_token"].as_str().expect("id_token").to_owned()
+}
+
 /// Create a test client without going through `/admin/clients` at all --
 /// the system-principal path `create_client_as_system_principal` already
 /// uses for dev/seed data. Some fixtures (an OIDC flow driven by a
