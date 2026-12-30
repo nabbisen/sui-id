@@ -2216,7 +2216,7 @@ evidence = [
 id = "browser-logout-with-no-session-ends-nothing-and-never-reaches-another-persons-browser"
 boundary = "browser-application"
 stride = ["S"]
-claim = "`decide_logout` returns `LogoutOutcome::NothingToEnd` whenever the request carries no live session cookie, whatever `id_token_hint` says -- a token alone, with nobody signed in on this browser, never ends anyone's session. The response still resolves a registered return address when one is named, so the relying party's own continuation is unaffected; absent that, the ordinary localized \"you are signed out\" page is shown, true in this case as in every other NothingToEnd/EndAndGo exit (RFC 097 stage 4 §2's two long-standing bugs: it used to be shown only when something had actually ended, and always in English)."
+claim = "`decide_logout` returns `LogoutOutcome::NothingToEnd` whenever the request carries no live session cookie, whatever `id_token_hint` says -- a token alone, with nobody signed in on this browser, never ends anyone's session. The response still resolves a registered return address when one is named, so the relying party's own continuation is unaffected; absent that, the ordinary localized \"you are signed out\" page is shown, true in this case as in every other NothingToEnd/EndAndGo exit."
 keys_on = ["whether the request's own session cookie resolves to a live session"]
 evidence = [
   "rfc:097",

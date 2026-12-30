@@ -1,8 +1,7 @@
 //! RFC 097 stage 4 §1/§8.4: sui-id signs a person out only when the
 //! request comes from their own browser, and either the app proves it
 //! is theirs or the person agrees. Each test here is named after one
-//! row of the design's own fault table (`.git-exclude/staging/0.102.0-
-//! sign-out-design-2026-12-29.md` §8.4); the seven tests that assert
+//! row of RFC 097's own fault table (§8.4); the seven tests that assert
 //! the *old* rule live on in `logout_jwks.rs`, `scope_logout.rs`,
 //! `host_cookie_prefix_flow.rs` and `r120_routes.rs`, changed rather
 //! than deleted.
@@ -291,9 +290,17 @@ async fn a_token_naming_someone_else_asks_naming_the_browsers_own_person() {
     let resp = router.oneshot(req).await.expect("logout");
     assert_eq!(resp.status(), StatusCode::OK, "the ask page");
     let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).to_string();
+    // Fix round 1, item 4: the username ("bob"), not the display name
+    // ("Bob") -- the account menu shows the username, and nothing else
+    // on this page does, so the display name would be new information
+    // an attacker-controlled request could use to confirm an account.
     assert!(
-        body.contains("Bob"),
-        "the page must name the browser's own person, not the token's: {body}"
+        body.contains("bob"),
+        "the page must name the browser's own person by username, not the token's: {body}"
+    );
+    assert!(
+        !body.contains("Bob"),
+        "the page must show the username, not the display name: {body}"
     );
 
     assert!(nothing_revoked(&state).await, "neither is signed out");
@@ -968,6 +975,847 @@ async fn disabling_a_client_removes_its_cors_origin_and_enabling_brings_it_back(
     assert!(
         state.caches.redirect_origins.contains(origin).await,
         "and gets it again once re-enabled"
+    );
+}
+
+// ---------- RFC 097 stage 4, fix round 1 ----------
+
+/// Fault: let `client_id` count whenever the token was not accepted.
+/// A forged token, and a token that disagrees with `client_id`: no
+/// return and no app named, with nobody signed in and after the
+/// button (the one case `agreed = true` could leak into).
+#[tokio::test]
+async fn a_forged_or_mismatched_token_with_client_id_has_no_return_or_app_name() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let (client_id, client_secret) = create_client(&state, &session).await;
+    let id_token = id_token_for(
+        &state,
+        &session,
+        &client_id,
+        &client_secret,
+        "https://rp.test/cb",
+    )
+    .await;
+    let forged = format!("{id_token}x");
+
+    // Nobody signed in: `NothingToEnd`'s own `redirect`/`app_name`.
+    for hint in [
+        format!("id_token_hint={}", utf8_encode(&forged)),
+        format!(
+            "id_token_hint={}&client_id=not-the-real-client",
+            utf8_encode(&id_token)
+        ),
+    ] {
+        let url = format!(
+            "/oauth2/logout?{hint}&client_id={client_id}&post_logout_redirect_uri=https%3A%2F%2Frp.test%2Fcb"
+        );
+        let router = build_router(state.clone());
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri(&url)
+            .body(Body::empty())
+            .expect("req");
+        let resp = router.oneshot(req).await.expect("logout");
+        assert!(
+            !resp.status().is_redirection(),
+            "{url}: a forged or mismatched token's client_id must not fall back to a return"
+        );
+        let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).to_string();
+        assert!(!body.contains("test-rp"), "no app named: {body}");
+    }
+
+    // The button: `agreed = true` ends the browser's own session, but
+    // still must not return to or name the falsely claimed app.
+    let url = format!(
+        "/oauth2/logout?id_token_hint={}&client_id=not-the-real-client&post_logout_redirect_uri=https%3A%2F%2Frp.test%2Fcb",
+        utf8_encode(&id_token)
+    );
+    let router = build_router(state.clone());
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri(&url)
+        .header(header::COOKIE, format!("sui_id_session={session}"))
+        .body(Body::empty())
+        .expect("req");
+    let resp = router.oneshot(req).await.expect("logout ask");
+    assert_eq!(resp.status(), StatusCode::OK, "the ask page");
+    let csrf_cookie = extract_csrf_cookie(resp.headers()).expect("csrf cookie");
+    let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).to_string();
+    let csrf = extract_csrf_token(&body);
+
+    let router = build_router(state.clone());
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/oauth2/logout/confirm")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header(
+            header::COOKIE,
+            format!("sui_id_session={session}; sui_id_csrf={csrf_cookie}"),
+        )
+        .body(Body::from(format!(
+            "_csrf={csrf}&id_token_hint={}&client_id=not-the-real-client\
+             &post_logout_redirect_uri=https%3A%2F%2Frp.test%2Fcb",
+            utf8_encode(&id_token)
+        )))
+        .expect("req");
+    let resp = router.oneshot(req).await.expect("confirm");
+    assert!(
+        !resp.status().is_redirection(),
+        "the button ends the session but must not return to the falsely claimed app: {}",
+        resp.status()
+    );
+    let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).to_string();
+    assert!(!body.contains("test-rp"), "no app named: {body}");
+    assert!(
+        !session_is_live(&state, &session).await,
+        "the button still ends it"
+    );
+}
+
+/// Fault: refuse `client_id` always. With no token at all, a bare
+/// `client_id` for an admin-registered app still returns, unchanged by
+/// fix round 1's own narrowing.
+#[tokio::test]
+async fn client_id_alone_still_returns_when_no_token_is_sent() {
+    use sui_id_core::admin::CreateClientSpec;
+
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let admin_id = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin")
+        .id;
+    let created = sui_id_core::admin::create_client(
+        &state.db,
+        &state.clock,
+        &admin_actor_on_session(admin_id, &session),
+        session.parse().expect("session id"),
+        CreateClientSpec {
+            name: "bare-client-id-rp",
+            redirect_uris: &["https://rp.test/cb".into()],
+            confidential: true,
+            allowed_scopes: "openid",
+            post_logout_redirect_uris: &["https://rp.test/goodbye".into()],
+            consent_policy: sui_id_store::models::ConsentPolicy::default(),
+            homepage_uri: None,
+            privacy_policy_uri: None,
+            tos_uri: None,
+        },
+        &state.caches,
+    )
+    .await
+    .expect("create");
+    let client_id = created.row.id.to_string();
+
+    let url = format!(
+        "/oauth2/logout?client_id={client_id}&post_logout_redirect_uri=https%3A%2F%2Frp.test%2Fgoodbye"
+    );
+    let router = build_router(state.clone());
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri(&url)
+        .body(Body::empty())
+        .expect("req");
+    let resp = router.oneshot(req).await.expect("logout");
+    assert!(
+        resp.status().is_redirection(),
+        "a bare client_id, no token: still returns for an admin-registered app, got {}",
+        resp.status()
+    );
+    let loc = resp
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(loc.starts_with("https://rp.test/goodbye"), "{loc}");
+}
+
+/// Fault: put `new_token()` back, in each. The ask page, the consent
+/// screen, and the choice of account all keep an existing CSRF cookie
+/// the browser already has, rather than minting a new one that would
+/// refuse a console form already open in another tab.
+#[tokio::test]
+async fn the_ask_consent_and_select_account_pages_keep_an_existing_csrf_cookie() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let (client_id, _secret) = create_client(&state, &session).await;
+    let existing = "already-open-form-token-0123456789abcdef";
+
+    // The ask page.
+    let router = build_router(state.clone());
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri(format!("/oauth2/logout?client_id={client_id}"))
+        .header(
+            header::COOKIE,
+            format!("sui_id_session={session}; sui_id_csrf={existing}"),
+        )
+        .body(Body::empty())
+        .expect("req");
+    let resp = router.oneshot(req).await.expect("logout ask");
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        extract_csrf_cookie(resp.headers()).as_deref(),
+        Some(existing),
+        "the ask page must keep the browser's own CSRF cookie"
+    );
+
+    // The choice of account.
+    let (_v, challenge) = pkce_pair();
+    let auth_url = format!(
+        "/oauth2/authorize?client_id={client_id}&redirect_uri=https%3A%2F%2Frp.test%2Fcb\
+         &response_type=code&scope=openid&code_challenge={challenge}&code_challenge_method=S256\
+         &prompt=select_account"
+    );
+    let router = build_router(state.clone());
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri(&auth_url)
+        .header(
+            header::COOKIE,
+            format!("sui_id_session={session}; sui_id_csrf={existing}"),
+        )
+        .body(Body::empty())
+        .expect("req");
+    let resp = router.oneshot(req).await.expect("select_account");
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        extract_csrf_cookie(resp.headers()).as_deref(),
+        Some(existing),
+        "the choice of account must keep the browser's own CSRF cookie"
+    );
+
+    // The consent screen (a client whose policy always shows it).
+    use sui_id_core::admin::CreateClientSpec;
+    let admin_id = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin")
+        .id;
+    let created = sui_id_core::admin::create_client(
+        &state.db,
+        &state.clock,
+        &admin_actor_on_session(admin_id, &session),
+        session.parse().expect("session id"),
+        CreateClientSpec {
+            name: "always-consents",
+            redirect_uris: &["https://rp2.test/cb".into()],
+            confidential: true,
+            allowed_scopes: "openid",
+            post_logout_redirect_uris: &[],
+            consent_policy: sui_id_store::models::ConsentPolicy::Always,
+            homepage_uri: None,
+            privacy_policy_uri: None,
+            tos_uri: None,
+        },
+        &state.caches,
+    )
+    .await
+    .expect("create");
+    let (_v2, challenge2) = pkce_pair();
+    let auth_url2 = format!(
+        "/oauth2/authorize?client_id={}&redirect_uri=https%3A%2F%2Frp2.test%2Fcb\
+         &response_type=code&scope=openid&code_challenge={challenge2}&code_challenge_method=S256",
+        created.row.id
+    );
+    let router = build_router(state.clone());
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri(&auth_url2)
+        .header(
+            header::COOKIE,
+            format!("sui_id_session={session}; sui_id_csrf={existing}"),
+        )
+        .body(Body::empty())
+        .expect("req");
+    let resp = router.oneshot(req).await.expect("consent");
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        extract_csrf_cookie(resp.headers()).as_deref(),
+        Some(existing),
+        "the consent screen must keep the browser's own CSRF cookie"
+    );
+}
+
+/// Fault: delete each line. A disabled app, an unknown one, a
+/// self-registered app with no token, and a token that names a
+/// different app than `client_id`: each is refused with its own
+/// reason in the log, and the token itself is never in it.
+#[tokio::test]
+async fn each_refused_identity_logs_its_own_reason_never_the_token() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin");
+    let (disabled_client_id, client_secret) =
+        create_client_with_scopes(&state, &session, "openid").await;
+    // A legitimate token from before the app was disabled.
+    let id_token = id_token_for(
+        &state,
+        &session,
+        &disabled_client_id,
+        &client_secret,
+        "https://rp.test/cb",
+    )
+    .await;
+    refresh_step_up(&state, &session).await;
+    sui_id_core::admin::set_client_disabled(
+        &state.db,
+        &state.clock,
+        &admin_actor_on_session(admin.id, &session),
+        disabled_client_id.parse().expect("client id"),
+        true,
+        Some("test".into()),
+        &state.caches,
+    )
+    .await
+    .expect("disable");
+
+    let token = random_registration_token_plaintext();
+    sui_id_store::repos::client_registration_token::create(
+        &state.db,
+        &sui_id_store::repos::client_registration_token::RegistrationTokenRow {
+            id: sui_id_shared::ids::RegistrationTokenId::new(),
+            token_hash: {
+                use sha2::{Digest, Sha256};
+                Sha256::digest(token.as_bytes())
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect()
+            },
+            max_uses: 1,
+            used_count: 0,
+            expires_at: None,
+            revoked_at: None,
+            note: None,
+            created_at: state.clock.now(),
+            updated_at: state.clock.now(),
+        },
+    )
+    .await
+    .expect("seed registration token");
+    let router = build_router(state.clone());
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/oauth2/register")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            r#"{"redirect_uris":["https://dyn-rp.test/cb"],"client_name":"Self-registered RP","scope":"openid"}"#,
+        ))
+        .expect("req");
+    let resp = router.oneshot(req).await.expect("register");
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let bytes = read_body(resp.into_body()).await;
+    let reg: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    let dynamic_client_id = reg["client_id"].as_str().expect("client_id").to_owned();
+    sui_id_core::admin::set_client_disabled(
+        &state.db,
+        &state.clock,
+        &admin_actor_on_session(admin.id, &session),
+        dynamic_client_id.parse().expect("client id"),
+        false,
+        None,
+        &state.caches,
+    )
+    .await
+    .expect("enable");
+
+    // Created now, while the admin's own session and step-up are still
+    // fresh -- none of the logout requests below carry a session
+    // cookie (a trustworthy token naming the admin's own disabled app,
+    // with the admin's own session attached, would end that session
+    // via `same_person`, which is not what this test is about).
+    let (other_client_id, _other_secret) = create_client(&state, &session).await;
+
+    let captured = Captured::install();
+
+    // 1. A disabled app, named by its own (verified) token.
+    let url = format!("/oauth2/logout?id_token_hint={}", utf8_encode(&id_token));
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri(&url)
+        .body(Body::empty())
+        .expect("req");
+    let resp = build_router(state.clone())
+        .oneshot(req)
+        .await
+        .expect("logout 1");
+    let rid1 = request_id_of(resp.headers());
+
+    // 2. An unknown app.
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri("/oauth2/logout?client_id=00000000-0000-0000-0000-000000000000")
+        .body(Body::empty())
+        .expect("req");
+    let resp = build_router(state.clone())
+        .oneshot(req)
+        .await
+        .expect("logout 2");
+    let rid2 = request_id_of(resp.headers());
+
+    // 3. A self-registered app, bare `client_id`, no token.
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri(format!("/oauth2/logout?client_id={dynamic_client_id}"))
+        .body(Body::empty())
+        .expect("req");
+    let resp = build_router(state.clone())
+        .oneshot(req)
+        .await
+        .expect("logout 3");
+    let rid3 = request_id_of(resp.headers());
+
+    // 4. A token not accepted -- names a different app than `client_id`.
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri(format!(
+            "/oauth2/logout?id_token_hint={}&client_id={other_client_id}",
+            utf8_encode(&id_token)
+        ))
+        .body(Body::empty())
+        .expect("req");
+    let resp = build_router(state.clone())
+        .oneshot(req)
+        .await
+        .expect("logout 4");
+    let rid4 = request_id_of(resp.headers());
+
+    for (rid, label) in [
+        (&rid1, "disabled"),
+        (&rid2, "unknown"),
+        (&rid3, "self-registered, no token"),
+        (&rid4, "token not accepted"),
+    ] {
+        let log = captured.lines_for(rid).join("\n");
+        assert!(
+            log.contains("logout: refused"),
+            "{label}: no refusal line:\n{log}"
+        );
+        assert!(
+            !log.contains(&id_token),
+            "{label}: the token itself must never be logged:\n{log}"
+        );
+    }
+}
+
+/// Fault: put `.ok()` back. The `sessions` table cannot be read: the
+/// ordinary error page, never "you are signed out", and no `Set-Cookie`
+/// that clears a session that was never actually confirmed ended.
+#[tokio::test]
+async fn a_session_read_error_is_the_error_page_not_signed_out() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    state
+        .db
+        .with_conn(|c| Ok(c.execute_batch("ALTER TABLE sessions RENAME TO sessions_gone")?))
+        .await
+        .expect("break sessions");
+
+    let router = build_router(state.clone());
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri("/oauth2/logout")
+        .header(header::COOKIE, format!("sui_id_session={session}"))
+        .body(Body::empty())
+        .expect("req");
+    let resp = router.oneshot(req).await.expect("logout");
+    assert_eq!(
+        resp.status(),
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "a database that cannot be read is an error page, not a sign-out"
+    );
+    assert!(
+        resp.headers().get(header::SET_COOKIE).is_none(),
+        "nothing was confirmed ended, so nothing is cleared: {:?}",
+        resp.headers().get(header::SET_COOKIE)
+    );
+}
+
+/// Fault: delete the `no-store` header, in any handler. Every answer
+/// from both addresses -- the ask page, a redirect, and the last page
+/// -- carries `Cache-Control: no-store`.
+#[tokio::test]
+async fn every_logout_answer_is_no_store() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let (client_id, client_secret) = create_client(&state, &session).await;
+    let id_token = id_token_for(
+        &state,
+        &session,
+        &client_id,
+        &client_secret,
+        "https://rp.test/cb",
+    )
+    .await;
+
+    fn assert_no_store(resp: &axum::response::Response, label: &str) {
+        assert_eq!(
+            resp.headers().get(header::CACHE_CONTROL),
+            Some(&header::HeaderValue::from_static("no-store")),
+            "{label}"
+        );
+    }
+
+    // The ask page.
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri(format!("/oauth2/logout?client_id={client_id}"))
+        .header(header::COOKIE, format!("sui_id_session={session}"))
+        .body(Body::empty())
+        .expect("req");
+    let resp = build_router(state.clone()).oneshot(req).await.expect("ask");
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_no_store(&resp, "the ask page");
+
+    // A redirect (EndAndGo).
+    let url = format!(
+        "/oauth2/logout?id_token_hint={}&post_logout_redirect_uri=https%3A%2F%2Frp.test%2Fcb",
+        utf8_encode(&id_token)
+    );
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri(&url)
+        .header(header::COOKIE, format!("sui_id_session={session}"))
+        .body(Body::empty())
+        .expect("req");
+    let resp = build_router(state.clone())
+        .oneshot(req)
+        .await
+        .expect("redirect");
+    assert!(resp.status().is_redirection());
+    assert_no_store(&resp, "a redirect");
+
+    // The last page (NothingToEnd, nobody signed in, no app resolved).
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri("/oauth2/logout")
+        .body(Body::empty())
+        .expect("req");
+    let resp = build_router(state.clone())
+        .oneshot(req)
+        .await
+        .expect("last page");
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_no_store(&resp, "the last page");
+}
+
+/// Fault: delete `revoke_all_for_user`. A sign-out ends the person's
+/// refresh tokens too: one minted before still works right up to the
+/// sign-out, and is refused after.
+#[tokio::test]
+async fn a_sign_out_ends_the_persons_refresh_tokens() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let (client_id, client_secret) = create_client(&state, &session).await;
+    let (verifier, challenge) = pkce_pair();
+    let auth_url = format!(
+        "/oauth2/authorize?client_id={client_id}&redirect_uri=https%3A%2F%2Frp.test%2Fcb\
+         &response_type=code&scope=openid&code_challenge={challenge}&code_challenge_method=S256"
+    );
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri(&auth_url)
+        .header(header::COOKIE, format!("sui_id_session={session}"))
+        .body(Body::empty())
+        .expect("req");
+    let resp = build_router(state.clone())
+        .oneshot(req)
+        .await
+        .expect("authorize");
+    let location = resp
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_owned();
+    let code = Url::parse(&location)
+        .expect("redirect")
+        .query_pairs()
+        .find(|(k, _)| k == "code")
+        .map(|(_, v)| v.into_owned())
+        .expect("code");
+    let body = format!(
+        "grant_type=authorization_code&code={code}&redirect_uri=https%3A%2F%2Frp.test%2Fcb\
+         &client_id={client_id}&client_secret={client_secret}&code_verifier={verifier}"
+    );
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/oauth2/token")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(body))
+        .expect("req");
+    let resp = build_router(state.clone())
+        .oneshot(req)
+        .await
+        .expect("token");
+    let bytes = read_body(resp.into_body()).await;
+    let json: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    let id_token = json["id_token"].as_str().expect("id_token").to_owned();
+    let refresh_token = json["refresh_token"]
+        .as_str()
+        .expect("refresh_token")
+        .to_owned();
+
+    // Works right up to the sign-out.
+    let refresh_body = format!(
+        "grant_type=refresh_token&refresh_token={}&client_id={client_id}&client_secret={client_secret}",
+        urlencode(&refresh_token)
+    );
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/oauth2/token")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(refresh_body))
+        .expect("req");
+    let resp = build_router(state.clone())
+        .oneshot(req)
+        .await
+        .expect("refresh before");
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "works right up to the sign-out"
+    );
+    let bytes = read_body(resp.into_body()).await;
+    let json: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    let refresh_token = json["refresh_token"]
+        .as_str()
+        .expect("rotated refresh_token")
+        .to_owned();
+
+    let logout_url = format!(
+        "/oauth2/logout?id_token_hint={}&post_logout_redirect_uri=https%3A%2F%2Frp.test%2Fcb",
+        utf8_encode(&id_token)
+    );
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri(&logout_url)
+        .header(header::COOKIE, format!("sui_id_session={session}"))
+        .body(Body::empty())
+        .expect("req");
+    let resp = build_router(state.clone())
+        .oneshot(req)
+        .await
+        .expect("logout");
+    assert!(resp.status().is_redirection());
+
+    let refresh_body = format!(
+        "grant_type=refresh_token&refresh_token={}&client_id={client_id}&client_secret={client_secret}",
+        urlencode(&refresh_token)
+    );
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/oauth2/token")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(refresh_body))
+        .expect("req");
+    let resp = build_router(state.clone())
+        .oneshot(req)
+        .await
+        .expect("refresh after");
+    assert_ne!(resp.status(), StatusCode::OK, "refused after the sign-out");
+}
+
+/// Fault: revoke the refresh tokens of the token's `sub`, i.e. remove
+/// that call. An ID token with no session cookie ends no session (as
+/// before), but still revokes that person's refresh tokens -- the
+/// original design asked for this; the existing session-only test
+/// never looked at refresh tokens at all.
+#[tokio::test]
+async fn an_id_token_with_no_session_still_revokes_its_refresh_tokens() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let (client_id, client_secret) = create_client(&state, &session).await;
+    let (verifier, challenge) = pkce_pair();
+    let auth_url = format!(
+        "/oauth2/authorize?client_id={client_id}&redirect_uri=https%3A%2F%2Frp.test%2Fcb\
+         &response_type=code&scope=openid&code_challenge={challenge}&code_challenge_method=S256"
+    );
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri(&auth_url)
+        .header(header::COOKIE, format!("sui_id_session={session}"))
+        .body(Body::empty())
+        .expect("req");
+    let resp = build_router(state.clone())
+        .oneshot(req)
+        .await
+        .expect("authorize");
+    let location = resp
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_owned();
+    let code = Url::parse(&location)
+        .expect("redirect")
+        .query_pairs()
+        .find(|(k, _)| k == "code")
+        .map(|(_, v)| v.into_owned())
+        .expect("code");
+    let body = format!(
+        "grant_type=authorization_code&code={code}&redirect_uri=https%3A%2F%2Frp.test%2Fcb\
+         &client_id={client_id}&client_secret={client_secret}&code_verifier={verifier}"
+    );
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/oauth2/token")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(body))
+        .expect("req");
+    let resp = build_router(state.clone())
+        .oneshot(req)
+        .await
+        .expect("token");
+    let bytes = read_body(resp.into_body()).await;
+    let json: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    let id_token = json["id_token"].as_str().expect("id_token").to_owned();
+    let refresh_token = json["refresh_token"]
+        .as_str()
+        .expect("refresh_token")
+        .to_owned();
+
+    // No session cookie at all -- `NothingToEnd`, not `EndAndGo`.
+    let logout_url = format!("/oauth2/logout?id_token_hint={}", utf8_encode(&id_token));
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri(&logout_url)
+        .body(Body::empty())
+        .expect("req");
+    let resp = build_router(state.clone())
+        .oneshot(req)
+        .await
+        .expect("logout");
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "no registered address, the last page"
+    );
+    assert!(
+        session_is_live(&state, &session).await,
+        "nothing to end: no session was touched"
+    );
+
+    let refresh_body = format!(
+        "grant_type=refresh_token&refresh_token={}&client_id={client_id}&client_secret={client_secret}",
+        urlencode(&refresh_token)
+    );
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/oauth2/token")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(refresh_body))
+        .expect("req");
+    let resp = build_router(state.clone())
+        .oneshot(req)
+        .await
+        .expect("refresh after");
+    assert_ne!(
+        resp.status(),
+        StatusCode::OK,
+        "the token's own person's refresh tokens are revoked even with no session to end"
+    );
+}
+
+/// Fault: delete the `cookie_prefix` layer. With `cookie_secure =
+/// true`, the confirm button's own path -- not only the ask page --
+/// ends the session and clears the `__Host-`-prefixed cookie.
+#[tokio::test]
+async fn the_confirm_button_ends_the_session_under_cookie_secure() {
+    let key = sui_id_store::crypto::MasterKey::generate();
+    let db = sui_id_store::Database::open_in_memory(key).expect("open db");
+    let (state, _mailer) = app_over_db_with_cookie_secure(db, true);
+    spawn_forgot_password_worker(&state);
+    let setup_resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/setup/admin")
+                .header("sec-fetch-site", "same-origin")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!(
+                    "setup_token={}&username={}&password={}&confirm_password={}",
+                    urlencode(SETUP_TOKEN),
+                    urlencode(USERNAME),
+                    urlencode(PASSWORD),
+                    urlencode(PASSWORD),
+                )))
+                .expect("req"),
+        )
+        .await
+        .expect("setup");
+    let session = setup_resp
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .find_map(|v| {
+            v.to_str()
+                .ok()?
+                .strip_prefix("__Host-sui_id_session=")?
+                .split(';')
+                .next()
+                .map(str::to_owned)
+        })
+        .expect("a __Host- session cookie from setup");
+
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri("/oauth2/logout")
+        .header(header::COOKIE, format!("__Host-sui_id_session={session}"))
+        .body(Body::empty())
+        .expect("req");
+    let resp = build_router(state.clone()).oneshot(req).await.expect("ask");
+    assert_eq!(resp.status(), StatusCode::OK, "the ask page");
+    let csrf_cookie = resp
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .find_map(|v| {
+            v.to_str()
+                .ok()?
+                .strip_prefix("__Host-sui_id_csrf=")?
+                .split(';')
+                .next()
+                .map(str::to_owned)
+        })
+        .expect("a __Host- csrf cookie from the ask page");
+    let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).to_string();
+    let csrf = extract_csrf_token(&body);
+
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/oauth2/logout/confirm")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header(
+            header::COOKIE,
+            format!("__Host-sui_id_session={session}; __Host-sui_id_csrf={csrf_cookie}"),
+        )
+        .body(Body::from(format!("_csrf={csrf}")))
+        .expect("req");
+    let resp = build_router(state.clone())
+        .oneshot(req)
+        .await
+        .expect("confirm");
+    assert!(!resp.status().is_server_error(), "{}", resp.status());
+    let cleared = resp.headers().get_all(header::SET_COOKIE).iter().any(|v| {
+        v.to_str()
+            .is_ok_and(|s| s.starts_with("__Host-sui_id_session=") && s.contains("Max-Age=0"))
+    });
+    assert!(
+        cleared,
+        "the __Host- session cookie must be cleared: {:?}",
+        resp.headers()
+    );
+
+    let sid: sui_id_shared::ids::SessionId = session.parse().expect("session id");
+    assert!(
+        sui_id_core::session::resolve(&state.db, &state.clock, sid)
+            .await
+            .is_err(),
+        "the session is ended"
     );
 }
 

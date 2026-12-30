@@ -488,8 +488,9 @@ pub async fn logout(db: &Database, id: SessionId) -> CoreResult<()> {
 ///
 /// The sign-out design: a caller only ever reaches this with `user_id`
 /// established by a validated browser session (RFC 097 stage 4 §1 — an
-/// `id_token_hint` alone, with no session, now only ever asks or does
-/// nothing), so the actor is always proven.
+/// `id_token_hint` alone, with no session to end, takes the separate
+/// [`revoke_refresh_tokens_only`] path below instead), so the actor is
+/// always proven.
 pub async fn logout_user(db: &Database, clock: &SharedClock, user_id: UserId) -> CoreResult<()> {
     sui_id_store::commands::revoke_all_sessions_for_user_as_user(
         db,
@@ -498,6 +499,17 @@ pub async fn logout_user(db: &Database, clock: &SharedClock, user_id: UserId) ->
         clock.now(),
     )
     .await?;
+    sui_id_store::repos::refresh_tokens::revoke_all_for_user(db, user_id).await?;
+    Ok(())
+}
+
+/// RFC 097 stage 4 fix round 1: a trustworthy `id_token_hint` (not
+/// forged, not disagreeing with an explicit `client_id`) names a real
+/// person even when their browser has no live session to end -- the
+/// token itself is proof enough that this app's hold on that person's
+/// access should end too. Revokes only the refresh tokens; there is no
+/// session row to touch.
+pub async fn revoke_refresh_tokens_only(db: &Database, user_id: UserId) -> CoreResult<()> {
     sui_id_store::repos::refresh_tokens::revoke_all_for_user(db, user_id).await?;
     Ok(())
 }
@@ -519,22 +531,68 @@ pub async fn resolve_logout_app_identity(
     token_aud: Option<&str>,
     explicit_client_id: Option<&str>,
 ) -> Option<(sui_id_store::models::ClientRow, bool)> {
-    if let Some(aud) = token_aud
-        && let Ok(cid) = aud.parse()
-        && let Ok(client) = sui_id_store::repos::clients::get(db, cid).await
-        && !client.is_disabled
-        && !client.is_deleted
-    {
-        return Some((client, true));
+    if let Some(aud) = token_aud {
+        let Ok(cid) = aud.parse() else {
+            tracing::warn!("logout: refused -- the token's aud is not a valid client id");
+            return None;
+        };
+        return match sui_id_store::repos::clients::get(db, cid).await {
+            Ok(client) if !client.is_disabled && !client.is_deleted => Some((client, true)),
+            Ok(client) => {
+                tracing::warn!(
+                    client_id = %client.id,
+                    client_name = %client.name,
+                    disabled = client.is_disabled,
+                    deleted = client.is_deleted,
+                    "logout: refused -- the token's own app is disabled or deleted"
+                );
+                None
+            }
+            Err(_) => {
+                tracing::warn!(client_id = %cid, "logout: refused -- the token names an unknown app");
+                None
+            }
+        };
     }
-    if let Some(cid_str) = explicit_client_id
-        && let Ok(cid) = cid_str.parse()
-        && let Ok(client) = sui_id_store::repos::clients::get(db, cid).await
-        && !client.is_disabled
-        && !client.is_deleted
-        && client.registered_via == sui_id_store::models::RegistrationSource::Admin
-    {
-        return Some((client, false));
+    if let Some(cid_str) = explicit_client_id {
+        let Ok(cid) = cid_str.parse() else {
+            tracing::warn!("logout: refused -- client_id is not a valid identifier");
+            return None;
+        };
+        return match sui_id_store::repos::clients::get(db, cid).await {
+            Ok(client)
+                if !client.is_disabled
+                    && !client.is_deleted
+                    && client.registered_via == sui_id_store::models::RegistrationSource::Admin =>
+            {
+                Some((client, false))
+            }
+            Ok(client)
+                if client.registered_via == sui_id_store::models::RegistrationSource::Dynamic =>
+            {
+                tracing::warn!(
+                    client_id = %client.id,
+                    client_name = %client.name,
+                    "logout: refused -- a self-registered app's bare client_id proves nothing \
+                     without its own token"
+                );
+                None
+            }
+            Ok(client) => {
+                tracing::warn!(
+                    client_id = %client.id,
+                    client_name = %client.name,
+                    disabled = client.is_disabled,
+                    deleted = client.is_deleted,
+                    "logout: refused -- this app is disabled or deleted"
+                );
+                None
+            }
+            Err(_) => {
+                tracing::warn!(client_id = %cid, "logout: refused -- client_id names an unknown app");
+                None
+            }
+        };
     }
     None
 }
