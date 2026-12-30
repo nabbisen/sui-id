@@ -528,6 +528,14 @@ async fn build_user_detail_data(
         false
     };
 
+    // Stage 5 fix 2: the role-change section shows the explanation
+    // instead of the form when this administrator is the only one who
+    // can still sign in -- the form could only ever be refused.
+    let is_only_signinable_admin = user.role.is_admin()
+        && !sui_id_store::repos::users::another_admin_can_sign_in(&app.db, user.id)
+            .await
+            .map_err(|e| HttpError::html(CoreError::from(e)))?;
+
     // RFC 150 §3 / RFC 101 series 2 (R5): same display the person's own
     // overview page uses, shared so the two pages cannot drift.
     let email_verification =
@@ -546,6 +554,7 @@ async fn build_user_detail_data(
         pending_email_change,
         is_admin: user.is_admin,
         role: user.role, // RFC 071
+        is_only_signinable_admin,
         is_disabled: user.is_disabled,
         // Display only (RFC 103 D5): U37 enforces every rule in its transaction.
         // The viewer is an administrator here. An administrator target is
@@ -910,10 +919,9 @@ async fn role_change_authorized(
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)))?;
     let target_is_last_admin = if target_user.role.is_admin() && !new_role.is_admin() {
-        sui_id_store::repos::users::count_admins(&app.db)
+        !sui_id_store::repos::users::another_admin_can_sign_in(&app.db, target)
             .await
-            .unwrap_or(1)
-            <= 1
+            .map_err(|e| HttpError::html(CoreError::from(e)))?
     } else {
         false
     };
@@ -1021,11 +1029,11 @@ pub async fn users_set_role(
     // last-admin decision above stays here (non-racy: it decides whether
     // *this actor* may attempt the change and produces the localized
     // rejection message); the guard inside `change_user_role` re-reads
-    // the admin count, and re-checks the session's freshness, from the
-    // same transaction that performs the demotion — see its own doc
-    // comment. A `StoreError::Conflict` here means the admin-count guard
-    // fired: the rare case where a concurrent change made this request's
-    // own pre-check stale.
+    // whether another admin can still sign in, and re-checks the
+    // session's freshness, from the same transaction that performs the
+    // demotion — see its own doc comment. A `StoreError::Conflict` here
+    // means that guard fired: the rare case where a concurrent change
+    // made this request's own pre-check stale.
     if let Err(e) = sui_id_store::commands::change_user_role(
         &app.db,
         admin_id,

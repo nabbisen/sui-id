@@ -109,8 +109,9 @@ pub enum UsernameState {
 /// other, exactly the thing this type's existence is meant to make
 /// impossible). Not a general-purpose abstraction: this is the one
 /// pair of queries RFC 150 §2's review asked to be unified, not a
-/// replacement for the `count_admins`/`count_admins_within_tx`
-/// duplication this module's history already accepted elsewhere.
+/// replacement for every paired bare/`_within_tx` query this module's
+/// history already accepted elsewhere (e.g.
+/// [`another_admin_can_sign_in`]/[`another_admin_can_sign_in_within_tx`]).
 trait OptionalRow {
     fn query_row_opt<T, P, F>(&self, sql: &str, params: P, f: F) -> StoreResult<Option<T>>
     where
@@ -1457,29 +1458,44 @@ pub fn release_deleted_users_name_within_tx(
     Ok(())
 }
 
-/// RFC 071: Count non-deleted users whose role = 'admin'.
-/// Used by the last-admin safeguard before a demotion is permitted.
-pub async fn count_admins(db: &Database) -> StoreResult<usize> {
+/// RFC 071, stage 5 fix 2: whether some admin *other than* `excluding`
+/// can still sign in -- neither deleted nor disabled. The last-admin
+/// safeguard before a demotion is this, not a count of non-deleted
+/// admins: a count also counts disabled ones, so with one enabled and
+/// one disabled admin it reads 1, and a bare "`<= 1`" refusal would
+/// block taking the role from the *disabled* one too, which helps
+/// nobody and leaves the console unreachable with no repair command
+/// (a disabled account's recovery link is refused, and `unlock`
+/// doesn't re-enable).
+pub async fn another_admin_can_sign_in(db: &Database, excluding: UserId) -> StoreResult<bool> {
     db.with_read(move |conn| {
-        let n: i64 = conn
-            .prepare("SELECT COUNT(*) FROM users WHERE role = 'admin' AND is_deleted = 0")?
-            .query_row([], |row| row.get(0))?;
-        Ok(n as usize)
+        let exists: bool = conn
+            .prepare(
+                "SELECT EXISTS(SELECT 1 FROM users \
+                 WHERE role = 'admin' AND is_deleted = 0 AND is_disabled = 0 AND id <> ?1)",
+            )?
+            .query_row([excluding.to_string()], |row| row.get(0))?;
+        Ok(exists)
     })
     .await
 }
 
-/// Same as [`count_admins`] but runs inside a caller-owned transaction
-/// (RFC 094 U05: the racy last-admin count must be read from the same
-/// transaction that performs the demotion, not from a pre-transaction
-/// snapshot — see [`get_role_within_tx`]'s doc comment).
-pub fn count_admins_within_tx(conn: &rusqlite::Connection) -> StoreResult<usize> {
-    let n: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM users WHERE role = 'admin' AND is_deleted = 0",
-        [],
+/// Same as [`another_admin_can_sign_in`] but runs inside a caller-owned
+/// transaction (RFC 094 U05: the racy last-admin check must be read
+/// from the same transaction that performs the demotion, not from a
+/// pre-transaction snapshot — see [`get_role_within_tx`]'s doc
+/// comment).
+pub fn another_admin_can_sign_in_within_tx(
+    conn: &rusqlite::Connection,
+    excluding: UserId,
+) -> StoreResult<bool> {
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM users \
+         WHERE role = 'admin' AND is_deleted = 0 AND is_disabled = 0 AND id <> ?1)",
+        [excluding.to_string()],
         |row| row.get(0),
     )?;
-    Ok(n as usize)
+    Ok(exists)
 }
 
 // ── RFC 005: LDAP shadow-row management ──────────────────────────────────────

@@ -916,16 +916,18 @@ impl SealedCommandEvent<U05> for U05Event {
 /// The last-admin guard is split per RFC 094's own vocabulary
 /// (`migration-checklist.md`'s per-command checklist): the *authorization*
 /// check ("is the caller allowed to change roles at all") is non-racy and
-/// stays in `sui-id-core`, before this is called. The *last-admin count*
-/// is racy state — concurrent role changes can both observe "2 admins
-/// left" and both demote — so it is re-read and re-checked here, inside
+/// stays in `sui-id-core`, before this is called. Whether *another*
+/// admin can still sign in is racy state — concurrent role changes can
+/// both observe one and both demote — so it is re-read and re-checked
+/// here, inside
 /// the same transaction that performs the demotion, using `old_role` read
 /// from this transaction rather than a value the caller resolved earlier.
 /// This function does not call `sui-id-core`'s `authz` module directly:
 /// `sui-id-store` cannot depend on `sui-id-core` (RFC 094's standing
 /// constraint), so the specific invariant ("would this demotion leave
-/// zero admins") is inlined here rather than routed through the general
-/// decision table. `StoreError::Conflict` on the guard failing is
+/// no admin who can still sign in") is inlined here rather than routed
+/// through the general decision table. `StoreError::Conflict` on the
+/// guard failing is
 /// intentionally generic — the friendly, localized error message is
 /// still produced by the pre-check in `sui-id-core`; this is the rare
 /// race the pre-check cannot close.
@@ -950,8 +952,9 @@ pub async fn change_user_role(
         let step_up = session_step_up_evidence_within_tx(tx.tx(), session_id, admin, now)?;
         let old_role = crate::repos::users::get_role_within_tx(tx.tx(), target)?;
         if old_role.is_admin() && !new_role.is_admin() {
-            let admins = crate::repos::users::count_admins_within_tx(tx.tx())?;
-            if admins <= 1 {
+            let can_still_sign_in =
+                crate::repos::users::another_admin_can_sign_in_within_tx(tx.tx(), target)?;
+            if !can_still_sign_in {
                 return Err(crate::StoreError::Conflict);
             }
         }

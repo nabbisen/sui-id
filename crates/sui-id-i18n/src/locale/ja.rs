@@ -1081,7 +1081,7 @@ pub static STRINGS_JA: Strings = Strings {
     user_detail_role_section: "アクセス権限",
     user_detail_role_change: "ロール変更",
     user_detail_role_saved: "ロールを更新しました。",
-    user_detail_role_last_admin: "最後の管理者は降格できません。",
+    user_detail_role_last_admin: "サインインできる管理者はこの人だけなので、権限を変更できません。先に、ほかの人を管理者にするか、無効になっている管理者を有効にしてください。",
     user_detail_identity_section: "本人情報",
     user_detail_display_name_label: "表示名",
     user_detail_language_label: "言語",

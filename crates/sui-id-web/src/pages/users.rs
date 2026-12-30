@@ -210,6 +210,12 @@ pub struct UserDetailData {
     pub preferred_lang: Option<String>,
     /// RFC 071: explicit role for display and the role-change form.
     pub role: sui_id_store::models::Role,
+    /// Stage 5 fix 2: this user is an administrator, and no other
+    /// administrator can currently sign in (neither deleted nor
+    /// disabled) -- the role-change section shows the explanatory
+    /// sentence instead of the form, since any attempt would only be
+    /// refused.
+    pub is_only_signinable_admin: bool,
     pub is_disabled: bool,
     /// Whether to offer "Issue recovery link" (RFC 103): a local, active user
     /// who is not an administrator and not the viewer. Display only; U37
@@ -611,9 +617,20 @@ pub fn render_user_detail(
                     // flow is: identity → security → access → danger).
                     let current_role = data.role;
                     let uid_for_role = uid.clone();
+                    let is_only_signinable_admin = data.is_only_signinable_admin;
                     view! {
                         <section class="form-section">
                             <h2 class="form-section__title">{t.user_detail_role_section}</h2>
+                            // Stage 5 fix 2: offered today only to refuse --
+                            // show the explanation instead of a form that
+                            // can only ever be refused.
+                            {if is_only_signinable_admin {
+                                view! {
+                                    <p>{t.user_detail_role_last_admin}</p>
+                                }
+                                .into_any()
+                            } else {
+                                view! {
                             // RFC 156 D3: the role form is a `GET` to the
                             // confirmation screen (`?role=<selected>`), not a
                             // direct `POST` — the proof comes before any
@@ -639,6 +656,9 @@ pub fn render_user_detail(
                                 </select>
                                 <button type="submit">{t.user_detail_role_change}</button>
                             </form>
+                                }
+                                .into_any()
+                            }}
                         </section>
 
                         <section class="danger-zone">
