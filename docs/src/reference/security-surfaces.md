@@ -49,6 +49,7 @@ caller away rather than trusting the classification alone.
 | `POST` | `/setup/hibp` | retired; redirects to the console's own authentication-settings page |
 | `GET` | `/oauth2/authorize` | resolves the session inline and sends an anonymous user to sign in |
 | `GET` | `/oauth2/logout` | RP-initiated logout: an id_token_hint or the session cookie, inline |
+| `POST` | `/oauth2/logout/confirm` | the ask page's own button: a session cookie, inline, if any; CSRF-checked |
 | `POST` | `/oauth2/token` | client authentication and a one-time code or refresh token |
 | `POST` | `/oauth2/register` | RFC 7591: an initial-access token; rate limit |
 | `POST` | `/oauth2/introspect` | client authentication |

@@ -1605,6 +1605,24 @@ pub struct Strings {
     pub consent_policy_first_time: &'static str,
     pub consent_policy_always: &'static str,
 
+    // ---- RP-initiated logout confirmation (RFC 097 stage 4 §2) ----
+    // RFC 097 stage 4 §1: shown only when the request's app proof falls
+    // short of "end at once" -- no token, a forged one, or one naming a
+    // different app or person -- and a session is live to ask.
+    pub logout_confirm_title: &'static str,
+    /// `{app}`-templated, the same `.replace` precedent as
+    /// [`Self::select_account_switch_signs_out`]. Shown only when the
+    /// app is known.
+    pub logout_confirm_app_asked: &'static str,
+    /// `{name}`-templated. Always shown: the account a forged or
+    /// mismatched token names may not be whose browser this is.
+    pub logout_confirm_signed_in_as: &'static str,
+    pub logout_confirm_everywhere: &'static str,
+    pub logout_confirm_submit: &'static str,
+    /// A link to sui-id's own start page, not a button: declining asks
+    /// nothing of the server.
+    pub logout_confirm_stay_signed_in: &'static str,
+
     // ---- Admin: Users (RFC 029) ----
     pub users_title: &'static str,
     pub users_lede: &'static str,

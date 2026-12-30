@@ -453,7 +453,7 @@ revoke) do.
 | Event name | Trigger | Actor | Target | Note fields | Class |
 |---|---|---|---|---|---|
 | `auth.session.revoked` | One session revoked: by idle-timeout (`U18`), the operator's own sign-out, or the user's own self-service revoke | user id; none for idle-timeout | user id | `trigger` (`idle_timeout`, `self_signout`, `self_service`) | **A** |
-| `auth.sessions.revoked` | Every session for a user revoked at once: RP-initiated OIDC logout (`U19`) or the user's own "sign out other sessions" button. Retires the best-effort auth.sessions.bulk_revoke_self, which covered only the self-service surface | user id; none for RP-initiated logout carrying a usable `id_token_hint`, which is preferred over the session cookie | user id | `trigger` (`rp_initiated_logout`, `self_service`), `count`, `identified_by` (`session`, `id_token_hint`); `step_up` (optional — present only for the self-service trigger, which alone is step-up-gated) | **A** |
+| `auth.sessions.revoked` | Every session for a user revoked at once: RP-initiated OIDC logout (`U19`) or the user's own "sign out other sessions" button. Retires the best-effort auth.sessions.bulk_revoke_self, which covered only the self-service surface | user id (RFC 097 stage 4: always set — RP-initiated logout only ever ends a session the request's own browser presented, never a session identified by a bare token alone) | user id | `trigger` (`rp_initiated_logout`, `self_service`), `count`, `identified_by` (`session` for every row since `0.102.0`; `id_token_hint` is historical only, on rows written before then); `step_up` (optional — present only for the self-service trigger, which alone is step-up-gated) | **A** |
 
 ### Consent grants (`auth.consent.*`, RFC 038/072, cycle I stage 3)
 

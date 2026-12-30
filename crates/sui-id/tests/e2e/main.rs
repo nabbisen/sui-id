@@ -120,6 +120,7 @@ mod r096_b2_stage5b_login_buttons;
 mod r096_b2_stage6_c18_c20_scope;
 mod r096_b2_stage6_delete_and_unlink;
 mod r096_b2_stage6b_fixture_host;
+mod r097_stage4_logout;
 mod r101_r3;
 mod r101_series2;
 mod r102_stage1;

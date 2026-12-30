@@ -294,6 +294,7 @@ entry_points = [
   "GET /oauth2/authorize",
   "POST /oauth2/consent",
   "GET /oauth2/logout",
+  "POST /oauth2/logout/confirm",
   "POST /oauth2/select_account",
   "GET /reset-password",
   "POST /reset-password",
@@ -329,8 +330,8 @@ stores = [
   "clients",
   "retired_usernames",
 ]
-stride.S = { threat = "An attacker guesses or brute-forces a password or second factor to sign in as someone else, repeating attempts at whatever rate it can manage; or an anonymous caller reaches a route meant to require an authenticated actor.", controls = ["browser-anonymous-caller-refused-from-every-actor-requiring-route", "browser-password-and-second-factor-share-one-escalating-lockout"] }
-stride.T = { threat = "A cross-site page submits a form sui-id should only accept from its own pages; a double-submit CSRF pair is forged or replayed; a cookie arrives or is set under a name or attribute an attacker could also control; a privilege-sensitive write runs on a stale proof of freshness; a `next`/return-path value is crafted to carry a browser somewhere other than sui-id or a validated destination; administrator free text is crafted to smuggle a forged attribute into the audit log; a session persists, is reused, or keeps a stale owner past the bound each of its own mechanisms (lifetime, idle timeout, the per-account cap, an explicit revocation, or a sign-in that should replace it) claims to enforce; or a password-reset token already consumed, or past its own `expires_at`, is replayed to change a password a second time.", controls = ["browser-cross-site-post-refused-before-any-handler-runs", "browser-csrf-double-submit-checked-on-every-state-changing-post", "browser-cookies-carry-the-host-prefix-when-cookie-secure", "browser-step-up-contract-matches-router-and-handler-bodies", "browser-door-and-command-routes-refuse-a-stale-proof", "browser-return-path-restricted-to-a-safe-same-site-shape", "browser-cross-origin-continuation-goes-through-an-interstitial", "browser-audit-note-free-text-cannot-smuggle-a-forged-attribute", "browser-session-lifetime-is-bounded-and-replaced-at-signin", "browser-session-idle-timeout-and-cap-are-enforced", "browser-session-revocation-takes-effect-immediately", "browser-recovery-token-is-single-use-and-time-bounded"] }
+stride.S = { threat = "An attacker guesses or brute-forces a password or second factor to sign in as someone else, repeating attempts at whatever rate it can manage; an anonymous caller reaches a route meant to require an authenticated actor; or a crafted RP-initiated logout request ends, or claims to be able to end, a session other than the one its own browser presents -- another person's, or nobody's at all.", controls = ["browser-anonymous-caller-refused-from-every-actor-requiring-route", "browser-password-and-second-factor-share-one-escalating-lockout", "browser-logout-ends-the-session-only-with-a-matching-token-or-the-persons-own-agreement", "browser-logout-without-proof-only-asks-and-changes-nothing", "browser-logout-with-no-session-ends-nothing-and-never-reaches-another-persons-browser", "browser-logout-return-address-identity-rules-depend-on-how-the-app-registered"] }
+stride.T = { threat = "A cross-site page submits a form sui-id should only accept from its own pages; a double-submit CSRF pair is forged or replayed; a cookie arrives or is set under a name or attribute an attacker could also control; a privilege-sensitive write runs on a stale proof of freshness; a `next`/return-path value is crafted to carry a browser somewhere other than sui-id or a validated destination; administrator free text is crafted to smuggle a forged attribute into the audit log; a session persists, is reused, or keeps a stale owner past the bound each of its own mechanisms (lifetime, idle timeout, the per-account cap, an explicit revocation, or a sign-in that should replace it) claims to enforce; a password-reset token already consumed, or past its own `expires_at`, is replayed to change a password a second time; or the RP-initiated logout confirmation button's own POST skips its CSRF check, or is made to carry a return address other than the one its own GET page resolved.", controls = ["browser-cross-site-post-refused-before-any-handler-runs", "browser-csrf-double-submit-checked-on-every-state-changing-post", "browser-cookies-carry-the-host-prefix-when-cookie-secure", "browser-step-up-contract-matches-router-and-handler-bodies", "browser-door-and-command-routes-refuse-a-stale-proof", "browser-return-path-restricted-to-a-safe-same-site-shape", "browser-cross-origin-continuation-goes-through-an-interstitial", "browser-audit-note-free-text-cannot-smuggle-a-forged-attribute", "browser-session-lifetime-is-bounded-and-replaced-at-signin", "browser-session-idle-timeout-and-cap-are-enforced", "browser-session-revocation-takes-effect-immediately", "browser-recovery-token-is-single-use-and-time-bounded", "browser-logout-confirm-button-rechecks-csrf-and-the-return-address-never-trusts-the-form"] }
 stride.R = { threat = "A sign-in attempt or an administrator's action is not recorded as one attributable row; or a name someone merely typed, never a matched account, is recorded or later displayed as if it were a real account.", controls = ["browser-sign-in-and-admin-actions-are-audited-atomically", "browser-typed-text-is-never-silently-resolved-to-an-account"] }
 stride.I = { threat = "A sign-in refusal, a forgotten-password request, or an email-change request distinguishes an existing account or address from a nonexistent one; a password-reset token travels somewhere a caller's own tooling could observe it; or a browser-enforced response header this boundary depends on is missing from some response.", controls = ["browser-sign-in-failure-branches-are-indistinguishable", "browser-forgot-password-request-reveals-nothing-about-the-address", "browser-email-change-to-an-address-in-use-is-indistinguishable", "browser-recovery-token-travels-only-in-a-url-fragment", "browser-security-headers-sent-on-every-response"] }
 stride.D = { threat = "An unauthenticated caller drives unlimited sign-in attempts against one IP, at whatever rate it likes, before any password or second-factor verification cost is even considered.", controls = ["browser-login-rate-limit-bounds-attempts-per-ip"] }
@@ -2182,6 +2183,79 @@ evidence = [
   "test:sui-id::e2e::csrf_sweep::every_non_exempt_post_handler_calls_and_propagates_enforce_csrf",
   "code:crates/sui-id/src/http/csrf.rs::check_token",
   "code:crates/sui-id/src/http/handlers.rs::enforce_csrf",
+]
+
+[[control]]
+id = "browser-logout-ends-the-session-only-with-a-matching-token-or-the-persons-own-agreement"
+boundary = "browser-application"
+stride = ["S"]
+claim = "`decide_logout` ends the browser's own session (`LogoutOutcome::EndAndGo`) only when `agreed` is true (the confirm button's own CSRF check already passed) or the presented `id_token_hint` is both trustworthy (its `aud` agrees with any explicitly supplied `client_id`) and names the same person as the session (`sub == session.user_id`) -- an expired token still counts, so staleness alone is never a reason to ask instead. Planting the fault (ending the token's own `sub`'s sessions regardless of whether a session names the same person) turns `a_token_with_no_session_cookie_ends_nothing` red; planting the fault (comparing only that a token is present, not whose) turns `a_token_naming_someone_else_asks_naming_the_browsers_own_person` red."
+keys_on = ["the session cookie's own user", "the id_token_hint's `sub` claim, only once its `aud` is trustworthy"]
+evidence = [
+  "rfc:097",
+  "test:sui-id::e2e::r097_stage4_logout::an_expired_token_with_the_matching_session_ends_it_and_returns_with_state",
+  "test:sui-id::e2e::r097_stage4_logout::a_token_with_no_session_cookie_ends_nothing",
+  "test:sui-id::e2e::r097_stage4_logout::a_token_naming_someone_else_asks_naming_the_browsers_own_person",
+  "code:crates/sui-id/src/http/handlers/oidc.rs::decide_logout",
+]
+
+[[control]]
+id = "browser-logout-without-proof-only-asks-and-changes-nothing"
+boundary = "browser-application"
+stride = ["S"]
+claim = "With a live session but no trustworthy, same-person token, `decide_logout` returns `LogoutOutcome::Ask`, naming the session's own account -- never the token's claimed one -- and ends nothing: no `auth.sessions.revoked` row, and the session still resolves live. This holds across all three ways a presented token can fail to prove the request: absent, forged (signature verification fails), and naming a `client_id` that disagrees with an explicit one in the request. Planting the fault (treating the GET request's own session cookie, or any one of those three unproven shapes, as the person's agreement) turns `no_forged_or_mismatched_token_all_only_ask_and_change_nothing` red."
+keys_on = ["whether `agreed` is true", "whether the token is both signature-valid and name-agreeing"]
+evidence = [
+  "rfc:097",
+  "test:sui-id::e2e::r097_stage4_logout::no_forged_or_mismatched_token_all_only_ask_and_change_nothing",
+  "test:sui-id::e2e::r097_stage4_logout::the_confirm_button_without_its_csrf_token_is_refused_and_changes_nothing",
+  "code:crates/sui-id/src/http/handlers/oidc.rs::decide_logout",
+]
+
+[[control]]
+id = "browser-logout-with-no-session-ends-nothing-and-never-reaches-another-persons-browser"
+boundary = "browser-application"
+stride = ["S"]
+claim = "`decide_logout` returns `LogoutOutcome::NothingToEnd` whenever the request carries no live session cookie, whatever `id_token_hint` says -- a token alone, with nobody signed in on this browser, never ends anyone's session. The response still resolves a registered return address when one is named, so the relying party's own continuation is unaffected; absent that, the ordinary localized \"you are signed out\" page is shown, true in this case as in every other NothingToEnd/EndAndGo exit (RFC 097 stage 4 §2's two long-standing bugs: it used to be shown only when something had actually ended, and always in English)."
+keys_on = ["whether the request's own session cookie resolves to a live session"]
+evidence = [
+  "rfc:097",
+  "test:sui-id::e2e::r097_stage4_logout::a_token_with_no_session_cookie_ends_nothing",
+  "test:sui-id::e2e::r097_stage4_logout::with_nobody_signed_in_a_registered_address_is_still_reached_else_the_last_page",
+  "test:sui-id::e2e::r097_stage4_logout::the_ask_page_and_the_last_page_follow_the_requested_locale",
+  "code:crates/sui-id/src/http/handlers/oidc.rs::decide_logout",
+]
+
+[[control]]
+id = "browser-logout-return-address-identity-rules-depend-on-how-the-app-registered"
+boundary = "browser-application"
+stride = ["S"]
+claim = "`resolve_logout_app_identity` never resolves a self-registered (`Dynamic`) client from a bare `client_id` -- only a verified `id_token_hint` establishes which one it is (RFC 095 rules 8/9) -- and `resolve_post_logout_uri`'s `Dynamic` branch never falls back to `redirect_uris`, proof or not, unlike an `Admin`-added client's documented (deprecated) fallback. A disabled client resolves to no identity at all: no return address, and its name is withheld from the confirmation page. Planting the fault (treating a self-registered client's empty `post_logout_redirect_uris` as license to fall back, the way an admin-added one does) turns `a_dynamic_client_has_no_fallback_and_no_return_without_its_token` red; planting the fault (skipping the `is_disabled` check) turns `a_disabled_app_has_no_return_and_its_name_is_not_shown` red; a refused address is logged with the client's id and name and the reason, never the presented token or the raw uri (`a_refused_address_is_logged_with_the_app_and_not_the_token`)."
+keys_on = ["the client's `registered_via` (`Admin` or `Dynamic`)", "whether the client is disabled", "whether the token proved identity"]
+evidence = [
+  "rfc:097",
+  "rfc:095",
+  "test:sui-id::e2e::r097_stage4_logout::a_dynamic_client_has_no_fallback_and_no_return_without_its_token",
+  "test:sui-id::e2e::r097_stage4_logout::a_disabled_app_has_no_return_and_its_name_is_not_shown",
+  "test:sui-id::e2e::r097_stage4_logout::a_refused_address_is_logged_with_the_app_and_not_the_token",
+  "test:sui-id::e2e::r097_stage4_logout::disabling_a_client_removes_its_cors_origin_and_enabling_brings_it_back",
+  "code:crates/sui-id-core/src/authn/session.rs::resolve_logout_app_identity",
+  "code:crates/sui-id-core/src/authn/session.rs::resolve_post_logout_uri",
+]
+
+[[control]]
+id = "browser-logout-confirm-button-rechecks-csrf-and-the-return-address-never-trusts-the-form"
+boundary = "browser-application"
+stride = ["T"]
+claim = "`POST /oauth2/logout/confirm` runs `enforce_csrf` before anything else and refuses (403, nothing changed) on failure; past that, it re-derives the return address and the end/ask/nothing decision from the request's own parameters through the same `decide_logout` the GET route uses, never from a ready address computed earlier or trusted from the posted form -- a changed `post_logout_redirect_uri` is refused exactly as it would be on a fresh GET, and a legitimate one leaves through RFC 153's continue page, not a bare redirect, since the exit crosses origins from a POST. Planting the fault (dropping the CSRF check) turns `the_confirm_button_without_its_csrf_token_is_refused_and_changes_nothing` red; planting the fault (trusting the form's own address instead of recomputing it) turns `the_confirm_buttons_address_is_rechecked_not_trusted_from_the_form` red; planting the fault (a bare redirect instead of the continue page) turns `the_confirm_button_leaves_through_the_continue_page` red."
+keys_on = ["the sui_id_csrf cookie's value", "the form's own _csrf field", "the request's own parameters, recomputed, never a value carried from an earlier page"]
+evidence = [
+  "rfc:097",
+  "rfc:153",
+  "test:sui-id::e2e::r097_stage4_logout::the_confirm_button_without_its_csrf_token_is_refused_and_changes_nothing",
+  "test:sui-id::e2e::r097_stage4_logout::the_confirm_buttons_address_is_rechecked_not_trusted_from_the_form",
+  "test:sui-id::e2e::r097_stage4_logout::the_confirm_button_leaves_through_the_continue_page",
+  "code:crates/sui-id/src/http/handlers/oidc.rs::logout_confirm",
 ]
 
 [[control]]

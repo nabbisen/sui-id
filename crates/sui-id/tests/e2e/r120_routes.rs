@@ -107,6 +107,11 @@ const EXPECTED_WITHOUT_ACTOR: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/oauth2/logout/confirm",
+        "the ask page's own button: a session cookie, inline, if any; CSRF-checked",
+    ),
+    (
+        "POST",
         "/oauth2/token",
         "client authentication and a one-time code or refresh token",
     ),

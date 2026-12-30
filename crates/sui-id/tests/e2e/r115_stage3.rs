@@ -229,7 +229,12 @@ const NOT_A_SECRET: &[(&str, &str, &str)] = &[
     ),
     (
         "sui-id/src/http/handlers/oidc.rs",
-        "LogoutQuery",
+        "LogoutParams",
+        "id_token_hint",
+    ),
+    (
+        "sui-id/src/http/handlers/oidc.rs",
+        "LogoutConfirmForm",
         "id_token_hint",
     ),
     (

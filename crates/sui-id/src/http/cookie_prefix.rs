@@ -36,14 +36,11 @@
 //! which is meaningless to promise over plain HTTP.
 //!
 //! Applied once in [`crate::router`], outermost of the three --
-//! outside both `cross_site_post` and `error_locale` -- so every reader of the incoming cookies
-//! -- `error_locale`'s own copy included -- and every handler, down to
-//! the two places in `/oauth2/logout` that parse the `Cookie` header
-//! and build a `Set-Cookie` string by hand rather than through
-//! [`axum_extra::extract::cookie::CookieJar`] -- sees the same plain
-//! names on the way in and is free to build whatever `Set-Cookie`
-//! string it likes on the way out; this layer rewrites the header
-//! bytes after the fact either way.
+//! outside both `cross_site_post` and `error_locale` -- so every reader
+//! of the incoming cookies -- `error_locale`'s own copy included --
+//! and every handler sees the same plain names on the way in and is
+//! free to build whatever `Set-Cookie` string it likes on the way out;
+//! this layer rewrites the header bytes after the fact either way.
 
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, header};

@@ -1283,27 +1283,35 @@ pub async fn logout(
         let _ = session::logout(&app.db, sid).await;
     }
     let jar = jar.add(clear_session_cookie(app.config.server.cookie_secure));
-    // Render the login page with a "Signed out" confirmation.
+    Ok((jar, render_signed_out_page(&app, lang).await).into_response())
+}
+
+/// The ordinary console page this project calls *"you are signed
+/// out"* (RFC 097 stage 4 §2). Shared by the admin console's own
+/// sign-out, above, and `/oauth2/logout`'s *end and go* and *nothing
+/// to end* outcomes when no return address resolved -- one page,
+/// true in every case that reaches it, in the person's language,
+/// rather than each caller rendering its own.
+pub(crate) async fn render_signed_out_page(
+    app: &crate::handlers::AppState,
+    lang: sui_id_i18n::Locale,
+) -> Html<String> {
+    // RFC 108 C10/R12: a sign-out names no role, whatever role the
+    // session that just ended (or never existed) held.
     let flash = Flash {
         kind: FlashKind::Info,
         text: lang.strings().signed_out_flash.into(),
     };
     let providers = enabled_federation_providers_for_login(&app.db).await;
-    Ok((
-        jar,
-        Html(render_login(
-            Some(flash),
-            None,
-            lang,
-            false,
-            // RFC 108 C10/R12: a sign-out names no role, whatever role
-            // the session that just ended held.
-            LoginContext::Generic,
-            providers,
-            None,
-            false,
-            crate::handlers::forgot_password::reset_by_mail(&app.db).await,
-        )),
-    )
-        .into_response())
+    Html(render_login(
+        Some(flash),
+        None,
+        lang,
+        false,
+        LoginContext::Generic,
+        providers,
+        None,
+        false,
+        crate::handlers::forgot_password::reset_by_mail(&app.db).await,
+    ))
 }

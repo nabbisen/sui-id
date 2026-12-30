@@ -224,5 +224,73 @@ pub fn render_select_account(data: SelectAccountData, lang: sui_id_i18n::Locale)
     })
 }
 
+/// RFC 097 stage 4 §2/§8.1: the one page both `GET /oauth2/logout` and
+/// its button (`POST /oauth2/logout/confirm`) use for the *ask* outcome
+/// of the decision function in `sui-id`'s `oidc.rs` — no app proof good
+/// enough to end the session at once, but a browser session to ask.
+pub struct LogoutConfirmData {
+    /// The signed-in session's own account, display name or username —
+    /// what the account menu shows. Always shown: a forged or
+    /// mismatched token may name someone else's account.
+    pub account_name: String,
+    pub csrf_token: String,
+    /// The app's name, only when its identity carries proof (a verified
+    /// `id_token_hint`) or it is one an administrator added and named
+    /// by a bare `client_id` — never a self-registered app's bare,
+    /// unproven `client_id` (RFC 095 rules 8/9).
+    pub app_name: Option<String>,
+    /// The request's own parameters, echoed back as hidden fields so
+    /// the confirm handler re-derives the return address from them
+    /// rather than trusting a value this page computed earlier.
+    pub id_token_hint: Option<String>,
+    pub post_logout_redirect_uri: Option<String>,
+    pub state: Option<String>,
+    pub client_id: Option<String>,
+}
+
+pub fn render_logout_confirm(data: LogoutConfirmData, lang: sui_id_i18n::Locale) -> String {
+    render(move || {
+        let t = lang.strings();
+        let csrf = data.csrf_token.clone();
+        let id_token_hint = data.id_token_hint.clone();
+        let post_logout_redirect_uri = data.post_logout_redirect_uri.clone();
+        let state = data.state.clone();
+        let client_id = data.client_id.clone();
+        view! {
+            <crate::layout::AuthShell title=t.logout_confirm_title.to_string() lang=lang>
+                <div class="auth-card">
+                    <h1>{t.logout_confirm_title}</h1>
+                    {data.app_name.clone().map(|app| view! {
+                        <p>{t.logout_confirm_app_asked.replace("{app}", &app)}</p>
+                    })}
+                    <p>{t.logout_confirm_signed_in_as.replace("{name}", &data.account_name)}</p>
+                    <p class="text-caption muted">{t.logout_confirm_everywhere}</p>
+                    <div class="row gap-2">
+                        <form method="post" action="/oauth2/logout/confirm">
+                            <input type="hidden" name="_csrf" value=csrf />
+                            {id_token_hint.map(|v| view! {
+                                <input type="hidden" name="id_token_hint" value=v />
+                            })}
+                            {post_logout_redirect_uri.map(|v| view! {
+                                <input type="hidden" name="post_logout_redirect_uri" value=v />
+                            })}
+                            {state.map(|v| view! {
+                                <input type="hidden" name="state" value=v />
+                            })}
+                            {client_id.map(|v| view! {
+                                <input type="hidden" name="client_id" value=v />
+                            })}
+                            <button type="submit">{t.logout_confirm_submit}</button>
+                        </form>
+                    </div>
+                    <p>
+                        <a href="/">{t.logout_confirm_stay_signed_in}</a>
+                    </p>
+                </div>
+            </crate::layout::AuthShell>
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests;

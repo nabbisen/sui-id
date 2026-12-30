@@ -477,7 +477,7 @@ What this means for you:
 ## Logout
 
 sui-id supports OpenID Connect RP-Initiated Logout 1.0 at
-`GET /oauth2/logout`. The relying party sends the user there with:
+`GET /oauth2/logout`. The relying party sends the browser there with:
 
 ```
 GET /oauth2/logout
@@ -487,16 +487,43 @@ GET /oauth2/logout
     &state={opaque}
 ```
 
-`id_token_hint` is recommended; sui-id uses it to identify the user
-without prompting. `post_logout_redirect_uri` must be either
-registered in the client's logout-URI list (preferred), or — for
-backwards compatibility — match one of the client's authorization
-redirect URIs.
+sui-id ends **every session the person has, on every device, and
+revokes every application's refresh tokens for them** — not just the
+browser making this request — only when the request itself proves it
+is theirs: either `id_token_hint` carries a valid token naming the
+person this browser is signed in as (expired is fine; this is the
+one place sui-id accepts an expired token), or the person presses the
+confirmation page's own "Sign out" button. A missing, forged, or
+`client_id`-mismatched token never ends anything by itself; it shows
+the confirmation page instead (naming the browser's own person, not
+any name the request claimed), and nothing changes until the person
+acts on it.
 
-After revoking the user's sui-id session, sui-id redirects back to
-the supplied URI (with `state` echoed if provided). If the URI is
-not acceptable, sui-id renders a static "Signed out" confirmation
-page instead.
+`post_logout_redirect_uri`, when accepted, must match the client's
+registered `post_logout_redirect_uris`. Which app it can be checked
+against — and whether a bare `client_id` is enough to name it at
+all — depends on how the client was registered:
+
+- **Admin-added clients** may be named by `client_id` alone. If
+  `post_logout_redirect_uris` is empty, sui-id falls back to the
+  client's authorization `redirect_uris` (deprecated; register
+  `post_logout_redirect_uris` instead).
+- **Self-registered clients** (RFC 7591 dynamic registration) are
+  never named by a bare `client_id` — only a verified `id_token_hint`
+  establishes which one this is — and never fall back to
+  `redirect_uris`, even once identified.
+- A disabled client is never named at all: no return address, and its
+  name is not shown on the confirmation page.
+
+If no address resolves, or there is no session to end, sui-id renders
+a localized "You are signed out" page instead of redirecting —
+exactly the page every path through this endpoint ends on if it
+doesn't redirect, whether or not anything actually changed.
+
+The confirmation page's button posts to `POST /oauth2/logout/confirm`
+(CSRF-protected, same-origin only); a relying party does not call it
+directly. Every response from either endpoint carries
+`Cache-Control: no-store`.
 
 ## Token introspection (RFC 7662)
 

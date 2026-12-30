@@ -63,6 +63,7 @@ pub use pages::{
     ForbiddenReason,
     LoginContext,
     LoginFederationProvider,
+    LogoutConfirmData,
     MeAuditEntry,
     MeEmailChangeConfirmData,
     MeEmailChangeFormData,
@@ -139,6 +140,7 @@ pub use pages::{
     render_forgot_password,
     render_forgot_password_sent,
     render_login,
+    render_logout_confirm,
     render_me_apps, // RFC 072
     render_me_email_change_confirm,
     render_me_email_change_form,

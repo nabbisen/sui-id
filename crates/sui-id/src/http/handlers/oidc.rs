@@ -1106,146 +1106,365 @@ pub async fn userinfo(state_ext: AppStateExt, headers: HeaderMap) -> Result<Resp
 
 // ---------- /logout (RP-initiated).await ----------
 
-/// Query parameters for the RP-initiated logout endpoint, per
-/// OpenID Connect RP-Initiated Logout 1.0.
-#[derive(Debug, Deserialize)]
-pub struct LogoutQuery {
-    /// Optional ID Token previously issued to this RP. Used as a hint for
-    /// which user to log out and verified against our JWKS.
+/// Query parameters for the RP-initiated logout endpoint, per OpenID
+/// Connect RP-Initiated Logout 1.0. Also the shape of the hidden
+/// fields `POST /oauth2/logout/confirm`'s form echoes back (RFC 097
+/// stage 4 §8.1: it re-derives the decision from these, never from a
+/// ready address the page computed earlier), so [`decide_logout`]
+/// takes the same input either way.
+#[derive(Debug, Clone, Deserialize)]
+pub struct LogoutParams {
+    /// Optional ID Token previously issued to this RP. Verified
+    /// against our JWKS; accepted even when expired (RP-Initiated
+    /// Logout 1.0 §2) -- only its `sub` and `aud` matter here.
     pub id_token_hint: Option<String>,
-    /// Where to send the user after logout. Must match a `redirect_uris`
-    /// entry on the client referenced by `id_token_hint`. Without a hint
-    /// we cannot validate against a client and must reject the parameter.
+    /// Where to send the user after logout. Must be registered for
+    /// the app the hint or `client_id` names.
     pub post_logout_redirect_uri: Option<String>,
     /// Opaque value echoed back to the RP for CSRF protection.
     pub state: Option<String>,
-    /// Optional `client_id`. Some RPs send it explicitly; we accept it as
-    /// a fallback when there is no `id_token_hint`.
+    /// Optional `client_id`. Honoured only for an app an administrator
+    /// added -- a self-registered one is never named by this alone
+    /// (RFC 095 rules 8/9; [`sui_id_core::session::resolve_logout_app_identity`]).
     pub client_id: Option<String>,
 }
 
-/// `GET /oauth2/logout`. End the user's session and, if a valid
-/// `post_logout_redirect_uri` was supplied, redirect to it.
-pub async fn logout(
-    state_ext: AppStateExt,
-    Query(q): Query<LogoutQuery>,
-    headers: HeaderMap,
-) -> Result<Response, HttpError> {
-    let axum::extract::State(app) = state_ext;
-    let mut user_id: Option<sui_id_shared::ids::UserId> = None;
-    let mut identified_by: Option<sui_id_store::commands::SessionsIdentifiedBy> = None;
-    let mut hinted_client: Option<sui_id_shared::ids::ClientId> = None;
+/// One of RFC 097 stage 4 §1's three outcomes, with whatever
+/// [`decide_logout`] already resolved so neither caller repeats the
+/// work.
+enum LogoutOutcome {
+    /// The browser already proves this is the right person: end every
+    /// session and every refresh token of theirs, then go, if a
+    /// registered address resolved.
+    EndAndGo {
+        user_id: sui_id_shared::ids::UserId,
+        redirect: Option<(String, Option<String>)>,
+        app_name: Option<String>,
+    },
+    /// A session is live, but nothing yet proves this request is that
+    /// same person agreeing: ask, naming the session's own account
+    /// and, when known, the app.
+    Ask {
+        account_name: String,
+        app_name: Option<String>,
+    },
+    /// No session to end. Go, if a registered address resolved,
+    /// otherwise the ordinary "you are signed out" page.
+    NothingToEnd {
+        redirect: Option<(String, Option<String>)>,
+        app_name: Option<String>,
+    },
+}
 
-    // Prefer the id_token_hint when present.
-    if let Some(token) = &q.id_token_hint {
-        // Verify the signature; accept expired tokens so the user can still
-        // log out after their session has gone stale.
-        if let Ok(claims) =
-            sui_id_core::tokens::verify_id_token_cached(&app.caches, &app.clock, token, true).await
-        {
-            user_id = claims.sub.parse().ok();
-            if user_id.is_some() {
-                identified_by = Some(sui_id_store::commands::SessionsIdentifiedBy::IdTokenHint);
-            }
-            hinted_client = claims.aud.parse().ok();
-        } else {
-            tracing::warn!("logout: id_token_hint failed signature verification");
-        }
-    }
-
-    // Fall back to the session cookie for the user identification.
-    if user_id.is_none()
-        && let Some(cookie) = headers.get(header::COOKIE).and_then(|v| v.to_str().ok())
+/// RFC 097 stage 4 §8.1: the one function `GET /oauth2/logout` and its
+/// button, `POST /oauth2/logout/confirm`, both use -- from the request
+/// and the browser's own session, read through the ordinary cookie
+/// jar, to one of [`LogoutOutcome::EndAndGo`], [`LogoutOutcome::Ask`],
+/// or [`LogoutOutcome::NothingToEnd`].
+///
+/// `agreed` is `true` only once the confirm button's own CSRF check has
+/// passed -- that press *is* the person's agreement (§1: "the person
+/// agrees"), so it ends the session the browser's cookie names even
+/// without a matching token. `GET` never agrees on the caller's behalf
+/// and always passes `false`.
+async fn decide_logout(
+    app: &crate::state::AppState,
+    jar: &axum_extra::extract::cookie::CookieJar,
+    params: &LogoutParams,
+    agreed: bool,
+) -> LogoutOutcome {
+    let session = match jar
+        .get(crate::handlers::SESSION_COOKIE)
+        .and_then(|c| c.value().parse::<sui_id_shared::ids::SessionId>().ok())
     {
-        for part in cookie.split(';') {
-            let part = part.trim();
-            if let Some(value) = part.strip_prefix("sui_id_session=")
-                && let Ok(sid) = value.parse()
-                && let Ok(uid) = sui_id_core::session::resolve(&app.db, &app.clock, sid).await
-            {
-                user_id = Some(uid);
-                identified_by = Some(sui_id_store::commands::SessionsIdentifiedBy::Session);
-            }
-        }
-    }
-
-    if let (Some(uid), Some(source)) = (user_id, identified_by) {
-        sui_id_core::session::logout_user(&app.db, &app.clock, uid, source)
+        Some(sid) => sui_id_core::session::resolve(&app.db, &app.clock, sid)
             .await
-            .map_err(HttpError::html)?;
-    }
+            .ok(),
+        None => None,
+    };
 
-    // Validate the post_logout_redirect_uri against the hinted client.
-    //
-    // Resolution order:
-    //   1. Match against the client's own `post_logout_redirect_uris`
-    //      (added in v0.6.0 via migration 0002). This is the standards-
-    //      blessed list: an RP that registered logout URIs explicitly
-    //      should only receive logout redirects to those URIs.
-    //   2. If the client has *no* logout URIs registered, fall back to
-    //      its `redirect_uris` for backwards compatibility with clients
-    //      that pre-date this feature. We log a deprecation note when
-    //      the fallback is taken.
-    let redirect_target = match (
-        q.post_logout_redirect_uri.as_deref(),
-        hinted_client.or_else(|| q.client_id.as_deref().and_then(|s| s.parse().ok())),
-    ) {
-        (Some(uri), Some(cid)) => match sui_id_store::repos::clients::get(&app.db, cid).await {
-            Ok(client) if !client.is_disabled && !client.is_deleted => {
-                if !client.post_logout_redirect_uris.is_empty() {
-                    if client.post_logout_redirect_uris.iter().any(|u| u == uri) {
-                        Some(uri.to_owned())
-                    } else {
-                        None
-                    }
-                } else if client.redirect_uris.iter().any(|u| u == uri) {
-                    tracing::warn!(
-                        client_id = %cid,
-                        "logout: falling back to redirect_uris for post_logout_redirect_uri \
-                         match (deprecated; register post_logout_redirect_uris on the client)"
-                    );
-                    Some(uri.to_owned())
-                } else {
+    let claims = match &params.id_token_hint {
+        Some(token) => {
+            match sui_id_core::tokens::verify_id_token_cached(&app.caches, &app.clock, token, true)
+                .await
+            {
+                Ok(c) => Some(c),
+                Err(_) => {
+                    tracing::warn!("logout: id_token_hint failed signature verification");
                     None
                 }
             }
-            _ => None,
-        },
-        _ => None,
+        }
+        None => None,
+    };
+    // A token that disagrees with an explicitly supplied `client_id`
+    // names a different app than the caller claims; RFC 097 stage 4
+    // §1 treats that the same as no token at all.
+    let token_trustworthy = claims
+        .as_ref()
+        .is_some_and(|c| params.client_id.as_deref().is_none_or(|cid| cid == c.aud));
+    let token_aud = if token_trustworthy {
+        claims.as_ref().map(|c| c.aud.as_str())
+    } else {
+        None
     };
 
-    // Always clear the session cookie before redirecting / responding.
-    let clear_cookie = format!(
-        "sui_id_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{}",
-        if app.config.server.cookie_secure {
-            "; Secure"
-        } else {
-            ""
-        }
-    );
+    let identity = sui_id_core::session::resolve_logout_app_identity(
+        &app.db,
+        token_aud,
+        params.client_id.as_deref(),
+    )
+    .await;
+    let app_name = identity.as_ref().map(|(c, _)| c.name.clone());
+    let redirect = match &identity {
+        Some((client, identity_proven)) => match params.post_logout_redirect_uri.as_deref() {
+            Some(uri) => {
+                match sui_id_core::session::resolve_post_logout_uri(client, uri, *identity_proven) {
+                    Some(u) => Some((u, params.state.clone())),
+                    None => {
+                        tracing::warn!(
+                            client_id = %client.id,
+                            client_name = %client.name,
+                            registered_via = client.registered_via.as_str(),
+                            identity_proven,
+                            "logout: refused post_logout_redirect_uri -- no match for this \
+                             app's registered addresses"
+                        );
+                        None
+                    }
+                }
+            }
+            None => None,
+        },
+        None => None,
+    };
 
-    if let Some(mut url) = redirect_target {
-        if let Some(state) = q.state.as_deref() {
-            let sep = if url.contains('?') { '&' } else { '?' };
-            url.push(sep);
-            url.push_str("state=");
-            url.push_str(&utf8_percent_encode(state, NON_ALPHANUMERIC).to_string());
+    if let Some(uid) = session {
+        let same_person =
+            token_trustworthy && claims.as_ref().is_some_and(|c| c.sub == uid.to_string());
+        if agreed || same_person {
+            return LogoutOutcome::EndAndGo {
+                user_id: uid,
+                redirect,
+                app_name,
+            };
         }
-        let mut resp = Redirect::to(&url).into_response();
-        if let Ok(v) = axum::http::HeaderValue::from_str(&clear_cookie) {
-            resp.headers_mut().insert(header::SET_COOKIE, v);
-        }
-        return Ok(resp);
+        let account_name = sui_id_store::repos::users::get(&app.db, uid)
+            .await
+            .ok()
+            .map(|u| u.display_name.unwrap_or(u.username))
+            .unwrap_or_default();
+        return LogoutOutcome::Ask {
+            account_name,
+            app_name,
+        };
     }
 
-    // No (or invalid) post_logout_redirect_uri: render a small confirmation page.
-    let body = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Signed out</title></head>\
-                <body><h1>Signed out</h1><p>You have been signed out of sui-id.</p>\
-                <p><a href=\"/admin/login\">Sign in again</a></p></body></html>";
-    let mut resp = (axum::http::StatusCode::OK, axum::response::Html(body)).into_response();
-    if let Ok(v) = axum::http::HeaderValue::from_str(&clear_cookie) {
+    LogoutOutcome::NothingToEnd { redirect, app_name }
+}
+
+/// `state`, percent-encoded and appended to `url`'s query string, same
+/// as RP-Initiated Logout 1.0 has always required here.
+fn append_state(url: &str, state: Option<&str>) -> String {
+    let Some(state) = state else {
+        return url.to_owned();
+    };
+    let mut url = url.to_owned();
+    let sep = if url.contains('?') { '&' } else { '?' };
+    url.push(sep);
+    url.push_str("state=");
+    url.push_str(&utf8_percent_encode(state, NON_ALPHANUMERIC).to_string());
+    url
+}
+
+/// `GET /oauth2/logout`. RP-Initiated Logout 1.0, decided by RFC 097
+/// stage 4 §1's rule: ends the person's own browser session only when
+/// the request itself proves it is theirs; otherwise asks, or does
+/// nothing. Every answer: `Cache-Control: no-store` (§8.1).
+pub async fn logout(
+    state_ext: AppStateExt,
+    jar: axum_extra::extract::cookie::CookieJar,
+    crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
+    Query(params): Query<LogoutParams>,
+) -> Result<Response, HttpError> {
+    let axum::extract::State(app) = state_ext;
+    let had_session_cookie = jar.get(crate::handlers::SESSION_COOKIE).is_some();
+    let outcome = decide_logout(&app, &jar, &params, false).await;
+    // The session cookie is cleared only when the session was ended
+    // just now, or was presented but was no longer valid -- never when
+    // it is still live (`Ask`) or when none was ever presented.
+    let clear = matches!(&outcome, LogoutOutcome::EndAndGo { .. })
+        || (had_session_cookie && matches!(&outcome, LogoutOutcome::NothingToEnd { .. }));
+
+    let mut resp = match outcome {
+        LogoutOutcome::EndAndGo {
+            user_id, redirect, ..
+        } => {
+            sui_id_core::session::logout_user(&app.db, &app.clock, user_id)
+                .await
+                .map_err(HttpError::html)?;
+            match redirect {
+                Some((url, state)) => {
+                    Redirect::to(&append_state(&url, state.as_deref())).into_response()
+                }
+                None => crate::handlers::admin::render_signed_out_page(&app, lang)
+                    .await
+                    .into_response(),
+            }
+        }
+        LogoutOutcome::Ask {
+            account_name,
+            app_name,
+        } => render_logout_ask_page(&app, lang, account_name, app_name, &params),
+        LogoutOutcome::NothingToEnd { redirect, .. } => match redirect {
+            Some((url, state)) => {
+                Redirect::to(&append_state(&url, state.as_deref())).into_response()
+            }
+            None => crate::handlers::admin::render_signed_out_page(&app, lang)
+                .await
+                .into_response(),
+        },
+    };
+
+    if clear
+        && let Ok(v) = axum::http::HeaderValue::from_str(
+            &crate::handlers::clear_session_cookie(app.config.server.cookie_secure).to_string(),
+        )
+    {
         resp.headers_mut().insert(header::SET_COOKIE, v);
     }
+    resp.headers_mut().insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-store"),
+    );
+    Ok(resp)
+}
+
+/// RFC 097 stage 4 §2: the *ask* outcome's own page, with a fresh CSRF
+/// token and the request's own parameters carried as hidden fields for
+/// the button to echo back.
+fn render_logout_ask_page(
+    app: &crate::state::AppState,
+    lang: sui_id_i18n::Locale,
+    account_name: String,
+    app_name: Option<String>,
+    params: &LogoutParams,
+) -> Response {
+    let csrf_tok = crate::csrf::new_token();
+    let body = sui_id_web::render_logout_confirm(
+        sui_id_web::LogoutConfirmData {
+            account_name,
+            csrf_token: csrf_tok.clone(),
+            app_name,
+            id_token_hint: params.id_token_hint.clone(),
+            post_logout_redirect_uri: params.post_logout_redirect_uri.clone(),
+            state: params.state.clone(),
+            client_id: params.client_id.clone(),
+        },
+        lang,
+    );
+    let mut resp = (axum::http::StatusCode::OK, axum::response::Html(body)).into_response();
+    if let Ok(v) = axum::http::HeaderValue::from_str(
+        &crate::csrf::csrf_cookie(csrf_tok, app.config.server.cookie_secure).to_string(),
+    ) {
+        resp.headers_mut().append(header::SET_COOKIE, v);
+    }
+    resp
+}
+
+/// The form the *ask* page's "Sign out" button posts: [`LogoutParams`]
+/// echoed back in hidden fields, plus the CSRF field every state-
+/// changing POST carries.
+#[derive(Debug, Deserialize)]
+pub struct LogoutConfirmForm {
+    #[serde(rename = "_csrf", default)]
+    pub csrf: String,
+    pub id_token_hint: Option<String>,
+    pub post_logout_redirect_uri: Option<String>,
+    pub state: Option<String>,
+    pub client_id: Option<String>,
+}
+
+/// `POST /oauth2/logout/confirm`. The button the *ask* page's
+/// [`logout`] outcome renders. Re-derives the decision, and the return
+/// address, from the request's own parameters -- never from a ready
+/// address the page computed earlier (§8.1) -- and, once past its own
+/// CSRF check, counts as the person's agreement (§1). If the session
+/// ended meanwhile, this answers as for nobody signed in, never with a
+/// CSRF error: that check only compares the cookie and the form field,
+/// neither of which depends on session state. Every answer:
+/// `Cache-Control: no-store`.
+pub async fn logout_confirm(
+    state_ext: AppStateExt,
+    jar: axum_extra::extract::cookie::CookieJar,
+    crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
+    axum::Form(form): axum::Form<LogoutConfirmForm>,
+) -> Result<Response, HttpError> {
+    let axum::extract::State(app) = state_ext;
+    crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
+
+    let params = LogoutParams {
+        id_token_hint: form.id_token_hint,
+        post_logout_redirect_uri: form.post_logout_redirect_uri,
+        state: form.state,
+        client_id: form.client_id,
+    };
+    let had_session_cookie = jar.get(crate::handlers::SESSION_COOKIE).is_some();
+    let outcome = decide_logout(&app, &jar, &params, true).await;
+    let clear = matches!(&outcome, LogoutOutcome::EndAndGo { .. })
+        || (had_session_cookie && matches!(&outcome, LogoutOutcome::NothingToEnd { .. }));
+
+    let mut resp = match outcome {
+        LogoutOutcome::EndAndGo {
+            user_id,
+            redirect,
+            app_name,
+        } => {
+            sui_id_core::session::logout_user(&app.db, &app.clock, user_id)
+                .await
+                .map_err(HttpError::html)?;
+            match redirect {
+                Some((url, state)) => crate::continue_or_redirect::continue_or_redirect(
+                    &append_state(&url, state.as_deref()),
+                    app_name.as_deref(),
+                    lang,
+                ),
+                None => crate::handlers::admin::render_signed_out_page(&app, lang)
+                    .await
+                    .into_response(),
+            }
+        }
+        // Unreachable: with `agreed = true`, `decide_logout` returns
+        // `EndAndGo` whenever a session is live and `NothingToEnd`
+        // otherwise -- never `Ask`. Handled anyway, the same as
+        // `NothingToEnd` with no return address, because a `match`
+        // over this enum must stay exhaustive as it grows.
+        LogoutOutcome::Ask { .. } => crate::handlers::admin::render_signed_out_page(&app, lang)
+            .await
+            .into_response(),
+        LogoutOutcome::NothingToEnd { redirect, app_name } => match redirect {
+            Some((url, state)) => crate::continue_or_redirect::continue_or_redirect(
+                &append_state(&url, state.as_deref()),
+                app_name.as_deref(),
+                lang,
+            ),
+            None => crate::handlers::admin::render_signed_out_page(&app, lang)
+                .await
+                .into_response(),
+        },
+    };
+
+    if clear
+        && let Ok(v) = axum::http::HeaderValue::from_str(
+            &crate::handlers::clear_session_cookie(app.config.server.cookie_secure).to_string(),
+        )
+    {
+        resp.headers_mut().insert(header::SET_COOKIE, v);
+    }
+    resp.headers_mut().insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-store"),
+    );
     Ok(resp)
 }
 

@@ -476,47 +476,117 @@ pub async fn logout(db: &Database, id: SessionId) -> CoreResult<()> {
     Ok(())
 }
 
-/// End a user's RP-facing session. Revokes the named session and **all**
+/// End a user's RP-facing session. Revokes **every** session and **all**
 /// outstanding refresh tokens for that user. Used by RP-initiated logout
 /// where we want a clean slate, not just one expired cookie.
 ///
-/// Cycle I stage 2, U19: the session revocation is now the sealed
+/// Cycle I stage 2, U19: the session revocation is the sealed
 /// `auth.sessions.revoked` command, `trigger = rp_initiated_logout`. The
 /// refresh-token revocation stays as it was — a separate write, outside
 /// this row's scope (stage plan, cycle-i-conversion-stage-plan), still
 /// run after the session revoke commits, exactly as before this stage.
 ///
-/// Stage 2b: the caller is the only one who knows whether `user_id` was
-/// established by a validated session or by `id_token_hint` alone, so it
-/// passes `identified_by` and this calls the matching U19 entry function.
-pub async fn logout_user(
-    db: &Database,
-    clock: &SharedClock,
-    user_id: UserId,
-    identified_by: sui_id_store::commands::SessionsIdentifiedBy,
-) -> CoreResult<()> {
-    match identified_by {
-        sui_id_store::commands::SessionsIdentifiedBy::Session => {
-            sui_id_store::commands::revoke_all_sessions_for_user_as_user(
-                db,
-                user_id,
-                sui_id_store::commands::SessionsRevokeTrigger::RpInitiatedLogout,
-                clock.now(),
-            )
-            .await?;
-        }
-        sui_id_store::commands::SessionsIdentifiedBy::IdTokenHint => {
-            sui_id_store::commands::revoke_all_sessions_for_user_unattributed(
-                db,
-                user_id,
-                sui_id_store::commands::SessionsRevokeTrigger::RpInitiatedLogout,
-                clock.now(),
-            )
-            .await?;
-        }
-    }
+/// The sign-out design: a caller only ever reaches this with `user_id`
+/// established by a validated browser session (RFC 097 stage 4 §1 — an
+/// `id_token_hint` alone, with no session, now only ever asks or does
+/// nothing), so the actor is always proven.
+pub async fn logout_user(db: &Database, clock: &SharedClock, user_id: UserId) -> CoreResult<()> {
+    sui_id_store::commands::revoke_all_sessions_for_user_as_user(
+        db,
+        user_id,
+        sui_id_store::commands::SessionsRevokeTrigger::RpInitiatedLogout,
+        clock.now(),
+    )
+    .await?;
     sui_id_store::repos::refresh_tokens::revoke_all_for_user(db, user_id).await?;
     Ok(())
+}
+
+/// Which app, if any, an `/oauth2/logout` request can be attributed to,
+/// and whether that attribution carries cryptographic proof — a verified
+/// `id_token_hint` whose `aud` names it — rather than only a bare,
+/// caller-supplied `client_id`.
+///
+/// RFC 095 rules 8/9: a bare `client_id` establishes nothing for a
+/// self-registered (`Dynamic`) client, so it is honoured only for an
+/// admin-added one; a `Dynamic` client is only ever returned here with
+/// `identity_proven = true`. `token_aud` must already be `None` unless
+/// the caller has established the token is trustworthy for this request
+/// (RFC 097 stage 4 §1: not forged, and not naming a different app than
+/// an explicitly supplied `client_id` disagrees with).
+pub async fn resolve_logout_app_identity(
+    db: &Database,
+    token_aud: Option<&str>,
+    explicit_client_id: Option<&str>,
+) -> Option<(sui_id_store::models::ClientRow, bool)> {
+    if let Some(aud) = token_aud
+        && let Ok(cid) = aud.parse()
+        && let Ok(client) = sui_id_store::repos::clients::get(db, cid).await
+        && !client.is_disabled
+        && !client.is_deleted
+    {
+        return Some((client, true));
+    }
+    if let Some(cid_str) = explicit_client_id
+        && let Ok(cid) = cid_str.parse()
+        && let Ok(client) = sui_id_store::repos::clients::get(db, cid).await
+        && !client.is_disabled
+        && !client.is_deleted
+        && client.registered_via == sui_id_store::models::RegistrationSource::Admin
+    {
+        return Some((client, false));
+    }
+    None
+}
+
+/// Resolve the registered post-logout return address for `client`,
+/// given the `uri` an RP-initiated logout request asked for. `client`
+/// must already be vetted (not disabled or deleted) by the caller —
+/// [`resolve_logout_app_identity`] does this before a client row ever
+/// reaches here.
+///
+/// RFC 095 rules 8/9: a self-registered (`Dynamic`) client has no
+/// fallback to `redirect_uris`, and matching its own
+/// `post_logout_redirect_uris` requires `identity_proven` (a verified
+/// `id_token_hint`, never a bare `client_id`). An admin-added client
+/// may be named by `client_id` alone and keeps the fallback to
+/// `redirect_uris` when it has registered no logout URIs of its own
+/// (deprecated; logged).
+pub fn resolve_post_logout_uri(
+    client: &sui_id_store::models::ClientRow,
+    uri: &str,
+    identity_proven: bool,
+) -> Option<String> {
+    match client.registered_via {
+        sui_id_store::models::RegistrationSource::Dynamic => {
+            if !identity_proven {
+                return None;
+            }
+            client
+                .post_logout_redirect_uris
+                .iter()
+                .any(|u| u == uri)
+                .then(|| uri.to_owned())
+        }
+        sui_id_store::models::RegistrationSource::Admin => {
+            if !client.post_logout_redirect_uris.is_empty() {
+                client
+                    .post_logout_redirect_uris
+                    .iter()
+                    .any(|u| u == uri)
+                    .then(|| uri.to_owned())
+            } else if client.redirect_uris.iter().any(|u| u == uri) {
+                tracing::warn!(
+                    client_id = %client.id,
+                    "logout: falling back to redirect_uris for post_logout_redirect_uri \
+                     match (deprecated; register post_logout_redirect_uris on the client)"
+                );
+                Some(uri.to_owned())
+            } else {
+                None
+            }
+        }
+    }
 }
 
 #[cfg(test)]

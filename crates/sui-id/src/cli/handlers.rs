@@ -1710,7 +1710,19 @@ pub(crate) async fn serve_dev(dev: DevArgs) -> Result<()> {
     );
     let hibp_client: std::sync::Arc<dyn sui_id_core::hibp::HibpClient> =
         std::sync::Arc::new(sui_id_core::hibp::HttpHibpClient::new());
-    let caches = std::sync::Arc::new(sui_id_core::cache::Caches::new());
+    // `startup.rs`'s own pattern: the seed above has already written the
+    // admin, users, and clients this cache must see -- `Caches::new()`
+    // starts empty and is never rebuilt from the DB, so `jwks` holds no
+    // signing key to verify an `id_token_hint` against, and sign-out
+    // falls back to the weaker, cookie-only path with no app proof at
+    // all.
+    let caches = match sui_id_core::cache::Caches::build(&db).await {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!(error = %e, "dev-mode cache build failed; using empty caches");
+            std::sync::Arc::new(sui_id_core::cache::Caches::new())
+        }
+    };
     let mut state = crate::AppState::new(db, cfg, setup_token, mailer, hibp_client, caches);
     state.is_dev_mode = true;
 

@@ -185,10 +185,23 @@ async fn logout_uses_post_logout_redirect_uris_when_registered() {
     .await
     .expect("create");
     let client_id = created.row.id.to_string();
+    let client_secret = created
+        .generated_secret
+        .clone()
+        .expect("confidential secret");
+    let id_token = id_token_for(
+        &state,
+        &session,
+        &client_id,
+        &client_secret,
+        "https://rp.test/cb",
+    )
+    .await;
 
     // Logout with the dedicated post-logout URI: should redirect.
     let url = format!(
-        "/oauth2/logout?client_id={client_id}&post_logout_redirect_uri=https%3A%2F%2Frp.test%2Fgoodbye"
+        "/oauth2/logout?id_token_hint={}&post_logout_redirect_uri=https%3A%2F%2Frp.test%2Fgoodbye",
+        utf8_encode(&id_token)
     );
     let router = build_router(state.clone());
     let req = Request::builder()
@@ -208,6 +221,9 @@ async fn logout_uses_post_logout_redirect_uris_when_registered() {
 
     // Conversely: a redirect_uri that is *not* in post_logout list
     // must NOT be accepted at logout when post_logout list is non-empty.
+    // No session now (the first logout above ended it); a bare
+    // `client_id`, with no token, resolves nothing to return to either
+    // way (RFC 097 stage 4 §1).
     let url2 = format!(
         "/oauth2/logout?client_id={client_id}&post_logout_redirect_uri=https%3A%2F%2Frp.test%2Fcb"
     );
@@ -264,8 +280,21 @@ async fn logout_falls_back_to_redirect_uris_when_post_logout_list_empty() {
     .await
     .expect("create");
     let client_id = created.row.id.to_string();
+    let client_secret = created
+        .generated_secret
+        .clone()
+        .expect("confidential secret");
+    let id_token = id_token_for(
+        &state,
+        &session,
+        &client_id,
+        &client_secret,
+        "https://rp.test/cb",
+    )
+    .await;
     let url = format!(
-        "/oauth2/logout?client_id={client_id}&post_logout_redirect_uri=https%3A%2F%2Frp.test%2Fcb"
+        "/oauth2/logout?id_token_hint={}&post_logout_redirect_uri=https%3A%2F%2Frp.test%2Fcb",
+        utf8_encode(&id_token)
     );
     let router = build_router(state.clone());
     let req = Request::builder()
