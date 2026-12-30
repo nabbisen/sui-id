@@ -133,7 +133,10 @@ pub async fn append(db: &Database, row: &AuditLogRow) -> StoreResult<()> {
                 [],
                 |r| r.get(0),
             )
-            .unwrap_or_default();
+            .map_err(|source| StoreError::AuditChainReadFailed {
+                context: "this event was not recorded",
+                source,
+            })?;
         let hash = compute_hash(&prev_hash, &row);
         tx.execute(
             "INSERT INTO audit_log(at, actor, action, target, result, note, prev_hash, hash) \
@@ -290,7 +293,10 @@ pub fn append_within_tx(tx: &rusqlite::Transaction<'_>, row: &AuditLogRow) -> St
             [],
             |r| r.get(0),
         )
-        .unwrap_or_default();
+        .map_err(|source| StoreError::AuditChainReadFailed {
+            context: "the change was not made",
+            source,
+        })?;
     let hash = compute_hash(&prev_hash, row);
     tx.execute(
         "INSERT INTO audit_log(at, actor, action, target, result, note, prev_hash, hash)          VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",

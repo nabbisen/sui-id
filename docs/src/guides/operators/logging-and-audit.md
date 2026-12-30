@@ -212,3 +212,14 @@ A burst of these with the same cause (for example a constraint error from the
 audit log, or a full disk) is the outage. Check the audit chain first: the
 console's audit log shows its state. Ordinary wrong passwords are *not* logged at error level, so these
 lines are a reliable signal.
+
+Two messages mean that sui-id could not read the audit log it already has:
+
+- `could not read the last audit record, so the change was not made`: nothing was
+  changed.
+- `could not read the last audit record, so this event was not recorded`: what the
+  event is about did happen. Only its record is missing.
+
+The database file is probably damaged. Stop sui-id, and keep a copy of the file as
+it is, with the `-wal` and `-shm` files beside it. Then
+[restore the last good backup](backup-restore.md).
