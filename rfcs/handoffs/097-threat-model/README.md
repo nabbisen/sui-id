@@ -14,7 +14,7 @@ inventory) is **dispatched 2026-11-25** as `0.94.0` P6:
 `contracts/threat-model.toml` (12 boundaries, one `analysed`); the gate is **G24**
 (`scripts/check-threat-model.py`).
 
-**Whose turn it is:** the implementation role's: [stage 3, two fixes](0.102.0-stage-3-two-fixes-2026-12-29.md), of `0.102.0`. [Part 5, the last three worksheets](0.102.0-m5-stage-2-part-5-the-last-three-2026-12-29.md) (stage 2) was accepted 2026-12-30 after one fix round, with small corrections that open stage 3 ([review](0.102.0-m5-stage-2-part-5-fix-round-review-2026-12-30.md)). The [conformance follow-up](0.100.0-mail-and-password-conformance-follow-up-2026-12-14.md) landed 2026-12-15 (`140d5274`),
+**Whose turn it is:** the implementation role's: stage 4 of `0.102.0`, which begins with the corrections in [stage 3's review](0.102.0-stage-3-review-2026-12-30.md). [Stage 3](0.102.0-stage-3-two-fixes-2026-12-29.md) was accepted 2026-12-30. [Part 5, the last three worksheets](0.102.0-m5-stage-2-part-5-the-last-three-2026-12-29.md) (stage 2) was accepted 2026-12-30 after one fix round, with small corrections that open stage 3 ([review](0.102.0-m5-stage-2-part-5-fix-round-review-2026-12-30.md)). The [conformance follow-up](0.100.0-mail-and-password-conformance-follow-up-2026-12-14.md) landed 2026-12-15 (`140d5274`),
 after one fix round ([review](0.100.0-conformance-follow-up-fix-round-review-2026-12-15.md)). The [mail and password conformance fixes](0.100.0-mail-and-password-conformance-2026-12-14.md) landed 2026-12-14
 (`d8eb0227`), after one fix round ([review](0.100.0-mail-and-password-conformance-fix-round-review-2026-12-14.md)).
 

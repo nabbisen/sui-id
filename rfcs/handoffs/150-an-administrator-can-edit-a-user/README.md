@@ -7,7 +7,7 @@ exception decided 2026-11-15. **It is built in cycle R** (`0.97.0`, since 2026-1
 R2 and R5 of [the plan](../149-the-console-follows-the-operator/cycle-q-and-0.95.0-2026-11-26.md)
 (§3), after cycle Q's split, authorized 2026-11-26.
 
-**In work, `0.102.0`:** [the language lists](0.102.0-stage-3-language-lists-2026-12-30.md), dispatched 2026-12-30.
+**In work, `0.102.0`:** [the language lists](0.102.0-stage-3-language-lists-2026-12-30.md), accepted 2026-12-30 with [stage 3](../097-threat-model/0.102.0-stage-3-review-2026-12-30.md), on the stage's branch.
 
 ## What exists
 
