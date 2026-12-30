@@ -47,6 +47,7 @@ pub fn global_metrics() -> Option<&'static metrics::Metrics> {
 
 pub mod commands;
 pub mod db;
+pub mod dev_mode_marker;
 pub mod errors;
 pub mod federation_policy;
 pub mod master_key_check;

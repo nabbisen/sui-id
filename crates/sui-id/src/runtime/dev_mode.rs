@@ -404,24 +404,52 @@ pub fn confirm_external_bind(bind: &str) -> Result<()> {
 /// (creating it if it does not exist). Both paths use a freshly
 /// generated `MasterKey` — dev mode does not persist a key file
 /// because the data is meant to be ephemeral; a `--dev-db PATH`
-/// across restarts would re-seed under a *new* master key,
-/// which would not decrypt any prior ciphertext, so the previous
-/// file (if any) is wiped on reopen by truncation.
-pub fn open_dev_db(path: Option<&Path>) -> Result<Database> {
+/// across restarts would re-seed under a *new* master key, which
+/// would not decrypt any prior ciphertext, so the previous file is
+/// wiped on reopen by truncation.
+///
+/// RFC 097 stage 3 fix 1: that truncation used to run on *any*
+/// pre-existing file at `PATH`, with no check at all -- `sui-id dev
+/// --db ~/notes.txt` deleted `notes.txt`. The rule now is "dev
+/// deletes only what dev made": every file `dev` creates is stamped
+/// with a mark in `sui_meta` right after it opens, before anything
+/// is seeded, and a later run at the same path only removes the
+/// file (and its `-wal`/`-shm` siblings) if that mark is present. An
+/// empty file is accepted without the check (there is nothing in it
+/// to protect). Anything else is left exactly as it is, and `dev`
+/// exits before seeding or listening.
+pub async fn open_dev_db(path: Option<&Path>) -> Result<Database> {
     let key = MasterKey::generate();
     match path {
         None => Database::open_in_memory(key).context("opening in-memory dev database"),
         Some(p) => {
-            // Truncate any previous file so we don't try to decrypt
-            // ciphertext under the new master key. Dev-mode writes
-            // ephemeral data; if the operator wants persistence
-            // across restarts, they should still expect a clean
-            // re-seed each time.
             if p.exists() {
-                std::fs::remove_file(p)
-                    .with_context(|| format!("removing stale {}", p.display()))?;
+                let is_empty = std::fs::metadata(p)
+                    .with_context(|| format!("reading metadata of {}", p.display()))?
+                    .len()
+                    == 0;
+                if !is_empty && !sui_id_store::dev_mode_marker::path_has_dev_mode_mark(p) {
+                    bail!(
+                        "{} already exists and was not made by `sui-id dev`, so it was left as \
+                         it is. Choose another path, or delete the file yourself.",
+                        p.display()
+                    );
+                }
+                for suffix in ["", "-wal", "-shm"] {
+                    let mut sidecar = p.as_os_str().to_owned();
+                    sidecar.push(suffix);
+                    let sidecar = Path::new(&sidecar);
+                    if sidecar.exists() {
+                        std::fs::remove_file(sidecar)
+                            .with_context(|| format!("removing stale {}", sidecar.display()))?;
+                    }
+                }
             }
-            Database::open(p, key).context("opening pinned dev database")
+            let db = Database::open(p, key).context("opening pinned dev database")?;
+            sui_id_store::dev_mode_marker::mark_dev_mode_made(&db)
+                .await
+                .context("marking the dev database as made by `sui-id dev`")?;
+            Ok(db)
         }
     }
 }
