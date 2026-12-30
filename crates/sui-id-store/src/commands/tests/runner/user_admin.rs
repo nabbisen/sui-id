@@ -648,19 +648,20 @@ async fn u05_promoting_a_user_is_never_blocked_by_the_last_admin_guard() {
 
 /// The property `u05_last_admin_guard_blocks_demotion_and_makes_no_
 /// change` does not cover: that test demotes the *only* admin, which
-/// the HTTP handler's pre-transaction `count_admins` check already
-/// catches on its own — it never exercises the guard's actual reason
-/// for existing inside the transaction, the race between two
-/// concurrent demotions that both observe "2 admins left" before
-/// either commits. Reviewer finding, 2026-09-08 (`.git-exclude/
-/// reviewed/094-wave-a-user-admin-u01-u05-2026-09-08.md` §2):
-/// mutating away the guard's `if` block still failed the
+/// the HTTP handler's pre-transaction `another_admin_can_sign_in`
+/// check already catches on its own — it never exercises the guard's
+/// actual reason for existing inside the transaction, the race between
+/// two concurrent demotions that both observe "another admin can
+/// still sign in" before either commits. Reviewer finding, 2026-09-08
+/// (`.git-exclude/reviewed/094-wave-a-user-admin-u01-u05-2026-09-08.md`
+/// §2): mutating away the guard's `if` block still failed the
 /// single-admin test, so that test could not distinguish "the guard
 /// works" from "the guard is needed." Measured directly (temporary
 /// probe, since reverted) before writing this: two admins, two
 /// concurrent demotions, `successes=1 admins_remaining=1` — the race
-/// really is closed by `count_admins_within_tx`/`get_role_within_tx`
-/// reading from the same transaction that performs the demotion.
+/// really is closed by
+/// `another_admin_can_sign_in_within_tx`/`get_role_within_tx` reading
+/// from the same transaction that performs the demotion.
 /// Same shape as `concurrent_class_a_commands_maintain_one_unbroken_
 /// chain` above: real `tokio::spawn` concurrency through the real
 /// `class_a` path, not an argument about mutex serialization.
@@ -727,9 +728,19 @@ async fn u05_concurrent_demotions_of_the_last_two_admins_leave_exactly_one() {
          role check (its actor no longer `Admin`, if its own demotion is \
          what won) -- not a silent success"
     );
+    let admin_count: i64 = db
+        .with_conn(|c| {
+            c.query_row(
+                "SELECT COUNT(*) FROM users WHERE role = 'admin' AND is_deleted = 0",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(Into::into)
+        })
+        .await
+        .expect("count");
     assert_eq!(
-        repos::users::count_admins(&db).await.expect("count"),
-        1,
+        admin_count, 1,
         "the last admin must never be reachable via a race the pre-check missed"
     );
 }
@@ -1451,4 +1462,62 @@ async fn u41_injected_failure_before_append_rolls_back_the_release() {
         Ok(repos::users::UsernameState::Free)
     ));
     record_rollback_coverage("U41");
+}
+
+/// Fault: put a default back (e.g. `.unwrap_or(false)`). RFC 071 stage
+/// 5 fix 2's safeguard must propagate a `users`-table read failure as
+/// `Err`, never silently answer `false` (which, at its one caller in
+/// `role_change_authorized`, would show the "you are the only
+/// administrator who can sign in" sentence for a reason that was
+/// actually a database failure).
+#[tokio::test]
+async fn another_admin_can_sign_in_propagates_a_users_read_failure() {
+    let db = fresh_db();
+    let admin = an_admin(&db).await;
+
+    db.with_conn(|c| Ok(c.execute_batch("ALTER TABLE users RENAME TO users_gone")?))
+        .await
+        .expect("break users table");
+
+    let err = repos::users::another_admin_can_sign_in(&db, admin)
+        .await
+        .expect_err("an unreadable users table must surface as Err, not a default");
+    assert!(matches!(err, StoreError::Db(_)), "{err:?}");
+}
+
+/// Fault: remove `u.is_disabled = 0` from `require_live_session_
+/// within_tx`. Isolates that clause from `revoked_at` -- the normal
+/// disable path (`disable_user`) always revokes the target's sessions
+/// in the same transaction, so a race between two commands that both
+/// disable each other is closed by `revoked_at` alone regardless of
+/// this clause (confirmed directly: not a property this test
+/// exercises). `is_disabled` earns its own place for a session that
+/// stays live (not revoked) while its owner is disabled by some other
+/// path -- the test-support `set_disabled` is exactly that shape, the
+/// same one `sui-id-core`'s federated-MFA tests and this crate's own
+/// federation tests already use.
+#[tokio::test]
+async fn require_live_session_within_tx_refuses_a_disabled_actor_even_with_a_live_session() {
+    let db = fresh_db();
+    let mut admin = a_user();
+    admin.role = crate::models::Role::Admin;
+    admin.is_admin = true;
+    repos::users::create(&db, &admin)
+        .await
+        .expect("create admin");
+    let t = Utc::now();
+    let session = a_session_for_stepped_up_at(&db, admin.id, t).await;
+    give_second_factor(&db, admin.id, session, t).await;
+
+    repos::users::set_disabled(&db, admin.id, true)
+        .await
+        .expect("disable, without touching the session");
+
+    let err = db
+        .with_conn(move |c| {
+            repos::sessions::require_live_session_within_tx(c, session, admin.id, t)
+        })
+        .await
+        .expect_err("a disabled actor's still-live session must not count as live");
+    assert!(matches!(err, StoreError::NotFound), "{err:?}");
 }

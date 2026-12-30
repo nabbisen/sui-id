@@ -1097,7 +1097,7 @@ pub static STRINGS_EN: Strings = Strings {
     user_detail_role_section: "Access role",
     user_detail_role_change: "Change role",
     user_detail_role_saved: "Role updated.",
-    user_detail_role_last_admin: "Cannot demote the last admin.",
+    user_detail_role_last_admin: "This is the only administrator who can sign in, so the role cannot be changed. Make somebody else an administrator first, or enable one who is disabled.",
     user_detail_identity_section: "Identity",
     user_detail_display_name_label: "Display name",
     user_detail_language_label: "Language",

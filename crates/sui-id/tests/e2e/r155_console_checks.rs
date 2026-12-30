@@ -179,8 +179,9 @@ async fn console_factor_required_redirects_to_me_security_overview() {
 /// after-the-fact view (`ConsoleRoleRequired`, 403, the same response a
 /// user-role account gets at the console door today); sometimes the
 /// loser's transaction is still mid-flight when the winner's commits
-/// first, and the last-admin invariant it was relying on (count_admins,
-/// read before either write lands) is now stale, so the command itself
+/// first, and the last-admin invariant it was relying on
+/// (`another_admin_can_sign_in`, read before either write lands) is now
+/// stale, so the command itself
 /// refuses with `Conflict` (409) rather than ever reaching the role
 /// check. The store test's own match arm already tolerates
 /// `Conflict | ConsoleRoleRequired` for exactly this reason.
@@ -189,7 +190,8 @@ async fn console_factor_required_redirects_to_me_security_overview() {
 /// reproduced locally at a 1-in-300 rate): a third legitimate outcome,
 /// `400 Bad Request`. `role_change_authorized`'s own last-admin
 /// safeguard runs *before* the step-up gate and the command's
-/// transaction, as a plain, uncommitted `count_admins()` read -- not
+/// transaction, as a plain, uncommitted `another_admin_can_sign_in()`
+/// read -- not
 /// inside `class_a_body` at all. If the winner's self-demotion commits
 /// first, the loser's own pre-check now reads only one remaining admin
 /// and correctly refuses *its* target as "the last admin", via
@@ -335,11 +337,20 @@ async fn console_role_required_matches_the_consoles_own_forbidden_response() {
         "the DB-demoted account must be the HTTP winner, not just a 303"
     );
 
+    let admin_count: i64 = state
+        .db
+        .with_conn(|c| {
+            c.query_row(
+                "SELECT COUNT(*) FROM users WHERE role = 'admin' AND is_deleted = 0",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(Into::into)
+        })
+        .await
+        .expect("count");
     assert_eq!(
-        sui_id_store::repos::users::count_admins(&state.db)
-            .await
-            .expect("count"),
-        1,
+        admin_count, 1,
         "the last admin must never be reachable via this race either"
     );
 }
