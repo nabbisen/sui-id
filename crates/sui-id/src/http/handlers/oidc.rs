@@ -131,6 +131,7 @@ pub async fn authorize(
     headers: HeaderMap,
 ) -> Result<Response, HttpError> {
     let axum::extract::State(app) = state_ext;
+    let jar = axum_extra::extract::cookie::CookieJar::from_headers(&headers);
 
     // ── Phase 1: validate client + redirect_uri BEFORE any login redirect.
     // Showing the error here avoids asking the user to authenticate only to
@@ -440,7 +441,7 @@ pub async fn authorize(
             let user = sui_id_store::repos::users::get(&app.db, session_user)
                 .await
                 .map_err(|e| HttpError::html(CoreError::from(e)))?;
-            let account_name = user.display_name.clone().unwrap_or(user.username.clone());
+            let account_name = user.username.clone();
             let secure = app.config.server.cookie_secure;
             let cookie_value = crate::select_account_state::seal_cookie(
                 app.db.key(),
@@ -448,7 +449,7 @@ pub async fn authorize(
                 now.timestamp(),
                 &select_req,
             );
-            let csrf_tok = crate::csrf::new_token();
+            let csrf_tok = crate::csrf::ensure_token(&jar);
             let html = sui_id_web::render_select_account(
                 sui_id_web::pages::SelectAccountData {
                     account_name,
@@ -539,7 +540,7 @@ pub async fn authorize(
         );
 
         let scopes: Vec<String> = scope.split_whitespace().map(|s| s.to_string()).collect();
-        let csrf_tok = crate::csrf::new_token();
+        let csrf_tok = crate::csrf::ensure_token(&jar);
         let consent_html = render_consent(
             ConsentData {
                 client_name: client_for_consent.name.clone(),
@@ -1149,10 +1150,14 @@ enum LogoutOutcome {
         app_name: Option<String>,
     },
     /// No session to end. Go, if a registered address resolved,
-    /// otherwise the ordinary "you are signed out" page.
+    /// otherwise the ordinary "you are signed out" page. `revoke_for`
+    /// names a person whose refresh tokens must still be revoked, even
+    /// with no session: a trustworthy `id_token_hint` is proof enough
+    /// on its own (fix round 1).
     NothingToEnd {
         redirect: Option<(String, Option<String>)>,
         app_name: Option<String>,
+        revoke_for: Option<sui_id_shared::ids::UserId>,
     },
 }
 
@@ -1167,19 +1172,28 @@ enum LogoutOutcome {
 /// agrees"), so it ends the session the browser's cookie names even
 /// without a matching token. `GET` never agrees on the caller's behalf
 /// and always passes `false`.
+///
+/// Returns `Err` only for a genuine failure to read the session or the
+/// account (fix round 1, item 5): "no such session, or no longer
+/// valid" (`CoreError::Unauthenticated`) is the ordinary *nothing to
+/// end* case below, but any other error -- a database that cannot be
+/// read -- must reach the caller as the ordinary error page, never as
+/// "you are signed out", since nothing was actually confirmed ended.
 async fn decide_logout(
     app: &crate::state::AppState,
     jar: &axum_extra::extract::cookie::CookieJar,
     params: &LogoutParams,
     agreed: bool,
-) -> LogoutOutcome {
+) -> Result<LogoutOutcome, CoreError> {
     let session = match jar
         .get(crate::handlers::SESSION_COOKIE)
         .and_then(|c| c.value().parse::<sui_id_shared::ids::SessionId>().ok())
     {
-        Some(sid) => sui_id_core::session::resolve(&app.db, &app.clock, sid)
-            .await
-            .ok(),
+        Some(sid) => match sui_id_core::session::resolve(&app.db, &app.clock, sid).await {
+            Ok(uid) => Some(uid),
+            Err(CoreError::Unauthenticated) => None,
+            Err(other) => return Err(other),
+        },
         None => None,
     };
 
@@ -1203,18 +1217,32 @@ async fn decide_logout(
     let token_trustworthy = claims
         .as_ref()
         .is_some_and(|c| params.client_id.as_deref().is_none_or(|cid| cid == c.aud));
+    if let Some(c) = &claims
+        && !token_trustworthy
+    {
+        tracing::warn!(
+            client_id = %c.aud,
+            "logout: refused -- the id_token_hint names a different app than client_id"
+        );
+    }
     let token_aud = if token_trustworthy {
         claims.as_ref().map(|c| c.aud.as_str())
     } else {
         None
     };
+    // Fix round 1, item 1: a token was sent but is not trustworthy
+    // (forged, or disagreeing with `client_id`) -- that is no app at
+    // all, never a fallback to the bare `client_id` the caller also
+    // sent. `client_id` alone counts only when no token was sent.
+    let explicit_client_id = if params.id_token_hint.is_none() {
+        params.client_id.as_deref()
+    } else {
+        None
+    };
 
-    let identity = sui_id_core::session::resolve_logout_app_identity(
-        &app.db,
-        token_aud,
-        params.client_id.as_deref(),
-    )
-    .await;
+    let identity =
+        sui_id_core::session::resolve_logout_app_identity(&app.db, token_aud, explicit_client_id)
+            .await;
     let app_name = identity.as_ref().map(|(c, _)| c.name.clone());
     let redirect = match &identity {
         Some((client, identity_proven)) => match params.post_logout_redirect_uri.as_deref() {
@@ -1243,24 +1271,38 @@ async fn decide_logout(
         let same_person =
             token_trustworthy && claims.as_ref().is_some_and(|c| c.sub == uid.to_string());
         if agreed || same_person {
-            return LogoutOutcome::EndAndGo {
+            return Ok(LogoutOutcome::EndAndGo {
                 user_id: uid,
                 redirect,
                 app_name,
-            };
+            });
         }
         let account_name = sui_id_store::repos::users::get(&app.db, uid)
             .await
-            .ok()
-            .map(|u| u.display_name.unwrap_or(u.username))
-            .unwrap_or_default();
-        return LogoutOutcome::Ask {
+            .map_err(CoreError::from)?
+            .username;
+        return Ok(LogoutOutcome::Ask {
             account_name,
             app_name,
-        };
+        });
     }
 
-    LogoutOutcome::NothingToEnd { redirect, app_name }
+    // Fix round 1, item 6: no browser session to end, but a
+    // trustworthy token still names a real person -- their refresh
+    // tokens are revoked all the same, even with nothing to clear.
+    let revoke_for = if token_trustworthy {
+        claims
+            .as_ref()
+            .and_then(|c| c.sub.parse::<sui_id_shared::ids::UserId>().ok())
+    } else {
+        None
+    };
+
+    Ok(LogoutOutcome::NothingToEnd {
+        redirect,
+        app_name,
+        revoke_for,
+    })
 }
 
 /// `state`, percent-encoded and appended to `url`'s query string, same
@@ -1289,7 +1331,9 @@ pub async fn logout(
 ) -> Result<Response, HttpError> {
     let axum::extract::State(app) = state_ext;
     let had_session_cookie = jar.get(crate::handlers::SESSION_COOKIE).is_some();
-    let outcome = decide_logout(&app, &jar, &params, false).await;
+    let outcome = decide_logout(&app, &jar, &params, false)
+        .await
+        .map_err(HttpError::html)?;
     // The session cookie is cleared only when the session was ended
     // just now, or was presented but was no longer valid -- never when
     // it is still live (`Ask`) or when none was ever presented.
@@ -1315,15 +1359,26 @@ pub async fn logout(
         LogoutOutcome::Ask {
             account_name,
             app_name,
-        } => render_logout_ask_page(&app, lang, account_name, app_name, &params),
-        LogoutOutcome::NothingToEnd { redirect, .. } => match redirect {
-            Some((url, state)) => {
-                Redirect::to(&append_state(&url, state.as_deref())).into_response()
+        } => render_logout_ask_page(&app, &jar, lang, account_name, app_name, &params),
+        LogoutOutcome::NothingToEnd {
+            redirect,
+            revoke_for,
+            ..
+        } => {
+            if let Some(uid) = revoke_for {
+                sui_id_core::session::revoke_refresh_tokens_only(&app.db, uid)
+                    .await
+                    .map_err(HttpError::html)?;
             }
-            None => crate::handlers::admin::render_signed_out_page(&app, lang)
-                .await
-                .into_response(),
-        },
+            match redirect {
+                Some((url, state)) => {
+                    Redirect::to(&append_state(&url, state.as_deref())).into_response()
+                }
+                None => crate::handlers::admin::render_signed_out_page(&app, lang)
+                    .await
+                    .into_response(),
+            }
+        }
     };
 
     if clear
@@ -1345,12 +1400,13 @@ pub async fn logout(
 /// the button to echo back.
 fn render_logout_ask_page(
     app: &crate::state::AppState,
+    jar: &axum_extra::extract::cookie::CookieJar,
     lang: sui_id_i18n::Locale,
     account_name: String,
     app_name: Option<String>,
     params: &LogoutParams,
 ) -> Response {
-    let csrf_tok = crate::csrf::new_token();
+    let csrf_tok = crate::csrf::ensure_token(jar);
     let body = sui_id_web::render_logout_confirm(
         sui_id_web::LogoutConfirmData {
             account_name,
@@ -1410,7 +1466,9 @@ pub async fn logout_confirm(
         client_id: form.client_id,
     };
     let had_session_cookie = jar.get(crate::handlers::SESSION_COOKIE).is_some();
-    let outcome = decide_logout(&app, &jar, &params, true).await;
+    let outcome = decide_logout(&app, &jar, &params, true)
+        .await
+        .map_err(HttpError::html)?;
     let clear = matches!(&outcome, LogoutOutcome::EndAndGo { .. })
         || (had_session_cookie && matches!(&outcome, LogoutOutcome::NothingToEnd { .. }));
 
@@ -1442,16 +1500,27 @@ pub async fn logout_confirm(
         LogoutOutcome::Ask { .. } => crate::handlers::admin::render_signed_out_page(&app, lang)
             .await
             .into_response(),
-        LogoutOutcome::NothingToEnd { redirect, app_name } => match redirect {
-            Some((url, state)) => crate::continue_or_redirect::continue_or_redirect(
-                &append_state(&url, state.as_deref()),
-                app_name.as_deref(),
-                lang,
-            ),
-            None => crate::handlers::admin::render_signed_out_page(&app, lang)
-                .await
-                .into_response(),
-        },
+        LogoutOutcome::NothingToEnd {
+            redirect,
+            app_name,
+            revoke_for,
+        } => {
+            if let Some(uid) = revoke_for {
+                sui_id_core::session::revoke_refresh_tokens_only(&app.db, uid)
+                    .await
+                    .map_err(HttpError::html)?;
+            }
+            match redirect {
+                Some((url, state)) => crate::continue_or_redirect::continue_or_redirect(
+                    &append_state(&url, state.as_deref()),
+                    app_name.as_deref(),
+                    lang,
+                ),
+                None => crate::handlers::admin::render_signed_out_page(&app, lang)
+                    .await
+                    .into_response(),
+            }
+        }
     };
 
     if clear

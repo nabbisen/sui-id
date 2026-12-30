@@ -304,7 +304,10 @@ async fn c1_select_account_page_shows_both_forms_and_the_switch_sentence() {
         "{}",
         screen.body
     );
-    assert!(screen.body.contains("Alice"), "{}", screen.body);
+    // Fix round 1, item 4: the username, not the display name — the
+    // account menu shows the username, so the display name would be
+    // new information shown nowhere else.
+    assert!(screen.body.contains("alice"), "{}", screen.body);
     // The switch sentence must name the account being signed out, not a
     // generic warning — the one correctness property item 2 states.
     assert!(screen.body.contains("sui-id"), "{}", screen.body);

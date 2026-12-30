@@ -170,8 +170,9 @@ pub async fn revoke(db: &Database, id: &RefreshTokenId) -> StoreResult<()> {
     .await
 }
 
-/// The only production caller is `sui_id_core::session::logout_user`
-/// (RFC 006 `token_revoked`, reason `logout`).
+/// Production callers: `sui_id_core::session::logout_user` (ends a
+/// session too) and `sui_id_core::session::revoke_refresh_tokens_only`
+/// (no session to end) (RFC 006 `token_revoked`, reason `logout`).
 pub async fn revoke_all_for_user(db: &Database, user_id: UserId) -> StoreResult<usize> {
     let n = db
         .with_conn(move |conn| {

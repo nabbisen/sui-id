@@ -1713,9 +1713,8 @@ pub(crate) async fn serve_dev(dev: DevArgs) -> Result<()> {
     // `startup.rs`'s own pattern: the seed above has already written the
     // admin, users, and clients this cache must see -- `Caches::new()`
     // starts empty and is never rebuilt from the DB, so `jwks` holds no
-    // signing key to verify an `id_token_hint` against, and sign-out
-    // falls back to the weaker, cookie-only path with no app proof at
-    // all.
+    // signing key, and an app's `id_token_hint` at sign-out can never be
+    // checked.
     let caches = match sui_id_core::cache::Caches::build(&db).await {
         Ok(c) => c,
         Err(e) => {
