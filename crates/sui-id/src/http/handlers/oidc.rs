@@ -17,7 +17,7 @@ use sui_id_core::authorize::{
     RefreshExchangeRequest,
 };
 use sui_id_core::discovery::Discovery;
-use sui_id_core::errors::{CoreError, ProtocolError};
+use sui_id_core::errors::{CoreError, CoreResult, ProtocolError};
 use sui_id_core::jwks;
 use sui_id_shared::RawRefreshToken;
 use sui_id_shared::ids::ClientId;
@@ -263,7 +263,9 @@ pub async fn authorize(
     // Read once (two reads can disagree), and kept at full precision: a
     // sign-in earlier in the same second as this request is earlier.
     let now = app.clock.now();
-    let session = resolve_session(&app, &headers).await;
+    let session = resolve_session(&app, &headers)
+        .await
+        .map_err(HttpError::html)?;
     let reauth_request_now = crate::reauth_state::ReauthRequest {
         client_id: q.client_id.clone(),
         redirect_uri: q.redirect_uri.clone(),
@@ -363,6 +365,12 @@ pub async fn authorize(
                 }
             }
         };
+    // Stage 5 fix 1: going to an app is use. `prompt=none` is the
+    // exception -- the app sent it on its own, with nobody there, and
+    // must not be able to keep a session alive by polling silently.
+    if !prompt_values.contains(&"none") {
+        let _ = sui_id_core::session::touch_last_used(&app.db, &app.clock, session_id).await;
+    }
     if let Some(claims) = &hint_claims
         && claims.sub.parse::<sui_id_shared::ids::UserId>().ok() != Some(session_user)
     {
@@ -644,38 +652,49 @@ fn send_to_login_as(
     Redirect::to(&format!("/admin/login?next={encoded}&reauth=1")).into_response()
 }
 
+/// Stage 5 fix 1: `sui_id_core::session::resolve_row` is the one place
+/// that decides whether a session is good -- idle-timeout included --
+/// so this no longer reads the `sessions` table itself. `Ok(None)`
+/// means nobody is signed in (no cookie, a cookie that is not an ID,
+/// or `CoreError::Unauthenticated`); any other `Err` is a genuine
+/// failure to read the session, which the caller must show as the
+/// ordinary error page, never as "nobody is signed in".
 async fn resolve_session(
     app: &crate::AppState,
     headers: &HeaderMap,
-) -> Option<(
-    sui_id_shared::ids::SessionId,
-    sui_id_shared::ids::UserId,
-    Vec<sui_id_shared::AuthMethod>,
-    chrono::DateTime<chrono::Utc>,
-    sui_id_store::models::SignInTimeSource,
-)> {
+) -> CoreResult<
+    Option<(
+        sui_id_shared::ids::SessionId,
+        sui_id_shared::ids::UserId,
+        Vec<sui_id_shared::AuthMethod>,
+        chrono::DateTime<chrono::Utc>,
+        sui_id_store::models::SignInTimeSource,
+    )>,
+> {
     use axum_extra::extract::cookie::CookieJar;
     use sui_id_shared::ids::SessionId;
     let jar = CookieJar::from_headers(headers);
-    let raw = jar
-        .get(crate::handlers::SESSION_COOKIE)?
-        .value()
-        .to_string();
-    let id = SessionId::from_str(&raw).ok()?;
-    // Resolve hits the database both for validity (expiry / revocation)
-    // and to fetch the recorded auth_methods. Cheaper to do it once
-    // here than to call resolve and then re-fetch the row.
-    let session = sui_id_store::repos::sessions::get(&app.db, id).await.ok()?;
-    if session.revoked_at.is_some() || session.expires_at < app.clock.now() {
-        return None;
-    }
-    Some((
+    let Some(raw) = jar
+        .get(crate::handlers::SESSION_COOKIE)
+        .map(|c| c.value().to_string())
+    else {
+        return Ok(None);
+    };
+    let Ok(id) = SessionId::from_str(&raw) else {
+        return Ok(None);
+    };
+    let session = match sui_id_core::session::resolve_row(&app.db, &app.clock, id).await {
+        Ok(row) => row,
+        Err(CoreError::Unauthenticated) => return Ok(None),
+        Err(other) => return Err(other),
+    };
+    Ok(Some((
         session.id,
         session.user_id,
         session.auth_methods,
         session.authenticated_at,
         session.authenticated_by,
-    ))
+    )))
 }
 
 /// Build an RFC 6749 §4.1.2.1 error redirect response.

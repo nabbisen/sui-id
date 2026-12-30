@@ -364,6 +364,16 @@ pub async fn login_with_mfa(
 
 /// Resolve a session id to its user, if the session is still active.
 ///
+/// The one place that decides whether a session is good (stage 5 fix
+/// 1): every caller that needs to know goes through this or
+/// [`resolve_row`], never through a second, divergent reading of the
+/// `sessions` table.
+pub async fn resolve(db: &Database, clock: &SharedClock, id: SessionId) -> CoreResult<UserId> {
+    resolve_row(db, clock, id).await.map(|row| row.user_id)
+}
+
+/// Resolve a session id to its row, if the session is still active.
+///
 /// A session whose user is disabled or deleted is not active: it is
 /// refused as `Unauthenticated`, from the same read as the session row.
 ///
@@ -380,7 +390,11 @@ pub async fn login_with_mfa(
 /// treated as "as old as `created_at`" — the conservative choice
 /// that aligns pre-migration sessions with the same idle policy
 /// as new ones.
-pub async fn resolve(db: &Database, clock: &SharedClock, id: SessionId) -> CoreResult<UserId> {
+pub async fn resolve_row(
+    db: &Database,
+    clock: &SharedClock,
+    id: SessionId,
+) -> CoreResult<sui_id_store::models::SessionRow> {
     // The user's active state comes from the same statement as the session,
     // so a disabled or deleted user's session is refused without a second
     // round trip.
@@ -414,7 +428,7 @@ pub async fn resolve(db: &Database, clock: &SharedClock, id: SessionId) -> CoreR
             }
         }
     }
-    Ok(row.user_id)
+    Ok(row)
 }
 
 /// Update `sessions.last_used_at` to `now`, throttled.
