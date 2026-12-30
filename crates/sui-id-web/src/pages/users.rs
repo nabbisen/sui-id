@@ -523,9 +523,21 @@ pub fn render_user_detail(
                         let is_local = data.is_local;
                         let current_display_name = display.clone();
                         let cur_lang = data.preferred_lang.clone().unwrap_or_default();
-                        let cur_lang2 = cur_lang.clone();
-                        let cur_lang3 = cur_lang.clone();
-                        let cur_lang4 = cur_lang.clone();
+                        let no_preference_checked = cur_lang.is_empty();
+                        let language_radios: Vec<_> = language_choices(&cur_lang)
+                            .into_iter()
+                            .map(|(value, label)| {
+                                let checked_against = value.clone();
+                                let cur_lang = cur_lang.clone();
+                                view! {
+                                    <label class="row row-gap2-center">
+                                        <input type="radio" name="language" value=value.clone()
+                                               checked=move || cur_lang == checked_against/>
+                                        {label}
+                                    </label>
+                                }
+                            })
+                            .collect();
                         view! {
                             <form method="post"
                                   action=format!("/admin/users/{}/identity", uid_for_identity)
@@ -547,24 +559,10 @@ pub fn render_user_detail(
                                 <div class="stack gap-2">
                                     <label class="row row-gap2-center">
                                         <input type="radio" name="language" value=""
-                                               checked=move || cur_lang.is_empty()/>
+                                               checked=no_preference_checked/>
                                         {t.user_detail_language_no_preference}
                                     </label>
-                                    <label class="row row-gap2-center">
-                                        <input type="radio" name="language" value="ja"
-                                               checked=move || cur_lang2 == "ja"/>
-                                        {t.locale_native_ja}
-                                    </label>
-                                    <label class="row row-gap2-center">
-                                        <input type="radio" name="language" value="en"
-                                               checked=move || cur_lang3 == "en"/>
-                                        {t.locale_native_en}
-                                    </label>
-                                    <label class="row row-gap2-center">
-                                        <input type="radio" name="language" value="zh-Hans"
-                                               checked=move || cur_lang4 == "zh-Hans"/>
-                                        {t.locale_native_zh_hans}
-                                    </label>
+                                    {language_radios}
                                 </div>
                                 <button type="submit">{t.button_save}</button>
                             </form>
@@ -575,12 +573,13 @@ pub fn render_user_detail(
                         } else {
                             display.clone().into_any()
                         };
-                        let language_value = match data.preferred_lang.as_deref() {
-                            Some("ja") => t.locale_native_ja.into_any(),
-                            Some("en") => t.locale_native_en.into_any(),
-                            Some("zh-Hans") => t.locale_native_zh_hans.into_any(),
-                            _ => t.user_detail_language_no_preference.into_any(),
-                        };
+                        let language_value = data
+                            .preferred_lang
+                            .as_deref()
+                            .filter(|s| !s.is_empty())
+                            .and_then(sui_id_i18n::Locale::parse)
+                            .map(|l| l.native_name().into_any())
+                            .unwrap_or_else(|| t.user_detail_language_no_preference.into_any());
                         view! {
                             <div class="table-wrap">
                                 <table>

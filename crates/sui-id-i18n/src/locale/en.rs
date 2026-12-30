@@ -32,9 +32,6 @@ pub static STRINGS_EN: Strings = Strings {
     muted_none: "(none)",
 
     // Language native names (RFC 051) — identical across all locales.
-    locale_native_ja: "日本語",
-    locale_native_en: "English",
-    locale_native_zh_hans: "中文（简体）",
     locale_native_zh_hant: "中文（繁體）",
 
     // Lifetime formatting (RFC 051)
