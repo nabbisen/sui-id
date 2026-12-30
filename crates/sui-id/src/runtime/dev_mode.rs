@@ -424,14 +424,21 @@ pub async fn open_dev_db(path: Option<&Path>) -> Result<Database> {
         None => Database::open_in_memory(key).context("opening in-memory dev database"),
         Some(p) => {
             if p.exists() {
-                let is_empty = std::fs::metadata(p)
-                    .with_context(|| format!("reading metadata of {}", p.display()))?
-                    .len()
-                    == 0;
-                if !is_empty && !sui_id_store::dev_mode_marker::path_has_dev_mode_mark(p) {
+                let metadata = std::fs::metadata(p)
+                    .with_context(|| format!("reading metadata of {}", p.display()))?;
+                // Only a regular file is ever opened to check for the
+                // mark: opening a named pipe (or any other special
+                // file) blocks on a peer that will never arrive, and
+                // "empty" is a length of 0 that a pipe or a device
+                // also reports without holding any data.
+                let is_regular_file = metadata.file_type().is_file();
+                let is_empty_regular_file = is_regular_file && metadata.len() == 0;
+                let has_mark =
+                    is_regular_file && sui_id_store::dev_mode_marker::path_has_dev_mode_mark(p);
+                if !is_empty_regular_file && !has_mark {
                     bail!(
-                        "{} already exists and was not made by `sui-id dev`, so it was left as \
-                         it is. Choose another path, or delete the file yourself.",
+                        "{} already exists and has no mark that `sui-id dev` made it, so it \
+                         was left as it is. Choose another path, or delete the file yourself.",
                         p.display()
                     );
                 }

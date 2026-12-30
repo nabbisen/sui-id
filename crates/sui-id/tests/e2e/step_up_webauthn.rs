@@ -202,7 +202,7 @@ async fn step_up_webauthn_start_for_user_without_passkey_returns_bad_request() {
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
 }
 
-// ── RFC 097 stage 2 held fix round, §3's own row: "step-up, WebAuthn
+// ── RFC 097 stage 2, fix round 1, §3's own row: "step-up, WebAuthn
 //    kind" with `cookie_secure = true` ─────────────────────────────────
 
 /// No success-path test for WebAuthn step-up exists elsewhere in this

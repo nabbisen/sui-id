@@ -480,7 +480,7 @@ async fn auditor_no_destination_via_federated_provider_with_totp_lands_on_the_co
     assert_lands_on(&resp, "/admin", "auditor, federated provider with TOTP");
 }
 
-// ── RFC 097 stage 2 held fix round, §3's own row: "a passkey" still
+// ── RFC 097 stage 2, fix round 1, §3's own row: "a passkey" still
 //    works with `cookie_secure = true` ─────────────────────────────────
 
 /// [`password_login_direct`]/[`register_passkey`]/[`login_to_pending`]/

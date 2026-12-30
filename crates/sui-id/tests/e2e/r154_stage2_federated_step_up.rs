@@ -1452,7 +1452,7 @@ async fn d5_a_federated_console_account_is_refused_then_admitted_once_it_holds_a
     );
 }
 
-// ── RFC 097 stage 2 held fix round, §3's own row: the walk still works
+// ── RFC 097 stage 2, fix round 1, §3's own row: the walk still works
 //    with `cookie_secure = true` ───────────────────────────────────────
 
 /// [`post_me`]/[`get_me`]/[`start_step_up`]/[`callback_as`] above all

@@ -306,7 +306,8 @@ async fn dev_mode_pinned_db_refuses_a_foreign_file_unchanged() {
         .map(|_| ())
         .expect_err("a plain file dev never made must be refused");
     assert!(
-        err.to_string().contains("was not made by `sui-id dev`"),
+        err.to_string()
+            .contains("has no mark that `sui-id dev` made it"),
         "expected the refusal's own text, got: {err}"
     );
     let after = std::fs::read(&text_path).expect("read after");
@@ -327,13 +328,72 @@ async fn dev_mode_pinned_db_refuses_a_foreign_file_unchanged() {
         .map(|_| ())
         .expect_err("a database dev never marked must be refused");
     assert!(
-        err.to_string().contains("was not made by `sui-id dev`"),
+        err.to_string()
+            .contains("has no mark that `sui-id dev` made it"),
         "expected the refusal's own text, got: {err}"
     );
     let after = std::fs::read(&db_path).expect("read after");
     assert_eq!(
         before, after,
         "a refused database must be left byte for byte unchanged"
+    );
+}
+
+/// Review correction: "empty" was a length of 0, which a named pipe
+/// also reports without holding any data -- a pipe at `PATH` would
+/// have been deleted and replaced by a database. The check must also
+/// require a regular file, and (found while writing this test) the
+/// mark check itself must never run on a non-regular file either:
+/// `path_has_dev_mode_mark` opens `path` through a real connection,
+/// and opening a FIFO with no peer blocks. The `tokio::time::timeout`
+/// below does not actually bound that: the open happens inside a
+/// synchronous call that never yields, so the runtime's own timer
+/// never gets polled until it returns -- which, for a FIFO, is never.
+/// Measured directly: planting the fault this test guards against
+/// hung the process; an external `timeout` was needed to kill it,
+/// confirmed once, not kept as part of this test. The real protection
+/// is `open_dev_db` never calling the mark check on a non-regular
+/// file at all.
+/// Mutation: remove the regular-file condition on `has_mark` (not on
+/// `is_empty_regular_file` -- that one alone cannot reach the mark
+/// check for a pipe either way).
+#[tokio::test]
+async fn dev_mode_pinned_db_refuses_an_empty_named_pipe_unchanged() {
+    use std::os::unix::fs::FileTypeExt;
+    use sui_id::dev_mode::open_dev_db;
+
+    let dir = tempfile::tempdir().expect("tmpdir");
+    let pipe_path = dir.path().join("dev.sqlite");
+    let status = std::process::Command::new("mkfifo")
+        .arg(&pipe_path)
+        .status()
+        .expect("run mkfifo");
+    assert!(status.success(), "mkfifo failed");
+    assert_eq!(
+        std::fs::metadata(&pipe_path).expect("stat the pipe").len(),
+        0,
+        "a fresh named pipe reports length 0, same as an empty regular file"
+    );
+
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        open_dev_db(Some(&pipe_path)),
+    )
+    .await
+    .expect("open_dev_db must not block trying to open the pipe itself")
+    .map(|_| ());
+    let err = result.expect_err("a named pipe must be refused, not treated as empty");
+    assert!(
+        err.to_string()
+            .contains("has no mark that `sui-id dev` made it"),
+        "expected the refusal's own text, got: {err}"
+    );
+    assert!(
+        std::fs::symlink_metadata(&pipe_path)
+            .expect("stat the pipe after")
+            .file_type()
+            .is_fifo(),
+        "the pipe must still be a pipe -- not deleted and replaced"
     );
 }
 
@@ -369,7 +429,7 @@ fn dev_db_cli_refuses_a_foreign_file_before_listening() {
         "a foreign --db file must refuse, not start: stdout={stdout} stderr={stderr}"
     );
     assert!(
-        stderr.contains("was not made by `sui-id dev`"),
+        stderr.contains("has no mark that `sui-id dev` made it"),
         "expected the refusal's own text in stderr, got: {stderr}"
     );
     assert!(
@@ -446,7 +506,7 @@ fn dev_db_cli_reopens_its_own_file_after_being_killed() {
     let mut second_stderr = second.0.stderr.take().expect("piped stderr");
     let stderr_text = wait_for_seed_summary(&mut second_stderr);
     assert!(
-        !stderr_text.contains("was not made by `sui-id dev`"),
+        !stderr_text.contains("has no mark that `sui-id dev` made it"),
         "a second start on dev's own (killed) file must not refuse: {stderr_text}"
     );
 }

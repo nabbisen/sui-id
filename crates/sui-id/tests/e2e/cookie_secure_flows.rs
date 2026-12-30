@@ -1,4 +1,4 @@
-//! RFC 097 stage 2 held fix round, §3's own row: each flow of the
+//! RFC 097 stage 2, fix round 1, §3's own row: each flow of the
 //! original dispatch's §4 still works end to end with `cookie_secure =
 //! true`, driven through [`cookie_secure_browser_shim`] so these tests
 //! read almost exactly like their plain-`cookie_secure`-off originals

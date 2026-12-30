@@ -35,8 +35,8 @@
 //! deployment), this layer does nothing: `__Host-` requires `Secure`,
 //! which is meaningless to promise over plain HTTP.
 //!
-//! Applied once in [`crate::router`], just inside `cross_site_post` and
-//! just outside `error_locale`, so every reader of the incoming cookies
+//! Applied once in [`crate::router`], outermost of the three --
+//! outside both `cross_site_post` and `error_locale` -- so every reader of the incoming cookies
 //! -- `error_locale`'s own copy included -- and every handler, down to
 //! the two places in `/oauth2/logout` that parse the `Cookie` header
 //! and build a `Set-Cookie` string by hand rather than through

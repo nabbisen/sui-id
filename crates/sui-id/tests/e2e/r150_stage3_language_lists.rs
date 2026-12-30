@@ -298,6 +298,110 @@ async fn admin_changing_only_the_display_name_preserves_the_rendered_checked_lan
     );
 }
 
+/// Review correction: the test above only covered a stored
+/// `zh-Hans` -- the legacy tag `zh` round-trips through
+/// `language_choices` unnormalized too, so it needs its own proof on
+/// the admin page, not just on the account page. Mutation: send
+/// `tag()` (the parsed, canonical form) instead of the stored value
+/// in `language_choices`.
+#[tokio::test]
+async fn admin_changing_only_the_display_name_preserves_a_stored_legacy_zh_tag() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let admin_id = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin")
+        .id;
+    let target = make_target(&state, admin_id).await;
+    sui_id_store::repos::users::set_preferred_lang(
+        &state.db,
+        target,
+        Some("zh"),
+        chrono::Utc::now(),
+    )
+    .await
+    .expect("preset target");
+    let csrf = fetch_csrf(&state, &session).await;
+
+    let admin_html = get_body(&state, &session, &format!("/admin/users/{target}")).await;
+    let rendered_language =
+        checked_radio_value(&admin_html, "language").expect("a checked language radio");
+    assert_eq!(rendered_language, "zh");
+
+    let before = audit_row_count(&state).await;
+    let resp = post_identity(
+        &state,
+        &session,
+        &csrf,
+        target,
+        Some("Annie"),
+        &rendered_language,
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::SEE_OTHER, "expected a redirect");
+
+    let row = sui_id_store::repos::users::get(&state.db, target)
+        .await
+        .expect("get");
+    assert_eq!(row.display_name, Some("Annie".into()));
+    assert_eq!(
+        row.preferred_lang.as_deref(),
+        Some("zh"),
+        "the stored legacy tag must survive, unnormalized"
+    );
+    assert_eq!(
+        audit_row_count(&state).await,
+        before + 1,
+        "exactly one command (display name) ran -- no language-change record"
+    );
+}
+
+/// Review correction: an auditor's read-only view of a user's page
+/// must show the *parsed* locale's native name for a stored legacy
+/// `zh` tag, not fall through to "no preference" -- the bug the
+/// language-lists dispatch itself named as already fixed, but never
+/// tested. Mutation: match on the literal `"zh-Hans"` string in place
+/// of `Locale::parse`, so a stored `zh` (not `zh-Hans` exactly) no
+/// longer matches.
+#[tokio::test]
+async fn auditor_sees_the_parsed_native_name_for_a_stored_legacy_zh_tag() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let admin_id = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("admin")
+        .id;
+    let target = make_target(&state, admin_id).await;
+    sui_id_store::repos::users::set_preferred_lang(
+        &state.db,
+        target,
+        Some("zh"),
+        chrono::Utc::now(),
+    )
+    .await
+    .expect("preset target");
+    state
+        .db
+        .with_conn(move |c| {
+            Ok(c.execute(
+                "UPDATE users SET role = 'auditor' WHERE id = ?1",
+                [admin_id.to_string()],
+            )?)
+        })
+        .await
+        .expect("demote to auditor");
+
+    let admin_html = get_body(&state, &session, &format!("/admin/users/{target}")).await;
+    assert!(
+        admin_html.contains("中文（简体）"),
+        "an auditor must see the parsed native name for a stored zh tag"
+    );
+    assert!(
+        !admin_html.contains("No preference set"),
+        "a stored zh tag must not read as no preference"
+    );
+}
+
 /// Fault table item 4: a stored legacy `zh` tag round-trips through
 /// both pages unnormalized -- resubmitting the account page's own
 /// rendered value must not rewrite it to `zh-Hans`. Mutation: send

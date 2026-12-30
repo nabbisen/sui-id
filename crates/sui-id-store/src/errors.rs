@@ -85,7 +85,7 @@ pub enum StoreError {
     /// `Class A` command's own state change is refused along with it
     /// (`append_within_tx`), or only the one Class-B event goes
     /// unrecorded (`append`, fire-and-forget).
-    #[error("could not read the last audit record, so {context}")]
+    #[error("could not read the last audit record, so {context}: {source}")]
     AuditChainReadFailed {
         context: &'static str,
         #[source]
