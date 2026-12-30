@@ -672,5 +672,5 @@ mod session_limit_tests;
 mod tests_federated_login;
 
 #[cfg(test)]
-#[path = "session/logout_identity_tests.rs"]
-mod logout_identity_tests;
+#[path = "session/tests_logout_identity.rs"]
+mod tests_logout_identity;
