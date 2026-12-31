@@ -1,6 +1,6 @@
 //! Page renderers for the "dashboard" screen domain (RFC 065).
 
-use super::audit::{audit_row_view, audit_table_head};
+use super::audit::outcome_view_for;
 use super::common::*;
 use crate::layout::{Chrome, NavItem, Shell};
 use leptos::prelude::*;
@@ -211,6 +211,65 @@ fn render_sparkline(
                   stroke-width="1" />
             {bars}
         </svg>
+    }
+}
+
+/// The name when there is one, otherwise the identifier as recorded in
+/// a `<span class="code cell-id-inline">`, otherwise nothing — the
+/// recent-events card's own fallback for an actor or a target cell
+/// (last-stage fix round 1 item 1; RFC 104 D5/D8's identifier-over-
+/// nothing rule still holds, the audit log page's own "-" placeholder
+/// does not).
+fn dashboard_card_identity_cell(name: Option<String>, id: Option<String>) -> impl IntoView {
+    match (name, id) {
+        (Some(n), _) => Some(view! { <div>{n}</div> }.into_any()),
+        (None, Some(i)) => Some(view! { <span class="code cell-id-inline">{i}</span> }.into_any()),
+        (None, None) => None,
+    }
+}
+
+/// The recent-events card's own row: when, action (label, then code),
+/// actor, target, outcome — as before the D5/D8 fix made it reuse the
+/// audit log's own [`super::audit::audit_row_view`]. No note, no copy
+/// button: the card is read at a glance, and the audit log, one link
+/// away, has the rest (last-stage fix round 1 item 1).
+fn dashboard_event_row(
+    t: &'static sui_id_i18n::Strings,
+    e: sui_id_shared::api::AuditLogEntryDto,
+) -> impl IntoView {
+    let label = t.audit_event_label(&e.action);
+    let outcome_view = outcome_view_for(t, &e.action, &e.result);
+    let actor_cell = dashboard_card_identity_cell(e.actor_name, e.actor.map(|a| a.to_string()));
+    let target_cell = dashboard_card_identity_cell(e.target_name, e.target);
+    view! {
+        <tr>
+            <td class="audit-mini__time">
+                <time>{e.at.format("%m/%d %H:%M").to_string()}</time>
+            </td>
+            <td>
+                {label.map(|l| view! { <div>{l}</div> })}
+                <code class="audit-action">{e.action}</code>
+            </td>
+            <td class="muted">{actor_cell}</td>
+            <td class="muted">{target_cell}</td>
+            <td>{outcome_view}</td>
+        </tr>
+    }
+}
+
+/// The header for [`dashboard_event_row`]'s table: when, action, actor,
+/// target, outcome — in that order (last-stage fix round 1 item 1).
+fn dashboard_event_head(t: &'static sui_id_i18n::Strings) -> impl IntoView {
+    view! {
+        <thead>
+            <tr>
+                <th>{t.audit_col_when}</th>
+                <th>{t.audit_col_action}</th>
+                <th>{t.audit_col_actor}</th>
+                <th>{t.audit_col_target}</th>
+                <th>{t.audit_col_outcome}</th>
+            </tr>
+        </thead>
     }
 }
 
@@ -431,22 +490,21 @@ pub fn render_dashboard(
                     } else {
                         // RFC 149 Q5 §1: an excerpt says it is one.
                         let caption = (t.dashboard_recent_events_caption)(recent_important.len());
-                        // RFC 104 D5/D8 item 2: the same row the audit log
-                        // itself renders, identifier and all (`audit_row_view`,
-                        // shared with the user detail page's own mini table) —
-                        // rather than this card's own, narrower copy that
-                        // showed nothing at all when a name could not be
-                        // resolved.
+                        // Last-stage fix round 1 item 1: the card's own
+                        // row, not the audit log's (`audit_row_view`) —
+                        // read at a glance, no note, no copy button.
+                        // RFC 104 D5/D8's identifier-over-nothing rule
+                        // still holds (`dashboard_card_identity_cell`).
                         let rows: Vec<_> = recent_important
                             .into_iter()
-                            .map(|r| audit_row_view(t, r))
+                            .map(|r| dashboard_event_row(t, r))
                             .collect();
                         view! {
                             <>
                             <p class="muted mb-2">{caption}</p>
                             <div class="table-wrap">
                                 <table class="audit-mini">
-                                    {audit_table_head(t)}
+                                    {dashboard_event_head(t)}
                                     <tbody>{rows}</tbody>
                                 </table>
                             </div>

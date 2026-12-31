@@ -196,3 +196,66 @@ async fn the_card_shows_the_raw_identifier_when_no_name_resolves() {
         "the unresolvable actor's own identifier must still be visible in its cell: {row}"
     );
 }
+
+/// Last-stage fix round 1 item 1: the card has its own row again, not
+/// the audit log's `audit_row_view` -- Action comes directly after
+/// When, and the row carries neither a note nor a copy button.
+#[tokio::test]
+async fn the_cards_header_puts_action_after_when_and_its_row_has_no_note_or_copy_button() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+    let admin = sui_id_store::repos::users::find_by_username(&state.db, USERNAME)
+        .await
+        .expect("find admin");
+
+    // `user.disable` is a `DASHBOARD_IMPORTANT_PREFIXES` entry; a note
+    // is attached to prove the card drops it (the audit log would not).
+    audit::append(
+        &state.db,
+        &AuditLogRow {
+            at: chrono::Utc::now(),
+            actor: Some(admin.id),
+            action: "user.disable".into(),
+            target: Some(admin.id.to_string()),
+            result: "ok".into(),
+            note: Some("fix_round1_note_marker".into()),
+        },
+    )
+    .await
+    .expect("seed a user.disable row with a note");
+
+    let resp = get(&state, "/admin", &session).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_of(resp).await;
+
+    let table = body
+        .split("<table class=\"audit-mini\">")
+        .nth(1)
+        .expect("the card's own table")
+        .split("</table>")
+        .next()
+        .expect("the card's own table, closed");
+    let head = table.split("<tbody>").next().expect("the card's head");
+
+    let t = sui_id_i18n::Locale::En.strings();
+    let when_at = head.find(t.audit_col_when).expect("a When header");
+    let action_at = head.find(t.audit_col_action).expect("an Action header");
+    let actor_at = head.find(t.audit_col_actor).expect("an Actor header");
+    assert!(
+        when_at < action_at && action_at < actor_at,
+        "Action must come directly after When, before Actor: {head}"
+    );
+
+    let row = table
+        .split("<tr>")
+        .find(|row| row.contains("user.disable"))
+        .expect("the planted row");
+    assert!(
+        !row.contains("fix_round1_note_marker"),
+        "the card's row must not show the note: {row}"
+    );
+    assert!(
+        !row.contains("data-copy"),
+        "the card's row must not have a copy button: {row}"
+    );
+}
