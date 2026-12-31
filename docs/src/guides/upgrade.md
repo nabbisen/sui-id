@@ -144,6 +144,33 @@ is not a sui-id database.
 
 ### v0.102.x
 
+See the [`0.102.0` CHANGELOG
+entry](https://github.com/nabbisen/sui-id/blob/0.102.0/CHANGELOG.md#01020--2026-12-31).
+
+1. **If you run with `cookie_secure = true`:** every cookie sui-id sets now carries the
+   `__Host-` prefix. Everybody signs in once more right after the upgrade; a form left open
+   across the upgrade is not saved, and the sign-in page says so. A reverse proxy that adds a
+   `Domain` attribute to sui-id's cookies, or rewrites their path or name, must stop doing
+   so — with it in place, nobody can sign in. A script or integration that reads one of
+   sui-id's cookies by name needs its new, prefixed name.
+2. **If an application signs people out through `/oauth2/logout`:** it must send the person's
+   browser there, with the ID token. Without the token, the person is asked to confirm. A call
+   from the application's own server, or in a hidden frame, no longer signs anybody out
+   ([Logout](../reference/oidc-api.md#logout)).
+3. **If a page of your own posts to a sui-id form:** link to the page with the form instead. A
+   form that another website sends to sui-id is now refused, with a page that says so. Links to
+   sui-id work as before.
+4. **If you alert or count by the raw `result` value** (not by event name) **for any of these
+   events, check your query:** `auth.login.failure`, `auth.lockout`, `auth.mfa.failure`,
+   `auth.mfa.lockout`, `auth.step_up.failure`, `auth.step_up.session_revoked`, and
+   `auth.refresh.theft_detected` now record `denied` where they recorded `ok`;
+   `settings.pending_change.binding_failed`, `auth.password.reset_throttled`, and a refused
+   `auth.email.change_requested`/`user.email_change_requested`/`auth.email.verification_requested`
+   now record `denied` where they recorded `failure`; `auth.federation.signin.upstream_failure` now
+   records `failure` (it recorded `fail` or `denied`); `audit.chain.verification_failed` now
+   records `failure` (it recorded `error`). A query or alert keyed on the event name alone needs no
+   change.
+
 **What else you may notice:**
 
 - The audit log, the user detail page, and the dashboard's recent-events card now show a
@@ -152,46 +179,28 @@ is not a sui-id database.
 - An audit row's `result` is now always `ok`, `denied`, or `failure` (`token.introspect` keeps
   `active`/`inactive`). The retired spellings `fail` and `error` are no longer written; a row
   recorded under either before this release still reads correctly — nothing is rewritten.
-- **If you alert or count by the raw `result` value** (not by event name) **for any of these
-  events, check your query:** `auth.login.failure`, `auth.lockout`, `auth.mfa.failure`,
-  `auth.mfa.lockout`, `auth.step_up.failure`, `auth.step_up.session_revoked`, and
-  `auth.refresh.theft_detected` now record `denied` where they recorded `ok`;
-  `settings.pending_change.binding_failed`, `auth.password.reset_throttled`, and a refused
-  `auth.email.change_requested`/`user.email_change_requested`/`auth.email.verification_requested`
-  now record `denied` where they recorded `failure`; `auth.federation.signin.upstream_failure` now
-  records `failure` (it recorded `fail` or `denied`); `audit.chain.verification_failed` now
-  records `failure` (it recorded `error`). A query or alert keyed on the event name alone needs no
-  change.
-- `auth.password.changed_self` now carries `hibp=warned` or `hibp=unavailable` when a breach check
-  applied, the same note `auth.password.reset_completed` already carries.
+- `auth.password.changed_self` and `admin.setup.completed` now carry `hibp=warned` or
+  `hibp=unavailable` when a breach check applied, the same note `auth.password.reset_completed`
+  already carries.
 - A session's sign-in method is described in your language everywhere now, not in raw English
   words (`0.101.0` showed `fed` or `password + TOTP` on some pages). A session that signed in
   through a directory (LDAP) password and then added a second factor now also correctly reads as
   a directory sign-in wherever a session's method is described, rather than a plain password one.
 - The audit log offers *Next* and *Previous* only when there are events in that direction. A filter
   that matches nothing now says "No audit events match." instead of "No audit events yet."
-- **If you run with `cookie_secure = true`:** every cookie sui-id sets now carries the
-  `__Host-` prefix. Everybody signs in once more right after the upgrade; a form left open
-  across the upgrade is not saved, and the sign-in page says so. A reverse proxy that adds a
-  `Domain` attribute to sui-id's cookies, or rewrites their path or name, must stop doing
-  so — with it in place, nobody can sign in. A script or integration that reads one of
-  sui-id's cookies by name needs its new, prefixed name.
-- A form that another website sends to sui-id is now refused, with a page that says so. Links to
-  sui-id work as before. If a page of your own posts to a sui-id form, link to the page with the
-  form instead.
+- A refused second sign-in step after an identity provider is now recorded with its account, and
+  listed on that person's own page.
 - **Dev mode only:** `sui-id dev --db PATH` now replaces only a file that `dev` itself made, or an
   empty one. It refuses any other file and leaves it alone. A file that `dev` made in an earlier
   version is refused too, once: delete it yourself, or choose another path.
 - If the audit log cannot be read, a change is refused, with a message that says so. You see this
   only when the database file is damaged
   ([what to do](operators/logging-and-audit.md#when-the-audit-log-cannot-be-written)).
+- A database this version refuses to use now points you at the current `sui-id backup restore`
+  command, not the retired `sui-id restore` form.
 - The language lists on the account page and on a user's page no longer offer Simplified
   Chinese, whose translation has not yet been reviewed by a native speaker. Anyone who chose
   it keeps it.
-- **If an application signs people out through `/oauth2/logout`:** it must send the person's browser
-  there, with the ID token. Without the token, the person is asked to confirm. A call from the
-  application's own server, or in a hidden frame, no longer signs anybody out
-  ([Logout](../reference/oidc-api.md#logout)).
 - **If you use the idle timeout:** it now also holds when somebody goes to an application. After the
   limit they sign in again, and then arrive at the application.
 - The only administrator who can sign in keeps the role. Administrators who are disabled no longer
