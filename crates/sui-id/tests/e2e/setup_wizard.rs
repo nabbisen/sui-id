@@ -70,7 +70,7 @@ async fn setup_admin_form_renders_with_email_and_confirm() {
         .oneshot(
             Request::builder()
                 .method(Method::GET)
-                .uri("/setup/admin")
+                .uri(format!("/setup/admin?token={SETUP_TOKEN}"))
                 .body(Body::empty())
                 .expect("req"),
         )
@@ -86,6 +86,164 @@ async fn setup_admin_form_renders_with_email_and_confirm() {
     assert!(body.contains(r#"name="display_name""#));
     assert!(body.contains(r#"name="password""#));
     assert!(body.contains(r#"name="confirm_password""#));
+}
+
+/// Pre-release repair 1: a missing or wrong token refuses the GET before
+/// the form is ever rendered -- unlike the POST path, which keeps
+/// re-showing the form on a bad token (that case already types
+/// everything else correctly; only the hidden token field is wrong).
+#[tokio::test]
+async fn setup_admin_get_with_a_wrong_token_refuses_with_no_form() {
+    let state = test_app();
+    let resp = build_router(state)
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/setup/admin?token=not-the-real-token")
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("admin GET, wrong token");
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let bytes = read_body(resp.into_body()).await;
+    let body = String::from_utf8_lossy(&bytes);
+    assert!(body.contains(sui_id_i18n::Locale::Ja.strings().setup_invalid_token));
+    assert!(!body.contains("<form"));
+}
+
+/// Same refusal when the query carries no `token` at all.
+#[tokio::test]
+async fn setup_admin_get_with_no_token_refuses_with_no_form() {
+    let state = test_app();
+    let resp = build_router(state)
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/setup/admin")
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("admin GET, no token");
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let bytes = read_body(resp.into_body()).await;
+    let body = String::from_utf8_lossy(&bytes);
+    assert!(body.contains(sui_id_i18n::Locale::Ja.strings().setup_invalid_token));
+    assert!(!body.contains("<form"));
+}
+
+/// End to end, through the pages' own links rather than a hand-built
+/// URI: the printed link (`/setup?token=...`) leads to the welcome page,
+/// a language change keeps the token in every link on the page, the
+/// "begin setup" link carries the token into the admin form, and
+/// submitting it creates the administrator.
+#[tokio::test]
+async fn the_printed_link_leads_to_a_created_admin_even_after_a_language_change() {
+    let state = test_app();
+
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/setup?token={SETUP_TOKEN}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("welcome");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).into_owned();
+    let lang_en_href = format!("/setup?lang=en&token={SETUP_TOKEN}");
+    assert!(
+        body.contains(&format!("/setup?lang=en&amp;token={SETUP_TOKEN}")),
+        "expected the language link to carry the token: {body}"
+    );
+
+    // Follow the language-change link: it's a PRG redirect that sets the
+    // language cookie and sends the token along in the `Location`.
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(&lang_en_href)
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("welcome, after language change");
+    assert!(resp.status().is_redirection(), "got {}", resp.status());
+    let lang_cookie = extract_set_cookie(resp.headers(), "sui_id_lang").expect("lang cookie set");
+    let location = resp
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_owned();
+    assert_eq!(location, format!("/setup?token={SETUP_TOKEN}"));
+
+    // Follow the redirect, carrying the language cookie: the welcome
+    // page now renders in English, with the token still in its links.
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(&location)
+                .header(header::COOKIE, format!("sui_id_lang={lang_cookie}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("welcome, in english");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).into_owned();
+    assert!(
+        body.contains("Welcome to sui-id"),
+        "expected English: {body}"
+    );
+    let admin_href = format!("/setup/admin?token={SETUP_TOKEN}");
+    assert!(
+        body.contains(&format!(r#"href="{admin_href}""#)),
+        "expected the begin-setup link to carry the token: {body}"
+    );
+
+    // Follow the begin-setup link: the form renders (the token is valid).
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(&admin_href)
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("admin GET");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = String::from_utf8_lossy(&read_body(resp.into_body()).await).into_owned();
+    assert!(body.contains(r#"action="/setup/admin""#));
+
+    // Submit the form; the administrator is created.
+    let form = format!(
+        "setup_token={SETUP_TOKEN}\
+         &username={USERNAME}\
+         &email=\
+         &password={PASSWORD}\
+         &confirm_password={PASSWORD}"
+    );
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/setup/admin")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(form))
+                .expect("req"),
+        )
+        .await
+        .expect("admin POST");
+    assert!(resp.status().is_redirection());
+    let row = sui_id_store::repos::users::find_by_username(&state.db, USERNAME).await;
+    assert!(row.is_ok(), "expected the administrator to be created");
 }
 
 #[tokio::test]

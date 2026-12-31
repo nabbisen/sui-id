@@ -1103,6 +1103,9 @@ pub struct Strings {
     /// Japanese in the handler).
     pub settings_email_test_passed: &'static str,
     pub settings_email_test_failed: fn(&str) -> String,
+    /// Fix round 1, item 2: `email_confirm_post`'s own flash used to be
+    /// fixed English regardless of the viewer's language.
+    pub settings_email_saved: &'static str,
     pub dashboard_warn_pending_resets: fn(usize) -> String,
     // ---- RFC 149 §2 / Q3 §2: the first-run path (replaces the old
     // three-item "getting started" checklist) ----
@@ -1878,6 +1881,41 @@ pub struct Strings {
     pub confirm_email_settings_title: &'static str,
     pub confirm_email_settings_impact: &'static str,
     pub confirm_email_settings_button: &'static str,
+    // Fix round 1, item 2: one label per line of the settings list --
+    // built fresh at view time from the pending change's own decrypted,
+    // non-secret fields, never a single summary sentence that can omit
+    // a field someone changed, or a string rendered once at creation
+    // time and carried forward (which could go stale if the viewer's
+    // language differs from the submitter's).
+    pub confirm_email_settings_server_label: &'static str,
+    pub confirm_email_settings_encryption_label: &'static str,
+    pub confirm_email_settings_username_label: &'static str,
+    pub confirm_email_settings_sender_label: &'static str,
+    pub confirm_email_settings_mail_label: &'static str,
+    /// No port number -- the server/port line already states the actual
+    /// port; a fixed number here could name a different one (fix round
+    /// 1, item 2: `mail.old.example:2525 (STARTTLS (587))` named two).
+    pub confirm_email_settings_tls_implicit: &'static str,
+    pub confirm_email_settings_tls_starttls: &'static str,
+    pub confirm_email_settings_no_username: &'static str,
+    pub confirm_email_settings_enabled: &'static str,
+    pub confirm_email_settings_disabled: &'static str,
+    /// Exactly one of these four appears after the settings list --
+    /// chosen by `sui_id_store::models::choose_smtp_password_note`.
+    /// Never the password itself.
+    pub confirm_email_settings_new_password: &'static str,
+    pub confirm_email_settings_keeps_password: &'static str,
+    pub confirm_email_settings_keeps_password_no_send: &'static str,
+    pub confirm_email_settings_no_password: &'static str,
+    /// Fix round 1, item 1: shown on `/admin/settings/email` instead of
+    /// the confirm page, whenever the pending change's id was expired,
+    /// already used, missing, or malformed -- the same sentence for all
+    /// four, so nothing more is disclosed than a plain "it didn't work".
+    /// Fix round 2, item 1: must stay true even when the id was already
+    /// consumed by a successful save -- it does not claim the change was
+    /// never saved, only that this confirmation itself can no longer be
+    /// used, and points at the form below for what is in effect now.
+    pub confirm_email_settings_unusable_notice: &'static str,
     // RFC 091: LoginContext copy
     pub login_title_admin: &'static str,
     pub login_body_admin: &'static str,

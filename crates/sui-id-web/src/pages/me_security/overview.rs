@@ -429,6 +429,7 @@ pub fn render_me_email_change_confirm(
                 impact: Some(impact),
                 impact_count: None,
                 impact_link: None,
+                settings_list: None,
                 badge: None,
                 reversibility_text: None,
                 action_url: "/me/security/email/change".to_string(),

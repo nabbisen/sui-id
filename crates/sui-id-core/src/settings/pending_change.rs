@@ -7,12 +7,16 @@
 //! # Flow
 //!
 //! ```text
-//! POST /admin/settings/email  (includes new password)
+//! POST /admin/settings/email  (host, port, TLS mode, user name, mail
+//!                              on/off, or a typed password changed, or
+//!                              first configuration)
 //!   → pending_change::create(...)    encrypts payload, inserts row, returns id
 //!   → redirect to /admin/settings/email/confirm?pending_change_id={id}
 //!
 //! GET  /admin/settings/email/confirm
-//!   → renders non-secret summary from PendingChange.summary
+//!   → renders a summary built fresh from the decrypted payload, in the
+//!     viewer's own language (`peek_smtp_change_fields`) -- not from
+//!     PendingChange.summary, which is a non-secret audit trace only
 //!
 //! POST /admin/settings/email/confirm  (submits pending_change_id + CSRF)
 //!   → pending_change::apply(...)
@@ -56,17 +60,23 @@ use crate::{
 /// (the handler builds one and passes it in, generically, as `T:
 /// Serialize`) and `apply` (which now decrypts into this concrete type
 /// directly, rather than an open `T: Deserialize`).
+///
+/// Pre-release repair 3: renamed from `SmtpPasswordChangePayload` -- it
+/// carries every staged SMTP setting: host, port, TLS mode, user name,
+/// and a password. The recorded intent string stays
+/// `"smtp_password_update"` (existing audit rows already carry it).
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SmtpPasswordChangePayload {
+pub struct SmtpSettingsChangePayload {
     pub enabled: bool,
     pub host: String,
     pub port: u16,
     pub tls_mode: String,
     pub username: Option<String>,
+    /// `None` keeps the stored password unchanged; `Some` replaces it.
     /// Plaintext. Encrypted by `create` before storage; decrypted by
     /// `apply` immediately before sealing it under `smtp_config`'s own
     /// AAD — never stored, logged, or echoed in either form.
-    pub password: String,
+    pub password: Option<String>,
     pub from_address: String,
     pub from_name: Option<String>,
     pub base_url: String,
@@ -165,6 +175,75 @@ pub async fn create<T: Serialize>(
 /// non-disclosure: unchanged by this stage, deliberately (stage plan §3).
 const EXPIRED_OR_INVALID: &str = "This pending change has expired or is no longer valid.";
 
+/// True for every "this id was unusable" outcome from
+/// [`peek_smtp_change_fields`] or [`apply`] — expired, already consumed
+/// (its row deleted by a prior `apply`), missing, or malformed (the
+/// caller's own `PendingChangeId::from_str` failure also belongs to this
+/// same user-facing case) — but not an unrelated internal failure (an
+/// unrecognised `tls_mode`, a JSON/serialisation error), which callers
+/// must still surface as a generic error. Fix round 1, item 1: lets a
+/// caller answer every one of the "four ways an id can be unusable" with
+/// the same sentence and the same page, instead of a generic error.
+pub fn is_expired_or_invalid(err: &CoreError) -> bool {
+    matches!(err, CoreError::BadRequest(msg) if msg == EXPIRED_OR_INVALID)
+}
+
+/// Peek (read-only) and decrypt a pending SMTP settings change's payload.
+/// Shared by [`apply`] (which goes on to seal a new password and write
+/// `smtp_config`) and [`peek_smtp_change_fields`] (which stops here, for
+/// the confirm page's summary).
+async fn peek_and_decrypt(
+    db: &Database,
+    id: PendingChangeId,
+    now: DateTime<Utc>,
+) -> CoreResult<SmtpSettingsChangePayload> {
+    let peeked = pending_settings_change::peek(db, id, now)
+        .await
+        .map_err(|_| CoreError::BadRequest(EXPIRED_OR_INVALID.into()))?;
+    let plaintext = sui_id_store::crypto::open(db.key(), &peeked.payload_enc, PENDING_CHANGE_AAD)
+        .map_err(|_| CoreError::BadRequest(EXPIRED_OR_INVALID.into()))?;
+    serde_json::from_slice(&plaintext).map_err(|_| {
+        CoreError::Internal // should not happen unless schema changed mid-flight
+    })
+}
+
+/// The non-secret fields of a pending SMTP settings change, for the
+/// confirm page's summary — built fresh, in the viewer's language,
+/// rather than a pre-rendered string stored at creation time. Never
+/// carries the plaintext password; `password_will_change` says only
+/// whether one was typed.
+pub struct SmtpSettingsFields {
+    pub enabled: bool,
+    pub host: String,
+    pub port: u16,
+    pub tls_mode: String,
+    pub username: Option<String>,
+    pub password_will_change: bool,
+    pub from_address: String,
+    pub from_name: Option<String>,
+}
+
+/// Read-only: peek and decrypt a pending SMTP settings change, for
+/// display only. Never mutates the row, never seals anything, and never
+/// returns the plaintext password itself.
+pub async fn peek_smtp_change_fields(
+    db: &Database,
+    id: PendingChangeId,
+    now: DateTime<Utc>,
+) -> CoreResult<SmtpSettingsFields> {
+    let payload = peek_and_decrypt(db, id, now).await?;
+    Ok(SmtpSettingsFields {
+        enabled: payload.enabled,
+        host: payload.host,
+        port: payload.port,
+        tls_mode: payload.tls_mode,
+        username: payload.username,
+        password_will_change: payload.password.is_some(),
+        from_address: payload.from_address,
+        from_name: payload.from_name,
+    })
+}
+
 /// Validate, decrypt, and apply a pending SMTP-password settings change
 /// (RFC 094 M2b stage 2, S08).
 ///
@@ -206,27 +285,23 @@ pub async fn apply(
 ) -> CoreResult<()> {
     let now = clock.now();
 
-    // Step 1: read-only peek.
-    let peeked = pending_settings_change::peek(db, id, now)
-        .await
-        .map_err(|_| CoreError::BadRequest(EXPIRED_OR_INVALID.into()))?;
-
-    // Step 2: decrypt, validate, seal -- outside any transaction.
-    let plaintext = sui_id_store::crypto::open(db.key(), &peeked.payload_enc, PENDING_CHANGE_AAD)
-        .map_err(|_| CoreError::BadRequest(EXPIRED_OR_INVALID.into()))?;
-    let payload: SmtpPasswordChangePayload = serde_json::from_slice(&plaintext).map_err(|_| {
-        CoreError::Internal // should not happen unless schema changed mid-flight
-    })?;
+    // Steps 1-2: read-only peek, decrypt -- outside any transaction.
+    let payload = peek_and_decrypt(db, id, now).await?;
     let tls_mode = sui_id_store::models::SmtpTlsMode::parse(&payload.tls_mode)
         .ok_or_else(|| CoreError::BadRequest(format!("unknown tls_mode: {}", payload.tls_mode)))?;
     let existing = sui_id_store::repos::smtp_config::get(db)
         .await
         .map_err(CoreError::from)?;
-    let password_enc = Some(
-        sui_id_store::repos::smtp_config::seal_password(&payload.password, db.key())
-            .await
-            .map_err(CoreError::from)?,
-    );
+    // `None` keeps the stored password: the same sealed ciphertext,
+    // carried forward unchanged, rather than re-sealing anything.
+    let password_enc = match payload.password {
+        Some(ref pw) => Some(
+            sui_id_store::repos::smtp_config::seal_password(pw, db.key())
+                .await
+                .map_err(CoreError::from)?,
+        ),
+        None => existing.as_ref().and_then(|r| r.password_enc.clone()),
+    };
     let new_smtp_config = sui_id_store::models::SmtpConfigRow {
         enabled: payload.enabled,
         host: payload.host.trim().to_owned(),

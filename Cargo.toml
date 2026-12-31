@@ -87,7 +87,14 @@ rusqlite                    = { version = "0.41", features = ["bundled", "chrono
 # off by default's `default-features = false`) are the only features this
 # needs, and adding them introduces no new crate to the lockfile -- confirmed
 # by `cargo build` leaving every other package line unchanged.
-rustix                      = { version = "1.1.5", default-features = false, features = ["fs", "process", "std"] }
+# `termios`: pre-release repair 2 -- turning terminal echo off while a
+# backup passphrase is typed, the same safe-wrapper reasoning as `fs` above.
+# `pty` is NOT listed here (fix round 1, item 7): that repair's own test
+# opens a real pseudoterminal to check it, rather than approximating one,
+# but the feature itself has no production caller -- `sui-id`'s own
+# `[dev-dependencies]` adds it on top of this base set, so only a test
+# build links it in.
+rustix                      = { version = "1.1.5", default-features = false, features = ["fs", "process", "std", "termios"] }
 
 # RFC 149 Q5 §2: the audit CSV export streams its body page-by-page rather
 # than materialising the whole export in memory. `axum::body::Body::from_stream`

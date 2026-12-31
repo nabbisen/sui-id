@@ -1136,6 +1136,101 @@ pub fn classify_password_min_len_change(old: i64, new: i64) -> SettingChange {
     }
 }
 
+/// Pre-release repair 3: whether a submitted SMTP settings change may be
+/// saved at once, or must be staged through confirmation and a fresh
+/// step-up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SmtpSettingsDecision {
+    Direct,
+    Staged,
+}
+
+/// The fields of a submitted SMTP settings change that matter for
+/// [`classify_smtp_settings_change`]. Borrows from the caller's own
+/// form/payload rather than cloning them just to compare.
+#[derive(Debug, Clone, Copy)]
+pub struct SmtpSettingsSubmission<'a> {
+    pub enabled: bool,
+    pub host: &'a str,
+    pub port: u16,
+    pub tls_mode: SmtpTlsMode,
+    pub username: Option<&'a str>,
+    /// Whether the submitter typed a new password (the empty-field
+    /// convention that means "keep the stored one" has already been
+    /// resolved to `false` by the caller before this is built).
+    pub password_typed: bool,
+}
+
+/// Decide whether `submitted` may overwrite `stored` immediately, or must
+/// be staged (RFC 090's confirmation + a fresh step-up) first.
+///
+/// Staged is the default: a brand new destination (`stored` absent --
+/// nothing is "equal" to a row that does not exist, so first
+/// configuration always stages), a typed password, switching mail off,
+/// or any difference among host/port/TLS mode/user name, all stage. The
+/// only path to `Direct` is the single `if` below; every other outcome,
+/// including one a submitted field this function does not yet compare
+/// would reach, falls through to `Staged`.
+pub fn classify_smtp_settings_change(
+    stored: Option<&SmtpConfigRow>,
+    submitted: &SmtpSettingsSubmission<'_>,
+) -> SmtpSettingsDecision {
+    let Some(stored) = stored else {
+        return SmtpSettingsDecision::Staged;
+    };
+    if !submitted.password_typed
+        && !(stored.enabled && !submitted.enabled)
+        && stored.host.as_str() == submitted.host
+        && stored.port == submitted.port
+        && stored.tls_mode == submitted.tls_mode
+        && stored.username.as_deref() == submitted.username
+    {
+        SmtpSettingsDecision::Direct
+    } else {
+        SmtpSettingsDecision::Staged
+    }
+}
+
+/// Fix round 1, item 3: which of the four password sentences the SMTP
+/// settings confirm page shows. `KeepsPasswordAndSends` must not be
+/// chosen unless the sender will actually use the stored password --
+/// which `mail.rs:278`'s own sign-in call requires a user name for, and
+/// which switching mail off makes moot either way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SmtpPasswordNote {
+    NewPassword,
+    KeepsPasswordAndSends,
+    KeepsPasswordNoSend,
+    NoPassword,
+}
+
+/// Pure decision, one row of the fix round 1 §3 table per branch:
+///
+/// | typed | stored | mail on *and* a user name | sentence |
+/// |---|---|---|---|
+/// | yes | any | any | `NewPassword` |
+/// | no | yes | yes | `KeepsPasswordAndSends` |
+/// | no | yes | no | `KeepsPasswordNoSend` |
+/// | no | no | any | `NoPassword` |
+pub fn choose_smtp_password_note(
+    password_will_change: bool,
+    stored_password_present: bool,
+    mail_enabled: bool,
+    username_present: bool,
+) -> SmtpPasswordNote {
+    if password_will_change {
+        SmtpPasswordNote::NewPassword
+    } else if stored_password_present {
+        if mail_enabled && username_present {
+            SmtpPasswordNote::KeepsPasswordAndSends
+        } else {
+            SmtpPasswordNote::KeepsPasswordNoSend
+        }
+    } else {
+        SmtpPasswordNote::NoPassword
+    }
+}
+
 // ---------- Server settings (v0.23.0) ----------
 
 /// Singleton row in `server_settings`. Holds process-wide settings

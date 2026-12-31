@@ -290,7 +290,7 @@ release.*
 | Event name | Operation | Actor | Target | Note fields | Class |
 |---|---|---|---|---|---|
 | `settings.pending_change.created` | Pending change stored (command `S07`; converted RFC 094 M2b stage 1) | admin user id | pending change id | `intent` (required) | A |
-| `settings.pending_change.applied` | Pending change applied (command `S08`; converted RFC 094 M2b stage 2, Decision A) | admin user id | pending change id | `intent` (required); `step_up` (required) | A |
+| `settings.pending_change.applied` | Pending change applied (command `S08`; converted RFC 094 M2b stage 2, Decision A; `enabled`/`host`/`port`/`tls_mode` added at pre-release repair 3, matching `auth.smtp_config.changed`'s own shape) | admin user id | pending change id | `intent` (required); `step_up` (required); `enabled`, `host`, `port`, `tls_mode` (all required; never the password) | A |
 | `settings.pending_change.cancelled` | Pending change cancelled (command `S09`; converted RFC 094 M2b stage 1) | admin user id | pending change id | — | A |
 | `settings.pending_change.binding_failed` | Binding check failed on apply (command `S08`; Decision B — the row is **not** deleted on this branch) | admin user id | pending change id | `intent` (required); `step_up` (required) | A |
 

@@ -109,6 +109,13 @@ webauthn-rs                 = { workspace = true }
 sha2                        = { workspace = true }
 
 [dev-dependencies]
+# Fix round 1, item 7: `pty` has no production caller -- only
+# `tests/e2e/r_pre_release_repair2_passphrase_echo.rs` opens a real
+# pseudoterminal to check that terminal echo is actually suppressed.
+# Adds the feature on top of the workspace's own base `rustix` set (`fs`,
+# `process`, `std`, `termios`, all still needed in production), so only a
+# test build links it in -- the program itself is not.
+rustix                       = { workspace = true, features = ["pty"] }
 # RFC 143 stage 5 part B: `examples/openssl_probe.rs` exercises the
 # three signature algorithms passkey verification uses (ES256, RS256,
 # EdDSA) through whatever OpenSSL the release workflow's static build

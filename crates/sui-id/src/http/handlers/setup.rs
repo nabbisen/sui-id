@@ -73,7 +73,10 @@ use serde::Deserialize;
 use sui_id_core::errors::CoreError;
 use sui_id_core::{session, setup};
 use sui_id_store::repos::state;
-use sui_id_web::{Flash, FlashKind, render_setup_admin, render_setup_done, render_setup_welcome};
+use sui_id_web::{
+    Flash, FlashKind, render_setup_admin, render_setup_admin_invalid_token, render_setup_done,
+    render_setup_welcome,
+};
 
 // ---------- screen 1 — welcome ----------
 
@@ -177,6 +180,17 @@ pub async fn admin_get(
         .as_ref()
         .map(|t| t.expose_secret().to_owned())
         .unwrap_or_default();
+    // Pre-release repair 1: the same constant-time comparison the POST
+    // handler's `create_initial_admin` uses, checked before the form is
+    // shown at all -- a missing or wrong token means nothing typed into
+    // this form could succeed, so there is no form to fill in.
+    if !setup::setup_token_matches(&app.setup_token, token.trim()) {
+        return Ok((
+            axum::http::StatusCode::BAD_REQUEST,
+            Html(render_setup_admin_invalid_token(lang)),
+        )
+            .into_response());
+    }
     Ok(Html(render_setup_admin(None, lang, &token)).into_response())
 }
 
@@ -327,10 +341,23 @@ pub async fn admin_post(
             let jar = jar.add(cookie);
             Ok((jar, Redirect::to("/setup/done")).into_response())
         }
+        // Fix round 1, item 4: a wrong token here (the server was started
+        // again, minting a new one, while this form sat open) can never
+        // succeed no matter what is resubmitted -- the same refusal the
+        // GET handler already shows before rendering a form at all, not
+        // the form again with an error banner on top of it.
+        Err(e @ CoreError::Forbidden) => {
+            tracing::warn!(error = %e, "setup form rejected");
+            Ok((
+                axum::http::StatusCode::BAD_REQUEST,
+                Html(render_setup_admin_invalid_token(lang)),
+            )
+                .into_response())
+        }
         Err(e) => {
             let flash = Flash {
                 kind: match &e {
-                    CoreError::AlreadyInitialized | CoreError::Forbidden => FlashKind::Error,
+                    CoreError::AlreadyInitialized => FlashKind::Error,
                     _ => FlashKind::Warn,
                 },
                 text: friendly_error_text(&e, lang),

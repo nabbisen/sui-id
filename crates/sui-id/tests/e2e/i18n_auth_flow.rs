@@ -78,7 +78,7 @@ async fn setup_admin_form_renders_in_en() {
         .oneshot(
             Request::builder()
                 .method(Method::GET)
-                .uri("/setup/admin")
+                .uri(format!("/setup/admin?token={SETUP_TOKEN}"))
                 .header(header::ACCEPT_LANGUAGE, "en")
                 .body(Body::empty())
                 .expect("req"),

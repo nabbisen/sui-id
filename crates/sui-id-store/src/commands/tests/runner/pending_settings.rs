@@ -67,9 +67,10 @@ async fn s07_create_inserts_the_row_and_appends_exactly_one_audit_row() {
         .expect("create");
     audited.into_inner();
 
-    let summary = crate::repos::pending_settings_change::get_summary(&db, id, Utc::now())
+    let summary = crate::repos::pending_settings_change::peek(&db, id, Utc::now())
         .await
-        .expect("row exists");
+        .expect("row exists")
+        .summary;
     assert_eq!(summary, "SMTP password: will be updated");
 
     assert_eq!(
@@ -95,7 +96,7 @@ async fn s07_injected_failure_before_append_rolls_back_the_insert() {
     // The row must not exist: not inserted, not left half-committed.
     assert!(
         matches!(
-            crate::repos::pending_settings_change::get_summary(&db, id, Utc::now()).await,
+            crate::repos::pending_settings_change::peek(&db, id, Utc::now()).await,
             Err(StoreError::NotFound)
         ),
         "the pending row must not have been inserted"
@@ -124,7 +125,7 @@ async fn s09_cancel_deletes_the_row_and_appends_exactly_one_audit_row() {
 
     assert!(
         matches!(
-            crate::repos::pending_settings_change::get_summary(&db, id, Utc::now()).await,
+            crate::repos::pending_settings_change::peek(&db, id, Utc::now()).await,
             Err(StoreError::NotFound)
         ),
         "the row must be gone"
@@ -175,9 +176,10 @@ async fn s09_injected_failure_before_append_rolls_back_the_cancel() {
     assert!(result.is_err(), "injected failure must surface as Err");
 
     // The row must still exist: the delete did not survive the rollback.
-    let summary = crate::repos::pending_settings_change::get_summary(&db, id, Utc::now())
+    let summary = crate::repos::pending_settings_change::peek(&db, id, Utc::now())
         .await
-        .expect("the row must not have been deleted");
+        .expect("the row must not have been deleted")
+        .summary;
     assert_eq!(summary, "SMTP password: will be updated");
     assert_eq!(latest_audit_action(&db).await, before_audit);
     record_rollback_coverage("S09");
@@ -235,9 +237,28 @@ async fn s08_apply_writes_smtp_config_and_appends_exactly_one_audit_row() {
         .next()
         .expect("row");
     assert_eq!(event.action, "settings.pending_change.applied");
+    let note = event.note.as_deref().expect("note");
     assert_eq!(
-        crate::registry::note_field(event.note.as_deref().expect("note"), "step_up").as_deref(),
+        crate::registry::note_field(note, "step_up").as_deref(),
         Some("fresh:totp:7")
+    );
+    // Pre-release repair 3: the applied note names the server exactly,
+    // matching `auth.smtp_config.changed`'s own shape.
+    assert_eq!(
+        crate::registry::note_field(note, "host").as_deref(),
+        Some(new_config.host.as_str())
+    );
+    assert_eq!(
+        crate::registry::note_field(note, "port").as_deref(),
+        Some(new_config.port.to_string()).as_deref()
+    );
+    assert_eq!(
+        crate::registry::note_field(note, "enabled").as_deref(),
+        Some(new_config.enabled.to_string()).as_deref()
+    );
+    assert_eq!(
+        crate::registry::note_field(note, "tls_mode").as_deref(),
+        Some(new_config.tls_mode.as_str())
     );
     assert_eq!(audit_rows(&db).await, before + 1, "exactly one event");
     record_exactly_once_coverage("S08");
@@ -281,9 +302,10 @@ async fn s08_refuses_a_stale_session_and_makes_no_change() {
     )
     .await;
     assert!(matches!(result, Err(StoreError::StepUpRequired)));
-    let summary = crate::repos::pending_settings_change::get_summary(&db, id, Utc::now())
+    let summary = crate::repos::pending_settings_change::peek(&db, id, Utc::now())
         .await
-        .expect("the row must not have been deleted");
+        .expect("the row must not have been deleted")
+        .summary;
     assert_eq!(summary, "SMTP password: will be updated");
     assert!(
         crate::repos::smtp_config::get(&db)
@@ -322,9 +344,10 @@ async fn s08_injected_failure_before_append_rolls_back_the_delete_and_the_smtp_w
     assert!(result.is_err(), "injected failure must surface as Err");
 
     // The pending row must still exist: not consumed.
-    let summary = crate::repos::pending_settings_change::get_summary(&db, id, Utc::now())
+    let summary = crate::repos::pending_settings_change::peek(&db, id, Utc::now())
         .await
-        .expect("the row must not have been deleted");
+        .expect("the row must not have been deleted")
+        .summary;
     assert_eq!(summary, "SMTP password: will be updated");
     // smtp_config must be unchanged (never configured, in this test).
     assert!(
@@ -369,9 +392,10 @@ async fn s08_binding_failure_leaves_the_row_and_smtp_config_intact_and_records_a
     ));
 
     // The pending row must still exist.
-    let summary = crate::repos::pending_settings_change::get_summary(&db, id, Utc::now())
+    let summary = crate::repos::pending_settings_change::peek(&db, id, Utc::now())
         .await
-        .expect("the row must not have been deleted on a binding failure");
+        .expect("the row must not have been deleted on a binding failure")
+        .summary;
     assert_eq!(summary, "SMTP password: will be updated");
     // smtp_config must be unchanged.
     assert!(

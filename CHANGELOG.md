@@ -7,13 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.102.0] — 2026-12-31
+## [0.102.0] — 2027-01-01
 
 **Added:** labels and names on every audit row. **Changed:** reliable outcomes everywhere, a
 breach-check note on two more events, and the only sign-in-capable administrator always keeps the
-role. **Fixed:** five audit-log and dev-mode defects. **Security:** console forms restricted to
-sui-id's own pages, the `__Host-` cookie prefix, app sign-out through the browser, and a refused
-second sign-in step recorded with its account.
+role. **Fixed:** eight audit-log, dev-mode, setup, backup and mail-settings defects. **Security:**
+console forms restricted to sui-id's own pages, the `__Host-` cookie prefix, app sign-out through
+the browser, and a refused second sign-in step recorded with its account.
 
 ### Added
 
@@ -88,6 +88,20 @@ second sign-in step recorded with its account.
   delete it once yourself.
 - **When the last audit record could not be read, sui-id went on as if the audit log were empty**, and
   started a second chain without saying so. The change is now refused, and the server log says why.
+- **About 4 in 10 setup links printed at first start did not work: the form refused them.** The
+  one-time token could contain a `+`, which sui-id's own query-string parser read back as a space.
+  The token is now lowercase hex, which cannot contain it. Opening the admin form with a missing or
+  wrong token now says so immediately, instead of after the whole form has been filled in and
+  submitted.
+- **A backup's encryption passphrase was shown on screen while it was typed**, at a terminal, for
+  `backup create --encrypt`, `backup verify --decrypt`, and `backup restore --decrypt`. It is no
+  longer shown, and the prompt says so; piping the passphrase in, or setting
+  `SUI_ID_BACKUP_PASSPHRASE`, still works as before.
+- **Saving mail settings now asks you to confirm and prove who you are whenever the server, port,
+  TLS mode, user name or password changes, or mail is switched off.** The sender's address and
+  name, the Base URL, and switching mail back on still save at once. The confirmation page lists the
+  server, encryption, user name, sender and whether mail is on, and says what happens to the stored
+  password.
 
 ### Security
 

@@ -51,7 +51,7 @@ cap — never the session this sign-in itself just created.
 | `auth.refresh.theft_detected` | Reuse of an old app sign-in; app signed out | A refresh token was presented that had already been rotated, indicating a possible token theft. The entire token family is revoked. |
 | `auth.session.revoked` | Signed out of one session | One session was revoked: by idle-timeout, the operator's own sign-out, the user's own self-service revoke, or a new sign-in replacing the one the browser already held. Note field `trigger` (`idle_timeout`, `self_signout`, `self_service`, `replaced_by_sign_in`). |
 | `auth.sessions.revoked` | Signed out of several sessions | Every session for a user was revoked at once: an application's sign-out ([Logout](oidc-api.md#logout)), or the user's own "sign out other sessions" button. The actor is always the user. The self-service trigger requires a fresh step-up, re-checked in the same transaction, and records `step_up`; RP-initiated logout does not. Note fields `trigger` (`rp_initiated_logout`, `self_service`), `count`, `identified_by` (`session` for every row since `0.102.0`; rows from earlier versions may have `id_token_hint`, and then no actor) and, for the self-service trigger only, `step_up`. |
-| `auth.smtp_config.changed` | Mail server settings changed | Administrator saved new SMTP settings. |
+| `auth.smtp_config.changed` | Mail server settings changed | Administrator saved new SMTP settings on the direct (no-confirmation) path — only when server, port, TLS mode and user name all matched what was already stored, no password was typed, and mail was not being switched off. |
 | `auth.consent.revoked` | App no longer allowed to use the account | A user revoked a client's access via `/me/apps`, deleting the grant and every refresh token it holds. No row if there was no grant to revoke. |
 | `auth.consent.granted` | App allowed to use the account | A user approved a client's requested scopes. Note field `change` (`granted` for a first approval, `updated` when the user already had a grant for this client). |
 
@@ -370,7 +370,7 @@ are stored encrypted and applied only after the administrator confirms them.
 | Event name | Label | Description |
 |---|---|---|
 | `settings.pending_change.created` | Settings change waiting for confirmation | Administrator submitted a high-risk settings change; it was stored encrypted, awaiting confirmation. |
-| `settings.pending_change.applied` | Settings change confirmed | Administrator confirmed a pending settings change and it was applied. Requires a fresh step-up, re-checked in the same transaction. Attributes: `intent` (the pending change's own intent string) and `step_up`. |
+| `settings.pending_change.applied` | Settings change confirmed | Administrator confirmed a pending settings change and it was applied. Requires a fresh step-up, re-checked in the same transaction. Attributes: `intent` (the pending change's own intent string), `step_up`, `enabled`, `host`, `port` and `tls_mode` (the SMTP relay's resulting enabled state, host, port and TLS mode — never the password). |
 | `settings.pending_change.cancelled` | Settings change cancelled | A pending settings change was cancelled before it was applied. |
 | `settings.pending_change.binding_failed` | Confirming a settings change | A pending settings change was refused on confirmation because a binding check (session, actor, CSRF or expiry) failed. The step-up proof is re-checked, and the result recorded, before the binding check even though the change is refused. Attributes: `intent` and `step_up`. |
 

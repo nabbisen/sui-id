@@ -63,7 +63,11 @@ const EXPECTED_WITHOUT_ACTOR: &[(&str, &str, &str)] = &[
     ("GET", "/static/{*path}", "embedded static assets"),
     // ---- setup wizard; the admin POST is gated by the setup token
     ("GET", "/setup", "welcome; redirects once initialized"),
-    ("GET", "/setup/admin", "form; redirects once initialized"),
+    (
+        "GET",
+        "/setup/admin",
+        "form; redirects once initialized; gated by the setup token, like the POST",
+    ),
     (
         "POST",
         "/setup/admin",

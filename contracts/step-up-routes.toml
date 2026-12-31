@@ -229,7 +229,7 @@ method = "POST"
 path = "/admin/settings/email"
 handler = "crate::handlers::settings::email_post"
 class = "ungated"
-reason = "stages a pending change; the apply is gated at its own confirmation screen"
+reason = "writes an unchanged server/port/TLS mode/user name with no new password and mail not being switched off immediately with no proof needed; anything else -- including first configuration -- is never written here, only redirected to the gated confirmation screen"
 
 [[route]]
 method = "POST"

@@ -13,7 +13,9 @@ use std::str::FromStr;
 use sui_id_core::actor::{Actor, AdminActor, ReadOnlyAdminActor};
 use sui_id_core::errors::CoreError;
 use sui_id_core::session;
-use sui_id_shared::ids::{ClientId, FederationProviderId, SessionId, SigningKeyId, UserId};
+use sui_id_shared::ids::{
+    ClientId, FederationProviderId, PendingChangeId, SessionId, SigningKeyId, UserId,
+};
 use sui_id_store::repos::users;
 
 #[path = "handlers/admin.rs"]
@@ -778,7 +780,12 @@ pub enum StepUpTarget {
     /// "not added" notice, unlike [`Self::ManagePasskeys`]'s plain
     /// path (used by the door gate before a ceremony, and by delete).
     PasskeyRegistrationLapsed,
-    ConfirmEmailSettings,
+    /// Pre-release repair, fix round 1: carries the pending change's id,
+    /// the same way every other id-carrying variant above never
+    /// interprets its id, just echoes it back -- so a lapsed step-up on
+    /// the final confirm POST returns to the same pending change, not a
+    /// generic one with no id to act on.
+    ConfirmEmailSettings(PendingChangeId),
 }
 
 impl StepUpTarget {
@@ -837,7 +844,9 @@ impl StepUpTarget {
             Self::PasskeyRegistrationLapsed => {
                 "/me/security/passkeys?passkey_notice=lapsed".to_owned()
             }
-            Self::ConfirmEmailSettings => "/admin/settings/email/confirm".to_owned(),
+            Self::ConfirmEmailSettings(id) => {
+                format!("/admin/settings/email/confirm?pending_change_id={id}")
+            }
         }
     }
 
@@ -873,7 +882,7 @@ impl StepUpTarget {
             Self::ChangeMaxSessions(_) => t.step_up_action_change_max_sessions,
             Self::ChangePasswordMinLen(_) => t.step_up_action_change_password_min_len,
             Self::PasskeyRegistrationLapsed => t.step_up_action_manage_passkeys,
-            Self::ConfirmEmailSettings => t.step_up_action_confirm_email_settings,
+            Self::ConfirmEmailSettings(_) => t.step_up_action_confirm_email_settings,
         }
     }
 
@@ -905,8 +914,9 @@ impl StepUpTarget {
         if raw == "/admin/signing-keys/rotate-confirm" {
             return Some(Self::RotateSigningKey);
         }
-        if raw == "/admin/settings/email/confirm" {
-            return Some(Self::ConfirmEmailSettings);
+        if let Some(rest) = raw.strip_prefix("/admin/settings/email/confirm") {
+            let id_str = rest.strip_prefix("?pending_change_id=")?;
+            return Some(Self::ConfirmEmailSettings(id_str.parse().ok()?));
         }
         if let Some(rest) = raw.strip_prefix("/admin/users/") {
             if let Some(seg) = rest.strip_suffix("/disable-confirm") {

@@ -80,6 +80,12 @@ pub struct ConfirmScreenData {
     /// account) — part of the impact area, not a `notice` footnote.
     /// `None` for every other confirm page.
     pub impact_link: Option<ImpactLink>,
+    /// Fix round 1, item 2: a list of settings that will be saved, one
+    /// line each (`<ul><li>`, plain text per line — the caller has
+    /// already built and localized each line). `None` for every
+    /// confirm page but the SMTP settings one, which needs more than a
+    /// single prose sentence to state every field truthfully.
+    pub settings_list: Option<Vec<String>>,
     /// Reversibility badge kind. `None` skips the badge.
     pub badge: Option<ReversibilityKind>,
     /// Optional small-print reversibility note.
@@ -131,6 +137,7 @@ pub fn confirm_screen(data: ConfirmScreenData, lang: sui_id_i18n::Locale) -> imp
         impact,
         impact_count,
         impact_link,
+        settings_list,
         badge,
         reversibility_text,
         action_url,
@@ -193,6 +200,11 @@ pub fn confirm_screen(data: ConfirmScreenData, lang: sui_id_i18n::Locale) -> imp
                 <p class="confirm-impact">
                     {l.text} " " <a href=l.href>{l.link_text}</a>
                 </p>
+            })}
+            {settings_list.map(|lines| view! {
+                <ul class="confirm-impact">
+                    {lines.into_iter().map(|line| view! { <li>{line}</li> }).collect::<Vec<_>>()}
+                </ul>
             })}
             {notice.map(|s| view! { <p class="muted">{s}</p> })}
             {badge_view.map(|b| view! { <p>{b}</p> })}
@@ -257,6 +269,7 @@ pub fn render_confirm_disable_user(
                 impact: impact_opt.map(|s| s.into()),
                 impact_count: None,
                 impact_link: None,
+                settings_list: None,
                 badge: (!data.is_disabled).then_some(ReversibilityKind::Recoverable),
                 reversibility_text: rev_opt.map(|s| s.into()),
                 action_url: format!("/admin/users/{}/disabled", data.user_id),
@@ -303,6 +316,7 @@ pub fn render_confirm_delete_user(
                 impact: Some(t.confirm_delete_user_impact.into()),
                 impact_count: None,
                 impact_link: None,
+                settings_list: None,
                 badge: Some(ReversibilityKind::Irreversible),
                 reversibility_text: Some(t.confirm_delete_user_reversibility.into()),
                 action_url: format!("/admin/users/{}/delete", data.user_id),
@@ -383,6 +397,7 @@ pub fn render_confirm_role_change(
                 impact: Some(role_change_impact(data.new_role, t).into()),
                 impact_count: None,
                 impact_link: None,
+                settings_list: None,
                 badge: None,
                 reversibility_text: None,
                 action_url: format!("/admin/users/{}/role", data.user_id),
@@ -437,6 +452,7 @@ pub fn render_confirm_reset_mfa(
                 impact: Some(t.confirm_reset_mfa_impact.into()),
                 impact_count: None,
                 impact_link: None,
+                settings_list: None,
                 badge: Some(ReversibilityKind::Recoverable),
                 reversibility_text: Some(t.confirm_reset_mfa_reversibility.into()),
                 action_url: format!("/admin/users/{}/mfa-reset", data.user_id),
@@ -486,6 +502,7 @@ pub fn render_confirm_recovery_link(
                 impact: Some(t.confirm_recovery_link_impact.into()),
                 impact_count: None,
                 impact_link: None,
+                settings_list: None,
                 badge: Some(ReversibilityKind::Irreversible),
                 reversibility_text: Some(t.confirm_recovery_link_reversibility.into()),
                 action_url: format!("/admin/users/{}/recovery-link", data.user_id),
@@ -532,6 +549,7 @@ pub fn render_confirm_delete_client(
                 impact: Some(t.confirm_delete_client_impact.into()),
                 impact_count: None,
                 impact_link: None,
+                settings_list: None,
                 badge: Some(ReversibilityKind::Irreversible),
                 reversibility_text: Some(t.confirm_delete_client_reversibility.into()),
                 action_url: format!("/admin/clients/{}/delete", data.client_id),
@@ -587,6 +605,7 @@ pub fn render_confirm_delete_signing_key(
                 impact: Some(t.confirm_delete_signing_key_impact.into()),
                 impact_count: None,
                 impact_link: None,
+                settings_list: None,
                 badge: Some(ReversibilityKind::Irreversible),
                 reversibility_text: Some(t.confirm_delete_signing_key_reversibility.into()),
                 action_url: format!("/admin/signing-keys/{}/delete", data.key_id),
@@ -651,6 +670,7 @@ pub fn render_confirm_rotate_signing_key(
                 impact: Some(impact),
                 impact_count,
                 impact_link: None,
+                settings_list: None,
                 badge: Some(ReversibilityKind::Irreversible),
                 reversibility_text: Some(t.confirm_rotate_signing_key_reversibility.into()),
                 action_url: "/admin/signing-keys/rotate".into(),
@@ -678,8 +698,18 @@ pub fn render_confirm_rotate_signing_key(
 pub struct SettingsEmailConfirmData {
     /// The opaque pending-change id (safe to include in the form).
     pub pending_change_id: String,
-    /// Non-secret human-readable description of the pending change.
-    pub summary: String,
+    /// Fix round 1, item 2: one already-localized line per setting that
+    /// will be saved (server, encryption, user name, sender, mail
+    /// on/off) -- built fresh, at view time, from the decrypted payload,
+    /// never a single summary sentence that can omit a field someone
+    /// changed, or a string rendered once at creation time in the
+    /// submitter's own language.
+    pub settings_list: Vec<String>,
+    /// Exactly one of the four password sentences
+    /// (`confirm_email_settings_new_password` / `_keeps_password` /
+    /// `_keeps_password_no_send` / `_no_password`), already chosen and
+    /// localized by the caller. Never the password itself.
+    pub password_note: String,
     /// CSRF token for the confirm POST.
     pub csrf_token: String,
     /// RFC 144 (Refresh, §4): the signed-in administrator's name, for
@@ -698,10 +728,14 @@ pub fn render_settings_email_confirm(
         let body = confirm_screen(
             ConfirmScreenData {
                 title: t.confirm_email_settings_title.into(),
-                identity: data.summary.clone(),
-                impact: Some(t.confirm_email_settings_impact.into()),
+                // Fix round 1, item 2: the lede comes first, then the
+                // list of settings -- the opposite order the single
+                // summary sentence used to put them in.
+                identity: t.confirm_email_settings_impact.into(),
+                impact: None,
                 impact_count: None,
                 impact_link: None,
+                settings_list: Some(data.settings_list.clone()),
                 badge: None,
                 reversibility_text: None,
                 action_url: "/admin/settings/email/confirm".into(),
@@ -709,7 +743,7 @@ pub fn render_settings_email_confirm(
                 extra_hidden: vec![("pending_change_id".into(), data.pending_change_id.clone())],
                 include_reason_field: false,
                 reason_required: false,
-                notice: None,
+                notice: Some(data.password_note.clone()),
                 button_label: t.confirm_email_settings_button.into(),
                 button_danger: false,
                 cancel_url: "/admin/settings/email".into(),
@@ -762,6 +796,7 @@ pub fn render_settings_hibp_mode_confirm(
                 impact: Some(data.impact.clone()),
                 impact_count: None,
                 impact_link: None,
+                settings_list: None,
                 badge: Some(ReversibilityKind::Recoverable),
                 reversibility_text: Some(t.settings_auth_hibp_confirm_scope_note.into()),
                 action_url: "/admin/settings/authentication/hibp-mode-confirm".into(),
@@ -826,6 +861,7 @@ pub fn render_settings_idle_timeout_confirm(
                 impact: Some(impact),
                 impact_count: None,
                 impact_link: None,
+                settings_list: None,
                 badge: Some(ReversibilityKind::Recoverable),
                 reversibility_text: Some(
                     t.settings_security_idle_timeout_confirm_scope_note.into(),
@@ -881,6 +917,7 @@ pub fn render_settings_max_sessions_confirm(
                 impact: Some(impact.into()),
                 impact_count: None,
                 impact_link: None,
+                settings_list: None,
                 badge: Some(ReversibilityKind::Recoverable),
                 reversibility_text: Some(
                     t.settings_security_max_sessions_confirm_scope_note.into(),
@@ -933,6 +970,7 @@ pub fn render_settings_password_min_len_confirm(
                 )),
                 impact_count: None,
                 impact_link: None,
+                settings_list: None,
                 badge: Some(ReversibilityKind::Recoverable),
                 reversibility_text: Some(
                     t.settings_auth_password_min_len_confirm_scope_note.into(),

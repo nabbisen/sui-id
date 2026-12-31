@@ -6,8 +6,8 @@ use crate::AppState;
 use crate::config::Config;
 use crate::keyring::KeyOrigin;
 use anyhow::Result;
-use base64ct::{Base64, Encoding};
 use getrandom;
+use std::fmt::Write as _;
 use std::sync::Once;
 use sui_id_core::time::system_clock;
 use sui_id_store::repos::state;
@@ -724,17 +724,28 @@ async fn remove_providers_no_longer_configured(
     }
 }
 
-fn generate_setup_token() -> String {
+/// Lowercase hex of 24 random bytes (48 characters, alphabet `0-9a-f`):
+/// safe inside a URL query value with no percent-encoding, unlike
+/// standard Base64 (a `+` in the token survived the link and reached
+/// sui-id's own query-string parser intact -- that parser, like the
+/// `application/x-www-form-urlencoded` convention it follows, reads an
+/// unescaped `+` back as a space, which is what actually broke the
+/// comparison) or URL-safe Base64 (a trailing `-`/`_` can be dropped
+/// when a terminal linkifies the printed URL). The one function `serve`
+/// and `dev` (`cli::handlers`) both call, so there is exactly one way
+/// this token is minted.
+pub(crate) fn generate_setup_token() -> String {
     let mut buf = [0u8; 24];
     // A broken OS CSPRNG means we cannot mint a setup token safe to use as
     // a one-time credential; continuing with non-random output would be a
     // real vulnerability, so this must panic rather than degrade.
     #[allow(clippy::expect_used)]
     getrandom::fill(&mut buf).expect("system RNG unavailable");
-    let mut out = vec![0u8; 64];
-    let n = Base64::encode(&buf, &mut out).map(str::len).unwrap_or(0);
-    out.truncate(n);
-    String::from_utf8(out).unwrap_or_else(|_| "ERROR_GENERATING_TOKEN".into())
+    let mut out = String::with_capacity(48);
+    for b in buf {
+        let _ = write!(out, "{b:02x}");
+    }
+    out
 }
 
 #[cfg(test)]

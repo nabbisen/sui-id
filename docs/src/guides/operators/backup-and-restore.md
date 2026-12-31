@@ -37,8 +37,8 @@ sui-id's encrypted envelope:
 ```bash
 sui-id backup create --to /tmp/backup.tar.enc --encrypt \
                       --config /etc/sui-id/sui-id.toml
-# Encryption passphrase: ******
-# Encryption passphrase (again): ******
+# Encryption passphrase (not shown while you type):
+# Encryption passphrase (again) (not shown while you type):
 ```
 
 Or non-interactively for cron / scripts:

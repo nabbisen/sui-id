@@ -1,7 +1,7 @@
 use super::{
-    HibpMode, Role, SettingChange, SignInTimeSource, UserRow, UserSource,
-    classify_hibp_mode_change, classify_idle_timeout_change, classify_max_sessions_change,
-    classify_password_min_len_change,
+    HibpMode, Role, SettingChange, SignInTimeSource, SmtpPasswordNote, UserRow, UserSource,
+    choose_smtp_password_note, classify_hibp_mode_change, classify_idle_timeout_change,
+    classify_max_sessions_change, classify_password_min_len_change,
 };
 use chrono::Utc;
 
@@ -151,5 +151,58 @@ fn email_is_verified_is_false_after_an_address_change_that_leaves_verified_at_se
         !user.email_is_verified(),
         "a stale verification for an address no longer on the account \
          must not read as verified"
+    );
+}
+
+/// Fix round 1, item 3: one row of the table per test, pinned directly on
+/// the chooser rather than only through the confirm page's own rendering.
+#[test]
+fn a_typed_password_always_wins() {
+    assert_eq!(
+        choose_smtp_password_note(true, false, false, false),
+        SmtpPasswordNote::NewPassword
+    );
+    assert_eq!(
+        choose_smtp_password_note(true, true, true, true),
+        SmtpPasswordNote::NewPassword
+    );
+}
+
+#[test]
+fn a_stored_password_with_mail_on_and_a_user_name_will_be_sent() {
+    assert_eq!(
+        choose_smtp_password_note(false, true, true, true),
+        SmtpPasswordNote::KeepsPasswordAndSends
+    );
+}
+
+#[test]
+fn a_stored_password_with_mail_off_or_no_user_name_stays_unsent() {
+    assert_eq!(
+        choose_smtp_password_note(false, true, false, true),
+        SmtpPasswordNote::KeepsPasswordNoSend,
+        "mail off"
+    );
+    assert_eq!(
+        choose_smtp_password_note(false, true, true, false),
+        SmtpPasswordNote::KeepsPasswordNoSend,
+        "no user name"
+    );
+    assert_eq!(
+        choose_smtp_password_note(false, true, false, false),
+        SmtpPasswordNote::KeepsPasswordNoSend,
+        "both"
+    );
+}
+
+#[test]
+fn no_stored_password_says_so_regardless_of_mail_or_user_name() {
+    assert_eq!(
+        choose_smtp_password_note(false, false, true, true),
+        SmtpPasswordNote::NoPassword
+    );
+    assert_eq!(
+        choose_smtp_password_note(false, false, false, false),
+        SmtpPasswordNote::NoPassword
     );
 }

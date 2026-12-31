@@ -40,7 +40,7 @@ caller away rather than trusting the classification alone.
 | `GET` | `/.well-known/jwks.json` | public signing keys |
 | `GET` | `/static/{*path}` | embedded static assets |
 | `GET` | `/setup` | welcome; redirects once initialized |
-| `GET` | `/setup/admin` | form; redirects once initialized |
+| `GET` | `/setup/admin` | form; redirects once initialized; gated by the setup token, like the POST |
 | `POST` | `/setup/admin` | gated by the setup token, and refused once initialized |
 | `GET` | `/setup/done` | informational only |
 | `GET` | `/setup/lang` | retired; redirects to the console's own basic-settings page |

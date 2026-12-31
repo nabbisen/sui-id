@@ -145,7 +145,7 @@ is not a sui-id database.
 ### v0.102.x
 
 See the [`0.102.0` CHANGELOG
-entry](https://github.com/nabbisen/sui-id/blob/0.102.0/CHANGELOG.md#01020--2026-12-31).
+entry](https://github.com/nabbisen/sui-id/blob/0.102.0/CHANGELOG.md#01020--2027-01-01).
 
 1. **If you run with `cookie_secure = true`:** every cookie sui-id sets now carries the
    `__Host-` prefix. Everybody signs in once more right after the upgrade; a form left open

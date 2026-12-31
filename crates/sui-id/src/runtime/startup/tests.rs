@@ -819,3 +819,20 @@ async fn a_configured_provider_is_never_touched_by_the_removal_pass() {
     let log = logged(&captured);
     assert!(log.is_empty(), "expected no output at all:\n{log}");
 }
+
+/// Pre-release repair 1: lowercase hex of 24 bytes, not base64 -- a `+`
+/// in standard base64 reads as a space in a URL, breaking about 4 in 10
+/// printed links.
+#[test]
+fn the_setup_token_is_48_lowercase_hex_characters() {
+    for _ in 0..50 {
+        let token = generate_setup_token();
+        assert_eq!(token.len(), 48, "token: {token}");
+        assert!(
+            token
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
+            "token must be lowercase hex: {token}"
+        );
+    }
+}

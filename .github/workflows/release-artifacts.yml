@@ -713,17 +713,15 @@ jobs:
           sleep 8
           SCRIPT2
 
-          # `cut -d=` is not used here: the token is standard base64 and
-          # could in principle contain `=` padding, which `cut -d=` would
-          # truncate at. `sed` strips only the leading `token=` prefix.
+          # `sed` strips only the leading `token=` prefix.
           token=$(docker logs sui-id-release-check 2>&1 | grep -oE 'token=[^& ]+' | tail -1 | sed 's/^token=//')
           if [ -z "$token" ]; then
             echo "::error::could not read the setup token from sui-id-release-check's own log" >&2
             docker logs sui-id-release-check || true
             exit 1
           fi
-          # The setup token is standard base64 (base64ct::Base64) and can
-          # contain `/`, so `|` is the sed delimiter here, not `/`.
+          # The setup token is lowercase hex (0-9a-f), so `|` as the sed
+          # delimiter is just the usual habit here, not a requirement.
           sed -i "s|__TOKEN__|$token|" check1.sh
 
           docker run --rm --network sui-id-release-check-net \

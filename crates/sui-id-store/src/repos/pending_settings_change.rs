@@ -138,43 +138,21 @@ pub fn insert_within_tx(
     Ok(())
 }
 
-// ── Get summary (non-destructive) ───────────────────────────────────────────────
-
-/// Fetch the non-secret summary of a pending change for display on the
-/// confirm page. Does NOT consume (delete) the row.
-///
-/// Returns `StoreError::NotFound` if the row is absent or expired.
-pub async fn get_summary(
-    db: &Database,
-    id: PendingChangeId,
-    now: DateTime<Utc>,
-) -> StoreResult<String> {
-    let id_str = id.to_string();
-    db.with_read(move |conn| {
-        let result: Result<(String, DateTime<Utc>), _> = conn
-            .prepare("SELECT summary, expires_at FROM pending_settings_change WHERE id = ?1")?
-            .query_row([id_str.as_str()], |r| Ok((r.get(0)?, r.get(1)?)));
-        match result {
-            Ok((summary, expires_at)) => {
-                if expires_at <= now {
-                    Err(StoreError::NotFound)
-                } else {
-                    Ok(summary)
-                }
-            }
-            Err(rusqlite::Error::QueryReturnedNoRows) => Err(StoreError::NotFound),
-            Err(e) => Err(StoreError::from(e)),
-        }
-    })
-    .await
-}
+// ── Peek (non-destructive) ───────────────────────────────────────────────
 
 /// RFC 094 M2b stage 2, S08 §2 step 1: fetch the **full** row (ciphertext
-/// included) without deleting it. Distinct from [`get_summary`], which
-/// returns only the non-secret summary string — `apply`'s caller needs
+/// included) without deleting it. Fix round 1, item 7: the confirm page
+/// builds its own description, in the viewer's own language, from the
+/// decrypted payload at view time (`sui_id_core::pending_change::
+/// peek_smtp_change_fields`, itself built on this function), since the
+/// `summary` column's plain pre-rendered text is fixed in whatever
+/// language the submitter had at creation time. `apply`'s caller needs
 /// the ciphertext too, to decrypt and validate the payload *before* the
 /// destructive transaction (RFC 094 keeps crypto outside the transaction,
-/// so the read has to come first and separately).
+/// so the read has to come first and separately). A caller that wants
+/// only the non-secret `summary` (test seeding, mostly) reads it off the
+/// returned row rather than through a dedicated accessor — there is now
+/// exactly one way to read this row short of consuming it.
 ///
 /// **Not a TOCTOU hole.** Nothing read here is trusted for the eventual
 /// write: [`apply_within_tx`] re-reads the row from inside the

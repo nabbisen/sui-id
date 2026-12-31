@@ -1063,38 +1063,96 @@ pub(crate) async fn run_setup(
     Ok(())
 }
 
+/// Restores a terminal's echo setting on drop, on every exit path
+/// (success, an early `?`, or a panic) -- pre-release repair 2.
+struct EchoGuard {
+    original: rustix::termios::Termios,
+}
+
+impl EchoGuard {
+    /// Turns terminal echo off for stdin and returns a guard that turns it
+    /// back on when dropped.
+    fn disable() -> Result<Self> {
+        let stdin = std::io::stdin();
+        let original = rustix::termios::tcgetattr(&stdin).context("reading terminal attributes")?;
+        let mut silenced = original.clone();
+        silenced
+            .local_modes
+            .remove(rustix::termios::LocalModes::ECHO);
+        rustix::termios::tcsetattr(&stdin, rustix::termios::OptionalActions::Now, &silenced)
+            .context("disabling terminal echo")?;
+        Ok(Self { original })
+    }
+}
+
+impl Drop for EchoGuard {
+    fn drop(&mut self) {
+        let stdin = std::io::stdin();
+        let _ = rustix::termios::tcsetattr(
+            &stdin,
+            rustix::termios::OptionalActions::Now,
+            &self.original,
+        );
+    }
+}
+
 /// Read a passphrase from stdin (interactive TTY) or from the
 /// `SUI_ID_BACKUP_PASSPHRASE` environment variable (for cron and scripted
 /// use). When `confirm` is true and we're on a TTY, the passphrase is
 /// asked twice and rejected on mismatch.
+///
+/// Pre-release repair 2: on a TTY, terminal echo is off for the read, so
+/// the passphrase is never shown while it is typed, and restored
+/// afterwards on every path -- including an error -- by [`EchoGuard`].
+/// If echo cannot be turned off, this stops rather than read it visibly.
 pub(crate) fn read_passphrase(prompt: &str, confirm: bool) -> Result<String> {
     if let Ok(env) = std::env::var("SUI_ID_BACKUP_PASSPHRASE")
         && !env.is_empty()
     {
         return Ok(env);
     }
-    use std::io::{BufRead, Write};
+    use std::io::{BufRead, IsTerminal, Write};
     let stdin = std::io::stdin();
     let mut stderr = std::io::stderr();
-    write!(stderr, "{prompt}: ").ok();
+    let is_tty = stdin.is_terminal();
+
+    let _echo_guard = if is_tty {
+        Some(EchoGuard::disable().context(
+            "could not turn off terminal echo; set SUI_ID_BACKUP_PASSPHRASE instead of typing \
+             the passphrase",
+        )?)
+    } else {
+        None
+    };
+
+    let not_shown = if is_tty {
+        " (not shown while you type)"
+    } else {
+        ""
+    };
+
+    write!(stderr, "{prompt}{not_shown}: ").ok();
     stderr.flush().ok();
     let mut first = String::new();
-    stdin
-        .lock()
-        .read_line(&mut first)
-        .context("reading passphrase")?;
+    let read_result = stdin.lock().read_line(&mut first);
+    if is_tty {
+        // Enter is not echoed either while echo is off.
+        writeln!(stderr).ok();
+    }
+    read_result.context("reading passphrase")?;
     let first = first.trim_end_matches(['\r', '\n']).to_string();
     if first.is_empty() {
         bail!("passphrase must not be empty");
     }
     if confirm {
-        write!(stderr, "{prompt} (again): ").ok();
+        write!(stderr, "{prompt} (again){not_shown}: ").ok();
         stderr.flush().ok();
         let mut second = String::new();
-        stdin
-            .lock()
-            .read_line(&mut second)
-            .context("reading passphrase confirmation")?;
+        let read_result = stdin.lock().read_line(&mut second);
+        if is_tty {
+            writeln!(stderr).ok();
+        }
+        read_result.context("reading passphrase confirmation")?;
         let second = second.trim_end_matches(['\r', '\n']).to_string();
         if first != second {
             bail!("passphrases did not match");
@@ -1687,13 +1745,7 @@ pub(crate) async fn serve_dev(dev: DevArgs) -> Result<()> {
         .unwrap_or_else(|| std::path::PathBuf::from(":memory:"));
 
     let db = dev_mode::open_dev_db(dev_db.as_deref()).await?;
-    let setup_token = {
-        use base64ct::Encoding;
-        let mut buf = [0u8; 24];
-        #[allow(clippy::expect_used)]
-        getrandom::fill(&mut buf).expect("system RNG unavailable");
-        base64ct::Base64::encode_string(&buf)
-    };
+    let setup_token = crate::startup::generate_setup_token();
     dev_mode::print_dev_warnings(&dev_bind, &seed_source);
     let outcome = {
         let clock = sui_id_core::time::system_clock();

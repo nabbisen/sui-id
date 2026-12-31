@@ -77,14 +77,14 @@ async fn admin_actor_for(db: &Database) -> crate::actor::AdminActor {
         .expect("admin actor")
 }
 
-fn sample_payload(tls_mode: &str) -> SmtpPasswordChangePayload {
-    SmtpPasswordChangePayload {
+fn sample_payload(tls_mode: &str) -> SmtpSettingsChangePayload {
+    SmtpSettingsChangePayload {
         enabled: true,
         host: "smtp.example.com".into(),
         port: 587,
         tls_mode: tls_mode.into(),
         username: Some("relay-user".into()),
-        password: "correct-secret".into(),
+        password: Some("correct-secret".into()),
         from_address: "noreply@example.com".into(),
         from_name: None,
         base_url: "https://sui-id.example.com".into(),
@@ -123,11 +123,10 @@ async fn apply_with_an_unknown_tls_mode_leaves_the_pending_row_and_smtp_config_i
     // The pending row is still there -- not consumed by the failed
     // validation (this is RFC 094 M2b stage plan §1's defect, as a test:
     // before this stage, `apply` consumed the row before validating).
-    let summary =
-        sui_id_store::repos::pending_settings_change::get_summary(&db, pending.id, clock.now())
-            .await
-            .expect("the pending row must still exist");
-    assert_eq!(summary, "SMTP password: will be updated");
+    let row = sui_id_store::repos::pending_settings_change::peek(&db, pending.id, clock.now())
+        .await
+        .expect("the pending row must still exist");
+    assert_eq!(row.summary, "SMTP password: will be updated");
 
     // smtp_config was never touched.
     assert!(
@@ -173,8 +172,7 @@ async fn apply_with_a_valid_payload_writes_smtp_config_end_to_end() {
 
     // The pending row is gone (single-use).
     assert!(matches!(
-        sui_id_store::repos::pending_settings_change::get_summary(&db, pending.id, clock.now())
-            .await,
+        sui_id_store::repos::pending_settings_change::peek(&db, pending.id, clock.now()).await,
         Err(sui_id_store::StoreError::NotFound)
     ));
 }
@@ -217,9 +215,8 @@ async fn apply_with_the_wrong_actor_is_refused_with_the_neutral_message_and_leav
 
     // The row must still exist -- Decision B: a binding failure must
     // not consume it.
-    let summary =
-        sui_id_store::repos::pending_settings_change::get_summary(&db, pending.id, clock.now())
-            .await
-            .expect("the pending row must still exist after a binding failure");
-    assert_eq!(summary, "SMTP password: will be updated");
+    let row = sui_id_store::repos::pending_settings_change::peek(&db, pending.id, clock.now())
+        .await
+        .expect("the pending row must still exist after a binding failure");
+    assert_eq!(row.summary, "SMTP password: will be updated");
 }

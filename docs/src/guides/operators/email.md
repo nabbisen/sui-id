@@ -36,11 +36,15 @@ In the console, under *System → Email*:
 | From address, from name | Whom the mail comes from |
 | Base URL | No longer used. Links are made from `issuer` in `sui-id.toml` |
 
-Save, confirm, and then press **Test connection**. It uses the saved settings: it connects, signs in to the mail server, and shows the server's own
+A change of the server, port, TLS mode, user name or password, or switching mail off, asks you to confirm
+and to prove who you are. Everything else is saved at once.
+
+Then press **Test connection**. It uses the saved settings: it connects, signs in to the mail server, and shows the server's own
 answer if something is wrong. It sends no message.
 
 The settings are in the database, so that a change works at once, without a restart, and
-is in the audit log as `auth.smtp_config.changed`.
+is in the audit log as `auth.smtp_config.changed` (saved at once) or `settings.pending_change.applied`
+(confirmed).
 
 ## Operational model
 

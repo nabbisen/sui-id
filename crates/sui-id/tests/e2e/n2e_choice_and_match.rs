@@ -109,7 +109,7 @@ async fn password_match_js_contains_none_of_the_banned_calls() {
 #[tokio::test]
 async fn setup_admin_page_wires_its_confirmation_field() {
     let state = test_app();
-    let body = body_of(get(&state, "/setup/admin", None).await).await;
+    let body = body_of(get(&state, &format!("/setup/admin?token={SETUP_TOKEN}"), None).await).await;
     assert_no_inline_script(&body, "/setup/admin");
     assert!(body.contains(r#"<script src="/static/password-match.js"></script>"#));
     assert!(body.contains(r#"data-confirms="password""#));

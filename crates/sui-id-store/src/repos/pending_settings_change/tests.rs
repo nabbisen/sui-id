@@ -247,11 +247,13 @@ async fn purge_expired_removes_only_expired_rows() {
     assert_eq!(count, 1, "live row must not be purged");
 }
 
-// ── get_summary ───────────────────────────────────────────────────────────────
+// ── peek ─────────────────────────────────────────────────────────────────────
 
-/// get_summary on a live row returns the non-secret summary string.
+/// Fix round 1, item 7: `peek` on a live row returns the full row,
+/// including the non-secret `summary` -- the only reader left, now that
+/// `get_summary` is gone.
 #[tokio::test]
-async fn get_summary_returns_summary_for_live_row() {
+async fn peek_returns_summary_for_live_row() {
     let db = fresh_db();
     let row = sample_row(300);
     let id = row.id;
@@ -260,25 +262,25 @@ async fn get_summary_returns_summary_for_live_row() {
         .await
         .expect("insert");
 
-    let got = pending_settings_change::get_summary(&db, id, Utc::now())
+    let got = pending_settings_change::peek(&db, id, Utc::now())
         .await
-        .expect("get_summary must succeed");
-    assert_eq!(got, expected);
+        .expect("peek must succeed");
+    assert_eq!(got.summary, expected);
 }
 
-/// get_summary on an absent id returns NotFound.
+/// `peek` on an absent id returns NotFound.
 #[tokio::test]
-async fn get_summary_returns_not_found_for_absent_id() {
+async fn peek_returns_not_found_for_absent_id() {
     let db = fresh_db();
-    let err = pending_settings_change::get_summary(&db, PendingChangeId::new(), Utc::now())
+    let err = pending_settings_change::peek(&db, PendingChangeId::new(), Utc::now())
         .await
         .expect_err("absent id must fail");
     assert!(matches!(err, StoreError::NotFound));
 }
 
-/// get_summary on an expired row returns NotFound (does NOT consume the row).
+/// `peek` on an expired row returns NotFound (does NOT consume the row).
 #[tokio::test]
-async fn get_summary_returns_not_found_for_expired_row() {
+async fn peek_returns_not_found_for_expired_row() {
     let db = fresh_db();
     let row = sample_row(-10); // already expired
     let id = row.id;
@@ -287,12 +289,12 @@ async fn get_summary_returns_not_found_for_expired_row() {
         .await
         .expect("insert");
 
-    let err = pending_settings_change::get_summary(&db, id, Utc::now())
+    let err = pending_settings_change::peek(&db, id, Utc::now())
         .await
         .expect_err("expired row must fail");
     assert!(matches!(err, StoreError::NotFound));
 
-    // Crucially: get_summary did NOT delete the row (non-destructive).
+    // Crucially: peek did NOT delete the row (non-destructive).
     let count: i64 = db
         .with_conn_sync(|conn| {
             Ok(conn
@@ -304,8 +306,5 @@ async fn get_summary_returns_not_found_for_expired_row() {
                 .expect("count"))
         })
         .expect("query");
-    assert_eq!(
-        count, 1,
-        "get_summary must not delete the row even on expiry"
-    );
+    assert_eq!(count, 1, "peek must not delete the row even on expiry");
 }

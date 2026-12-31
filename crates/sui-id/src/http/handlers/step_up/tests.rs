@@ -32,8 +32,14 @@ fn allowlisted_admin_signing_keys_path_accepted() {
 
 #[test]
 fn allowlisted_admin_settings_email_confirm_path_accepted() {
-    let result = sanitise_return_to("/admin/settings/email/confirm");
-    assert_eq!(result, "/admin/settings/email/confirm");
+    let id = sui_id_shared::ids::PendingChangeId::new();
+    let result = sanitise_return_to(&format!(
+        "/admin/settings/email/confirm?pending_change_id={id}"
+    ));
+    assert_eq!(
+        result,
+        format!("/admin/settings/email/confirm?pending_change_id={id}")
+    );
 }
 
 #[test]
@@ -222,7 +228,7 @@ every_step_up_target! {
     ChangeMaxSessions(5),
     ChangePasswordMinLen(16),
     PasskeyRegistrationLapsed,
-    ConfirmEmailSettings,
+    ConfirmEmailSettings(sui_id_shared::ids::PendingChangeId::new()),
 }
 
 #[test]

@@ -335,6 +335,7 @@ pub fn render_confirm_delete_federation_provider(
                 impact,
                 impact_count,
                 impact_link: None,
+                settings_list: None,
                 badge: Some(ReversibilityKind::Irreversible),
                 reversibility_text: Some(t.confirm_delete_federation_provider_reversibility.into()),
                 action_url: format!("/admin/federation-providers/{}/delete", data.provider_id),

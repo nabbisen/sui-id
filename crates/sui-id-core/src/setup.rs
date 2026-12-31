@@ -25,6 +25,14 @@ pub struct CreatedInitialAdmin {
     pub username: String,
 }
 
+/// Constant-time comparison of a supplied setup token against the one
+/// printed at boot. Shared by the web wizard's `GET /setup/admin` (which
+/// refuses before rendering the form) and its `POST` (`create_initial_
+/// admin`, below) -- one comparison, not two that could drift.
+pub fn setup_token_matches(expected: &str, supplied: &str) -> bool {
+    bool::from(supplied.as_bytes().ct_eq(expected.as_bytes()))
+}
+
 /// Create the first administrator and bootstrap a signing key. Fails if the
 /// system is already initialized or the supplied setup token is wrong.
 ///
@@ -48,11 +56,7 @@ pub async fn create_initial_admin(
         return Err(CoreError::AlreadyInitialized);
     }
 
-    if !bool::from(
-        supplied_setup_token
-            .as_bytes()
-            .ct_eq(expected_setup_token.as_bytes()),
-    ) {
+    if !setup_token_matches(expected_setup_token, supplied_setup_token) {
         return Err(CoreError::Forbidden);
     }
 

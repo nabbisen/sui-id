@@ -1113,33 +1113,50 @@ pub async fn email_post(
         .map(|v| matches!(v, "true" | "on" | "1"))
         .unwrap_or(false);
 
-    // Password handling: empty string means "keep existing".
-    // RFC 090: if a new password is provided, route through pending-change
-    // so the secret never appears in a form field after initial entry.
+    // RFC 090 + pre-release repair 3: stage (confirm + a fresh step-up)
+    // any change to host, port, TLS mode, or user name, a typed
+    // password, switching mail off, or first configuration.
+    // `host.trim()` is compared, since that is what gets stored.
+    let host_trimmed = form.host.trim().to_owned();
+    let password_typed = !form.password.expose_secret().is_empty();
     let existing = sui_id_store::repos::smtp_config::get(&app.db)
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)))?;
+    let decision = sui_id_store::models::classify_smtp_settings_change(
+        existing.as_ref(),
+        &sui_id_store::models::SmtpSettingsSubmission {
+            enabled,
+            host: &host_trimmed,
+            port: form.port,
+            tls_mode,
+            username: username.as_deref(),
+            password_typed,
+        },
+    );
 
-    if !form.password.expose_secret().is_empty() {
+    if matches!(decision, sui_id_store::models::SmtpSettingsDecision::Staged) {
         // Seal the payload for pending-change storage. The type is
         // shared with `pending_change::apply`, which decrypts into it
         // directly (RFC 094 M2b stage 2) -- defined once in core rather
         // than twice, so the create and apply sides cannot drift apart.
-        let payload = sui_id_core::pending_change::SmtpPasswordChangePayload {
+        let payload = sui_id_core::pending_change::SmtpSettingsChangePayload {
             enabled,
-            host: form.host.trim().to_owned(),
+            host: host_trimmed.clone(),
             port: form.port,
             tls_mode: form.tls_mode.clone(),
             username: username.clone(),
-            password: form.password.expose_secret().to_owned(),
+            password: password_typed.then(|| form.password.expose_secret().to_owned()),
             from_address: form.from_address.trim().to_owned(),
             from_name: from_name.clone(),
             base_url: form.base_url.trim().trim_end_matches('/').to_owned(),
         };
         let csrf_token_for_confirm = crate::csrf::ensure_token(&jar);
+        // Non-secret and not shown anywhere -- the confirm page builds
+        // its own, localized, description from the decrypted payload at
+        // view time (`email_confirm_get`); this exists only because
+        // `create` requires one.
         let summary = format!(
-            "SMTP password: will be updated | host: {} | port: {}",
-            form.host.trim(),
+            "SMTP settings change pending confirmation | host: {host_trimmed} | port: {}",
             form.port
         );
         let pending = sui_id_core::pending_change::create(
@@ -1170,7 +1187,7 @@ pub async fn email_post(
 
     let row = sui_id_store::models::SmtpConfigRow {
         enabled,
-        host: form.host.trim().to_owned(),
+        host: host_trimmed,
         port: form.port,
         tls_mode,
         username,
@@ -1240,8 +1257,105 @@ pub async fn email_test(
     Ok(with_csrf_cookie(resp, &app, &token))
 }
 
-/// `GET /admin/settings/email/confirm` — display non-secret summary of a
-/// pending SMTP settings change (RFC 090).
+/// Fix round 1, item 1: every one of the four ways a pending change's id
+/// can be unusable (expired, already consumed, missing, or malformed)
+/// lands here -- `/admin/settings/email` itself, with the one sentence
+/// `confirm_email_settings_unusable_notice`, never a generic error page
+/// and never the confirm page with nothing to confirm. Fix round 2,
+/// item 2: answers 400, matching every other settings page's refused
+/// change. Fix round 2, item 3: fills in the account menu's name, like
+/// every other settings page does.
+async fn render_email_settings_unusable(
+    app: &crate::state::AppState,
+    lang: sui_id_i18n::Locale,
+    jar: &CookieJar,
+    username: &str,
+) -> Result<Response, HttpError> {
+    let cfg_row = sui_id_store::repos::smtp_config::get(&app.db)
+        .await
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+    let mut data = build_email_data(cfg_row.as_ref());
+    data.can_write = true;
+    data.admin_username = username.to_owned();
+    let token = crate::csrf::ensure_token(jar);
+    let flash = sui_id_web::Flash {
+        kind: sui_id_web::FlashKind::Error,
+        text: lang
+            .strings()
+            .confirm_email_settings_unusable_notice
+            .to_owned(),
+    };
+    let html = sui_id_web::render_settings_email(data, token.clone(), Some(flash), lang);
+    Ok(with_csrf_cookie(
+        (axum::http::StatusCode::BAD_REQUEST, Html(html)).into_response(),
+        app,
+        &token,
+    ))
+}
+
+/// Build the fix round 1, item 2 settings list and password sentence
+/// shared by `email_confirm_get` (viewing) and nothing else -- the
+/// confirm POST never re-renders this page.
+fn build_email_confirm_lines(
+    fields: &sui_id_core::pending_change::SmtpSettingsFields,
+    existing: Option<&sui_id_store::models::SmtpConfigRow>,
+    t: &'static sui_id_i18n::Strings,
+) -> (Vec<String>, &'static str) {
+    let tls_label = match fields.tls_mode.as_str() {
+        "implicit" => t.confirm_email_settings_tls_implicit,
+        _ => t.confirm_email_settings_tls_starttls,
+    };
+    let username_label = fields
+        .username
+        .as_deref()
+        .filter(|u| !u.is_empty())
+        .unwrap_or(t.confirm_email_settings_no_username);
+    let enabled_label = if fields.enabled {
+        t.confirm_email_settings_enabled
+    } else {
+        t.confirm_email_settings_disabled
+    };
+    let sender = match fields.from_name.as_deref().filter(|n| !n.is_empty()) {
+        Some(name) => format!("{name} <{}>", fields.from_address),
+        None => fields.from_address.clone(),
+    };
+    let settings_list = vec![
+        format!(
+            "{}: {}:{}",
+            t.confirm_email_settings_server_label, fields.host, fields.port
+        ),
+        format!("{}: {tls_label}", t.confirm_email_settings_encryption_label),
+        format!(
+            "{}: {username_label}",
+            t.confirm_email_settings_username_label
+        ),
+        format!("{}: {sender}", t.confirm_email_settings_sender_label),
+        format!("{}: {enabled_label}", t.confirm_email_settings_mail_label),
+    ];
+    let stored_password_present = existing.and_then(|r| r.password_enc.as_ref()).is_some();
+    let username_present = fields.username.as_deref().is_some_and(|u| !u.is_empty());
+    let password_note = match sui_id_store::models::choose_smtp_password_note(
+        fields.password_will_change,
+        stored_password_present,
+        fields.enabled,
+        username_present,
+    ) {
+        sui_id_store::models::SmtpPasswordNote::NewPassword => {
+            t.confirm_email_settings_new_password
+        }
+        sui_id_store::models::SmtpPasswordNote::KeepsPasswordAndSends => {
+            t.confirm_email_settings_keeps_password
+        }
+        sui_id_store::models::SmtpPasswordNote::KeepsPasswordNoSend => {
+            t.confirm_email_settings_keeps_password_no_send
+        }
+        sui_id_store::models::SmtpPasswordNote::NoPassword => t.confirm_email_settings_no_password,
+    };
+    (settings_list, password_note)
+}
+
+/// `GET /admin/settings/email/confirm` — display every setting a pending
+/// SMTP settings change will save (RFC 090).
 pub async fn email_confirm_get(
     state_ext: AppStateExt,
     CurrentAdmin(_admin_id, _, username): CurrentAdmin,
@@ -1251,31 +1365,38 @@ pub async fn email_confirm_get(
 ) -> Result<Response, HttpError> {
     let State(app) = state_ext;
     let id_str = q.get("pending_change_id").cloned().unwrap_or_default();
-    // Validate that the id looks like a UUID before rendering (no DB lookup needed;
-    // the confirm POST does the authoritative check).
-    if id_str.is_empty() {
-        return Err(HttpError::html(CoreError::BadRequest(
-            "Missing pending_change_id.".into(),
-        )));
-    }
-    let token = crate::csrf::ensure_token(&jar);
-    // Fetch the non-secret summary for display (does not consume the row).
-    let pending_id = sui_id_shared::ids::PendingChangeId::from_str(&id_str)
-        .map_err(|_| HttpError::html(CoreError::BadRequest("Invalid pending_change_id.".into())))?;
-    let summary = sui_id_store::repos::pending_settings_change::get_summary(
+    let Ok(pending_id) = sui_id_shared::ids::PendingChangeId::from_str(&id_str) else {
+        return render_email_settings_unusable(&app, lang, &jar, &username).await;
+    };
+    // Fix round 1, item 2: the list and password sentence are built
+    // fresh here, in the viewer's own language, from the pending
+    // change's decrypted non-secret fields -- never from a string
+    // rendered once at creation time (which could be stale if the
+    // viewer's language differs from the submitter's). Read-only: does
+    // not consume the row, and never returns the plaintext password.
+    let fields = match sui_id_core::pending_change::peek_smtp_change_fields(
         &app.db,
         pending_id,
         app.clock.now(),
     )
     .await
-    .map_err(|_| {
-        HttpError::html(CoreError::BadRequest(
-            "This pending change has expired or is no longer valid.".into(),
-        ))
-    })?;
+    {
+        Ok(f) => f,
+        Err(e) if sui_id_core::pending_change::is_expired_or_invalid(&e) => {
+            return render_email_settings_unusable(&app, lang, &jar, &username).await;
+        }
+        Err(e) => return Err(HttpError::html(e)),
+    };
+    let t = lang.strings();
+    let existing = sui_id_store::repos::smtp_config::get(&app.db)
+        .await
+        .map_err(|e| HttpError::html(CoreError::from(e)))?;
+    let (settings_list, password_note) = build_email_confirm_lines(&fields, existing.as_ref(), t);
+    let token = crate::csrf::ensure_token(&jar);
     let data = sui_id_web::SettingsEmailConfirmData {
         pending_change_id: id_str,
-        summary,
+        settings_list,
+        password_note: password_note.to_owned(),
         csrf_token: token.clone(),
         admin_username: username,
     };
@@ -1300,7 +1421,7 @@ pub struct EmailConfirmForm {
 
 pub async fn email_confirm_post(
     state_ext: AppStateExt,
-    CurrentAdmin(_admin_id, ref admin_actor, _): CurrentAdmin,
+    CurrentAdmin(_admin_id, ref admin_actor, ref username): CurrentAdmin,
     crate::handlers::RequestLocale(lang): crate::handlers::RequestLocale,
     ctx: crate::handlers::SessionContext,
     jar: CookieJar,
@@ -1308,18 +1429,20 @@ pub async fn email_confirm_post(
 ) -> Result<Response, HttpError> {
     let State(app) = state_ext;
     crate::handlers::enforce_csrf(&jar, Some(&form.csrf))?;
-    // RFC 090 P5: revalidate step-up on the final confirm POST.
-    if let Err(redirect) = crate::handlers::require_fresh_step_up(
-        &app,
-        &ctx,
-        &crate::handlers::StepUpTarget::ConfirmEmailSettings,
-    )
-    .await
-    {
+    // Fix round 1, item 1: a malformed id cannot name a `StepUpTarget` to
+    // gate on, so there is nothing to come back to -- the same unusable
+    // page a missing/expired/consumed id gets below.
+    let Ok(pending_id) = sui_id_shared::ids::PendingChangeId::from_str(&form.pending_change_id)
+    else {
+        return render_email_settings_unusable(&app, lang, &jar, username).await;
+    };
+    let target = crate::handlers::StepUpTarget::ConfirmEmailSettings(pending_id);
+    // RFC 090 P5: revalidate step-up on the final confirm POST. Fix round
+    // 1, item 1: the target now carries this pending change's id, so a
+    // lapsed proof returns to this same confirmation, not a generic one.
+    if let Err(redirect) = crate::handlers::require_fresh_step_up(&app, &ctx, &target).await {
         return Ok(redirect);
     }
-    let pending_id = sui_id_shared::ids::PendingChangeId::from_str(&form.pending_change_id)
-        .map_err(|_| HttpError::html(CoreError::BadRequest("Invalid pending_change_id.".into())))?;
     // Validates, decrypts, and applies the pending change in one call
     // (RFC 094 M2b stage 2, S08): peeks the row, validates `tls_mode` and
     // seals the password outside any transaction, then one transaction
@@ -1340,20 +1463,24 @@ pub async fn email_confirm_post(
     )
     .await
     {
-        return crate::handlers::gated_command_error(
-            e,
-            &crate::handlers::StepUpTarget::ConfirmEmailSettings,
-        );
+        if let CoreError::Store(sui_id_store::StoreError::StepUpRequired) = e {
+            return Ok(crate::handlers::step_up_redirect(&target));
+        }
+        if sui_id_core::pending_change::is_expired_or_invalid(&e) {
+            return render_email_settings_unusable(&app, lang, &jar, username).await;
+        }
+        return Err(HttpError::html(e));
     }
     let flash = sui_id_web::Flash {
         kind: sui_id_web::FlashKind::Info,
-        text: "Email settings saved.".to_owned(),
+        text: lang.strings().settings_email_saved.to_owned(),
     };
     let cfg_row = sui_id_store::repos::smtp_config::get(&app.db)
         .await
         .map_err(|e| HttpError::html(CoreError::from(e)))?;
     let mut data = build_email_data(cfg_row.as_ref());
     data.can_write = true;
+    data.admin_username = username.clone();
     let token = crate::csrf::ensure_token(&jar);
     let html = sui_id_web::render_settings_email(data, token.clone(), Some(flash), lang);
     let resp = Html(html).into_response();

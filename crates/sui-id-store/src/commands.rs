@@ -6950,6 +6950,33 @@ static S08_APPLIED: EventDescriptor = EventDescriptor {
             required_when: None,
         },
         STEP_UP_ATTRIBUTE,
+        // Pre-release repair 3: matching `auth.smtp_config.changed`'s
+        // shape (S06, below) -- the applied note now names the server
+        // exactly, where before it did not.
+        AttributeSpec {
+            name: "enabled",
+            description: "whether the SMTP relay is enabled",
+            required: true,
+            required_when: None,
+        },
+        AttributeSpec {
+            name: "host",
+            description: "the SMTP relay host",
+            required: true,
+            required_when: None,
+        },
+        AttributeSpec {
+            name: "port",
+            description: "the SMTP relay port",
+            required: true,
+            required_when: None,
+        },
+        AttributeSpec {
+            name: "tls_mode",
+            description: "the SMTP relay's TLS mode",
+            required: true,
+            required_when: None,
+        },
     ],
 };
 
@@ -6985,6 +7012,10 @@ crate::declare_write_command! {
                 id: PendingChangeId,
                 intent: String,
                 step_up: SessionStepUpEvidence,
+                enabled: bool,
+                host: String,
+                port: u16,
+                tls_mode: crate::models::SmtpTlsMode,
             } => &S08_APPLIED,
             BindingFailed {
                 id: PendingChangeId,
@@ -7012,16 +7043,30 @@ impl SealedCommandEvent<S08> for S08Event {
     }
 
     fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
-        let (Self::Applied {
-            intent, step_up, ..
+        match self {
+            Self::Applied {
+                intent,
+                step_up,
+                enabled,
+                host,
+                port,
+                tls_mode,
+                ..
+            } => AuditAttributes::builder()
+                .attribute("intent", intent.clone())
+                .attribute("step_up", step_up.as_attribute())
+                .attribute("enabled", enabled.to_string())
+                .attribute("host", host.clone())
+                .attribute("port", port.to_string())
+                .attribute("tls_mode", tls_mode.as_str())
+                .build(),
+            Self::BindingFailed {
+                intent, step_up, ..
+            } => AuditAttributes::builder()
+                .attribute("intent", intent.clone())
+                .attribute("step_up", step_up.as_attribute())
+                .build(),
         }
-        | Self::BindingFailed {
-            intent, step_up, ..
-        }) = self;
-        AuditAttributes::builder()
-            .attribute("intent", intent.clone())
-            .attribute("step_up", step_up.as_attribute())
-            .build()
     }
 }
 
@@ -7077,6 +7122,10 @@ pub async fn apply_pending_settings_change(
                         id,
                         intent,
                         step_up,
+                        enabled: new_smtp_config.enabled,
+                        host: new_smtp_config.host.clone(),
+                        port: new_smtp_config.port,
+                        tls_mode: new_smtp_config.tls_mode,
                     },
                 ))
             }

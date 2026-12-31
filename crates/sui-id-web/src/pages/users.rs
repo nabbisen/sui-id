@@ -763,6 +763,7 @@ pub fn render_confirm_unlink_federation(
                 impact: Some(impact),
                 impact_count: None,
                 impact_link,
+                settings_list: None,
                 // Irreversible: C19 is withdrawn (RFC 096 A1) and this
                 // release has no way to re-link, so nothing in the product
                 // can undo an unlink (S6 review).
@@ -974,6 +975,7 @@ pub fn render_admin_email_change_confirm(
                 impact: Some(impact),
                 impact_count: None,
                 impact_link: None,
+                settings_list: None,
                 badge: None,
                 reversibility_text: None,
                 action_url: format!("/admin/users/{}/email-change", data.user_id),
@@ -1132,6 +1134,7 @@ pub fn render_release_username_confirm(
                 )),
                 impact_count: None,
                 impact_link: None,
+                settings_list: None,
                 badge: None,
                 reversibility_text: None,
                 action_url: format!(

@@ -172,6 +172,7 @@ pub use pages::{
     render_settings_password_min_len_confirm,
     render_settings_security,
     render_setup_admin,
+    render_setup_admin_invalid_token,
     render_setup_done,
     render_setup_welcome,
     render_signing_keys,

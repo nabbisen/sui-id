@@ -3,6 +3,26 @@ use leptos::prelude::*;
 
 use super::setup_step_indicator;
 
+/// `GET /setup/admin` with a missing or wrong token, or a `POST` whose
+/// token the handler refused: the refusal, with no form to fill in and
+/// no button. The token in the URL is wrong or absent, so nothing a
+/// person could type here, and nowhere this page could send them, would
+/// fix it -- `t.setup_invalid_token` already says what to do (open the
+/// link the server just printed); fix round 1, item 4 removed the
+/// `/setup` button that led right back to this same refusal.
+pub fn render_setup_admin_invalid_token(lang: sui_id_i18n::Locale) -> String {
+    render(move || {
+        let t = lang.strings();
+        view! {
+            <crate::layout::AuthShell title=t.setup_admin_title.to_string() lang=lang>
+                {setup_step_indicator(1, lang)}
+                <h1>{t.setup_admin_title}</h1>
+                <p class="muted">{t.setup_invalid_token}</p>
+            </crate::layout::AuthShell>
+        }
+    })
+}
+
 /// Step 2 of 3 — admin form.
 ///
 /// v0.48.4: `token` is now a hidden input pre-filled from the URL
