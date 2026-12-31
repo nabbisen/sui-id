@@ -37,19 +37,31 @@ pub(super) fn audit_table_head(t: &'static sui_id_i18n::Strings) -> impl IntoVie
     }
 }
 
+/// RFC 104 D1-D3: the recorded `result` is never shown as-is. An event
+/// not in the registry's live-or-retired list (should not happen — both
+/// lists are closed and this row was written by this code) falls back
+/// to the raw string in a neutral badge, rather than guessing at an
+/// outcome it cannot name.
+///
+/// Last-stage fix round 1 item 1: the one definition both
+/// [`audit_row_view`] and the dashboard card's own row call, so the
+/// outcome a row shows cannot drift between the two.
+pub(super) fn outcome_view_for(
+    t: &'static sui_id_i18n::Strings,
+    action: &str,
+    result: &str,
+) -> impl IntoView + use<> {
+    match registry::event_meaning(action) {
+        Some(meaning) => outcome_badge(t, meaning.outcome.displayed(result)).into_any(),
+        None => view! { <span class="badge">{result.to_string()}</span> }.into_any(),
+    }
+}
+
 pub(super) fn audit_row_view(
     t: &'static sui_id_i18n::Strings,
     e: AuditLogEntryDto,
 ) -> impl IntoView {
-    // RFC 104 D1-D3: the recorded `result` is never shown as-is. An
-    // event not in the registry's live-or-retired list (should not
-    // happen — both lists are closed and this row was written by this
-    // code) falls back to the raw string in a neutral badge, rather
-    // than guessing at an outcome it cannot name.
-    let outcome_view = match registry::event_meaning(&e.action) {
-        Some(meaning) => outcome_badge(t, meaning.outcome.displayed(&e.result)).into_any(),
-        None => view! { <span class="badge">{e.result.clone()}</span> }.into_any(),
-    };
+    let outcome_view = outcome_view_for(t, &e.action, &e.result);
     // RFC 104 D1: the label comes from the one place every locale and
     // this reference doc both read it from; a name in neither the live
     // nor retired list shows its code alone.
