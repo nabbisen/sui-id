@@ -59,8 +59,8 @@ secret. Each wins over the file.
 ## Keep the database file
 
 `--db PATH` writes the database to a file, so that you can look into it with other tools. It is not
-a way to keep data: **whatever file is at `PATH` is deleted at each start**, and a new one is made. Give it a path
-that nothing else uses.
+a way to keep data: **each start replaces the file**. Only a file that `sui-id dev` made, or an empty one, is
+replaced. With any other file, `dev` stops and leaves it alone.
 
 ## Listen on another address
 

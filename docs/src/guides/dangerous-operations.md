@@ -24,7 +24,7 @@ you can undo it. Read the row before you press the button.
 | **Delete** | No | The same, and the account leaves the lists. Its records stay in the audit log, and its name stays reserved | `user.delete` |
 | **Reset two-factor** | Not by you: the person sets it up again | Removes their authenticator app, recovery codes and all passkeys. **It does not end their sign-ins** | `mfa.admin_reset` |
 | **Issue recovery link** | No, but a new link, or disabling the account, makes it stop working | Makes a link with which its holder can choose a new password. See [below](#issuing-a-recovery-link) | `user.recovery_link.issued` |
-| **Change the role** | Yes | Gives or takes away access to the console. The last admin cannot be demoted | `user.role_change` |
+| **Change the role** | Yes | Gives or takes away access to the console. The only admin who can sign in keeps the role | `user.role_change` |
 | **Rename** | Yes: rename back | Changes the name they sign in with. Sessions go on. The old name stays reserved, under *Retired names* | `user.username_change` |
 | **Release a name** | No | Lets anybody take a name that a renamed or deleted account had | `user.username_release` |
 | **Unlink from a provider** | No, in this release | They can no longer sign in through that provider. **It does not end their sign-ins** | `federation.link.deleted` |

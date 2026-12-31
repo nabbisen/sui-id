@@ -2216,7 +2216,7 @@ evidence = [
 id = "browser-logout-with-no-session-ends-nothing-and-never-reaches-another-persons-browser"
 boundary = "browser-application"
 stride = ["S"]
-claim = "`decide_logout` returns `LogoutOutcome::NothingToEnd` whenever the request carries no live session cookie, whatever `id_token_hint` says -- a token alone, with nobody signed in on this browser, never ends anyone's session, and never revokes that person's refresh tokens either: an ID token is not a secret proof of anything on its own. The response still resolves a registered return address when one is named, so the relying party's own continuation is unaffected; absent that, the ordinary localized \"you are signed out\" page is shown, true in this case as in every other NothingToEnd/EndAndGo exit."
+claim = "`decide_logout` returns `LogoutOutcome::NothingToEnd` whenever the request carries no live session cookie, whatever `id_token_hint` says -- a token alone, with nobody signed in on this browser, never ends anyone's session, and never revokes that person's refresh tokens either: an ID token is not a secret. The response still resolves a registered return address when one is named, so the relying party's own continuation is unaffected; absent that, the ordinary localized \"you are signed out\" page is shown, true in this case as in every other NothingToEnd/EndAndGo exit."
 keys_on = ["whether the request's own session cookie resolves to a live session"]
 evidence = [
   "rfc:097",

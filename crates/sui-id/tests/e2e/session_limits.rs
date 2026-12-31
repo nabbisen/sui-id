@@ -418,12 +418,8 @@ async fn admin_settings_security_max_sessions_change() {
 
 // ---------- `/oauth2/authorize` obeys the idle timeout ----------
 //
-// Before this fix, `/oauth2/authorize`'s own `resolve_session` read the
-// `sessions` table directly and checked only revoked/expired -- never the
-// idle timeout `sui_id_core::session::resolve_row` enforces for every
-// other session-checking route. These tests exercise `/oauth2/authorize`
-// itself, not `resolve_row` in isolation, since the bug was specifically
-// that this one caller bypassed it.
+// These tests go through `/oauth2/authorize` itself, not through
+// `resolve_row` alone: the route must ask it.
 
 fn authorize_url(client_id: &str, challenge: &str, extra: &str) -> String {
     format!(

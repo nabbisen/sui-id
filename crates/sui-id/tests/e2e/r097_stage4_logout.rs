@@ -983,8 +983,7 @@ async fn disabling_a_client_removes_its_cors_origin_and_enabling_brings_it_back(
 /// Create a registered client named `name`, otherwise identical to
 /// [`create_client`] (same redirect URI, same default scopes) --
 /// needed wherever a test must tell two real, registered apps apart on
-/// the page, rather than naming one that does not exist (review round
-/// 2, item 2).
+/// the page, rather than naming one that does not exist.
 async fn create_named_client(
     state: &sui_id::AppState,
     session: &str,
@@ -1041,14 +1040,9 @@ async fn create_named_client(
     (codes[0].clone(), codes[1].clone())
 }
 
-/// Review round 2, item 2: the previous version of this test could
-/// pass for reasons that have nothing to do with `decide_logout` --
-/// a `client_id` repeated twice in one query string (`400`, before any
-/// handler runs) and a `client_id` naming no registered app at all
-/// (nothing to return to regardless). Rewritten with two real,
-/// differently-named apps, A and B, both registered at the same
-/// address, so a return or a name on the page can only come from this
-/// code's own decision.
+/// Two real, differently named apps, A and B, both registered at the
+/// same address, so a return or a name on the page can only come from
+/// this code's own decision.
 #[tokio::test]
 async fn a_forged_or_mismatched_token_with_client_id_has_no_return_or_app_name() {
     let state = test_app();
@@ -1450,7 +1444,7 @@ async fn each_refused_identity_logs_its_own_reason_never_the_token() {
     // 5. A forged token -- cannot even be parsed as a real person's,
     // so this refusal is logged before `resolve_logout_app_identity`
     // runs at all. The cause comes from the verification error, never
-    // the token (review round 2, item 3).
+    // the token.
     let forged = format!("{id_token}x");
     let req = Request::builder()
         .method(Method::GET)
@@ -1815,14 +1809,9 @@ async fn refresh_still_works(
     );
 }
 
-/// Review round 2, item 1: the accepted design says an `id_token_hint`
-/// with no session cookie "ends nothing: the person's sessions and
-/// refresh tokens still work" -- an ID token is not a secret proof of
-/// anything on its own (it outlives its own expiry in logs and browser
-/// histories), so it must never, alone, let anyone end another
-/// person's refresh tokens. Both addresses: the plain `GET` and the
-/// confirm button's `POST`, each with its own token so one address's
-/// request can never be mistaken for the other's effect.
+/// An `id_token_hint` with no session cookie ends nothing: the person's
+/// sessions and refresh tokens still work. Both addresses, each with its
+/// own token, so one request cannot be mistaken for the other's effect.
 #[tokio::test]
 async fn an_id_token_with_no_session_leaves_the_refresh_token_working() {
     let state = test_app();

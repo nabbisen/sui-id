@@ -501,10 +501,8 @@ pub async fn logout(db: &Database, id: SessionId) -> CoreResult<()> {
 ///
 /// The sign-out design: a caller only ever reaches this with `user_id`
 /// established by a validated browser session -- an `id_token_hint`
-/// alone, with no session to end, ends nothing here or anywhere else.
-/// An ID token is not a secret (it outlives its own expiry in logs and
-/// browser histories), so it is never, on its own, proof enough to act
-/// against the person it names.
+/// alone, with no session to end, ends nothing here or anywhere else:
+/// an ID token is not a secret.
 pub async fn logout_user(db: &Database, clock: &SharedClock, user_id: UserId) -> CoreResult<()> {
     sui_id_store::commands::revoke_all_sessions_for_user_as_user(
         db,
@@ -535,7 +533,7 @@ pub async fn logout_user(db: &Database, clock: &SharedClock, user_id: UserId) ->
 /// one a bare `client_id` cannot speak for. `Err` is reserved for a
 /// genuine failure to read the `clients` table: that is the ordinary
 /// error page, never "unknown app", since nothing about the app was
-/// actually determined (review round 2, item 3).
+/// actually determined.
 pub async fn resolve_logout_app_identity(
     db: &Database,
     token_aud: Option<&str>,

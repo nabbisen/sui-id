@@ -20,6 +20,11 @@ Changes work like this:
 These are about sign-ins at sui-id. An application has its own session, which goes
 on until the application ends it or asks sui-id again.
 
+**What counts as use:** opening a sui-id page, and going to an application through
+sui-id. An application can also ask sui-id silently whether somebody is signed in
+(`prompt=none`). That does not count, because nobody may be there. After the idle
+timeout, the person signs in again and then arrives at the application.
+
 ## In the audit log
 
 - `settings.idle_timeout.changed` and `settings.max_sessions.changed`: the

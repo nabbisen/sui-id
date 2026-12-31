@@ -222,4 +222,4 @@ Two messages mean that sui-id could not read the audit log it already has:
 
 The database file is probably damaged. Stop sui-id, and keep a copy of the file as
 it is, with the `-wal` and `-shm` files beside it. Then
-[restore the last good backup](backup-restore.md).
+[restore the last good backup](backup-and-restore.md).

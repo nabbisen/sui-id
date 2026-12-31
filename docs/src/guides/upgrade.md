@@ -176,24 +176,26 @@ is not a sui-id database.
   `Domain` attribute to sui-id's cookies, or rewrites their path or name, must stop doing
   so — with it in place, nobody can sign in. A script or integration that reads one of
   sui-id's cookies by name needs its new, prefixed name.
-- A `POST` to a console form is now refused, as a cross-site request, when it comes from a
-  page on another host that embeds or links to one of sui-id's own forms.
-- **Dev mode only:** `sui-id dev --db PATH` used to delete any pre-existing file at `PATH`
-  without checking it first. It now refuses and leaves the file alone unless `dev` itself made
-  it (an empty file is still accepted). If you pointed `--db` at a file you did not create with
-  `dev`, choose another path or delete it yourself before restarting.
-- A failure to read the audit log's own hash chain used to be silently treated as an empty
-  log; it is now refused, with its own message (see
-  [When the audit log cannot be written](operators/logging-and-audit.md#when-the-audit-log-cannot-be-written)).
-  You would only see this if the database was already corrupt.
+- A form that another website sends to sui-id is now refused, with a page that says so. Links to
+  sui-id work as before. If a page of your own posts to a sui-id form, link to the page with the
+  form instead.
+- **Dev mode only:** `sui-id dev --db PATH` now replaces only a file that `dev` itself made, or an
+  empty one. It refuses any other file and leaves it alone. A file that `dev` made in an earlier
+  version is refused too, once: delete it yourself, or choose another path.
+- If the audit log cannot be read, a change is refused, with a message that says so. You see this
+  only when the database file is damaged
+  ([what to do](operators/logging-and-audit.md#when-the-audit-log-cannot-be-written)).
 - The language lists on the account page and on a user's page no longer offer Simplified
   Chinese, whose translation has not yet been reviewed by a native speaker. Anyone who chose
   it keeps it.
-- Signing a person out now needs their own browser: an app that sends no ID token to
-  `/oauth2/logout` is asked to confirm first, rather than being signed out at once.
-- **If your app calls `/oauth2/logout` from its own server, or in a hidden frame, instead of
-  sending the person's browser there, it no longer ends their session.** Send the browser to
-  the address instead, as the integrator's guide has always said to.
+- **If an application signs people out through `/oauth2/logout`:** it must send the person's browser
+  there, with the ID token. Without the token, the person is asked to confirm. A call from the
+  application's own server, or in a hidden frame, no longer signs anybody out
+  ([Logout](../reference/oidc-api.md#logout)).
+- **If you use the idle timeout:** it now also holds when somebody goes to an application. After the
+  limit they sign in again, and then arrive at the application.
+- The only administrator who can sign in keeps the role. Administrators who are disabled no longer
+  count as another one.
 
 There is no migration.
 

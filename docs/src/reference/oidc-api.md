@@ -42,9 +42,8 @@ under `/admin/clients`. The administrator gives:
   There is no way to allow every scope.
 - An optional **post-logout redirect URI** list. If provided, only
   these URIs may be used as `post_logout_redirect_uri` at
-  `/oauth2/logout`. If empty, sui-id falls back to the authorization
-  redirect URI list — this is convenient but not standards-blessed,
-  and a deprecation warning will appear in the operator's log.
+  `/oauth2/logout`. If empty, the redirect URIs are accepted instead. This is
+  deprecated, and each use writes a warning to the server log.
 
 When the form is submitted, sui-id displays the new client id and — if
 confidential — the client secret. **The secret is shown exactly once.** If
@@ -485,43 +484,34 @@ GET /oauth2/logout
     &state={opaque}
 ```
 
-sui-id ends **every session the person has, on every device, and
-revokes every application's refresh tokens for them** — not just the
-browser making this request — only when the request itself proves it
-is theirs: either `id_token_hint` carries a valid token naming the
-person this browser is signed in as (expired is fine; this is the
-one place sui-id accepts an expired token), or the person presses the
-confirmation page's own "Sign out" button. A missing, forged, or
-`client_id`-mismatched token never ends anything by itself; it shows
-the confirmation page instead (naming the browser's own person, not
-any name the request claimed), and nothing changes until the person
-acts on it.
+Send the person's **browser** there. A call from your own server, or in a
+hidden frame, does not sign anybody out.
 
-`post_logout_redirect_uri`, when accepted, must match the client's
-registered `post_logout_redirect_uris`. Which app it can be checked
-against — and whether a bare `client_id` is enough to name it at
-all — depends on how the client was registered:
+| The browser is signed in as | Your request | What happens |
+|---|---|---|
+| the person in `id_token_hint` | a valid ID token, which may have expired | they are signed out, and go to your address |
+| anybody | no ID token, one for somebody else, or one that is not accepted | a page names the account and asks. *Sign out* does it; until then nothing changes |
+| nobody | anything | nothing ends, and they go to your address |
 
-- **Admin-added clients** may be named by `client_id` alone. If
-  `post_logout_redirect_uris` is empty, sui-id falls back to the
-  client's authorization `redirect_uris` (deprecated; register
-  `post_logout_redirect_uris` instead).
-- **Self-registered clients** (RFC 7591 dynamic registration) are
-  never named by a bare `client_id` — only a verified `id_token_hint`
-  establishes which one this is — and never fall back to
-  `redirect_uris`, even once identified.
-- A disabled client is never named at all: no return address, and its
-  name is not shown on the confirmation page.
+**A sign-out ends all of the person's sign-ins at sui-id, on every device, and
+revokes the refresh tokens of every application.** Access tokens already issued
+stay valid until they expire. Your application ends its own session itself.
 
-If no address resolves, or there is no session to end, sui-id renders
-a localized "You are signed out" page instead of redirecting —
-exactly the page every path through this endpoint ends on if it
-doesn't redirect, whether or not anything actually changed.
+`post_logout_redirect_uri` must be one of the application's registered logout
+URIs. Without an address that sui-id accepts, the person stays on a page that
+says they are signed out, and the server log says why the address was refused.
+Which application is asking is decided like this:
 
-The confirmation page's button posts to `POST /oauth2/logout/confirm`
-(CSRF-protected, same-origin only); a relying party does not call it
-directly. Every response from either endpoint carries
-`Cache-Control: no-store`.
+- **With `id_token_hint`,** it is the one that the token was issued to. If the
+  token is not accepted, or `client_id` names another application, there is no
+  return.
+- **With `client_id` alone,** it is that application, if an administrator added
+  it. One that [registered itself](#dynamic-client-registration-rfc-7591) must
+  send an ID token.
+- **A disabled application** has no return, and the page does not name it.
+
+If an application that an administrator added has no logout URIs, its redirect
+URIs are accepted instead. This is deprecated: register logout URIs.
 
 ## Token introspection (RFC 7662)
 
@@ -616,12 +606,8 @@ Effects:
   signal of revocation. The deny-list entry is garbage-collected
   once the token's original `exp` passes.
 
-For a complete logout, the relying party should call `/oauth2/revoke`
-with the user's refresh token *and* call `/oauth2/logout` (RP-
-Initiated Logout) to end the user's sui-id session. Doing only one
-of the two leaves a path back: the refresh token can mint new
-access tokens, or the sui-id session can be used to log straight
-back into the application.
+To sign a person out, use [Logout](#logout). It also revokes their refresh
+tokens, so you do not have to call `/oauth2/revoke` as well.
 
 ## Errors
 

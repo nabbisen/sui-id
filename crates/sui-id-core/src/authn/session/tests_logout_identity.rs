@@ -1,5 +1,5 @@
-//! Review round 2, item 3: `resolve_logout_app_identity` must surface
-//! a genuine failure to read the `clients` table as `Err`, never fold
+//! `resolve_logout_app_identity` must surface a genuine
+//! failure to read the `clients` table as `Err`, never fold
 //! it into the ordinary "unknown app" outcome -- that would tell an
 //! app's developer to look for a registration mistake that is not
 //! there.
@@ -40,7 +40,7 @@ fn client_row(registered_via: RegistrationSource) -> ClientRow {
 }
 
 /// Fault: fold every error into the ordinary "unknown app" outcome
-/// (`Err(_) => Ok(None)`, i.e. the pre-round-2 shape). A `clients`
+/// (`Err(_) => Ok(None)`). A `clients`
 /// table that cannot be read must surface as `Err`, both for a token's
 /// own `aud` and for a bare `client_id`.
 #[tokio::test]
@@ -74,9 +74,7 @@ async fn an_unreadable_clients_table_is_an_error_never_unknown_app() {
 }
 
 /// Control: a genuinely unknown id (the table reads fine, the row
-/// just is not there) is still the ordinary `Ok(None)` -- round 2 only
-/// changes what an *unreadable table* means, not a legitimately
-/// missing client.
+/// just is not there) is still the ordinary `Ok(None)`.
 #[tokio::test]
 async fn a_merely_unknown_client_id_is_still_ok_none() {
     let db = fresh_db();

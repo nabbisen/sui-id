@@ -100,3 +100,10 @@ Each item was followed to the last person who reads the result, on the released 
 **The two leftovers §5 promised to check:**
 - *The breach check* contradicts the settings page, which says that a match is recorded. It joins RFC 104 (D9).
 - *The sign-in method:* session lists show `fed`, in every language, for a directory account and for an identity provider alike, and the user detail page shows `recoverycode`. The recorded method is right and stays. The words join §4: translated, and a directory is called a directory.
+
+## §8: what was added after the scope was accepted
+
+- *Stage 3*, two fixes that stage 2 found, and the language lists: accepted 2026-12-30.
+- *Stage 4*, sign-out by an application, and *stage 5*, two small fixes: accepted 2026-12-31.
+
+Stages 2 to 5 landed on `main` on 2026-12-31.

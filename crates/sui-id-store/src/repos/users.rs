@@ -1460,7 +1460,7 @@ pub fn release_deleted_users_name_within_tx(
 
 /// Whether some admin *other than* `excluding` can still sign in --
 /// neither deleted nor disabled. The last-admin safeguard before a
-/// demotion is this, not a count.
+/// demotion.
 ///
 /// Not a count. A count that includes disabled administrators would
 /// let the only one who can sign in give up the role, and nobody

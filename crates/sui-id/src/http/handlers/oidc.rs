@@ -653,8 +653,8 @@ fn send_to_login_as(
 }
 
 /// `sui_id_core::session::resolve_row` is the one place that decides
-/// whether a session is good -- idle-timeout included -- so this no
-/// longer reads the `sessions` table itself. `Ok(None)`
+/// whether a session is good -- idle-timeout included -- so this
+/// does not read the `sessions` table itself. `Ok(None)`
 /// means nobody is signed in (no cookie, a cookie that is not an ID,
 /// or `CoreError::Unauthenticated`); any other `Err` is a genuine
 /// failure to read the session, which the caller must show as the
@@ -1170,12 +1170,8 @@ enum LogoutOutcome {
     },
     /// No session to end. Go, if a registered address resolved,
     /// otherwise the ordinary "you are signed out" page. Ends nothing
-    /// else either: an `id_token_hint` with no session cookie is not
-    /// proof enough on its own to revoke that person's refresh
-    /// tokens -- an ID token is not a secret, it outlives its own
-    /// expiry in logs and browser histories, and treating it as proof
-    /// here would let anyone holding an old one cut that person off
-    /// from every app, repeatedly, from any computer.
+    /// else either, refresh tokens included: an ID token is not a secret,
+    /// so without the person's session it proves nothing.
     NothingToEnd {
         redirect: Option<(String, Option<String>)>,
         app_name: Option<String>,

@@ -9,7 +9,8 @@
 | **User** | None | Yes |
 
 An admin changes somebody's role on that person's own page, under *Access
-role*. The last admin cannot be demoted.
+role*. The only admin who can sign in keeps the role: first
+make somebody else an admin, or enable one who is disabled.
 
 An admin or an auditor needs a second factor to use the console. Until they
 have one, every console page sends them to their account page to set it up.
