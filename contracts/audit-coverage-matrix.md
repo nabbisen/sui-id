@@ -267,7 +267,7 @@ then because `setup.` was not in the hand-written list.
 
 | Event name | Operation | Actor | Target | Note fields | Class |
 |---|---|---|---|---|---|
-| `admin.setup.completed` | Create the initial administrator (browser wizard or headless CLI setup), with the signing-key bootstrap and the initialized flag, all in one transaction (cycle I stage 4, command `S10`) | — *(see note)* | the new admin's user id | `authorized_by` (`setup_token` for the wizard, `filesystem` for the CLI) | **A** |
+| `admin.setup.completed` | Create the initial administrator (browser wizard or headless CLI setup), with the signing-key bootstrap and the initialized flag, all in one transaction (cycle I stage 4, command `S10`) | — *(see note)* | the new admin's user id | `authorized_by` (`setup_token` for the wizard, `filesystem` for the CLI); `hibp=warned` when the chosen password is in a known breach and the HIBP mode is `warn`, `hibp=unavailable` when the breach check could not run at all and the password went through unchecked (RFC 104 D9, the same one definition `auth.password.changed_self` and `auth.password.reset_completed` use) — absent for the headless CLI and for dev mode, which run no check at all | **A** |
 
 > **`admin.setup.completed` has no actor, and that is correct.** RFC 120
 > (Done) D5/D6 names first-run setup as the narrow, enumerated exception

@@ -7862,12 +7862,20 @@ static S10_COMPLETED: EventDescriptor = EventDescriptor {
     class: AuditClass::Atomic,
     actor: ActorRequirement::None,
     target: TargetRequirement::Required,
-    attributes: &[AttributeSpec {
-        name: "authorized_by",
-        description: "what authorized the setup: `setup_token` (web wizard) or `filesystem` (CLI, key-file access)",
-        required: true,
-        required_when: None,
-    }],
+    attributes: &[
+        AttributeSpec {
+            name: "authorized_by",
+            description: "what authorized the setup: `setup_token` (web wizard) or `filesystem` (CLI, key-file access)",
+            required: true,
+            required_when: None,
+        },
+        AttributeSpec {
+            name: "hibp",
+            description: HIBP_ATTRIBUTE_DESCRIPTION,
+            required: false,
+            required_when: None,
+        },
+    ],
 };
 
 /// What authorized a first-run setup. A closed set, the same shape
@@ -7894,7 +7902,12 @@ crate::declare_write_command! {
     command S10 = "S10" {
         system_principal: permitted;
         enum S10Event {
-            Completed { user_id: UserId, authorized_by: SetupAuthorizedBy } => &S10_COMPLETED,
+            Completed {
+                user_id: UserId,
+                authorized_by: SetupAuthorizedBy,
+                hibp_warned: bool,
+                hibp_unavailable: bool,
+            } => &S10_COMPLETED,
         }
     }
 }
@@ -7910,10 +7923,14 @@ impl SealedCommandEvent<S10> for S10Event {
     }
 
     fn attributes(&self) -> Result<AuditAttributes, AuditBuildError> {
-        let Self::Completed { authorized_by, .. } = self;
-        AuditAttributes::builder()
-            .attribute("authorized_by", authorized_by.as_str())
-            .build()
+        let Self::Completed {
+            authorized_by,
+            hibp_warned,
+            hibp_unavailable,
+            ..
+        } = self;
+        let builder = AuditAttributes::builder().attribute("authorized_by", authorized_by.as_str());
+        hibp_attribute(builder, *hibp_warned, *hibp_unavailable).build()
     }
 }
 
@@ -7952,12 +7969,15 @@ pub struct InitialSigningKeyMaterial {
 /// window (S12). RFC 155's option C (`0.100.0`) removed that window
 /// entirely -- the wizard asks only for the account now -- so this
 /// returns a plain `Audited<()>`.
+#[allow(clippy::too_many_arguments)]
 pub async fn complete_initial_setup(
     db: &crate::Database,
     user: crate::models::UserRow,
     cred: crate::models::CredentialRow,
     signing_key: InitialSigningKeyMaterial,
     authorized_by: SetupAuthorizedBy,
+    hibp_warned: bool,
+    hibp_unavailable: bool,
     now: DateTime<Utc>,
 ) -> StoreResult<crate::registry::Audited<()>> {
     let user_id = user.id;
@@ -7984,6 +8004,8 @@ pub async fn complete_initial_setup(
             S10Event::Completed {
                 user_id,
                 authorized_by,
+                hibp_warned,
+                hibp_unavailable,
             },
         ))
     })

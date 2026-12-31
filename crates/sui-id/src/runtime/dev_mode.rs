@@ -495,6 +495,8 @@ pub async fn apply_seed(
     setup_token: &str,
     seed: &DevSeed,
 ) -> Result<SeedOutcome> {
+    // Dev mode seeds the DB directly and never runs the breach check
+    // (RFC 104 D9's "absent means absent").
     let created = create_initial_admin(
         db,
         clock,
@@ -504,6 +506,8 @@ pub async fn apply_seed(
         &seed.admin.password,
         seed.admin.display_name.as_deref(),
         seed.admin.email.as_deref(),
+        false,
+        false,
     )
     .await
     .context("creating dev-mode admin")?;
