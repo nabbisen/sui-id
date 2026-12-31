@@ -154,8 +154,9 @@ entry](https://github.com/nabbisen/sui-id/blob/0.102.0/CHANGELOG.md#01020--2026-
    so — with it in place, nobody can sign in. A script or integration that reads one of
    sui-id's cookies by name needs its new, prefixed name.
 2. **If an application signs people out through `/oauth2/logout`:** it must send the person's
-   browser there, with the ID token. Without the token, the person is asked to confirm. A call
-   from the application's own server, or in a hidden frame, no longer signs anybody out
+   browser there, with the ID token. Without the token, or when the browser is signed in as
+   somebody else, sui-id asks before it signs anybody out. A call from the application's own
+   server, or in a hidden frame, no longer signs anybody out
    ([Logout](../reference/oidc-api.md#logout)).
 3. **If a page of your own posts to a sui-id form:** link to the page with the form instead. A
    form that another website sends to sui-id is now refused, with a page that says so. Links to
@@ -179,9 +180,10 @@ entry](https://github.com/nabbisen/sui-id/blob/0.102.0/CHANGELOG.md#01020--2026-
 - An audit row's `result` is now always `ok`, `denied`, or `failure` (`token.introspect` keeps
   `active`/`inactive`). The retired spellings `fail` and `error` are no longer written; a row
   recorded under either before this release still reads correctly — nothing is rewritten.
-- `auth.password.changed_self` and `admin.setup.completed` now carry `hibp=warned` or
-  `hibp=unavailable` when a breach check applied, the same note `auth.password.reset_completed`
-  already carries.
+- `auth.password.changed_self` and `admin.setup.completed` can carry `hibp=warned` (the password
+  is in a known breach) or `hibp=unavailable` (the check could not run), as
+  `auth.password.reset_completed` does. A row with neither means that the check found nothing, or
+  that no check ran.
 - A session's sign-in method is described in your language everywhere now, not in raw English
   words (`0.101.0` showed `fed` or `password + TOTP` on some pages). A session that signed in
   through a directory (LDAP) password and then added a second factor now also correctly reads as
@@ -196,8 +198,6 @@ entry](https://github.com/nabbisen/sui-id/blob/0.102.0/CHANGELOG.md#01020--2026-
 - If the audit log cannot be read, a change is refused, with a message that says so. You see this
   only when the database file is damaged
   ([what to do](operators/logging-and-audit.md#when-the-audit-log-cannot-be-written)).
-- A database this version refuses to use now points you at the current `sui-id backup restore`
-  command, not the retired `sui-id restore` form.
 - The language lists on the account page and on a user's page no longer offer Simplified
   Chinese, whose translation has not yet been reviewed by a native speaker. Anyone who chose
   it keeps it.

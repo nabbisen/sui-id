@@ -11,9 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Added:** labels and names on every audit row. **Changed:** reliable outcomes everywhere, a
 breach-check note on two more events, and the only sign-in-capable administrator always keeps the
-role. **Fixed:** six audit-log, CLI, and dev-mode defects. **Security:** console forms restricted to
-sui-id's own pages, the `__Host-` cookie prefix, app sign-out through the browser, and a federated
-step-up refusal recorded and shown.
+role. **Fixed:** five audit-log and dev-mode defects. **Security:** console forms restricted to
+sui-id's own pages, the `__Host-` cookie prefix, app sign-out through the browser, and a refused
+second sign-in step recorded with its account.
 
 ### Added
 
@@ -45,9 +45,10 @@ step-up refusal recorded and shown.
   alerts or counts by event name needs no change** — only a tool reading the raw `result` value of
   one of these specific events does
   ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
-- **`auth.password.changed_self` and `admin.setup.completed` now carry `hibp=warned` or
-  `hibp=unavailable`** when a breach check applied, the same note `auth.password.reset_completed`
-  already carries
+- **`auth.password.changed_self` and `admin.setup.completed` can carry `hibp=warned`** (the
+  password is in a known breach) **or `hibp=unavailable`** (the check could not run), as
+  `auth.password.reset_completed` does. A row with neither means that the check found nothing, or
+  that no check ran
   ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
 - **A session's sign-in method is described in your language everywhere, not in raw English
   words** — `0.101.0` showed `fed` or `password + TOTP` on some pages. A session that signed in
@@ -85,8 +86,6 @@ step-up refusal recorded and shown.
 - **`sui-id dev --db PATH` deleted whatever file was at `PATH`.** It now deletes only a file that
   `sui-id dev` made, and refuses any other. A file made by an earlier version is refused too:
   delete it once yourself.
-- **A database this version refuses to use pointed the operator at the retired `sui-id restore`
-  command.** The refusal now names the current `sui-id backup restore` command.
 - **When the last audit record could not be read, sui-id went on as if the audit log were empty**, and
   started a second chain without saying so. The change is now refused, and the server log says why.
 
