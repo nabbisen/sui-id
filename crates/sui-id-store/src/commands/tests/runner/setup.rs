@@ -61,6 +61,8 @@ async fn s10_headless_setup_creates_admin_credential_key_and_marks_initialized()
         cred,
         sealed_signing_key(&db),
         crate::commands::SetupAuthorizedBy::Filesystem,
+        false,
+        false,
         Utc::now(),
     )
     .await
@@ -104,6 +106,8 @@ async fn s10_web_wizard_setup_records_authorized_by_setup_token() {
         cred,
         sealed_signing_key(&db),
         crate::commands::SetupAuthorizedBy::SetupToken,
+        false,
+        false,
         Utc::now(),
     )
     .await
@@ -137,6 +141,8 @@ async fn s10_does_not_duplicate_an_already_active_signing_key() {
         cred,
         sealed_signing_key(&db),
         crate::commands::SetupAuthorizedBy::Filesystem,
+        false,
+        false,
         Utc::now(),
     )
     .await
@@ -162,6 +168,8 @@ async fn s10_against_an_already_initialized_system_writes_no_record() {
         first_cred,
         sealed_signing_key(&db),
         crate::commands::SetupAuthorizedBy::Filesystem,
+        false,
+        false,
         Utc::now(),
     )
     .await
@@ -175,6 +183,8 @@ async fn s10_against_an_already_initialized_system_writes_no_record() {
         second_cred,
         sealed_signing_key(&db),
         crate::commands::SetupAuthorizedBy::Filesystem,
+        false,
+        false,
         Utc::now(),
     )
     .await;
@@ -211,6 +221,8 @@ async fn s10_concurrent_setup_attempts_only_one_succeeds() {
             a_cred,
             sealed_signing_key(&db),
             crate::commands::SetupAuthorizedBy::Filesystem,
+            false,
+            false,
             now,
         ),
         crate::commands::complete_initial_setup(
@@ -219,6 +231,8 @@ async fn s10_concurrent_setup_attempts_only_one_succeeds() {
             b_cred,
             sealed_signing_key(&db),
             crate::commands::SetupAuthorizedBy::SetupToken,
+            false,
+            false,
             now,
         ),
     );
@@ -255,6 +269,8 @@ async fn s10_injected_failure_before_append_leaves_no_partial_state() {
         cred,
         sealed_signing_key(&db),
         crate::commands::SetupAuthorizedBy::Filesystem,
+        false,
+        false,
         Utc::now(),
     )
     .await;

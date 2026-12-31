@@ -41,6 +41,8 @@ pub async fn create_initial_admin(
     password: &str,
     display_name: Option<&str>,
     email: Option<&str>,
+    hibp_warned: bool,
+    hibp_unavailable: bool,
 ) -> CoreResult<CreatedInitialAdmin> {
     if state::is_initialized(db)? {
         return Err(CoreError::AlreadyInitialized);
@@ -62,6 +64,8 @@ pub async fn create_initial_admin(
         display_name,
         email,
         SetupAuthorizedBy::SetupToken,
+        hibp_warned,
+        hibp_unavailable,
     )
     .await
 }
@@ -87,6 +91,8 @@ pub async fn create_initial_admin_headless(
         return Err(CoreError::AlreadyInitialized);
     }
 
+    // No breach check runs on this path, so there is no result to
+    // record (D9's "absent means absent").
     create_initial_admin_inner(
         db,
         clock,
@@ -95,6 +101,8 @@ pub async fn create_initial_admin_headless(
         display_name,
         email,
         SetupAuthorizedBy::Filesystem,
+        false,
+        false,
     )
     .await
 }
@@ -144,6 +152,8 @@ async fn create_initial_admin_inner(
     display_name: Option<&str>,
     email: Option<&str>,
     authorized_by: SetupAuthorizedBy,
+    hibp_warned: bool,
+    hibp_unavailable: bool,
 ) -> CoreResult<CreatedInitialAdmin> {
     if username.trim().is_empty() {
         return Err(CoreError::BadRequest("username must not be empty".into()));
@@ -221,13 +231,22 @@ async fn create_initial_admin_inner(
         public_key: pk.to_bytes().to_vec(),
     };
 
-    commands::complete_initial_setup(db, user.clone(), cred, signing_key, authorized_by, now)
-        .await
-        .map_err(|e| match e {
-            sui_id_store::StoreError::AlreadyInitialized => CoreError::AlreadyInitialized,
-            sui_id_store::StoreError::Conflict => CoreError::UsernameInUse,
-            other => other.into(),
-        })?;
+    commands::complete_initial_setup(
+        db,
+        user.clone(),
+        cred,
+        signing_key,
+        authorized_by,
+        hibp_warned,
+        hibp_unavailable,
+        now,
+    )
+    .await
+    .map_err(|e| match e {
+        sui_id_store::StoreError::AlreadyInitialized => CoreError::AlreadyInitialized,
+        sui_id_store::StoreError::Conflict => CoreError::UsernameInUse,
+        other => other.into(),
+    })?;
 
     Ok(CreatedInitialAdmin {
         user_id: user.id,

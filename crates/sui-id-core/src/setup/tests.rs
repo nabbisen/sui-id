@@ -216,6 +216,8 @@ async fn web_wizard_setup_records_that_a_setup_token_authorized_it() {
         "a-long-enough-password",
         None,
         None,
+        false,
+        false,
     )
     .await
     .expect("web wizard setup");
@@ -242,6 +244,58 @@ async fn web_wizard_setup_records_that_a_setup_token_authorized_it() {
             .contains("authorized_by=setup_token"),
         "the wizard path is authorized by the setup token: {:?}",
         row.note
+    );
+}
+
+/// RFC 104 D9: the setup wizard carries the breach check's result into
+/// `admin.setup.completed`, the same `hibp` attribute
+/// `auth.password.changed_self` and `auth.password.reset_completed`
+/// already carry. Each of the three outcomes gets its own database, since
+/// `create_initial_admin` refuses a second first-run.
+#[tokio::test]
+async fn the_setup_wizard_records_its_own_breach_check() {
+    async fn hibp_attribute_of(hibp_warned: bool, hibp_unavailable: bool) -> Option<String> {
+        let db = fresh_db();
+        let clock = crate::time::system_clock();
+        create_initial_admin(
+            &db,
+            &clock,
+            "expected-token",
+            "expected-token",
+            "wizard-admin",
+            "a-long-enough-password",
+            None,
+            None,
+            hibp_warned,
+            hibp_unavailable,
+        )
+        .await
+        .expect("web wizard setup");
+
+        let rows = sui_id_store::repos::audit::recent(&db, 50)
+            .await
+            .expect("audit list");
+        let row = rows
+            .iter()
+            .find(|r| r.action == "admin.setup.completed")
+            .expect("a setup event");
+        let note = row.note.as_deref().unwrap_or("");
+        note.split_whitespace()
+            .find_map(|kv| kv.strip_prefix("hibp=").map(str::to_owned))
+    }
+
+    assert_eq!(
+        hibp_attribute_of(true, false).await.as_deref(),
+        Some("warned")
+    );
+    assert_eq!(
+        hibp_attribute_of(false, true).await.as_deref(),
+        Some("unavailable")
+    );
+    assert_eq!(
+        hibp_attribute_of(false, false).await,
+        None,
+        "a clean password records no hibp attribute at all"
     );
 }
 
@@ -298,6 +352,8 @@ async fn web_wizard_path_still_requires_matching_token() {
         "a-long-enough-password",
         None,
         None,
+        false,
+        false,
     )
     .await;
     assert!(matches!(r, Err(CoreError::Forbidden)));
@@ -311,6 +367,8 @@ async fn web_wizard_path_still_requires_matching_token() {
         "a-long-enough-password",
         None,
         None,
+        false,
+        false,
     )
     .await;
     assert!(ok.is_ok());

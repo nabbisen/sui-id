@@ -7,7 +7,7 @@
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
-use sui_id::build_router;
+use sui_id::{AppState, build_router};
 
 use super::common::*;
 use tower::ServiceExt;
@@ -135,4 +135,65 @@ async fn setup_wizard_fails_open_when_hibp_unavailable_in_block_mode() {
     // Setup completes despite Block mode + the would-be-breached
     // password — fail-open.
     let _session = complete_setup_and_login(&state).await;
+}
+
+/// RFC 104 D9: `admin.setup.completed` carries the breach check's own
+/// result, as `auth.password.changed_self` and
+/// `auth.password.reset_completed` already do. Each case gets its own
+/// instance: `complete_setup_and_login` runs the wizard once, and the
+/// system refuses a second first-run.
+async fn hibp_note_of(state: &AppState) -> Option<String> {
+    let rows = sui_id_store::repos::audit::recent(&state.db, 50)
+        .await
+        .expect("audit list");
+    let row = rows
+        .iter()
+        .find(|r| r.action == "admin.setup.completed")
+        .expect("a setup event");
+    row.note
+        .as_deref()
+        .unwrap_or("")
+        .split_whitespace()
+        .find_map(|kv| kv.strip_prefix("hibp=").map(str::to_owned))
+}
+
+#[tokio::test]
+async fn setup_wizard_records_warned_in_warn_mode() {
+    let (state, _mailer, hibp) = test_app_with_hibp();
+    // mode = warn (default).
+    hibp.set_breached(PASSWORD, 9001);
+    let _session = complete_setup_and_login(&state).await;
+    assert_eq!(hibp_note_of(&state).await.as_deref(), Some("warned"));
+}
+
+#[tokio::test]
+async fn setup_wizard_records_unavailable_when_hibp_could_not_be_reached() {
+    let (state, _mailer, hibp) = test_app_with_hibp();
+    // mode = warn (default); Block is covered by the fail-open test above.
+    hibp.set_unavailable(PASSWORD);
+    let _session = complete_setup_and_login(&state).await;
+    assert_eq!(hibp_note_of(&state).await.as_deref(), Some("unavailable"));
+}
+
+#[tokio::test]
+async fn setup_wizard_records_no_hibp_attribute_for_a_clean_password() {
+    let (state, _mailer, _hibp) = test_app_with_hibp();
+    // mode = warn (default); the stub has no plan, so it reports clean.
+    let _session = complete_setup_and_login(&state).await;
+    assert_eq!(
+        hibp_note_of(&state).await,
+        None,
+        "a clean password must record no hibp attribute at all"
+    );
+}
+
+#[tokio::test]
+async fn setup_wizard_records_no_hibp_attribute_in_off_mode() {
+    let (state, _mailer, hibp) = test_app_with_hibp();
+    set_hibp_mode(&state, sui_id_store::models::HibpMode::Off).await;
+    // "Breached" per the stub, but the mode is off: no check runs, so
+    // there is nothing to record (D9's "absent means absent").
+    hibp.set_breached(PASSWORD, 999);
+    let _session = complete_setup_and_login(&state).await;
+    assert_eq!(hibp_note_of(&state).await, None);
 }

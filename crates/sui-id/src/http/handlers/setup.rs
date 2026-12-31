@@ -237,11 +237,20 @@ pub async fn admin_post(
         .await
         .map_err(|e| HttpError::html(sui_id_core::errors::CoreError::from(e)))?;
     let hibp_mode = hibp_settings.hibp_mode;
+    // RFC 104 D9: `admin.setup.completed` carries `hibp=warned` or
+    // `hibp=unavailable`, the same pair `HibpEnforcement::audit_flags`
+    // already gives `auth.password.changed_self` and
+    // `auth.password.reset_completed`. Absent means absent: a clean
+    // password, or `hibp_mode = off`, leaves both `false` and the
+    // attribute unwritten.
+    let mut hibp_warned = false;
+    let mut hibp_unavailable = false;
     if hibp_mode != sui_id_store::models::HibpMode::Off {
         let client = app.hibp_client.clone();
         let pw_for_check = form.password.expose_secret().to_owned();
         let outcome =
             sui_id_core::hibp::enforce_hibp(hibp_mode, Some(client.as_ref()), &pw_for_check).await;
+        (hibp_warned, hibp_unavailable) = outcome.audit_flags();
         match outcome {
             sui_id_core::hibp::HibpEnforcement::Allowed => {}
             sui_id_core::hibp::HibpEnforcement::AllowedUnavailable => {
@@ -256,10 +265,6 @@ pub async fn admin_post(
                     "setup-wizard admin password was found in HIBP breaches; \
                      accepted because hibp_mode = warn"
                 );
-                // No audit row at the setup-wizard stage: there
-                // is no actor to attribute to and the audit
-                // chain has no genesis row yet (it gets seeded
-                // by the very admin we're about to create).
             }
             sui_id_core::hibp::HibpEnforcement::Blocked { count: _ } => {
                 // RFC 003 requirement 3: the same catalog string the
@@ -297,6 +302,8 @@ pub async fn admin_post(
         form.password.expose_secret(),
         display,
         email,
+        hibp_warned,
+        hibp_unavailable,
     )
     .await;
 
