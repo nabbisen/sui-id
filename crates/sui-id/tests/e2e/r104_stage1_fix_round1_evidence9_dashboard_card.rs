@@ -145,3 +145,54 @@ async fn the_card_shows_the_label_and_the_actor_of_an_important_event() {
         "the actor's name must appear: {row}"
     );
 }
+
+/// RFC 104 closure item 2 (D5, D8): when the lookup finds no name at
+/// all, the card must still show the identifier as recorded -- for the
+/// target and for the actor alike -- rather than a blank cell.
+/// `signing_key.delete`'s target is a signing key, never offered to any
+/// name lookup (`TargetKind::SigningKey`), and this actor id matches no
+/// account.
+#[tokio::test]
+async fn the_card_shows_the_raw_identifier_when_no_name_resolves() {
+    let state = test_app();
+    let session = complete_setup_and_login(&state).await;
+
+    let key_id = sui_id_shared::ids::SigningKeyId::new().to_string();
+    let unresolvable_actor = sui_id_shared::ids::UserId::new();
+    audit::append(
+        &state.db,
+        &AuditLogRow {
+            at: chrono::Utc::now(),
+            actor: Some(unresolvable_actor),
+            action: "signing_key.delete".into(),
+            target: Some(key_id.clone()),
+            result: "ok".into(),
+            note: None,
+        },
+    )
+    .await
+    .expect("seed a signing_key.delete row");
+
+    let resp = get(&state, "/admin", &session).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_of(resp).await;
+    let row = body
+        .split("<tr>")
+        .find(|row| row.contains("signing_key.delete"))
+        .expect("the planted row");
+    // The row's copy button also carries both raw identifiers in its
+    // `data-copy` attribute (`time|actor|action|target`), so a bare
+    // substring match would be satisfied by that attribute alone even
+    // if the visible `.cell-id-inline` fallback were missing. Pin the
+    // visible markup specifically.
+    let target_cell_marker = format!("cell-id-inline\">{key_id}<");
+    let actor_cell_marker = format!("cell-id-inline\">{unresolvable_actor}<");
+    assert!(
+        row.contains(&target_cell_marker),
+        "the unnameable target's own identifier must still be visible in its cell: {row}"
+    );
+    assert!(
+        row.contains(&actor_cell_marker),
+        "the unresolvable actor's own identifier must still be visible in its cell: {row}"
+    );
+}

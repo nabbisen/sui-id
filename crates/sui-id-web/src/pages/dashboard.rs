@@ -1,5 +1,6 @@
 //! Page renderers for the "dashboard" screen domain (RFC 065).
 
+use super::audit::{audit_row_view, audit_table_head};
 use super::common::*;
 use crate::layout::{Chrome, NavItem, Shell};
 use leptos::prelude::*;
@@ -23,17 +24,6 @@ pub struct DashboardSparkline {
     /// produce the right number of zero-count buckets so the
     /// sparkline is the same shape as for a busy window.
     pub buckets: Vec<DashboardSparkBucket>,
-}
-
-pub struct DashboardEventRow {
-    pub at: chrono::DateTime<chrono::Utc>,
-    pub action: String,
-    pub actor_label: String,
-    /// RFC 104 D8: whom the event concerns — the target's resolved name,
-    /// so a system-triggered row (no actor at all, such as a lockout)
-    /// still names someone.
-    pub target_label: String,
-    pub result: String,
 }
 
 /// RFC 149 §2 / Q3 §2: the first-run path's five steps' own done-ness.
@@ -88,7 +78,7 @@ pub struct DashboardData {
     pub is_administrator: bool,
     pub getting_started: GettingStartedData,
     // RFC 043: last N important audit events shown on dashboard
-    pub recent_important: Vec<DashboardEventRow>,
+    pub recent_important: Vec<sui_id_shared::api::AuditLogEntryDto>,
 }
 
 impl DashboardData {
@@ -441,48 +431,22 @@ pub fn render_dashboard(
                     } else {
                         // RFC 149 Q5 §1: an excerpt says it is one.
                         let caption = (t.dashboard_recent_events_caption)(recent_important.len());
-                        // RFC 104 fix round 1 item 4: the label above the
-                        // code, as the audit log shows it — this card had
-                        // only ever shown the bare code.
-                        let rows: Vec<_> = recent_important.into_iter().map(|r| {
-                            let outcome_view = match sui_id_store::registry::event_meaning(&r.action) {
-                                Some(meaning) => crate::components::badges::outcome_badge(
-                                    t,
-                                    meaning.outcome.displayed(&r.result),
-                                )
-                                .into_any(),
-                                None => view! { <span class="badge">{r.result.clone()}</span> }.into_any(),
-                            };
-                            let label = t.audit_event_label(&r.action);
-                            view! {
-                                <tr>
-                                    <td class="audit-mini__time">
-                                        <time>{r.at.format("%m/%d %H:%M").to_string()}</time>
-                                    </td>
-                                    <td>
-                                        {label.map(|l| view! { <div>{l}</div> })}
-                                        <code class="audit-action">{r.action}</code>
-                                    </td>
-                                    <td class="muted">{r.actor_label}</td>
-                                    <td class="muted">{r.target_label}</td>
-                                    <td>{outcome_view}</td>
-                                </tr>
-                            }
-                        }).collect();
+                        // RFC 104 D5/D8 item 2: the same row the audit log
+                        // itself renders, identifier and all (`audit_row_view`,
+                        // shared with the user detail page's own mini table) —
+                        // rather than this card's own, narrower copy that
+                        // showed nothing at all when a name could not be
+                        // resolved.
+                        let rows: Vec<_> = recent_important
+                            .into_iter()
+                            .map(|r| audit_row_view(t, r))
+                            .collect();
                         view! {
                             <>
                             <p class="muted mb-2">{caption}</p>
                             <div class="table-wrap">
                                 <table class="audit-mini">
-                                    <thead>
-                                        <tr>
-                                            <th>{t.audit_col_when}</th>
-                                            <th>{t.audit_col_action}</th>
-                                            <th>{t.audit_col_actor}</th>
-                                            <th>{t.audit_col_target}</th>
-                                            <th>{t.audit_col_outcome}</th>
-                                        </tr>
-                                    </thead>
+                                    {audit_table_head(t)}
                                     <tbody>{rows}</tbody>
                                 </table>
                             </div>

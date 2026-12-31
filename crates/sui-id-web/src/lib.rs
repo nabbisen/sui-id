@@ -51,7 +51,6 @@ pub use pages::{
     ConfirmUnlinkFederationData,
     ConsentData,
     DashboardData,
-    DashboardEventRow,
     DashboardSparkBucket,
     DashboardSparkline,
     EmailVerificationDisplay,
