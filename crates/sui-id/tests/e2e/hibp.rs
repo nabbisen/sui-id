@@ -197,3 +197,100 @@ async fn setup_wizard_records_no_hibp_attribute_in_off_mode() {
     let _session = complete_setup_and_login(&state).await;
     assert_eq!(hibp_note_of(&state).await, None);
 }
+
+// ---------- RFC 104 closure item 3f ----------
+
+/// Mirrors `hibp_note_of` for the self-service password change's own
+/// event, rather than the setup wizard's.
+async fn password_changed_self_note_of(state: &AppState) -> Option<String> {
+    let rows = sui_id_store::repos::audit::recent(&state.db, 50)
+        .await
+        .expect("audit list");
+    let row = rows
+        .iter()
+        .find(|r| r.action == "auth.password.changed_self")
+        .expect("a password-changed-self event");
+    row.note
+        .as_deref()
+        .unwrap_or("")
+        .split_whitespace()
+        .find_map(|kv| kv.strip_prefix("hibp=").map(str::to_owned))
+}
+
+/// Drives the real `/me/security/password` form end to end, as a logged
+/// in user would -- not `sui_id_core::me_security::change_password_self`
+/// called directly.
+async fn change_own_password_to(state: &AppState, session: &str, new_pw: &str) -> StatusCode {
+    let resp = build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/me/security/password")
+                .header(header::COOKIE, format!("sui_id_session={session}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("page");
+    let csrf = extract_csrf_cookie(resp.headers()).expect("csrf");
+    let body = format!(
+        "_csrf={}&current_password={}&new_password={}&confirm_password={}",
+        csrf,
+        urlencode(PASSWORD),
+        urlencode(new_pw),
+        urlencode(new_pw)
+    );
+    build_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/me/security/password")
+                .header(
+                    header::COOKIE,
+                    format!("sui_id_session={session}; sui_id_csrf={csrf}"),
+                )
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(body))
+                .expect("req"),
+        )
+        .await
+        .expect("change")
+        .status()
+}
+
+/// RFC 104 closure item 3f: in Warn mode, changing one's own password to
+/// a breached one leaves `hibp=warned` in `auth.password.changed_self`'s
+/// row. Fault: in `me_security.rs`, replace `enforcement.audit_flags()`
+/// with `(false, false)` -- turns this red (`None` instead of `warned`).
+#[tokio::test]
+async fn self_password_change_records_warned_in_warn_mode() {
+    let (state, _mailer, hibp) = test_app_with_hibp();
+    let session = complete_setup_and_login(&state).await;
+    let new_pw = "a-different-breached-password";
+    hibp.set_breached(new_pw, 42);
+
+    let status = change_own_password_to(&state, &session, new_pw).await;
+    assert!(status.is_redirection(), "expected redirect; got {status}");
+    assert_eq!(
+        password_changed_self_note_of(&state).await.as_deref(),
+        Some("warned")
+    );
+}
+
+/// The other half: when the check cannot run at all, `hibp=unavailable`.
+/// Same fault as above turns this red too (`None` instead of
+/// `unavailable`).
+#[tokio::test]
+async fn self_password_change_records_unavailable_when_hibp_could_not_be_reached() {
+    let (state, _mailer, hibp) = test_app_with_hibp();
+    let session = complete_setup_and_login(&state).await;
+    let new_pw = "a-different-unreachable-password";
+    hibp.set_unavailable(new_pw);
+
+    let status = change_own_password_to(&state, &session, new_pw).await;
+    assert!(status.is_redirection(), "expected redirect; got {status}");
+    assert_eq!(
+        password_changed_self_note_of(&state).await.as_deref(),
+        Some("unavailable")
+    );
+}
