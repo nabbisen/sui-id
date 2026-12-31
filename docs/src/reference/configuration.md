@@ -208,11 +208,26 @@ authentication cascade. Currently only LDAP is supported.
 | `bind_password_env` | string | **yes** | — | Name of the environment variable holding the service-account password. Never put the password inline. |
 | `user_search_base` | string | **yes** | — | Base DN for user searches. |
 | `user_search_filter` | string | **yes** | — | LDAP search filter with a single `{username}` placeholder, substituted with the login username (RFC 4515-escaped). Example: `"(uid={username})"`. |
-| `stable_id_attribute` | string | **yes** | — | Attribute holding the user's stable unique identity, such as `entryUUID` or `objectGUID`. |
+| `stable_id_attribute` | string | **yes** | — | Attribute that identifies the person for good, such as `entryUUID`. Its value must be text and must never change. See [below](#choosing-stable_id_attribute). |
 | `display_name_attribute` | string | no | none | Attribute to use as the display name, such as `cn` or `displayName`. |
 | `email_attribute` | string | no | none | Attribute to use as the email address, such as `mail` or `userPrincipalName`. |
 | `connect_timeout_secs` | integer | no | `5` | TCP connect timeout. At least 1; `0` is refused at config load. |
 | `search_timeout_secs` | integer | no | `10` | Bind and search timeout: covers each bind, and each whole search (not just the gap between replies). At least 1; `0` is refused at config load. |
+
+#### Choosing `stable_id_attribute`
+
+sui-id recognises a person from a directory by this value alone. If an entry has no text value
+in it, sui-id uses the entry's DN. A DN changes when the person is renamed or moved
+in the directory, and sui-id then takes them for somebody else: they no longer reach their account.
+
+- **OpenLDAP:** `entryUUID`.
+- **Active Directory:** not `objectGUID` or `objectSid`. Their values are binary, and sui-id cannot read them.
+  Use a text attribute that your organisation gives to each person once, such as `employeeID`,
+  and make sure that everybody has one.
+
+**Choose before the first person signs in.** A later change makes everybody a new person to sui-id.
+If a running server uses `objectGUID`, leave it as it is, and avoid moving or renaming people
+in the directory.
 
 ```toml
 [[user_sources]]

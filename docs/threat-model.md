@@ -19,10 +19,21 @@
 >   shipped v0.76.1) — named in §5.3's out-of-scope list below, but not
 >   analyzed as a threat surface in its own right.
 >
-> Treat every claim below as a lower bound on what sui-id defends
-> against, not a complete picture of the current attack surface. This
-> document's reconciliation is tracked by RFC 098; see
-> `rfcs/handoffs/098-documentation-authority/task-checklist.md`.
+> **Do not rely on a statement in the body without checking it.** The body is
+> neither complete nor, in places, true of the present version. An
+> audit on 2026-12-31 found among others:
+>
+> - a sign-in lasts at most 12 hours, not "default 7 days", and the number is fixed;
+> - the Argon2 parameters are fixed in the code; no configuration key changes them;
+> - the audit log does not record the address of a sign-in;
+> - the command is `sui-id admin master-key rotate`, and the old key is kept under
+>   another name than the body says;
+> - `sui-id backup verify` checks the archive and the database file, not the audit chain;
+> - an app's loopback redirect address may differ in its port (RFC 095, RFC 8252).
+>
+> The analysis that is kept up to date is
+> [`contracts/threat-model.toml`](../contracts/threat-model.toml): the boundaries, the controls, and the
+> residuals that remain. RFC 097 replaces the body from it.
 
 ## Dated entries since the banner
 

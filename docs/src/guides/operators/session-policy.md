@@ -14,6 +14,9 @@ Changes work like this:
 - **Stricter** (shorter, or fewer) is saved at once. **Weaker**, or off, shows
   what will change, and asks for proof that it is you.
 - A new idle timeout applies to every sign-in, also to those already open.
+- **Do not set it below 300 (5 minutes).** sui-id notes the use of a sign-in at most once a minute, so
+  a very small value also ends sign-ins that are in use. Administrators are then signed out before they can
+  change it back.
 - A new number of sessions applies at each person's next sign-in. It ends nothing
   by itself.
 

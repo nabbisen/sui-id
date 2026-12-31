@@ -400,11 +400,15 @@ line, however it wraps on this page:
 ```
 SHELL=/bin/sh
 PATH=/usr/local/bin:/usr/bin:/bin
+MAILTO=you@example.com
 
 # Daily at 03:17. Keep 30 days.
 17 3 * * * sui-id /usr/local/bin/sui-id backup create --config /etc/sui-id/sui-id.toml --to /var/backups/sui-id/sui-id-$(date +\%Y-\%m-\%d).tar
 27 3 * * * sui-id find /var/backups/sui-id -name 'sui-id-*.tar' -mtime +30 -delete
 ```
+
+Put your own address in `MAILTO`. Without it, cron reports a failure to the `sui-id`
+account, whose mail nobody reads. The host must be able to send mail.
 
 The plain backup tar file contains the master key. Treat it with the
 same care as any other secret: restrict who can read it, encrypt the
@@ -418,6 +422,7 @@ key file — use `--encrypt`:
 ```
 # Daily at 03:17. Encrypted with a passphrase from a sealed file.
 17 3 * * * sui-id SUI_ID_BACKUP_PASSPHRASE="$(cat /etc/sui-id/backup.pass)" /usr/local/bin/sui-id backup create --config /etc/sui-id/sui-id.toml --to /var/backups/sui-id/sui-id-$(date +\%Y-\%m-\%d).tar.enc --encrypt
+27 3 * * * sui-id find /var/backups/sui-id -name 'sui-id-*.tar.enc' -mtime +30 -delete
 ```
 
 The passphrase file (`/etc/sui-id/backup.pass`, mode `0600`, owned
@@ -426,11 +431,16 @@ Generate it once with `head -c 32 /dev/urandom | base64`. Store a
 copy in your password manager — losing the passphrase makes the
 encrypted backups unrecoverable.
 
-A trivial off-host shipper for the encrypted form:
+To copy the encrypted backups to another host, and nothing else:
 
 ```
-37 3 * * * sui-id rsync -a --delete /var/backups/sui-id/ backup-host:/srv/backups/sui-id/
+37 3 * * * sui-id rsync -a --include='*.tar.enc' --exclude='*' /var/backups/sui-id/ backup-host:/srv/backups/sui-id/
 ```
+
+- **Keep the two filters.** Plain backups lie in the same directory, also the one that you make
+  before an upgrade, and each of them contains the master key.
+- **Do not add `--delete`.** If this host is lost or built again, its directory is empty, and
+  `--delete` would then erase the copies you need. Remove old copies on the backup host itself.
 
 Before relying on a backup, verify it. A daily smoke test for each form
 you produce — `/var/log/sui-id` is already there and writable by the

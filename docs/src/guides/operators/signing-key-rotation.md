@@ -34,3 +34,16 @@ backup got into the wrong hands. Then:
    published keys go on accepting it until they fetch them again.
 2. [Rotate the master key](master-key.md#rotating-the-master-key), if the key file or a backup was exposed.
 3. Rotate the secret of every confidential app that was exposed.
+
+New keys end no sign-in, and change no password. If a backup, the database or an administrator's
+account was exposed, do this as well:
+
+4. **End the sign-ins, administrators first.** [Disable](../dangerous-operations.md#people) each
+   account and enable it again. That ends its sign-ins and its apps' refresh tokens. You cannot
+   disable your own account. For that one, [change your password](self-service-security.md#changing-ones-own-password)
+   and let it sign out your other sign-ins, then sign out and sign in again.
+5. **Change the other passwords as well, administrators first.** A backup holds them only as hashes, but a weak one can be
+   guessed from its hash. Give the others a [recovery link](../dangerous-operations.md#issuing-a-recovery-link).
+6. **If the master key was exposed together with the database, as in a plain backup,** everything
+   sealed under that key can be read. Set up every authenticator app again, change the
+   [mail server](email.md)'s password there and in sui-id, and rotate the secrets of all confidential apps.
