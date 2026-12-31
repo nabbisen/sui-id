@@ -7,6 +7,7 @@ use axum::extract::State;
 use axum::response::{Html, IntoResponse, Response};
 use axum_extra::extract::cookie::CookieJar;
 use sui_id_core::errors::CoreError;
+use sui_id_shared::api::AuditLogEntryDto;
 use sui_id_store::repos::{clients, federation_provider, users};
 use sui_id_web::{
     pages::{DashboardData, GettingStartedData, KeptBackupOverdue},
@@ -189,26 +190,27 @@ pub async fn dashboard(
         sui_id_store::repos::audit_target_names::resolve_target_names(&app.db, &audit_rows)
             .await
             .unwrap_or_default();
-    let recent_important: Vec<sui_id_web::DashboardEventRow> = audit_rows
+    let recent_important: Vec<AuditLogEntryDto> = audit_rows
         .into_iter()
         .map(|r| {
             let status_deleted = lang.strings().status_deleted;
-            let target_label = super::resolved_target_name(
+            let target_name = super::resolved_target_name(
                 &target_names,
                 &r.action,
                 r.target.as_deref(),
                 r.note.as_deref(),
                 status_deleted,
-            )
-            .unwrap_or_default();
-            let actor_label = super::resolved_actor_name(&target_names, r.actor, status_deleted)
-                .unwrap_or_default();
-            sui_id_web::DashboardEventRow {
+            );
+            let actor_name = super::resolved_actor_name(&target_names, r.actor, status_deleted);
+            AuditLogEntryDto {
                 at: r.at,
+                actor: r.actor,
+                actor_name,
                 action: r.action,
-                actor_label,
-                target_label,
+                target: r.target,
                 result: r.result,
+                note: r.note,
+                target_name,
             }
         })
         .collect();
