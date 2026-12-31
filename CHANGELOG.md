@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.102.0] — 2026-12-31
+
+**Added:** labels and names on every audit row. **Changed:** reliable outcomes everywhere, a
+breach-check note on two more events, and the only sign-in-capable administrator always keeps the
+role. **Fixed:** five audit-log and dev-mode defects. **Security:** console forms restricted to
+sui-id's own pages, the `__Host-` cookie prefix, app sign-out through the browser, and a federated
+step-up refusal recorded and shown.
+
 ### Added
 
 - **The audit log, the user detail page, and the dashboard's recent-events card show a
@@ -37,8 +45,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   alerts or counts by event name needs no change** — only a tool reading the raw `result` value of
   one of these specific events does
   ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
-- **`auth.password.changed_self` now carries `hibp=warned` or `hibp=unavailable`** when a breach
-  check applied, the same note `auth.password.reset_completed` already carries
+- **`auth.password.changed_self` and `admin.setup.completed` now carry `hibp=warned` or
+  `hibp=unavailable`** when a breach check applied, the same note `auth.password.reset_completed`
+  already carries
   ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
 - **A session's sign-in method is described in your language everywhere, not in raw English
   words** — `0.101.0` showed `fed` or `password + TOTP` on some pages. A session that signed in
@@ -50,10 +59,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   matching the console's own page; the Japanese and Simplified Chinese federation-provider,
   two-step, and identity-provider labels now match their own pages' wording too
   ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
+- **The idle timeout also applies when a signed-in person goes to an app.** After the limit they
+  sign in again, and then arrive at the app
+  ([RFC 097](rfcs/accepted/097-current-threat-model.md)).
+- **The only administrator who can sign in keeps the role.** An administrator who is disabled does
+  not count as another one, and the page says what to do first
+  ([RFC 071](rfcs/done/071-auditor-role.md)).
 - **The language lists on the account page and on a user's page no longer offer Simplified
   Chinese, whose translation has not yet been reviewed by a native speaker. Anyone who chose it
   keeps it**
-  ([RFC 150](rfcs/done/150-an-administrator-can-edit-a-user.md)).
+  ([RFC 097](rfcs/accepted/097-current-threat-model.md)).
 
 ### Fixed
 
@@ -70,8 +85,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`sui-id dev --db PATH` deleted whatever file was at `PATH`.** It now deletes only a file that
   `sui-id dev` made, and refuses any other. A file made by an earlier version is refused too:
   delete it once yourself.
+- **A database this version refuses to use pointed the operator at the retired `sui-id restore`
+  command.** The refusal now names the current `sui-id backup restore` command.
 - **When the last audit record could not be read, sui-id went on as if the audit log were empty**, and
   started a second chain without saying so. The change is now refused, and the server log says why.
+
+### Security
+
+- **A form is accepted only from sui-id's own pages.** A form that another website sends is
+  answered with a page that says so; links to sui-id work as before
+  ([RFC 097](rfcs/accepted/097-current-threat-model.md)).
+- **With `cookie_secure = true`, every cookie carries the `__Host-` prefix.** Everybody signs in
+  once more after the upgrade, and a reverse proxy must not change these cookies
+  ([RFC 097](rfcs/accepted/097-current-threat-model.md)).
+- **An app signs a person out through that person's own browser.** The browser must be signed in
+  as the person the ID token names; otherwise sui-id asks the person, or changes nothing
+  ([Logout](docs/src/reference/oidc-api.md#logout),
+  [RFC 097](rfcs/accepted/097-current-threat-model.md)).
+- **A refused second sign-in step after an identity provider is recorded with its account**, and
+  is listed on that person's own page
+  ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
 
 ## [0.101.0] — 2026-12-27
 
@@ -294,6 +327,7 @@ mail with SMTP off. **Security:** the admin console requires two-factor authenti
 | 0.10 to 0.19 | [docs/changelog/v0.10-v0.19.md](docs/changelog/v0.10-v0.19.md) |
 | 0.1 to 0.9 | [docs/changelog/v0.1-v0.9.md](docs/changelog/v0.1-v0.9.md) |
 
-[Unreleased]: https://github.com/nabbisen/sui-id/compare/0.101.0...HEAD
+[Unreleased]: https://github.com/nabbisen/sui-id/compare/0.102.0...HEAD
+[0.102.0]: https://github.com/nabbisen/sui-id/compare/0.101.0...0.102.0
 [0.101.0]: https://github.com/nabbisen/sui-id/compare/0.100.0...0.101.0
 [0.100.0]: https://github.com/nabbisen/sui-id/compare/0.99.0...0.100.0
