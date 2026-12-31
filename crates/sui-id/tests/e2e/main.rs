@@ -136,6 +136,7 @@ mod r103_stage2;
 mod r103_stage3;
 mod r103_stage4;
 mod r103_stage5;
+mod r104_closure_item3;
 mod r104_stage1_commit3_labels;
 mod r104_stage1_fix_round1_evidence8_deleted_marks;
 mod r104_stage1_fix_round1_evidence9_audit_log_gaps;

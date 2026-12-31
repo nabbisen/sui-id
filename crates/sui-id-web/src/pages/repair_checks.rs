@@ -366,40 +366,18 @@ fn the_audit_header_heads_every_cell_of_an_audit_row() {
     assert_eq!(cells(&row, "td"), AUDIT_COLUMNS, "row cells: {row}");
 }
 
-/// RFC 104 Evidence 11: the copyable row identifier carries the event's
-/// *code*, never its label — a label is Rust-side text, not a value the
-/// audit log's own filter (which matches `action LIKE ...` in SQL) or a
-/// CSV export, which both read straight off the stored row, could ever
-/// see anyway; this is the one place a label could leak in by habit.
-#[test]
-fn the_copied_row_identifier_carries_the_code_not_the_label() {
-    use super::audit::audit_row_view;
-    let t = sui_id_i18n::Locale::En.strings();
-    let entry = sui_id_shared::api::AuditLogEntryDto {
-        at: chrono::Utc::now(),
-        actor: None,
-        actor_name: None,
-        action: "user.create".into(),
-        target: Some("00000000-0000-0000-0000-000000000000".into()),
-        result: "ok".into(),
-        note: None,
-        target_name: None,
-    };
-    assert_eq!(
-        t.audit_event_label("user.create"),
-        Some("User created"),
-        "this test's own premise: the label must differ from the code"
-    );
-    let row = super::common::render(|| audit_row_view(t, entry));
-    assert!(
-        row.contains("data-copy=\"") && row.contains("user.create"),
-        "row must still carry the code: {row}"
-    );
-    assert!(
-        !row.contains("data-copy=\"User created"),
-        "the copyable value must not be the label: {row}"
-    );
-}
+// RFC 104 Evidence 11's own test here, `the_copied_row_identifier_
+// carries_the_code_not_the_label`, was dropped at the closure check
+// (2026-12-31, item 3c): `row.contains("data-copy=\"") &&
+// row.contains("user.create")` passes even when `data-copy` itself
+// never carries the code at all, because the action cell separately
+// renders the code as plain text (`<span class="code">{e.action}</span>`)
+// elsewhere in the same row; and
+// `!row.contains("data-copy=\"User created")` only catches the label
+// appearing first in the value, not anywhere inside it. Replaced by
+// `the_copied_value_is_exactly_time_actor_action_target`
+// (`crates/sui-id/tests/e2e/r104_closure_item3.rs`), which compares the
+// whole attribute against the exact literal it must hold.
 
 // ── A key-value row is a table row, so it sits inside a table ──────────────
 

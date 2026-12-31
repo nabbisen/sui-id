@@ -114,6 +114,191 @@ fn kind_for_name_and_meaning_of_agree_on_a_representative_sample() {
     }
 }
 
+/// RFC 104 closure item 3a: every registered event's outcome and target,
+/// against the accepted table (`rfcs/handoffs/104-audit-event-labels/
+/// README.md#the-events`) written out here as a literal list -- not
+/// derived from `meaning_of` itself, which would check nothing. 106
+/// events: 17 `AlwaysRefused`, 6 `AlwaysFailed`, 3 `DoneOrRefused`, 1
+/// `Answers`, and the other 79 `AlwaysDone`.
+#[test]
+fn every_registered_events_outcome_and_target_match_the_accepted_table() {
+    use OutcomeDeclaration::{AlwaysDone, AlwaysFailed, AlwaysRefused, Answers, DoneOrRefused};
+    use TargetKind::{Account, AccountOrTyped, App, None as NoTarget, Other, Provider, SigningKey};
+
+    const EXPECTED: &[(&str, OutcomeDeclaration, TargetKind)] = &[
+        ("auth.login.success", AlwaysDone, Account),
+        ("auth.login.failure", AlwaysRefused, AccountOrTyped),
+        ("auth.lockout", AlwaysRefused, Account),
+        ("auth.login.password_ok_mfa_required", AlwaysDone, Account),
+        ("auth.mfa.success", AlwaysDone, Account),
+        ("auth.mfa.failure", AlwaysRefused, Account),
+        ("auth.mfa.lockout", AlwaysRefused, Account),
+        ("auth.password.changed_self", AlwaysDone, Account),
+        ("auth.password.reset_requested", AlwaysDone, Account),
+        ("auth.password.reset_email_sent", AlwaysDone, Account),
+        ("auth.password.reset_email_failed", AlwaysFailed, Account),
+        ("auth.password.reset_throttled", AlwaysRefused, Account),
+        ("auth.password.reset_completed", AlwaysDone, Account),
+        ("auth.email.verification_requested", DoneOrRefused, Account),
+        ("auth.email.verification_email_sent", AlwaysDone, Account),
+        (
+            "auth.email.verification_email_failed",
+            AlwaysFailed,
+            Account,
+        ),
+        ("auth.email.verified", AlwaysDone, Account),
+        ("auth.email.change_requested", DoneOrRefused, Account),
+        ("auth.email.change_email_sent", AlwaysDone, Account),
+        ("auth.email.change_email_failed", AlwaysFailed, Account),
+        ("auth.email.change_notice_sent", AlwaysDone, Account),
+        ("auth.email.change_notice_failed", AlwaysFailed, Account),
+        ("auth.email.changed", AlwaysDone, Account),
+        ("auth.email.change_cancelled", AlwaysDone, Account),
+        ("auth.refresh.rotated", AlwaysDone, Account),
+        ("auth.refresh.theft_detected", AlwaysRefused, Account),
+        ("auth.session.revoked", AlwaysDone, Account),
+        ("auth.sessions.revoked", AlwaysDone, Account),
+        ("auth.consent.granted", AlwaysDone, App),
+        ("auth.consent.revoked", AlwaysDone, App),
+        ("auth.mfa.factor_added", AlwaysDone, Account),
+        ("auth.mfa.factor_removed", AlwaysDone, Account),
+        ("auth.mfa.factor_renamed", AlwaysDone, Account),
+        ("auth.step_up.success", AlwaysDone, Account),
+        ("auth.step_up.failure", AlwaysRefused, Account),
+        ("auth.step_up.session_revoked", AlwaysRefused, Account),
+        ("auth.step_up.federated_refused", AlwaysRefused, Account),
+        ("auth.federation.signin.success", AlwaysDone, Account),
+        ("auth.federation.provisioned", AlwaysDone, Account),
+        ("auth.federation.mfa_required", AlwaysDone, Account),
+        ("auth.federation.mfa_success", AlwaysDone, Account),
+        ("auth.federation.mfa_rejected", AlwaysRefused, Account),
+        ("auth.federation.mfa_exhausted", AlwaysRefused, Account),
+        ("auth.federation.mfa_invalidated", AlwaysRefused, Account),
+        ("auth.federation.signin.denied", AlwaysRefused, Account),
+        (
+            "auth.federation.signin.upstream_failure",
+            AlwaysFailed,
+            NoTarget,
+        ),
+        ("auth.federation.takeover_blocked", AlwaysRefused, NoTarget),
+        ("auth.federation.link_required", AlwaysRefused, NoTarget),
+        ("auth.smtp_config.changed", AlwaysDone, NoTarget),
+        ("auth.tokens.ended_at_upgrade", AlwaysDone, NoTarget),
+        ("user.create", AlwaysDone, Account),
+        ("user.disable", AlwaysDone, Account),
+        ("user.enable", AlwaysDone, Account),
+        ("user.delete", AlwaysDone, Account),
+        ("user.role_change", AlwaysDone, Account),
+        ("user.display_name_change", AlwaysDone, Account),
+        ("user.language_change", AlwaysDone, Account),
+        ("user.username_change", AlwaysDone, Account),
+        ("user.username_release", AlwaysDone, NoTarget),
+        ("user.email_change_requested", DoneOrRefused, Account),
+        ("user.email_change_cancelled", AlwaysDone, Account),
+        ("user.recovery_link.issued", AlwaysDone, Account),
+        ("mfa.admin_reset", AlwaysDone, Account),
+        ("admin.user.unlock", AlwaysDone, Account),
+        ("client.create", AlwaysDone, App),
+        ("client.update", AlwaysDone, App),
+        ("client.update_form", AlwaysDone, App),
+        ("client.disable", AlwaysDone, App),
+        ("client.enable", AlwaysDone, App),
+        ("client.delete", AlwaysDone, App),
+        ("client.rotate_secret", AlwaysDone, App),
+        ("client.dev_secret_set", AlwaysDone, App),
+        ("client.app_identity_changed", AlwaysDone, App),
+        ("client.scope_list.made_explicit", AlwaysDone, App),
+        ("client.dynamic_register", AlwaysDone, App),
+        ("client.registration_token.created", AlwaysDone, Other),
+        ("client.registration_token.revoked", AlwaysDone, Other),
+        ("signing_key.rotate", AlwaysDone, SigningKey),
+        ("signing_key.delete", AlwaysDone, SigningKey),
+        ("admin.master_key.resealed", AlwaysDone, NoTarget),
+        ("admin.master_key.rotated", AlwaysDone, NoTarget),
+        ("admin.master_key.backup_removed", AlwaysDone, NoTarget),
+        ("admin.master_key.backup_renewed", AlwaysDone, NoTarget),
+        ("admin.setup.completed", AlwaysDone, Account),
+        ("settings.pending_change.created", AlwaysDone, Other),
+        ("settings.pending_change.applied", AlwaysDone, Other),
+        ("settings.pending_change.cancelled", AlwaysDone, Other),
+        (
+            "settings.pending_change.binding_failed",
+            AlwaysRefused,
+            Other,
+        ),
+        ("settings.default_language.changed", AlwaysDone, NoTarget),
+        ("settings.hibp_mode.changed", AlwaysDone, NoTarget),
+        ("settings.idle_timeout.changed", AlwaysDone, NoTarget),
+        ("settings.max_sessions.changed", AlwaysDone, NoTarget),
+        ("settings.metrics_token.rotated", AlwaysDone, NoTarget),
+        ("settings.password_min_len.changed", AlwaysDone, NoTarget),
+        ("federation.provider.created", AlwaysDone, Provider),
+        ("federation.provider.policy_updated", AlwaysDone, Provider),
+        (
+            "federation.provider.removed_from_configuration",
+            AlwaysDone,
+            Provider,
+        ),
+        (
+            "federation.provider.display_name_changed",
+            AlwaysDone,
+            Provider,
+        ),
+        ("federation.provider.enabled", AlwaysDone, Provider),
+        ("federation.provider.disabled", AlwaysDone, Provider),
+        ("federation.provider.deleted", AlwaysDone, Provider),
+        ("federation.link.deleted", AlwaysDone, Account),
+        ("audit.chain.verification_failed", AlwaysFailed, NoTarget),
+        ("oauth2.exchange_code.user_revoked", AlwaysRefused, App),
+        ("token.introspect", Answers, App),
+        ("token.revoke", AlwaysDone, App),
+    ];
+
+    assert_eq!(EXPECTED.len(), 106, "the accepted table has 106 events");
+    assert_eq!(
+        EXPECTED
+            .iter()
+            .filter(|(_, o, _)| *o == AlwaysRefused)
+            .count(),
+        17,
+        "17 Refused"
+    );
+    assert_eq!(
+        EXPECTED
+            .iter()
+            .filter(|(_, o, _)| *o == AlwaysFailed)
+            .count(),
+        6,
+        "6 Failed"
+    );
+    assert_eq!(
+        EXPECTED
+            .iter()
+            .filter(|(_, o, _)| *o == DoneOrRefused)
+            .count(),
+        3,
+        "3 Done or Refused"
+    );
+    assert_eq!(
+        EXPECTED.iter().filter(|(_, o, _)| *o == Answers).count(),
+        1,
+        "1 its answer"
+    );
+    assert_eq!(
+        EXPECTED.iter().filter(|(_, o, _)| *o == AlwaysDone).count(),
+        79,
+        "the other 79 Done"
+    );
+
+    for (name, outcome, target) in EXPECTED {
+        let kind = kind_for_name(name);
+        assert!(kind.is_some(), "{name} is not a registered event name");
+        let meaning = meaning_of(kind.unwrap());
+        assert_eq!(meaning.outcome, *outcome, "{name}'s outcome");
+        assert_eq!(meaning.target, *target, "{name}'s target");
+    }
+}
+
 /// D1: a retired name has a meaning read from the closed list, not from
 /// `kind_for_name` (which must return `None` for it: nothing writes it
 /// anymore).
