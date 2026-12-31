@@ -1,6 +1,9 @@
 # RFC 104 — Audit event labels shown, and bound to the registered events
 
-**Status.** Accepted
+**Status.** Implemented (v0.102.0)
+**Closure reviewed on.** 2026-12-31, on the architect's [closure check](../handoffs/104-audit-event-labels/closure-check-2026-12-31.md): every rule in it, with its code and its test. The first check left it open; the second, after the repairs, closed it.
+**Closure approved by.** `@nabbisen`, 2026-12-28, accepting this RFC with its closure prerequisites (*Approved by*, below).
+**Closure evidence.** The [second check](../handoffs/104-audit-event-labels/closure-check-2026-12-31.md), its second check, rule by rule. It is the architect's own check, and the architect wrote this RFC. Released in `0.102.0`.
 **Accepted on.** 2026-12-28
 **Approved by.** `@nabbisen`, 2026-12-28: *"Yes. Accepted. Verify carefully it matches my fundamental philosophy."*
 **Amended.** 2026-12-28, by the architect, in that check: D1's wording rule names both readers, D3 gains the *Done or Refused* declaration, and D5's exclusion happens in the query. Each makes an accepted sentence true ([record](../handoffs/104-audit-event-labels/design-review-2026-12-28.md)).

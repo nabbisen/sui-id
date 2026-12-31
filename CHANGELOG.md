@@ -20,7 +20,7 @@ second sign-in step recorded with its account.
 - **The audit log, the user detail page, and the dashboard's recent-events card show a
   human-readable label beside every event's code**, in your language, and name the account or app
   an event concerns, and who acted — including when either has been deleted since
-  ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
+  ([RFC 104](rfcs/done/104-audit-event-labels.md)).
 
 ### Changed
 
@@ -29,10 +29,10 @@ second sign-in step recorded with its account.
   that shows one, replacing each page's own guess at what a recorded result string meant. The
   retired spellings `fail` and `error` are no longer written; an old row recorded under either
   still reads correctly
-  ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
+  ([RFC 104](rfcs/done/104-audit-event-labels.md)).
 - **A person's own activity list shows a label and an outcome, not the raw event code or its
   internal note** — the note stays an admin/auditor detail
-  ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
+  ([RFC 104](rfcs/done/104-audit-event-labels.md)).
 - **What several events record in their `result` column has changed, to match what the row always
   meant:** `auth.login.failure` (a wrong password), `auth.lockout`, `auth.mfa.failure`,
   `auth.mfa.lockout`, `auth.step_up.failure`, `auth.step_up.session_revoked`, and
@@ -44,45 +44,45 @@ second sign-in step recorded with its account.
   `audit.chain.verification_failed` now records `failure` (it recorded `error`). **A tool that
   alerts or counts by event name needs no change** — only a tool reading the raw `result` value of
   one of these specific events does
-  ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
+  ([RFC 104](rfcs/done/104-audit-event-labels.md)).
 - **`auth.password.changed_self` and `admin.setup.completed` can carry `hibp=warned`** (the
   password is in a known breach) **or `hibp=unavailable`** (the check could not run), as
   `auth.password.reset_completed` does. A row with neither means that the check found nothing, or
   that no check ran
-  ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
+  ([RFC 104](rfcs/done/104-audit-event-labels.md)).
 - **A session's sign-in method is described in your language everywhere, not in raw English
   words** — `0.101.0` showed `fed` or `password + TOTP` on some pages. A session that signed in
   through a directory (LDAP) password is now also described as a directory sign-in whether or not
   it went on to add a second factor; previously, adding one made it read as a plain password
   sign-in instead
-  ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
+  ([RFC 104](rfcs/done/104-audit-event-labels.md)).
 - **Every "Client" label and several related strings now say "App"**, in all three locales,
   matching the console's own page; the Japanese and Simplified Chinese federation-provider,
   two-step, and identity-provider labels now match their own pages' wording too
-  ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
+  ([RFC 104](rfcs/done/104-audit-event-labels.md)).
 - **The idle timeout also applies when a signed-in person goes to an app.** After the limit they
   sign in again, and then arrive at the app
-  ([RFC 097](rfcs/accepted/097-current-threat-model.md)).
+  ([RFC 097](rfcs/handoffs/097-threat-model/README.md)).
 - **The only administrator who can sign in keeps the role.** An administrator who is disabled does
   not count as another one, and the page says what to do first
   ([RFC 071](rfcs/done/071-auditor-role.md)).
 - **The language lists on the account page and on a user's page no longer offer Simplified
   Chinese, whose translation has not yet been reviewed by a native speaker. Anyone who chose it
   keeps it**
-  ([RFC 097](rfcs/accepted/097-current-threat-model.md)).
+  ([RFC 097](rfcs/handoffs/097-threat-model/README.md)).
 
 ### Fixed
 
 - **Typing an account's own identifier as the username on a failed sign-in could make that
   attempt appear on the account's own activity page**, as if it were the account's own row,
   repeatable by anyone who knew the identifier
-  ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
+  ([RFC 104](rfcs/done/104-audit-event-labels.md)).
 - **The audit log's last page offered *Next*, which led to an empty page with no way back.**
   *Next* and *Previous* are now offered only when there are events in that direction
-  ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
+  ([RFC 104](rfcs/done/104-audit-event-labels.md)).
 - **An audit log filter that matched nothing said "No audit events yet."**, as if nothing had ever
   been recorded. It now says "No audit events match."
-  ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
+  ([RFC 104](rfcs/done/104-audit-event-labels.md)).
 - **`sui-id dev --db PATH` deleted whatever file was at `PATH`.** It now deletes only a file that
   `sui-id dev` made, and refuses any other. A file made by an earlier version is refused too:
   delete it once yourself.
@@ -93,17 +93,17 @@ second sign-in step recorded with its account.
 
 - **A form is accepted only from sui-id's own pages.** A form that another website sends is
   answered with a page that says so; links to sui-id work as before
-  ([RFC 097](rfcs/accepted/097-current-threat-model.md)).
+  ([RFC 097](rfcs/handoffs/097-threat-model/README.md)).
 - **With `cookie_secure = true`, every cookie carries the `__Host-` prefix.** Everybody signs in
   once more after the upgrade, and a reverse proxy must not change these cookies
-  ([RFC 097](rfcs/accepted/097-current-threat-model.md)).
+  ([RFC 097](rfcs/handoffs/097-threat-model/README.md)).
 - **An app signs a person out through that person's own browser.** The browser must be signed in
   as the person the ID token names; otherwise sui-id asks the person, or changes nothing
   ([Logout](docs/src/reference/oidc-api.md#logout),
-  [RFC 097](rfcs/accepted/097-current-threat-model.md)).
+  [RFC 097](rfcs/handoffs/097-threat-model/README.md)).
 - **A refused second sign-in step after an identity provider is recorded with its account**, and
   is listed on that person's own page
-  ([RFC 104](rfcs/accepted/104-audit-event-labels.md)).
+  ([RFC 104](rfcs/done/104-audit-event-labels.md)).
 
 ## [0.101.0] — 2026-12-27
 

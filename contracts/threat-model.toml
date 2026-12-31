@@ -460,7 +460,7 @@ stores = []
 stride.S = { threat = "a peer impersonating `api.pwnedpasswords.com` -- on-path, via DNS, or a compromised/coerced CA -- sees every prefix this host sends and can return a crafted range response of its own choosing, including a false negative (letting a breached password through) or a false positive (refusing a clean one).", residuals = ["hibp-upstream-impersonation-relies-on-default-tls-trust"] }
 stride.T = { threat = "the server-wide `hibp_mode` setting is weakened (`Block` to `Warn`/`Off`) without the fresh step-up RFC 156 requires for a security-weakening change; a password-set entry point's own call site skips `enforce_hibp` entirely, bypassing the operator's chosen policy regardless of its mode; or a hostile/compromised upstream redirects the range query elsewhere; or a non-success response (429, 503) carrying a body is misread as a clean, successful check rather than as the check having failed.", controls = ["hibp-mode-change-requires-step-up-to-weaken", "hibp-enforce-hibp-precedes-every-password-hash-write", "hibp-non-success-status-is-unavailable"], residuals = ["hibp-no-redirect-guard-on-fixed-host"] }
 stride.R = { not_applicable = "The act this boundary could affect is the password-set command's own write (U09/U10/S10), which already commits through its own RFC 094 Class-A transaction with its own audit event -- that event's existence is covered by the writing boundary, not this one. change_hibp_mode (S02) is itself always audited when it makes a real change (hibp-mode-change-requires-step-up-to-weaken's own evidence)." }
-stride.I = { threat = "the candidate password, or its derivable SHA-1, leaves this host or outlives the request in memory; or an HIBP-warned outcome, when one reaches an audit row at all, carries more than RFC 003's own bound (never the password, never the prefix).", controls = ["hibp-only-prefix-leaves-the-host", "hibp-hash-zeroized-on-every-return"], residuals = ["hibp-warned-attribute-missing-from-self-service-change"] }
+stride.I = { threat = "the candidate password, or its derivable SHA-1, leaves this host or outlives the request in memory; or an HIBP-warned outcome, when one reaches an audit row at all, carries more than RFC 003's own bound (never the password, never the prefix).", controls = ["hibp-only-prefix-leaves-the-host", "hibp-hash-zeroized-on-every-return"] }
 stride.D = { threat = "an HIBP peer that never answers, or answers slowly, stalls the password-set request indefinitely; conversely (RFC 003 requirement 4), any failure of the HIBP service itself must never be allowed to refuse a legitimate password operation.", controls = ["hibp-request-bounded-by-timeout", "hibp-fails-open-on-any-unavailability"] }
 stride.E = { threat = "the fixed `https://api.pwnedpasswords.com` host is reached by a client carrying `reqwest`'s own default redirect policy (follow up to 10 redirects, any scheme) rather than `egress.rs`'s own refusal of every redirect for the identical threat shape -- a redirect response can send the request to an internal-only address this boundary's fixed endpoint was never meant to reach.", residuals = ["hibp-no-redirect-guard-on-fixed-host"] }
 
@@ -1621,17 +1621,6 @@ rating = "low"
 accepted_by = ""
 accepted_words = ""
 revisit_when = "HttpHibpClient gains its own .redirect(Policy::none()), matching egress.rs's own precedent for the identical threat shape"
-
-[[residual]]
-id = "hibp-warned-attribute-missing-from-self-service-change"
-boundary = "hibp"
-risk = "RFC 115 D9 records a `hibp: \"warned\"` attribute when a breached password is let through in warn mode -- but only on U10 (`auth.password.reset_completed`, forgot-password completion). U09 (`auth.password.changed_self`, self-service change) computes the identical `hibp_warned` flag in `account::me_security::change_password_self` (core) and returns it in `PasswordChangeReport`, but never passes it to `sui_id_store::commands::change_password_self`, whose `U09Event::Changed` carries no hibp field at all (confirmed: `U09_CHANGED_SELF`'s own `AttributeSpec` list and the `Changed` variant's fields have no such entry). S10 (setup-wizard completion) has no hibp field either, by its own explicit design (no actor or audit-chain genesis row exists yet at that point). A warned self-service password change is therefore silent in the audit log, unlike the identical case reached through forgot-password."
-likelihood = "medium"
-impact = "low"
-rating = "low"
-accepted_by = ""
-accepted_words = ""
-revisit_when = "U09Event::Changed gains the same hibp_warned recording U10 already has, so the two password-set paths that can reach the same state record it the same way"
 
 # ── controls (stage 2 part 4: `smtp`) ────────────────────────────────────
 

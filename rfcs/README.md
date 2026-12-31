@@ -55,7 +55,6 @@ The design is approved. Not all of it is built.
 | 009 | [Pluggable SQL backends (PostgreSQL, MariaDB)](./accepted/009-sql-backends.md) | [009](./handoffs/009-sql-backends/README.md) |
 | 025 | [Multi-tenant expansion path: detailed design](./accepted/025-multi-tenant-expansion.md) | [025](./handoffs/025-multi-tenant-expansion/README.md) |
 | 097 | [Current Threat Model and Security-Assurance Baseline](./accepted/097-current-threat-model.md) | [097](./handoffs/097-threat-model/README.md) |
-| 104 | [Audit event labels shown, and bound to the registered events](./accepted/104-audit-event-labels.md) | [104](./handoffs/104-audit-event-labels/README.md) |
 | 119 | [What a host must promise before sui-id can be embedded in it](./accepted/119-embedding-contract.md) | [119](./handoffs/119-embedding-contract/README.md) |
 | 140 | [Application identity the operator vouches for](./accepted/140-application-identity-the-operator-vouches-for.md) | [140](./handoffs/140-application-identity-the-operator-vouches-for/) |
 | 141 | [Publishing is a workflow, not a credential](./accepted/141-publishing-is-a-workflow-not-a-credential.md) | [141](./handoffs/141-publishing-is-a-workflow-not-a-credential/) |
@@ -122,6 +121,7 @@ because it changed only documents or checks.
 | 108 | [Every control sui-id offers can succeed](./done/108-client-confirm-screens.md) | `0.101.0` | [108](./handoffs/108-client-confirm-screens/README.md) |
 | 107 | [`sui-id --help` names every subcommand the binary accepts](./done/107-cli-help-completeness.md) | `0.93.0` | [107](./handoffs/107-cli-help-completeness/README.md) |
 | 106 | [Backup restore fails closed](./done/106-backup-restore-hardening.md) | `0.101.0` | [106](./handoffs/106-backup-restore-hardening/README.md) |
+| 104 | [Audit event labels shown, and bound to the registered events](./done/104-audit-event-labels.md) | `0.102.0` | [104](./handoffs/104-audit-event-labels/README.md) |
 | 105 | [Audit notes: escape attribute values](./done/105-audit-note-escaping.md) | `0.79.0` | [105](./handoffs/105-audit-note-escaping/README.md) |
 | 103 | [Administrator-issued account recovery](./done/103-administrator-issued-account-recovery.md) | — | [103](./handoffs/103-administrator-issued-account-recovery/README.md) |
 | 102 | [Authentication that cannot be audited does not succeed](./done/102-authentication-fails-closed-without-audit.md) | — | [102](./handoffs/102-authentication-fails-closed/README.md) |

@@ -177,8 +177,6 @@ rfcs/accepted/097-current-threat-model.md	740345a04f1fc4a9f642fc48a2cd98ac5dafa9
 rfcs/accepted/097-current-threat-model.md	874edb9b41d7b7c8d1211a597c52d7ff33065d66fdd53f677f49116f0f63ba9d	1	Accountable owner and approver. @nabbisen .
 rfcs/accepted/097-current-threat-model.md	9d04d3ccc7052a8c5b50e4e4a5cf3a39ef85e10c9627b8fa0a7ac223a86bac20	1	Status. Accepted Accepted on. 2026-11-23, by @nabbisen : "Your recommendation is accepted." That answered the architect's [method draft](../
 rfcs/accepted/097-current-threat-model.md	d1fba0a410ed4ec38929fedea2a668de7a003251b53c5bf85d4b2ab66c891784	1	Approved by. @nabbisen , 2026-11-23: "Your recommendation is accepted." Security review. Required Independent design review. By @nabbisen , 
-rfcs/accepted/104-audit-event-labels.md	0c2c0b3cbb79c61196a0475ce36b3db4d6ac4393e4ed0df0d276f2d7c18c3640	1	Status. Accepted Accepted on. 2026-12-28 Approved by. @nabbisen , 2026-12-28: "Yes.
-rfcs/accepted/104-audit-event-labels.md	874edb9b41d7b7c8d1211a597c52d7ff33065d66fdd53f677f49116f0f63ba9d	1	Accountable owner and approver. @nabbisen .
 rfcs/accepted/119-embedding-contract.md	2fabf8a6ae161d36cc6af4c6c61a12c7df8463c63c9b8ee947f8c5816627d070	1	Material, approved by @nabbisen , 2026-11-25: "Authorized." H3's stated failure mode, in the handoff, was a measured error.
 rfcs/accepted/119-embedding-contract.md	45daa7290bc89619c45f19ab6466b16f7258c60a5d619ed1e1df2012cdacccac	1	Status. Accepted Accepted on. 2026-11-01 Approved by. @nabbisen , 2026-11-01: "Accepted." — on the review below, which he asked for the same
 rfcs/accepted/119-embedding-contract.md	874edb9b41d7b7c8d1211a597c52d7ff33065d66fdd53f677f49116f0f63ba9d	1	Accountable owner and approver. @nabbisen .
@@ -339,6 +337,9 @@ rfcs/done/103-administrator-issued-account-recovery.md	a567cae83e05386b16edef4ab
 rfcs/done/103-administrator-issued-account-recovery.md	e344b2cf660568a2cbe33aa6851d63c470400fbfaf1b5dc0cb37e0a676c34a87	1	All four ruled 2026-09-17 by @nabbisen , as recommended.
 rfcs/done/103-administrator-issued-account-recovery.md	f44149e52598ddc91d26231e0a13004824eefc754b27ad0311817811d964a3d5	1	Handoff. [ ../handoffs/103-administrator-issued-account-recovery/README.md ](../handoffs/103-administrator-issued-account-recovery/README.md
 rfcs/done/103-administrator-issued-account-recovery.md	fd5350d5440ff675940f0c984a3cef172bd446ba46a1a5f457619249b591b42f	1	Accepted on. 2026-09-17 Approved by. @nabbisen , who also ruled every open question as recommended.
+rfcs/done/104-audit-event-labels.md	570b5db74c18bd6439b0238d2b2580b10e36fb6bb0bf4da4fafa1cd156a56114	1	Accepted on. 2026-12-28 Approved by. @nabbisen , 2026-12-28: "Yes.
+rfcs/done/104-audit-event-labels.md	874edb9b41d7b7c8d1211a597c52d7ff33065d66fdd53f677f49116f0f63ba9d	1	Accountable owner and approver. @nabbisen .
+rfcs/done/104-audit-event-labels.md	e642e68d27ab2ea711397a3cc210add4a3940e02b35f5d39d139ae16e0fa7518	1	Closure approved by. @nabbisen , 2026-12-28, accepting this RFC with its closure prerequisites ( Approved by , below).
 rfcs/done/105-audit-note-escaping.md	35e96dea373168d18d5247f03b5814c00e71b5cdd54b5d11969d52bf6c40b90b	1	Closure evidence. [Closure review batch 3, 2026-10-02](../handoffs/105-audit-note-escaping/closure-review-batch-3-2026-10-02.md), with [inde
 rfcs/done/105-audit-note-escaping.md	874edb9b41d7b7c8d1211a597c52d7ff33065d66fdd53f677f49116f0f63ba9d	1	Accountable owner and approver. @nabbisen .
 rfcs/done/105-audit-note-escaping.md	9ff608dd74dac6298a5b51e245900f56a03a6dbf81af1a78c551cf5746a0ce8a	1	Status. Implemented (v0.79.0) Closure reviewed on. 2026-10-02 Closure approved by. @nabbisen (accountable owner), 2026-10-02: "Both approved

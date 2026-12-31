@@ -1,7 +1,7 @@
 # RFC 104: closure check, 2026-12-31
 
 **Written.** By the architect, on `main` at `7fca6f46`. The architect wrote the RFC, so this is not independent.
-**Outcome.** [RFC 104](../../accepted/104-audit-event-labels.md) stays in `accepted/`. **What an administrator sees is right, except in two places. But for several rules no test would notice if that changed.** The repair is part 1 of the [last stage](0.102.0-last-stage-2026-12-31.md).
+**Outcome.** *After the repairs, the same day, the RFC is closed: see [the second check](#the-second-check-after-the-repairs).* The first check, which follows, left [RFC 104](../../done/104-audit-event-labels.md) open. **What an administrator sees is right, except in two places. But for several rules no test would notice if that changed.** The repair is part 1 of the [last stage](0.102.0-last-stage-2026-12-31.md).
 
 This is the first check under RFC 000's rule that [every requirement names its code and its test](../../done/000-rfc-lifecycle-policy.md#every-requirement-names-its-code-and-its-test).
 
@@ -61,3 +61,28 @@ The comment in the setup handler gives a reason: no actor, and no first row yet.
 ## Why this was missed
 
 Two earlier rounds planted faults and were satisfied with them. They were chosen from what had gone wrong until then, not from the RFC's list. The accepted table of 106 outcomes was read against the code once, and no test repeats that reading.
+
+## The second check, after the repairs
+
+**2026-12-31, by the architect,** on the last stage and its [fix round 1](0.102.0-last-stage-fix-round-1-2026-12-31.md). **Every rule above now has its code and a test that fails without it, or holds by construction. RFC 104 is closed.**
+
+The two rules that were not built:
+
+| Rule | Code | Test that fails without it |
+|---|---|---|
+| **D9** in the setup wizard | `http/handlers/setup.rs`, `S10Event::Completed` | `setup_wizard_records_warned_in_warn_mode`, `setup_wizard_records_unavailable_when_hibp_could_not_be_reached` |
+| **D5** on the dashboard's card, target and actor | `dashboard_card_identity_cell` | `the_card_shows_the_raw_identifier_when_no_name_resolves` |
+
+The rules that had no test, or had one in part:
+
+| Rule | Test |
+|---|---|
+| D3 each event's own declaration; D5 each event's target, providers too | `every_registered_events_outcome_and_target_match_the_accepted_table`: all 106, written out |
+| D3 an old row on the audit log, the user page and the dashboard | `an_old_auth_lockout_row_with_ok_reads_refused_everywhere` |
+| D1 the code, and D5 the actor's identifier, are visible | `the_code_and_actor_are_visible_outside_the_copied_value` |
+| D5 the copied value | `the_copied_value_is_exactly_time_actor_action_target`. The test that could not fail is gone |
+| D6 the note on the user detail page | `the_user_detail_page_shows_the_note` |
+| D9 a person changes their own password | `self_password_change_records_warned_in_warn_mode`, and `…_unavailable_when_hibp_could_not_be_reached` |
+| Unchanged: the CSV | `the_csv_holds_the_recorded_code_and_result_not_the_displayed_words` |
+
+**How.** 23 faults, each run alone by the architect: 19 on the last stage as returned, and 4 on the dashboard's own row after the fix round. Each one turned a test for its rule red. They include 13 of the 17 that no test had noticed. The other four are held by the same tests: they are values in the literal table, or the outcome on the dashboard, which is one of the 4.

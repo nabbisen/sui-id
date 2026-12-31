@@ -82,7 +82,7 @@ B is what the event matrix already promises. A would leave the contradiction in 
 
 ## §7: verified against both principles, 2026-12-28
 
-Each item was followed to the last person who reads the result, on the released `0.101.0` and in its code. The aim of each stands. Built as written here, five details would have harmed someone, and the [rewritten RFC 104](../../accepted/104-audit-event-labels.md) corrects them.
+Each item was followed to the last person who reads the result, on the released `0.101.0` and in its code. The aim of each stands. Built as written here, five details would have harmed someone, and the [rewritten RFC 104](../../done/104-audit-event-labels.md) corrects them.
 
 | Item | As written here | What following it showed | Now |
 |---|---|---|---|
