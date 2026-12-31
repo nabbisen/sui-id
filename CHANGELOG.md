@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Added:** labels and names on every audit row. **Changed:** reliable outcomes everywhere, a
 breach-check note on two more events, and the only sign-in-capable administrator always keeps the
-role. **Fixed:** five audit-log and dev-mode defects. **Security:** console forms restricted to
+role. **Fixed:** six audit-log, CLI, and dev-mode defects. **Security:** console forms restricted to
 sui-id's own pages, the `__Host-` cookie prefix, app sign-out through the browser, and a federated
 step-up refusal recorded and shown.
 
