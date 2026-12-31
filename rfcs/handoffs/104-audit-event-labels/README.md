@@ -5,7 +5,7 @@
 **Baseline.** `main` with this file. **Branch.** `0.102.0-stage-1`, pushed; not `main`.
 **One series, one review.** Five commits, in this order, each green by itself. Return once, at the end.
 **Returned and reviewed** 2026-12-28: [fix round 1](0.102.0-stage-1-fix-round-1-2026-12-28.md), then [fix round 2](0.102.0-stage-1-fix-round-2-2026-12-28.md). Round 1 corrects two things here: the labels that said *Client* where the console says *App*, and §5's rule for a directory sign-in.
-**After it landed.** The [closure check](closure-check-2026-12-31.md) of 2026-12-31 found two rules not built and several without a test. The repairs are part 1 of the [last stage](0.102.0-last-stage-2026-12-31.md), with the release preparation: **the implementation role's turn.**
+**After it landed.** The [closure check](closure-check-2026-12-31.md) of 2026-12-31 found two rules not built and several without a test. The repairs are part 1 of the [last stage](0.102.0-last-stage-2026-12-31.md), with the release preparation. It was returned and reviewed the same day; [fix round 1](0.102.0-last-stage-fix-round-1-2026-12-31.md) is **the implementation role's turn.**
 **Why the labels are shown at all.** They were once unused strings. Deleting them was the alternative, rejected on 2026-09-16; this file said so until its rewrite of 2026-12-28 (`0c15ecaa` has the text).
 
 ## 1. What an event means, in one place (D2, D3, D4, D5)
