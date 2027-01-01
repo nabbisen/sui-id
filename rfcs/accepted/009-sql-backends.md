@@ -19,8 +19,8 @@ proposed in *Refresh, §6*.
 **Design prerequisites.** None.
 **Implementation prerequisites.** This RFC Accepted. Stage 1 (*Refresh, §5*) needs nothing else. Stage 2 needs stage 1
 landed, and the driver decision (*§4*) recorded as an amendment.
-**Closure prerequisites.** PostgreSQL is supported on the same terms as SQLite: every guarantee in *Refresh, §2* has a
-conformance test that passes on both, in CI, and the RFC 097 inventory carries the new boundary. SQLite's behaviour is
+**Closure prerequisites.** *(Widened 2027-01-02, §4b.)* PostgreSQL **and MariaDB** are supported on the same terms as SQLite: every guarantee in *Refresh, §2* has a
+conformance test that passes on all of them, in CI, and the RFC 097 inventory carries the new boundary. SQLite's behaviour is
 unchanged, and the default deployment still needs no database server.
 **Tracks.** ROADMAP / Longer term, *"Pluggable SQL backends"*. **Frozen**: the ROADMAP's feature freeze names alternative
 SQL backends, so building any stage needs a freeze exception (*Refresh, §6*). **Stage 1's exception is granted** (above); every other stage
@@ -105,6 +105,17 @@ The refresh adopts the breadth model of RFC 119's [host setup design](../handoff
   level.
 
 **A storage trait implemented by the host is rejected**, because it would delegate the guarantees, each silently.
+
+### §4b — the driver, decided (added 2027-01-02)
+
+**Accepted 2027-01-02** with the [store's interface design](../handoffs/009-sql-backends/store-interface-design-2027-01-01.md), which holds the reasons and the measurements.
+
+- **One synchronous driver per database:** `rusqlite` for SQLite, `postgres` for PostgreSQL, `mysql` for MariaDB. A transaction body then cannot wait for anything but the database, by construction. `mysql` is confirmed or changed by the MariaDB design, which still has to test results, encryption of the connection, and a commit that the server itself refuses.
+- **The SQL stays text.** Statements that differ have one text per engine. An engine translates the notation of parameters and nothing else. **No query builder is adopted.** The question is asked again by the first RFC that builds searches from a caller's input, which is expected to be user provisioning.
+- **Rows 2 and 4 of §2:** on a networked database, every transaction that writes takes one lock as its first step, at `READ COMMITTED`, which the layer states itself. Sites are not enumerated one by one.
+- **Row 8:** the guard belongs to the database, and `restore` takes it as a rotation does.
+- **Closure:** PostgreSQL and MariaDB. MySQL is supported if it passes the same suite, and is otherwise refused by name.
+- **The stages of §5 and the sequence of §6** are replaced by the [accepted plan](../handoffs/009-sql-backends/completion-schedule-2027-01-01.md), `0.104.0` to `0.110.0`. The freeze no longer applies to them.
 
 ### §5 — stages
 

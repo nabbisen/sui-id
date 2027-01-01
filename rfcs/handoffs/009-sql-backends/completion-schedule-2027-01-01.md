@@ -5,6 +5,7 @@
 feature freeze for the work it names?"* The order is the owner's own: *"Storage, providing embeddable modules, and multi-tenancy."*
 **Amended the same day**, on the owner's advice about the module: its form is decided when RFC 009 is complete, and not before (§6, D-E). The [forms and their constraints](../119-embedding-contract/forms-and-constraints-2027-01-01.md) are written
 down now.
+**Amended 2027-01-02**, with the accepted [store design](store-interface-design-2027-01-01.md): `0.104.0` converts the whole store, and `0.105.0` makes it private; the tenant's type arrives in `0.107.0`. No release moves.
 
 **What it replaces.** §4's Phase B table in the [three-themes plan](three-themes-plan-2026-11-28.md), which put tenancy before PostgreSQL and the
 embeddable module *later*. That plan's requirements R1 to R5 and corrections C1 to C5 stay.
@@ -91,10 +92,10 @@ These are text searches, so they give sizes, not an inventory. Each design makes
 |---|---|---|---|
 | **`0.103.0`** | its own scope, which waits for the owner; the check P4; the small RFCs 111, 113 and 141 close (§7) | that scope | — |
 | | **Priority 1: storage** | | |
-| **`0.104.0`** | the store's new interface, part 1: it names no database driver, every operation takes a tenant by type, and opening it takes the guard against a second program. Sign-in, sessions, tokens and the audit log move first | nothing | a check lists the files still to move. It can only get shorter |
-| **`0.105.0`** | part 2: everything else. **The repositories become private**, so that neither the server nor a host can write without an audit record | nothing | the list is empty. An outside program that names a repository does not compile |
+| **`0.104.0`** | the store's new interface, part 1: **the whole store** names no database driver, and opening it takes the guard against a key rotation or a restore | two counts on the dashboard become right | one directory of production code names the driver, and a check holds it |
+| **`0.105.0`** | part 2: **the repositories become private**, so that neither the server nor a host can write without an audit record | nothing | the list is empty. An outside program that names a repository does not compile |
 | **`0.106.0`** | every table gets the prefix `sui_id_`, which a host's database needs. Separate read connections, if the measurements support them | only people who run their own SQL: the release note lists the names | the constraints before and after are compared by program |
-| **`0.107.0`** | the database becomes ready for tenants: a tenant on every row that belongs to one, references that cannot cross tenants, and sealed values that record their tenant, key and format. Everything existing becomes the one default tenant | a longer upgrade, measured beforehand | the constraint proof. Every sealed value opens after the upgrade |
+| **`0.107.0`** | the database becomes ready for tenants: every operation takes a tenant by type, a tenant on every row that belongs to one, references that cannot cross tenants, and sealed values that record their tenant, key and format. Everything existing becomes the one default tenant | a longer upgrade, measured beforehand | the constraint proof. Every sealed value opens after the upgrade |
 | **`0.108.0`** | PostgreSQL inside the store. **Not compiled into the released program** | nothing | the eleven guarantees pass on SQLite and PostgreSQL, in CI |
 | **`0.109.0`** | its operator's side: `[storage]`, setup, backup, key rotation, the guide, and a command that moves a SQLite server to it | **PostgreSQL can be used.** SQLite stays the default | a moved server signs the same people in |
 | **`0.110.0`** | MariaDB, and MySQL as §8 says | **MariaDB can be used** | the same suite passes. **RFC 009 closes** |

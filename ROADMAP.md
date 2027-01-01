@@ -19,17 +19,19 @@ gate, **except for what [the plan](rfcs/handoffs/009-sql-backends/completion-sch
 **In this order**, `@nabbisen`, 2027-01-01: *"Storage, providing embeddable modules, and multi-tenancy."* Only the owner changes the order or removes a row.
 The releases are in [one plan](rfcs/handoffs/009-sql-backends/completion-schedule-2027-01-01.md) that also places every other open RFC, **accepted 2027-01-01**.
 
-| | Priority | Releases | Next step, and whose turn |
-|---|---|---|---|
-| **1** | **Storage**: PostgreSQL and MariaDB beside SQLite ([RFC 009](rfcs/accepted/009-sql-backends.md)) | `0.104.0` to `0.110.0` | answers to §7 of the [design for `0.104.0` and `0.105.0`](rfcs/handoffs/009-sql-backends/store-interface-design-2027-01-01.md), proposed 2027-01-01 |
-| **2** | **An embeddable authentication and authorization module** ([RFC 119](rfcs/accepted/119-embedding-contract.md)) | `0.111.0` to `0.113.0` | nothing until RFC 009 is complete. The [list of security behaviours in the web layer](rfcs/handoffs/119-embedding-contract/web-layer-security-behaviours-2027-01-01.md) is written. Its [form](rfcs/handoffs/119-embedding-contract/forms-and-constraints-2027-01-01.md) is decided then. **Late**: first planned for `0.80.0` to `0.82.0` |
-| **3** | **Multi-tenancy** ([RFC 025](rfcs/accepted/025-multi-tenant-expansion.md)) | `0.107.0` (the database), `0.114.0` and `0.115.0` | waits for the two above |
+**Next release** is the next one that carries a stage of the priority. A release moves it on before it is published.
 
-## Now, 2027-01-01
+| | Priority | Releases | Next release | Next step, and whose turn |
+|---|---|---|---|---|
+| **1** | **Storage**: PostgreSQL and MariaDB beside SQLite ([RFC 009](rfcs/accepted/009-sql-backends.md)) | `0.104.0` to `0.110.0` | `0.104.0` | **The dev team's**, when `0.103.0` is released: [`0.104.0`](rfcs/handoffs/009-sql-backends/0.104.0-store-layer-2027-01-01.md). Its [design](rfcs/handoffs/009-sql-backends/store-interface-design-2027-01-01.md) was accepted 2027-01-02. **The architect's, now:** the design for tenants in the database, before `0.105.0` |
+| **2** | **An embeddable authentication and authorization module** ([RFC 119](rfcs/accepted/119-embedding-contract.md)) | `0.111.0` to `0.113.0` | `0.111.0` | nothing until RFC 009 is complete. The [list of security behaviours in the web layer](rfcs/handoffs/119-embedding-contract/web-layer-security-behaviours-2027-01-01.md) is written. Its [form](rfcs/handoffs/119-embedding-contract/forms-and-constraints-2027-01-01.md) is decided then. **Late**: first planned for `0.80.0` to `0.82.0` |
+| **3** | **Multi-tenancy** ([RFC 025](rfcs/accepted/025-multi-tenant-expansion.md)) | `0.107.0` (the database), `0.114.0` and `0.115.0` | `0.107.0` | waits for the two above |
+
+## Now, 2027-01-02
 
 - **Released:** `0.102.0`, published 2027-01-01 ([record](rfcs/handoffs/104-audit-event-labels/0.102.0-released-2027-01-01.md)). Its [scope](rfcs/handoffs/104-audit-event-labels/cycle-and-0.102.0-scope-2026-12-27.md): the audit log says what happened. It also
   fixes six defects described in an [exposure note](rfcs/handoffs/097-threat-model/exposure-0.102.0-2027-01-01.md): **upgrade.**
-- **Next:** `0.103.0`. Its detailed scope is written and waits for the owner. **Then `0.104.0`: cycle S**, the store that is not tied to SQLite.
+- **Next:** `0.103.0`, [scope](rfcs/handoffs/141-publishing-is-a-workflow-not-a-credential/cycle-and-0.103.0-scope-2027-01-02.md) accepted 2027-01-02. **Then `0.104.0`: cycle S**, the store that is not tied to SQLite.
 
 What `0.102.0` carried:
 
@@ -52,8 +54,8 @@ What `0.101.0` carried:
 | **4. [Closure repairs](rfcs/handoffs/144-legible-to-older-eyes/0.101.0-closure-repairs-2026-12-24.md)**: two dead ends, two measured misses of RFC 144, the tests that missed them, and outdated words | [landed](rfcs/handoffs/144-legible-to-older-eyes/0.101.0-stage-4-accepted-2026-12-26.md) 2026-12-26 (`6d1b76b1`), after one fix round |
 
 **Whose turn it is:**
-- **The owner's:** `0.103.0`'s detailed scope.
-- **The owner's:** the [design for `0.104.0`](rfcs/handoffs/009-sql-backends/store-interface-design-2027-01-01.md), §7. **The architect's:** [RFC 140](rfcs/handoffs/140-application-identity-the-operator-vouches-for/closure-assessment-2026-12-24.md) waits for its second stage.
+- **The dev team's, now:** [`0.103.0` stage 1](rfcs/handoffs/141-publishing-is-a-workflow-not-a-credential/0.103.0-stage-1-dependencies-2027-01-02.md), the dependencies.
+- **The architect's, now:** the dispatches for `0.103.0`'s stages 2 to 4, and the design for tenants in the database. [RFC 140](rfcs/handoffs/140-application-identity-the-operator-vouches-for/closure-assessment-2026-12-24.md) waits for its second stage.
 
 ## Next
 
@@ -61,9 +63,8 @@ Versions are given only to a release whose scope is decided. The order below is 
 
 | Step | What it is | Waiting on | Record |
 |---|---|---|---|
-| **`0.103.0`: what was decided is what sui-id does** | requirements from accepted RFCs and the specification that a review on 2026-12-30 found missing or different in the code, before anything new. Each one is checked again, and then built, or dropped with the reason written down. **First:** the dependencies are brought up to date | the detailed scope, which the architect writes | [RFC 000](rfcs/done/000-rfc-lifecycle-policy.md#every-requirement-names-its-code-and-its-test), the rule that came from it |
+| **`0.103.0`: what was decided is what sui-id does** | requirements from accepted RFCs and the specification that a review on 2026-12-30 found missing or different in the code, before anything new. Each one is checked again, and then built, or dropped with the reason written down. **First:** the dependencies are brought up to date | the dev team: stage 1 is [dispatched](rfcs/handoffs/141-publishing-is-a-workflow-not-a-credential/0.103.0-stage-1-dependencies-2027-01-02.md) | [scope](rfcs/handoffs/141-publishing-is-a-workflow-not-a-credential/cycle-and-0.103.0-scope-2027-01-02.md); [RFC 000](rfcs/done/000-rfc-lifecycle-policy.md#every-requirement-names-its-code-and-its-test), the rule that came from it |
 | **M5's remainder** | the `browser-application`, `database-writer` and `operator-cli` worksheets, then stage 3 (compositions, failure and rollback) | the worksheets landed 2026-12-31 and shipped in `0.102.0`; stage 3 follows, and the order against cycle S is not decided | [RFC 097 handoff](rfcs/handoffs/097-threat-model/README.md) |
-| **Phase A, late** | the design work before storage and tenancy are built: A4 (the driver measurement and proposal), A2 (RFC 009 stage 1, re-specified for tenants), and A3 (the store-boundary RFC). A1, RFC 025's refresh, is done. **Nothing was added between 2026-12-02 and 2027-01-01** | the architect, beside `0.103.0`: A4's last three measurements, then its amendment and A2, for the owner | [three-themes plan](rfcs/handoffs/009-sql-backends/three-themes-plan-2026-11-28.md) |
 | **`0.104.0` to `0.118.0`** | the priorities above, then the other open RFCs | each design, accepted before its release starts | [the plan](rfcs/handoffs/009-sql-backends/completion-schedule-2027-01-01.md) |
 | **RFC 140 stage 2** | an app's logo, uploaded by an administrator | its place in the plan, `0.117.0` | [assessment](rfcs/handoffs/140-application-identity-the-operator-vouches-for/closure-assessment-2026-12-24.md) |
 | **M6** | release-assurance closure and soak entry | M5 | [RFC 099](rfcs/proposed/099-operational-hardening-soak-readiness.md) |
