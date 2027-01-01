@@ -44,6 +44,7 @@ What `0.101.0` carried:
 
 **Whose turn it is:**
 - **The owner's:** `0.103.0`'s detailed scope.
+- **The owner's:** the [path to completion of RFC 009 and RFC 025](rfcs/handoffs/009-sql-backends/completion-schedule-2027-01-01.md), **proposed**: nine releases, `0.104.0` to `0.112.0`.
 - **The architect's:** Phase A, which is late. [RFC 140](rfcs/handoffs/140-application-identity-the-operator-vouches-for/closure-assessment-2026-12-24.md) waits for its second stage.
 
 ## Next
