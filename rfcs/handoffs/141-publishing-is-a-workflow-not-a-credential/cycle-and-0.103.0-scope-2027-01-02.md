@@ -14,7 +14,7 @@ Stages 2 and 3 repair things that are not fixed yet. By [SECURITY.md](../../../.
 | **1. [Dependencies, and two checks at the publish](0.103.0-stage-1-dependencies-2027-01-02.md)** | each update on its own, tested on data made by `0.102.0`; the approved check of dependencies; the plan's check P4 | **dispatched 2027-01-02** |
 | **2. Sessions** | a sign-in belongs to one person and can be ended. An administrator can sign one person out everywhere; a command on the host signs everybody out | the architect writes the dispatch |
 | **3. Identity from another system** | directories and identity providers. Design first, and tested with a real directory server. If it needs longer, it becomes `0.103.1` | the architect designs |
-| **4. Two answers to apps, and the configuration check** | two answers that an app gets, by RFC 152 and the standard. A wrong value in the configuration is named, and the server does not start | after stage 2 |
+| **4. Two answers to apps, the configuration check, and three sentences** | two answers that an app gets, by RFC 152 and the standard. A wrong value in the configuration is named, and the server does not start. Three sentences become true (§2) | after stage 2 |
 
 RFCs 111, 113 and 141 close beside them.
 
@@ -23,6 +23,7 @@ RFCs 111, 113 and 141 close beside them.
 The [accepted plan](../009-sql-backends/completion-schedule-2027-01-01.md), §6: when the store's design is accepted, stages of this release that have not started, and that let nobody in and lock nobody out, move to `0.117.0`. The design was accepted today, before any stage had started. **The rule was applied row by row and not stage by stage.**
 - **Moved:** the smaller corrections to answers for apps, and the corrections to what pages say.
 - **Kept:** whatever decides who gets in, or who cannot.
+- **Kept as an exception:** three sentences, in every language: on the consent page, after an administrator resets a second factor, and in the console about when an app keeps people signed in (D4). Only text changes. `@nabbisen`, 2027-01-02: *"Yes."*, on the architect's question *"May these three text corrections stay in `0.103.0`?"*
 
 ## §3: the decisions
 
