@@ -16,6 +16,17 @@ Each further exception delays M6 and M7 by the length of its cycle.
 
 ---
 
+## The owner's priorities
+
+**In this order**, `@nabbisen`, 2027-01-01: *"Storage, providing embeddable modules, and multi-tenancy."* Only the owner changes the order or removes a row.
+The release numbers are the architect's proposal, in [one plan](rfcs/handoffs/009-sql-backends/completion-schedule-2027-01-01.md) that also places every other open RFC.
+
+| | Priority | Releases (proposed) | Next step, and whose turn |
+|---|---|---|---|
+| **1** | **Storage**: PostgreSQL and MariaDB beside SQLite ([RFC 009](rfcs/accepted/009-sql-backends.md)) | `0.104.0` to `0.110.0` | the design for `0.104.0`, the architect's. **Late**: it was planned for directly after `0.97.1` |
+| **2** | **An embeddable authentication and authorization module** ([RFC 119](rfcs/accepted/119-embedding-contract.md)) | `0.111.0` to `0.113.0` | the list of security behaviours in the web layer, the architect's, with the design above. **Late**: first planned for `0.80.0` to `0.82.0` |
+| **3** | **Multi-tenancy** ([RFC 025](rfcs/accepted/025-multi-tenant-expansion.md)) | `0.107.0` (the database), `0.114.0` and `0.115.0` | waits for the two above |
+
 ## Now, 2027-01-01
 
 - **Released:** `0.102.0`, published 2027-01-01 ([record](rfcs/handoffs/104-audit-event-labels/0.102.0-released-2027-01-01.md)). Its [scope](rfcs/handoffs/104-audit-event-labels/cycle-and-0.102.0-scope-2026-12-27.md): the audit log says what happened. It also
@@ -44,7 +55,7 @@ What `0.101.0` carried:
 
 **Whose turn it is:**
 - **The owner's:** `0.103.0`'s detailed scope.
-- **The owner's:** the [path to completion of RFC 009 and RFC 025](rfcs/handoffs/009-sql-backends/completion-schedule-2027-01-01.md), **proposed**: nine releases, `0.104.0` to `0.112.0`.
+- **The owner's:** [the plan](rfcs/handoffs/009-sql-backends/completion-schedule-2027-01-01.md) for the priorities and every other open RFC, **proposed**.
 - **The architect's:** Phase A, which is late. [RFC 140](rfcs/handoffs/140-application-identity-the-operator-vouches-for/closure-assessment-2026-12-24.md) waits for its second stage.
 
 ## Next
@@ -56,9 +67,7 @@ Versions are given only to a release whose scope is decided. The order below is 
 | **`0.103.0`: what was decided is what sui-id does** | requirements from accepted RFCs and the specification that a review on 2026-12-30 found missing or different in the code, before anything new. Each one is checked again, and then built, or dropped with the reason written down. **First:** the dependencies are brought up to date | the detailed scope, which the architect writes | [RFC 000](rfcs/done/000-rfc-lifecycle-policy.md#every-requirement-names-its-code-and-its-test), the rule that came from it |
 | **M5's remainder** | the `browser-application`, `database-writer` and `operator-cli` worksheets, then stage 3 (compositions, failure and rollback) | the worksheets landed 2026-12-31 and shipped in `0.102.0`; stage 3 follows, and the order against cycle S is not decided | [RFC 097 handoff](rfcs/handoffs/097-threat-model/README.md) |
 | **Phase A, late** | the design work before storage and tenancy are built: A4 (the driver measurement and proposal), A2 (RFC 009 stage 1, re-specified for tenants), and A3 (the store-boundary RFC). A1, RFC 025's refresh, is done. **Nothing was added between 2026-12-02 and 2027-01-01** | the architect, beside `0.103.0`: A4's last three measurements, then its amendment and A2, for the owner | [three-themes plan](rfcs/handoffs/009-sql-backends/three-themes-plan-2026-11-28.md) |
-| **`0.104.0`: cycle S** | RFC 009 stage 1: a store that is not tied to SQLite, holding one tenant. Its freeze exception was granted on 2026-11-28. The plan put it directly after `0.97.x`; six releases came first | Phase A's A4 and A2 accepted, and `0.103.0` | [three-themes plan](rfcs/handoffs/009-sql-backends/three-themes-plan-2026-11-28.md) §4, *Corrected 2027-01-01* |
-| **Cycle T** | tenancy's core (RFC 025): required, and accepted 2026-12-01 | S; its own freeze exception, not yet granted | [three-themes plan](rfcs/handoffs/009-sql-backends/three-themes-plan-2026-11-28.md) §4 |
-| **Cycles U and V** | PostgreSQL (RFC 009 stage 3), then the operator's side (stage 4), in one release. **PostgreSQL can be used from that release on, and not before.** MariaDB/MySQL is a later stage | T; their own freeze exceptions | [three-themes plan](rfcs/handoffs/009-sql-backends/three-themes-plan-2026-11-28.md) §4, §7 |
+| **`0.104.0` to `0.118.0`** | the priorities above, then the other open RFCs | the owner's answer on the plan | [the plan, proposed](rfcs/handoffs/009-sql-backends/completion-schedule-2027-01-01.md) |
 | **RFC 140 stage 2** | an app's logo, uploaded by an administrator | the feature freeze: it is a new capability, with no exception granted | [assessment](rfcs/handoffs/140-application-identity-the-operator-vouches-for/closure-assessment-2026-12-24.md) |
 | **M6** | release-assurance closure and soak entry | M5 | [RFC 099](rfcs/proposed/099-operational-hardening-soak-readiness.md) |
 | **M7** | the real-environment soak | M6 | [history](docs/roadmap-history.md), *M7 soak workload and reset rules* |
@@ -155,7 +164,7 @@ Taking an item up is a scheduling decision, recorded where it is taken. Removing
 | **A tenant's own host name** (browser-level separation; a customer's own domain) | RFC 025 §R4, decided 2026-12-01: tenants by path by default | an operator needs tenants kept apart by the browser (separate saved passwords and passkeys), or a customer's own domain | its own RFC | it sits **beside** the main host name, never beneath it. Until it exists, every tenant is a path under `/tenants/`, and the server's binding (R6) is the isolation |
 | **Per-tenant master keys; a key hierarchy** | [master key: threats and lifecycle](rfcs/handoffs/025-multi-tenant-expansion/master-key-threats-and-lifecycle-2026-12-01.md), §5 | rotation too long with sui-id stopped; a tenant that must be erasable from backups, movable, or must hold its own key | its own RFC, after RFC 100 | **T records, in every sealed value, the key and the format that sealed it**, so the hierarchy needs no big-bang reseal. Tenants are never called isolated at rest while the key is shared (R4) |
 | **More than one sui-id process on one database** | RFC 009 §7.1; the three-themes plan, §6 | a deployment that needs a second process | RFC 009's PostgreSQL stages (U) | U's instance lease refuses a second process, naming the reason |
-| **The embeddable module** | the three-themes plan, *The series* | a scheduling decision | its own RFC, after V | contract V2's entry conditions (RFC 119's host setup design, §14) |
+| **The embeddable module** | the three-themes plan, *The series* | **scheduled, proposed:** `0.111.0` to `0.113.0`, and version 2 in `0.116.0` (*The owner's priorities*). The row goes when the plan is accepted | its own RFC, after V | contract V2's entry conditions (RFC 119's host setup design, §14) |
 | **Registration metadata: `require_auth_time`, `default_max_age`** | `0.97.0`'s scope audit, F7, withdrawn 2026-12-01 (`@nabbisen`: *"Yes. Agreed."*) | a relying party asks, or the registration contract is next revisited | a registration RFC | RFC 095's refused-member list: a member leaves it only through an RFC |
 | **What a sign-in name is**: its case, characters, length, and how local, federated and directory names coexist | [sign-in names: the requirement and the current state](rfcs/handoffs/150-an-administrator-can-edit-a-user/sign-in-names-requirement-and-current-state-2026-12-01.md), §3 | a scheduling decision | its own RFC | `0.97.0`'s rename stage builds one comparison, shared by sign-in, uniqueness and reservation, so any later rule changes all three at once |
 | **`chrono` is unmaintained** (RUSTSEC-2026-0543) | `0.98.0`'s Step 0 audit, 2026-12-08: an allowed warning, not a denial | before it becomes a denial, or a vulnerability is filed against it | a replacement, chosen by measuring `chrono`'s uses in `crates/` (`audit.yml`'s comment now names it too, and says it is a direct dependency with a tracked replacement, not a build-time crate nobody can remove -- RFC 104 stage 1 small truth, 2026-12-28) | `cargo audit` reports it on every run; the advisory lane denies only vulnerabilities, unsound and yanked crates |
