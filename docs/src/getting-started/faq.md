@@ -83,8 +83,9 @@ sui-id does not do TLS itself. Put a reverse proxy such as Caddy or nginx in fro
 ## Can I use sui-id with PostgreSQL?
 
 Not yet. SQLite is the only database today. PostgreSQL, then MariaDB/MySQL,
-are accepted in [RFC 009](https://github.com/nabbisen/sui-id/blob/main/rfcs/accepted/009-sql-backends.md) and not built; no release is
-set for them yet. Each must pass the same conformance tests as SQLite before
+are accepted in [RFC 009](https://github.com/nabbisen/sui-id/blob/main/rfcs/accepted/009-sql-backends.md) and not built yet;
+the [roadmap](https://github.com/nabbisen/sui-id/blob/main/ROADMAP.md) names
+their releases. Each must pass the same conformance tests as SQLite before
 it is supported.
 
 ## Can I run multiple instances?

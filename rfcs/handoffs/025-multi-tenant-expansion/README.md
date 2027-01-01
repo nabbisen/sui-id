@@ -3,7 +3,7 @@
 **RFC.** [`../../accepted/025-multi-tenant-expansion.md`](../../accepted/025-multi-tenant-expansion.md)
 **Status.** **Accepted 2026-12-01** ([design review record](design-review-2026-12-01.md)). All four questions answered: tenants by
 path by default (1), the command line only in T (2), one master key with five measures, measurement first (3), and
-tenant-inclusive foreign keys with a guard (4). **Cycle T's freeze exception is not granted**, so nothing is built.
+tenant-inclusive foreign keys with a guard (4). **Scheduled 2027-01-01**, in `0.107.0`, `0.114.0` and `0.115.0` ([the plan](../009-sql-backends/completion-schedule-2027-01-01.md)). Nothing is built yet.
 
 ## Documents
 

@@ -14,6 +14,7 @@ approves the refresh as design work. **It is not this RFC's acceptance**, and no
 Accepted (RFC 000).
 **Priority.** Was *Low, post-1.0*. **Now a direction**: SQLite must not be sui-id's only database. Scheduling the build is
 proposed in *Refresh, §6*.
+**Scheduled.** **The freeze no longer holds it back** (`@nabbisen`, 2027-01-01: *"Authorized."*): [the plan](../handoffs/009-sql-backends/completion-schedule-2027-01-01.md) gives it `0.104.0` to `0.110.0`. Each release starts when its design is accepted. Where this RFC says that a stage still needs an exception, this line governs.
 **Security review.** Required. It changes where every sealed column, the audit chain and the master-key rotation live.
 **Design prerequisites.** None.
 **Implementation prerequisites.** This RFC Accepted. Stage 1 (*Refresh, §5*) needs nothing else. Stage 2 needs stage 1

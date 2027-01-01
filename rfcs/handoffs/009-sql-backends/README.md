@@ -8,7 +8,7 @@ with its [design review record](design-review-2026-11-28.md), three days late.
 
 | Document | Contents |
 |---|---|
-| [`completion-schedule-2027-01-01.md`](completion-schedule-2027-01-01.md) | **The plan for storage, the embeddable module, multi-tenancy and every other open RFC**, release by release; why they had been left out, and what prevents it. **Proposed 2027-01-01** |
+| [`completion-schedule-2027-01-01.md`](completion-schedule-2027-01-01.md) | **The plan for storage, the embeddable module, multi-tenancy and every other open RFC**, release by release; why they had been left out, and what prevents it. **Accepted 2027-01-01** |
 | [`three-themes-plan-2026-11-28.md`](three-themes-plan-2026-11-28.md) | **Tenancy, embedding and storage: one plan.** Why the three are designed together, the library candidates measured, the sequence, and its check against the owner's philosophy (§7). **Authorized 2026-11-28** (`@nabbisen`: *"The plan is authorized."*) |
 | [`driver-measurement-part-1-2026-12-01.md`](driver-measurement-part-1-2026-12-01.md) | **A4, part 1.** The driver candidates measured by dependency resolution: SQLite stays on `rusqlite` (criteria 2 and 5); Diesel's PostgreSQL support links `libpq`. Part 2, criterion 1, runs on CI |
 | [`driver-measurement-part-2-2026-12-02.md`](driver-measurement-part-2-2026-12-02.md) | **A4, part 2.** Rows 1-5 on six PostgreSQL candidates, on CI. Only the synchronous `postgres` client and Diesel keep row 1 by construction; Diesel links `libpq`. **Proposes RFC 009 §4's amendment: `rusqlite` and `postgres`** |

@@ -1,11 +1,12 @@
 # The plan: storage, the embeddable module, multi-tenancy, and every other open RFC
 
 **Written.** 2027-01-01, by the architect. **Revised the same day**, on `@nabbisen`'s answer to its first version.
-**Status.** **Proposed**, except what the owner has ruled:
-- the order: *"Storage, providing embeddable modules, and multi-tenancy."* (2027-01-01);
-- cycle S as the content that follows `0.103.0` (2027-01-01: *"Yes."*).
+**Status.** **Accepted 2027-01-01**, with §8's six decisions. `@nabbisen`: *"Authorized."*, on the architect's question *"Do you accept this plan with all six recommendations, including lifting the
+feature freeze for the work it names?"* The order is the owner's own: *"Storage, providing embeddable modules, and multi-tenancy."*
+**Amended the same day**, on the owner's advice about the module: its form is decided when RFC 009 is complete, and not before (§6, D-E). The [forms and their constraints](../119-embedding-contract/forms-and-constraints-2027-01-01.md) are written
+down now.
 
-**What it replaces, once accepted.** §4's Phase B table in the [three-themes plan](three-themes-plan-2026-11-28.md), which put tenancy before PostgreSQL and the
+**What it replaces.** §4's Phase B table in the [three-themes plan](three-themes-plan-2026-11-28.md), which put tenancy before PostgreSQL and the
 embeddable module *later*. That plan's requirements R1 to R5 and corrections C1 to C5 stay.
 **No dates.** The ROADMAP's rule is *No dated windows*. This plan gives every item a release, and names what opens and closes it.
 
@@ -97,12 +98,12 @@ These are text searches, so they give sizes, not an inventory. Each design makes
 | **`0.108.0`** | PostgreSQL inside the store. **Not compiled into the released program** | nothing | the eleven guarantees pass on SQLite and PostgreSQL, in CI |
 | **`0.109.0`** | its operator's side: `[storage]`, setup, backup, key rotation, the guide, and a command that moves a SQLite server to it | **PostgreSQL can be used.** SQLite stays the default | a moved server signs the same people in |
 | **`0.110.0`** | MariaDB, and MySQL as §8 says | **MariaDB can be used** | the same suite passes. **RFC 009 closes** |
-| | **Priority 2: the embeddable module** | | |
-| **`0.111.0`** | the module, part 1, **for the person**: sign-in, second factors, sessions, recovery, the own account. Protection against forged requests, cookies and the handling of the client's address move from the web layer into it. sui-id's server uses only it for these pages | nothing | the server's pages for a person name neither the store nor the core behind the module |
+| | **Priority 2: the embeddable module.** The place and purpose of these three are fixed. What each contains is provisional until its form is decided | | |
+| **`0.111.0`** | the module, part 1, **for the person**: sign-in, second factors, sessions, recovery, the own account. Protection against forged requests, cookies and the handling of the client's address move from the web layer into it. Every address learns its base, so that sui-id can live under a host's path. sui-id's server uses only it for these pages | nothing | the server's pages for a person name neither the store nor the core behind the module |
 | **`0.112.0`** | part 2, **for the administrator and the operator**: managing people, the host's own roles, the audit log, mail and background work, backup, and one call that opens it all with every choice named | the console can show and give roles that a host has named. Without a host: nothing | the same holds for the whole server, except its OAuth and OpenID Connect endpoints, which version 2 moves |
 | **`0.113.0`** | part 3, **provided**: the public crate, the guide for host developers, a worked example in an application with its own pages, the suite that a host runs against its own integration, and the threat model's new boundary | **another application can embed sui-id.** The README's *"or a library to embed in your own application"* leaves the list of things not offered | the example passes the suite, and a host that omits a duty fails it or does not compile. **RFC 119 closes** |
 | | **Priority 3: multi-tenancy** | | |
-| **`0.114.0`** | the running server and the module learn tenants: addresses, issuer, signing keys, cookies, limits, settings, mail, audit chains | nothing: every address and token of an existing server stays the same | a recorded set of responses is unchanged. Two tenants work in the tests |
+| **`0.114.0`** | the running server and the module learn tenants: addresses (on `0.111.0`'s base), issuer, signing keys, cookies, limits, settings, mail, audit chains | nothing: every address and token of an existing server stays the same | a recorded set of responses is unchanged. Two tenants work in the tests |
 | **`0.115.0`** | the commands to create, list, suspend and remove a tenant; the console names it when there is more than one; the guide | **several tenants can be used.** With one, nothing | isolation is proved for every operation, from a generated list. **RFC 025 closes** |
 | | **After the three** | | |
 | **`0.116.0`** | the module, version 2: OAuth and OpenID Connect from inside a host | a host can be the sign-in service for other apps | the separate server's suite passes against an embedded one |
@@ -131,7 +132,7 @@ These are text searches, so they give sizes, not an inventory. Each design makes
 | **D-T1** | the schema with tenants; the format of sealed values; how long the upgrade and a key rotation take, **measured first**; RFC 025's closure amendment | `0.105.0` |
 | **D-P** | the eleven guarantees on PostgreSQL; then its configuration, backup and moving command, each walked through as an operator | `0.106.0` |
 | **D-M** | MariaDB and MySQL measured against the same suite, including a commit that the server itself refuses, which the prototype could not show | `0.108.0` |
-| **D-E** | **the module's RFC**: the interface, the three parts of authorization, and the conformance suite; RFC 119's amendment; each step followed as a host developer, as that host's operator, and as the person signing in | `0.109.0` |
+| **D-E** | **the module's RFC**: the interface, the three parts of authorization, and the conformance suite; RFC 119's amendment; each step followed as a host developer, as that host's operator, and as the person signing in. **First the form**: a library, middleware, or through the storage ([compared](../119-embedding-contract/forms-and-constraints-2027-01-01.md)), on prototypes made during `0.108.0` to `0.110.0` | **`0.111.0` starts.** The exception to the rule: it is decided directly after `0.110.0`, when RFC 009 is complete, by the owner's advice |
 | **D-T2** | addresses, cookies, limits, settings and the commands, for the server and for a host | `0.112.0` |
 | **D-E2** | version 2 of the contract | `0.114.0` |
 
@@ -153,7 +154,7 @@ large, it is split, and everything after it moves by one number. The order does 
 | RFC | What remains, checked 2027-01-01 | When |
 |---|---|---|
 | **111**, the RFC template | the template still lacks a field the gate requires. Small, and needed before the module's RFC is written from it | `0.103.0` |
-| **113**, tests in their own files | of the 42 files once queued, a search leaves three to look at. What remains: those, acceptance, and a check that keeps it so | `0.103.0` |
+| **113**, tests in their own files | done in the code: gate G21 refuses such a module, and its list of exceptions is empty. What remains: acceptance and the closing record | `0.103.0` |
 | **141**, publishing without a stored password | built and used. crates.io shows *trusted publishing only* on all six crates. What remains: the owner's word that the old token is revoked, and the closing record | `0.103.0` |
 | **097**, the threat model | its last part: how the boundaries combine, and failure and going back. **Each release that adds a boundary describes it itself**: `0.109.0`, `0.113.0`, `0.115.0`, `0.116.0` | `0.118.0` |
 | **114**, the page contract | 15 places where the contract and the pages disagreed. Recounted first, because many pages have changed since | `0.118.0` |
@@ -164,7 +165,7 @@ large, it is split, and everything after it moves by one number. The order does 
 
 The zero-knowledge theme of 2026-09-25 stays a watching brief, as agreed that day. The ROADMAP's register of deferred decisions is unchanged, except that the embeddable module and its version 2 leave it, because they now have releases.
 
-## §8: the decisions, all at once
+## §8: the decisions, all accepted 2027-01-01
 
 | # | Decision | Recommended | What it costs |
 |---|---|---|---|

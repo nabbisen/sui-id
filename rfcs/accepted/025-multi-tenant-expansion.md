@@ -5,6 +5,7 @@
 **Approved by.** `@nabbisen`, 2026-12-01: *"Accepted with you recommendation."*, on the refreshed RFC and its four answered
 questions (§R7). **It does not grant cycle T's freeze exception** (the three-themes plan, §6, decision 3): nothing here is
 built until that is granted.
+**Scheduled.** **The freeze no longer holds it back** (`@nabbisen`, 2027-01-01: *"Authorized."*): [the plan](../handoffs/009-sql-backends/completion-schedule-2027-01-01.md) gives it `0.107.0` for the database, and `0.114.0` and `0.115.0`. Each release starts when its design is accepted. Where this RFC says that the exception is not granted, this line governs.
 **Security review.** Required. It decides how tenants are isolated from one another.
 **Independent design review.** [Design review record, 2026-12-01](../handoffs/025-multi-tenant-expansion/design-review-2026-12-01.md). By `@nabbisen`, who did not author the refresh.
 **Refreshed.** 2026-12-01, against the code as built (`fc7ebd8`); see *Refresh* below. **Where the refresh and the original

@@ -42,6 +42,7 @@ module than a minimal boundary would suggest.
 
 | Document | Contents |
 |---|---|
+| [`forms-and-constraints-2027-01-01.md`](forms-and-constraints-2027-01-01.md) | **The forms the module can take** (a library, middleware, through the storage, a separate program), their constraints, and how the form is decided once RFC 009 is complete |
 | [`host-setup-design-2026-11-26.md`](host-setup-design-2026-11-26.md) | **How a host sets up an embedded sui-id**: the narrowed surface (§0), one handle opened with every decision named, the database a host names and the module opens, unique `sui_id_` table names, the master key, migrations, the request context that carries H1–H4 and H6 as types, and contract V2. A design for review; nothing is built |
 
 ## What is still missing from this draft
