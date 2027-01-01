@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.102.0] — 2027-01-01
+## [0.102.0] — 2026-12-31
 
 **Added:** labels and names on every audit row. **Changed:** reliable outcomes everywhere, a
 breach-check note on two more events, and the only sign-in-capable administrator always keeps the
