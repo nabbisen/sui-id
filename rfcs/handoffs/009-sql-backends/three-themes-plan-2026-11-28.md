@@ -7,6 +7,11 @@
 > Phase A needs no freeze exception. Nothing here is built until each stage's RFC is Accepted and its exception is granted.
 > §7 checks each item and the series against the fundamental philosophy, and lists the changes that check made.
 
+> **Corrected 2027-01-01: cycle S is `0.104.0`'s content.** §6's decision 1 put it directly after cycle R, which ended with `0.97.1` on
+> 2026-12-06. Six releases came between, `0.98.0` to `0.102.0`, and Phase A stood still from 2026-12-02. That is the architect's lapse, and so is this:
+> `0.101.0`'s scope said that Phase A's design work *"continues beside this"*, and it did not. `@nabbisen` asked about both RFCs on 2027-01-01, and
+> answered *"Yes."* to making cycle S the content of `0.104.0`. Phase A continues beside `0.103.0`. The order S, T, then U and V is unchanged.
+
 **Proposed.** 2026-11-28, by the architect, at `@nabbisen`'s request (*"Helpful. Proceed carefully."*).
 **Authorized.** 2026-11-28, by `@nabbisen`: *"The plan is authorized."* With the instruction to verify that each item and the
 series meet his fundamental philosophy. The authorization was given to §§0–6 as they stood. §7's changes came after it, and

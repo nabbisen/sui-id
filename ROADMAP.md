@@ -11,7 +11,8 @@ The current tree is **not approved for a production release, a
 development is approved only for the remediation programme below. New feature
 expansion, multi-tenancy (RFC 025), and alternative SQL backends (RFC 009)
 remain frozen until every milestone in this programme has passed its exit
-gate.
+gate, **with one exception granted so far: RFC 009's stage 1** (2026-11-28), which is cycle S below.
+Each further exception delays M6 and M7 by the length of its cycle.
 
 ---
 
@@ -19,7 +20,7 @@ gate.
 
 - **Released:** `0.102.0`, published 2027-01-01 ([record](rfcs/handoffs/104-audit-event-labels/0.102.0-released-2027-01-01.md)). Its [scope](rfcs/handoffs/104-audit-event-labels/cycle-and-0.102.0-scope-2026-12-27.md): the audit log says what happened. It also
   fixes six defects described in an [exposure note](rfcs/handoffs/097-threat-model/exposure-0.102.0-2027-01-01.md): **upgrade.**
-- **Next:** `0.103.0`. Its detailed scope is being written.
+- **Next:** `0.103.0`. Its detailed scope is written and waits for the owner. **Then `0.104.0`: cycle S**, the store that is not tied to SQLite.
 
 What `0.102.0` carried:
 
@@ -42,7 +43,8 @@ What `0.101.0` carried:
 | **4. [Closure repairs](rfcs/handoffs/144-legible-to-older-eyes/0.101.0-closure-repairs-2026-12-24.md)**: two dead ends, two measured misses of RFC 144, the tests that missed them, and outdated words | [landed](rfcs/handoffs/144-legible-to-older-eyes/0.101.0-stage-4-accepted-2026-12-26.md) 2026-12-26 (`6d1b76b1`), after one fix round |
 
 **Whose turn it is:**
-- **The architect's:** `0.103.0`'s detailed scope. [RFC 140](rfcs/handoffs/140-application-identity-the-operator-vouches-for/closure-assessment-2026-12-24.md) waits for its second stage.
+- **The owner's:** `0.103.0`'s detailed scope.
+- **The architect's:** Phase A, which is late. [RFC 140](rfcs/handoffs/140-application-identity-the-operator-vouches-for/closure-assessment-2026-12-24.md) waits for its second stage.
 
 ## Next
 
@@ -51,11 +53,11 @@ Versions are given only to a release whose scope is decided. The order below is 
 | Step | What it is | Waiting on | Record |
 |---|---|---|---|
 | **`0.103.0`: what was decided is what sui-id does** | requirements from accepted RFCs and the specification that a review on 2026-12-30 found missing or different in the code, before anything new. Each one is checked again, and then built, or dropped with the reason written down. **First:** the dependencies are brought up to date | the detailed scope, which the architect writes | [RFC 000](rfcs/done/000-rfc-lifecycle-policy.md#every-requirement-names-its-code-and-its-test), the rule that came from it |
-| **M5's remainder** | the `browser-application`, `database-writer` and `operator-cli` worksheets, then stage 3 (compositions, failure and rollback) | the worksheets landed 2026-12-31 and shipped in `0.102.0`; stage 3 follows in the next cycle | [RFC 097 handoff](rfcs/handoffs/097-threat-model/README.md) |
-| **Phase A** | the design work before storage and tenancy are built: A2 (RFC 009 stage 1, re-specified for tenants), A3 (the store-boundary RFC), and A4 (the driver measurement). A1, RFC 025's refresh, is done | A4 part 4, by the architect; then A4's amendment, for the owner | [three-themes plan](rfcs/handoffs/009-sql-backends/three-themes-plan-2026-11-28.md) |
-| **Cycle S** | RFC 009 stage 1: the database-neutral store, holding one tenant | Phase A | [three-themes plan](rfcs/handoffs/009-sql-backends/three-themes-plan-2026-11-28.md) §4 |
-| **Cycle T** | tenancy's core (RFC 025) | S; its own freeze exception, not yet granted | [three-themes plan](rfcs/handoffs/009-sql-backends/three-themes-plan-2026-11-28.md) §4 |
-| **Cycles U and V** | PostgreSQL (RFC 009 stage 3), then the operator's side (stage 4), in one release | T | [three-themes plan](rfcs/handoffs/009-sql-backends/three-themes-plan-2026-11-28.md) §4, §7 |
+| **M5's remainder** | the `browser-application`, `database-writer` and `operator-cli` worksheets, then stage 3 (compositions, failure and rollback) | the worksheets landed 2026-12-31 and shipped in `0.102.0`; stage 3 follows, and the order against cycle S is not decided | [RFC 097 handoff](rfcs/handoffs/097-threat-model/README.md) |
+| **Phase A, late** | the design work before storage and tenancy are built: A4 (the driver measurement and proposal), A2 (RFC 009 stage 1, re-specified for tenants), and A3 (the store-boundary RFC). A1, RFC 025's refresh, is done. **Nothing was added between 2026-12-02 and 2027-01-01** | the architect, beside `0.103.0`: A4's last three measurements, then its amendment and A2, for the owner | [three-themes plan](rfcs/handoffs/009-sql-backends/three-themes-plan-2026-11-28.md) |
+| **`0.104.0`: cycle S** | RFC 009 stage 1: a store that is not tied to SQLite, holding one tenant. Its freeze exception was granted on 2026-11-28. The plan put it directly after `0.97.x`; six releases came first | Phase A's A4 and A2 accepted, and `0.103.0` | [three-themes plan](rfcs/handoffs/009-sql-backends/three-themes-plan-2026-11-28.md) §4, *Corrected 2027-01-01* |
+| **Cycle T** | tenancy's core (RFC 025): required, and accepted 2026-12-01 | S; its own freeze exception, not yet granted | [three-themes plan](rfcs/handoffs/009-sql-backends/three-themes-plan-2026-11-28.md) §4 |
+| **Cycles U and V** | PostgreSQL (RFC 009 stage 3), then the operator's side (stage 4), in one release. **PostgreSQL can be used from that release on, and not before.** MariaDB/MySQL is a later stage | T; their own freeze exceptions | [three-themes plan](rfcs/handoffs/009-sql-backends/three-themes-plan-2026-11-28.md) §4, §7 |
 | **RFC 140 stage 2** | an app's logo, uploaded by an administrator | the feature freeze: it is a new capability, with no exception granted | [assessment](rfcs/handoffs/140-application-identity-the-operator-vouches-for/closure-assessment-2026-12-24.md) |
 | **M6** | release-assurance closure and soak entry | M5 | [RFC 099](rfcs/proposed/099-operational-hardening-soak-readiness.md) |
 | **M7** | the real-environment soak | M6 | [history](docs/roadmap-history.md), *M7 soak workload and reset rules* |
@@ -643,8 +645,8 @@ Standing rules, effective now:
 - **Single realm.** All users share one namespace. Per-tenant isolation is
   RFC 025, post-1.0. See [the operator guide](docs/src/guides/operators.md),
   "User–client relationship and the single-realm model".
-- **SQLite only, today.** Alternative backends are RFC 009, refreshed 2026-11-25; building them waits on a freeze exception. For the
-  readiness of the current implementation, see *Active plan* above: the tree is
+- **SQLite only, today.** Alternative backends are RFC 009, refreshed 2026-11-25; the store behind them is `0.104.0`'s, and the databases themselves come later (*Next*). For the
+  readiness of the current implementation, see the top of this page: the tree is
   not approved for a production release.
 - **No user-facing theming API.** CSS tokens are for the maintainer, not
   operators.
