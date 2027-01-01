@@ -307,6 +307,7 @@ companion documents, not a sixth lifecycle.
 | Record | What it is |
 |---|---|
 | [`095-design-review-2026-07-18.md`](095-design-review-2026-07-18.md) | Original independent design review, cited in RFC 095's lifecycle history |
+| [`sign-out-design-2026-12-29.md`](sign-out-design-2026-12-29.md) | The sign-out rules that `0.102.0` built, and where they depart from RFC 095 |
 
 RFC 095's current **Independent design review** and A6 sweep evidence are
 the shared three-RFC records, held under

@@ -33,6 +33,10 @@ covers touches one of those three, so stage 3 follows them.*
 ([review](0.99.0-m5-stage-2-part-2-fix-round-2-review-2026-12-13.md)). `master-key`, `oauth-token-endpoint`,
 `filesystem-environment` and `federation-upstream` are `analysed`: 37 controls and 8 pending residuals in all.
 
+**`0.102.0`, released 2027-01-01**, carries fixes for six defects that the architect found in shipped code. Three need action or attention first:
+another website could sign a person in as somebody else, or sign them out everywhere, and the mail server could be changed without a
+fresh proof. The [exposure note](exposure-0.102.0-2027-01-01.md) says which releases had each and what to do.
+
 **`0.101.0`, released 2026-12-27**, carries fixes for three defects that the architect found in shipped code while preparing its stages:
 a mail server's refusal could stop sui-id, the backup commands' temporary copies could be read by other local accounts, and
 the access log recorded whole addresses. The [exposure note](exposure-0.101.0-2026-12-27.md) says which releases had each and

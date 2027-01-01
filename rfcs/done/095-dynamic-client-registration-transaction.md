@@ -14,6 +14,7 @@ entry-gate contradiction found and corrected. Also
 **Security review.** Required
 **Lifecycle history.** Accepted 2026-07-18 after [independent review](../handoffs/095-dynamic-client-registration/095-design-review-2026-07-18.md); **returned to Proposed on 2026-07-28** for the prerequisite amendment below, per RFC 000's return-for-review rule for material prerequisite changes. The 2026-07-18 acceptance is preserved in history and is superseded, not withdrawn. No metadata contract, URI policy, or transaction design is reopened.
 **Amendment summary (2026-07-28).** Implementation prerequisite re-pointed from "RFC 094 Implemented" to "RFC 094 M2a Implemented". RFC 094 was phased into M2a and M2b on 2026-07-28; because C15 is pinned to M2a, the unamended wording would have made this RFC wait for M2b work it does not depend on, delaying M3 rather than enabling it.
+**Amended on.** 2027-01-01, by the architect: the sign-out rules under *Authorization and logout redirects* were never built as written. `0.102.0` replaced what ran instead, for every app. The [design](../handoffs/095-dynamic-client-registration/sign-out-design-2026-12-29.md), accepted by `@nabbisen` on 2026-12-29, lists each departure in its §5.
 **Implementation owner.** The mid-capability model (implementation and testing agent), confirmed by `@nabbisen`; implementation start remains gated below
 **Design prerequisites.** Amended RFC 094 Accepted with baseline dynamic registration assigned to its Class-A transaction seam and pinned to M2a; RFC 7591 metadata scope and redirect/logout URI policy independently reviewed.
 **Implementation prerequisites.** RFC 094 **M2a** Implemented and its C15 baseline dynamic-registration mutation/audit transaction passes with observed rollback evidence; this RFC Accepted in its amended form; adversarial test plan approved. Full RFC 094 M2b completion is **not** required, because this RFC depends only on the C15 seam.
@@ -225,6 +226,10 @@ Dynamic clients with no `post_logout_redirect_uris` have no logout redirect.
 They do not inherit the legacy fallback to `redirect_uris`. Existing
 non-dynamic clients retain that fallback until a separate compatibility
 decision removes it.
+
+> **Amended 2027-01-01. From here to the end of this section, the [sign-out design](../handoffs/095-dynamic-client-registration/sign-out-design-2026-12-29.md) is the rule, not the text below.**
+> A sign-out needs the person's own browser, and either an ID token of that same person, expired or not, or the person's answer on a page.
+> After that answer the person returns to the app, by the same address check. `POST` on `/oauth2/logout` itself is not built.
 
 A dynamic post-logout redirect additionally requires a cryptographically
 verified `id_token_hint`. Signature, issuer, token shape, and audience are

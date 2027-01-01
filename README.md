@@ -102,7 +102,7 @@ For a real server, follow the
 
 **These documents describe `main`**, which can be ahead of the latest release. A release's own
 documents are at its tag: `https://github.com/nabbisen/sui-id/tree/<version>/docs`, for example
-`<version>` = `0.101.0`.
+`<version>` = `0.102.0`.
 
 | You want to | Read |
 |---|---|
