@@ -21,8 +21,8 @@ The releases are in [one plan](rfcs/handoffs/009-sql-backends/completion-schedul
 
 | | Priority | Releases | Next step, and whose turn |
 |---|---|---|---|
-| **1** | **Storage**: PostgreSQL and MariaDB beside SQLite ([RFC 009](rfcs/accepted/009-sql-backends.md)) | `0.104.0` to `0.110.0` | the design for `0.104.0`, the architect's. **Late**: it was planned for directly after `0.97.1` |
-| **2** | **An embeddable authentication and authorization module** ([RFC 119](rfcs/accepted/119-embedding-contract.md)) | `0.111.0` to `0.113.0` | the list of security behaviours in the web layer, the architect's, with the design above. Its [form](rfcs/handoffs/119-embedding-contract/forms-and-constraints-2027-01-01.md) is decided when RFC 009 is complete. **Late**: first planned for `0.80.0` to `0.82.0` |
+| **1** | **Storage**: PostgreSQL and MariaDB beside SQLite ([RFC 009](rfcs/accepted/009-sql-backends.md)) | `0.104.0` to `0.110.0` | answers to §7 of the [design for `0.104.0` and `0.105.0`](rfcs/handoffs/009-sql-backends/store-interface-design-2027-01-01.md), proposed 2027-01-01 |
+| **2** | **An embeddable authentication and authorization module** ([RFC 119](rfcs/accepted/119-embedding-contract.md)) | `0.111.0` to `0.113.0` | nothing until RFC 009 is complete. The [list of security behaviours in the web layer](rfcs/handoffs/119-embedding-contract/web-layer-security-behaviours-2027-01-01.md) is written. Its [form](rfcs/handoffs/119-embedding-contract/forms-and-constraints-2027-01-01.md) is decided then. **Late**: first planned for `0.80.0` to `0.82.0` |
 | **3** | **Multi-tenancy** ([RFC 025](rfcs/accepted/025-multi-tenant-expansion.md)) | `0.107.0` (the database), `0.114.0` and `0.115.0` | waits for the two above |
 
 ## Now, 2027-01-01
@@ -53,7 +53,7 @@ What `0.101.0` carried:
 
 **Whose turn it is:**
 - **The owner's:** `0.103.0`'s detailed scope.
-- **The architect's:** the design for `0.104.0`, which is late. [RFC 140](rfcs/handoffs/140-application-identity-the-operator-vouches-for/closure-assessment-2026-12-24.md) waits for its second stage.
+- **The owner's:** the [design for `0.104.0`](rfcs/handoffs/009-sql-backends/store-interface-design-2027-01-01.md), §7. **The architect's:** [RFC 140](rfcs/handoffs/140-application-identity-the-operator-vouches-for/closure-assessment-2026-12-24.md) waits for its second stage.
 
 ## Next
 

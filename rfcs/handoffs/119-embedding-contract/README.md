@@ -67,8 +67,8 @@ module than a minimal boundary would suggest.
 
 ## Order
 
-1. Walk `crates/sui-id/src/http/` and finish D7's enumeration; assign each item
-   one of D4's three outcomes.
+1. ~~Walk `crates/sui-id/src/http/` and finish D7's enumeration; assign each item
+   one of D4's three outcomes.~~ **Proposed 2027-01-01:** [the list](web-layer-security-behaviours-2027-01-01.md), 90 behaviours.
 2. Complete this table from that enumeration.
 3. Independent design review, attacking the obligations. (The three open
    questions were settled 2026-11-01.)
