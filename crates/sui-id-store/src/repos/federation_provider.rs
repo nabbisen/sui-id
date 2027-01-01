@@ -14,19 +14,19 @@ use crate::{
     },
 };
 use chrono::{DateTime, Utc};
-use rusqlite::params;
+use crate::sql::params;
 use sui_id_shared::ids::FederationProviderId;
 
 pub const AAD: &[u8] = b"federation_provider.client_secret";
 
-fn map(row: &rusqlite::Row<'_>) -> rusqlite::Result<FederationProviderRow> {
+fn map(row: &crate::sql::Row<'_>) -> crate::sql::Result<FederationProviderRow> {
     let id_str: String = row.get(0)?;
     let id = id_str.parse::<FederationProviderId>().map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+        crate::sql::Error::FromSqlConversionFailure(0, crate::sql::types::Type::Text, Box::new(e))
     })?;
     let provision_mode_str: String = row.get(7)?;
     let provision_mode = ProvisionMode::try_parse(&provision_mode_str).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, Box::new(e))
+        crate::sql::Error::FromSqlConversionFailure(7, crate::sql::types::Type::Text, Box::new(e))
     })?;
     Ok(FederationProviderRow {
         id,
@@ -67,7 +67,7 @@ pub async fn list(db: &Database) -> StoreResult<Vec<FederationProviderRow>> {
     db.with_read(|conn| {
         let mut stmt = conn.prepare(&format!("{SELECT} ORDER BY slug ASC"))?;
         let rows = stmt.query_map([], map)?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()
+        rows.collect::<crate::sql::Result<Vec<_>>>()
             .map_err(StoreError::from)
     })
     .await
@@ -78,7 +78,7 @@ pub async fn list_enabled(db: &Database) -> StoreResult<Vec<FederationProviderRo
     db.with_read(|conn| {
         let mut stmt = conn.prepare(&format!("{SELECT} WHERE enabled = 1 ORDER BY slug ASC"))?;
         let rows = stmt.query_map([], map)?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()
+        rows.collect::<crate::sql::Result<Vec<_>>>()
             .map_err(StoreError::from)
     })
     .await
@@ -91,7 +91,7 @@ pub async fn get(db: &Database, id: FederationProviderId) -> StoreResult<Federat
         conn.prepare(&format!("{SELECT} WHERE id = ?1"))?
             .query_row([&id_str], map)
             .map_err(|e| match e {
-                rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+                crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
                 other => StoreError::from(other),
             })
     })
@@ -104,7 +104,7 @@ pub async fn get(db: &Database, id: FederationProviderId) -> StoreResult<Federat
 /// provider's own absence would give, since both mean "this identity's
 /// authority is gone."
 pub fn is_enabled_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     id: FederationProviderId,
 ) -> StoreResult<bool> {
     conn.query_row(
@@ -114,7 +114,7 @@ pub fn is_enabled_within_tx(
     )
     .map(|v| v != 0)
     .map_err(|e| match e {
-        rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+        crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
         other => StoreError::from(other),
     })
 }
@@ -124,13 +124,13 @@ pub fn is_enabled_within_tx(
 /// read and either command's own guarded `UPDATE` because both run in
 /// the same transaction.
 pub fn get_within_tx(
-    tx: &rusqlite::Connection,
+    tx: &crate::sql::Connection,
     id: FederationProviderId,
 ) -> StoreResult<FederationProviderRow> {
     tx.prepare(&format!("{SELECT} WHERE id = ?1"))?
         .query_row([id.to_string()], map)
         .map_err(|e| match e {
-            rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+            crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
             other => StoreError::from(other),
         })
 }
@@ -142,7 +142,7 @@ pub async fn get_by_slug(db: &Database, slug: &str) -> StoreResult<FederationPro
         conn.prepare(&format!("{SELECT} WHERE slug = ?1"))?
             .query_row([&slug], map)
             .map_err(|e| match e {
-                rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+                crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
                 other => StoreError::from(other),
             })
     })
@@ -210,8 +210,8 @@ pub async fn create(
             ],
         )
         .map_err(|e| match e {
-            rusqlite::Error::SqliteFailure(err, _)
-                if err.code == rusqlite::ErrorCode::ConstraintViolation =>
+            crate::sql::Error::SqliteFailure(err, _)
+                if err.code == crate::sql::ErrorCode::ConstraintViolation =>
             {
                 StoreError::Conflict
             }
@@ -259,7 +259,7 @@ pub struct NewFederationProvider {
 /// review'`, and `NULL` respectively — since [`NewFederationProvider`]
 /// has no way to name a different value for any of them.
 pub fn create_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     row: &NewFederationProvider,
 ) -> StoreResult<()> {
     tx.execute(
@@ -283,8 +283,8 @@ pub fn create_within_tx(
         ],
     )
     .map_err(|e| match e {
-        rusqlite::Error::SqliteFailure(err, _)
-            if err.code == rusqlite::ErrorCode::ConstraintViolation =>
+        crate::sql::Error::SqliteFailure(err, _)
+            if err.code == crate::sql::ErrorCode::ConstraintViolation =>
         {
             StoreError::Conflict
         }
@@ -403,8 +403,8 @@ pub async fn create_enabled_for_test(
             ],
         )
         .map_err(|e| match e {
-            rusqlite::Error::SqliteFailure(err, _)
-                if err.code == rusqlite::ErrorCode::ConstraintViolation =>
+            crate::sql::Error::SqliteFailure(err, _)
+                if err.code == crate::sql::ErrorCode::ConstraintViolation =>
             {
                 StoreError::Conflict
             }
@@ -445,7 +445,7 @@ pub async fn delete(db: &Database, id: FederationProviderId) -> StoreResult<()> 
 /// `UPDATE` touched; the caller asserts exactly 1.
 #[allow(clippy::too_many_arguments)]
 pub fn replace_policy_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     id: FederationProviderId,
     issuer: &str,
     client_id: &str,
@@ -502,7 +502,7 @@ pub fn replace_policy_within_tx(
 /// `federation_mfa_pending::refresh_for_restart_within_tx`'s own doc
 /// comment explains).
 pub fn disable_removed_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     id: FederationProviderId,
     old_activation_generation: i64,
     new_activation_generation: i64,
@@ -548,7 +548,7 @@ pub fn disable_removed_within_tx(
 /// four evidence columns set here satisfy by construction.
 #[allow(clippy::too_many_arguments)]
 pub fn enable_from_preflight_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     id: FederationProviderId,
     old_activation_generation: i64,
     new_activation_generation: i64,
@@ -601,7 +601,7 @@ pub fn enable_from_preflight_within_tx(
 /// only on `RequiresReview`) should not re-nag about a provider the
 /// administrator themselves just turned off.
 pub fn disable_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     id: FederationProviderId,
     old_activation_generation: i64,
     new_activation_generation: i64,
@@ -639,7 +639,7 @@ pub fn disable_within_tx(
 /// (migration 0047 `:152-154`) and, through them, to
 /// `federation_webauthn_ceremony`.
 pub fn delete_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     id: FederationProviderId,
     old_activation_generation: i64,
 ) -> StoreResult<usize> {
@@ -655,7 +655,7 @@ pub fn delete_within_tx(
 /// migration 0051's full-policy `UPDATE` (`commands::
 /// replace_federation_provider_policy`).
 pub fn update_display_name_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     id: FederationProviderId,
     display_name: &str,
     now: DateTime<Utc>,
@@ -873,7 +873,7 @@ pub static AUDIT_STEP_UP_FEDERATED_REFUSED_DESCRIPTOR: MustAttemptDescriptor =
 /// K08 does not need to touch it at all — it only counts the rows that
 /// still carry a secret, for the audit note.
 pub fn reseal_all(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     _old_key: &MasterKey,
     _new_key: &MasterKey,
 ) -> StoreResult<crate::sealed_columns::ResealCounts> {
@@ -894,9 +894,9 @@ pub fn reseal_all(
 /// `signing_keys::first_for_key_check`'s doc comment for the shared
 /// rationale.
 pub fn first_for_key_check(
-    conn: &rusqlite::Connection,
-) -> rusqlite::Result<Option<(Vec<u8>, Vec<u8>)>> {
-    use rusqlite::OptionalExtension;
+    conn: &crate::sql::Connection,
+) -> crate::sql::Result<Option<(Vec<u8>, Vec<u8>)>> {
+    use crate::sql::OptionalExtension;
     conn.query_row(
         "SELECT client_secret_enc FROM federation_provider \
          WHERE client_secret_enc IS NOT NULL LIMIT 1",

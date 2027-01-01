@@ -63,7 +63,7 @@ mod tests_inner {
     fn snapshot_bytes(schema_version: &str) -> Vec<u8> {
         let dir = TempDir::new().expect("tempdir");
         let path = dir.path().join("snap.sqlite");
-        let conn = rusqlite::Connection::open(&path).unwrap();
+        let conn = crate::sql::Connection::open(&path).unwrap();
         conn.execute_batch(&format!(
             "CREATE TABLE sui_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL); \
              INSERT INTO sui_meta(key, value) VALUES('schema_version', '{schema_version}'); \
@@ -218,7 +218,7 @@ mod tests_inner {
         let key = tmp.path().join("source.key");
         // Real SQLite file.
         {
-            let conn = rusqlite::Connection::open(&db).unwrap();
+            let conn = crate::sql::Connection::open(&db).unwrap();
             // A sui_meta version row makes it a migrated sui-id database; a
             // database with tables and no version is refused (RFC 112 D2).
             conn.execute_batch(
@@ -255,7 +255,7 @@ mod tests_inner {
             },
         )
         .expect("restore");
-        let conn = rusqlite::Connection::open(&cfg2.db).unwrap();
+        let conn = crate::sql::Connection::open(&cfg2.db).unwrap();
         let v: String = conn
             .query_row("SELECT k FROM t LIMIT 1", [], |r| r.get(0))
             .unwrap();
@@ -275,7 +275,7 @@ mod tests_inner {
         let key = dir.join("sui-id.key");
         // Real SQLite with a sui_meta row so the manifest can read
         // schema_version. Mimics the post-migration state.
-        let conn = rusqlite::Connection::open(&db).unwrap();
+        let conn = crate::sql::Connection::open(&db).unwrap();
         conn.execute_batch(
             "CREATE TABLE sui_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL); \
              INSERT INTO sui_meta(key, value) VALUES('schema_version', '5'); \
@@ -345,7 +345,7 @@ mod tests_inner {
             },
         )
         .unwrap();
-        let conn = rusqlite::Connection::open(&cfg2.db).unwrap();
+        let conn = crate::sql::Connection::open(&cfg2.db).unwrap();
         let v: String = conn.query_row("SELECT k FROM t", [], |r| r.get(0)).unwrap();
         assert_eq!(v, "hello");
     }
@@ -506,7 +506,7 @@ mod tests_inner {
 
         // A real SQLite file so restore doesn't trip on integrity.
         let inner_db = tmp.path().join("inner.sqlite");
-        let conn = rusqlite::Connection::open(&inner_db).unwrap();
+        let conn = crate::sql::Connection::open(&inner_db).unwrap();
         conn.execute_batch("CREATE TABLE t(k TEXT)").unwrap();
         let db_bytes = std::fs::read(&inner_db).unwrap();
 
@@ -641,7 +641,7 @@ mod tests_inner {
         // A populated database with no version row.
         let dir = TempDir::new().unwrap();
         let p = dir.path().join("s.sqlite");
-        rusqlite::Connection::open(&p)
+        crate::sql::Connection::open(&p)
             .unwrap()
             .execute_batch("CREATE TABLE t(k TEXT);")
             .unwrap();
@@ -684,7 +684,7 @@ mod tests_inner {
         let tmp = TempDir::new().unwrap();
         let db = tmp.path().join("foreign.sqlite");
         let key = tmp.path().join("k.key");
-        rusqlite::Connection::open(&db)
+        crate::sql::Connection::open(&db)
             .unwrap()
             .execute_batch("CREATE TABLE ledger(x TEXT);")
             .unwrap();
@@ -735,7 +735,7 @@ mod tests_inner {
         let tmp = TempDir::new().unwrap();
         let db = tmp.path().join("fresh.sqlite");
         let key = tmp.path().join("k.key");
-        rusqlite::Connection::open(&db)
+        crate::sql::Connection::open(&db)
             .unwrap()
             .execute_batch("PRAGMA user_version = 0;")
             .unwrap();

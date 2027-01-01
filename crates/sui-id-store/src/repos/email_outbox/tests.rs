@@ -107,7 +107,7 @@ fn fetch(db: &Database, id: EmailOutboxId) -> EmailOutboxRow {
             "SELECT id, state, template, recipient_enc, payload_enc, \
                     attempt_count, next_attempt_at, last_error, locale, created_at, updated_at \
              FROM email_outbox WHERE id = ?1",
-            rusqlite::params![id.to_string()],
+            crate::sql::params![id.to_string()],
             map,
         )?)
     })

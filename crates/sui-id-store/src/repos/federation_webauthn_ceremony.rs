@@ -31,7 +31,7 @@
 
 use crate::errors::{StoreError, StoreResult};
 use crate::models::FederationWebauthnCeremonyRow;
-use rusqlite::params;
+use crate::sql::params;
 use sui_id_shared::ids::{
     FederationMfaPendingId, FederationProviderId, FederationWebauthnCeremonyId, UserId,
 };
@@ -40,25 +40,25 @@ const SELECT_COLUMNS: &str = "id, pending_id, provider_id, provider_config_versi
     provider_activation_generation, user_id, ceremony_state_sealed, rp_id, origin, \
     created_at, pending_expires_at, expires_at";
 
-fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FederationWebauthnCeremonyRow> {
+fn map_row(row: &crate::sql::Row<'_>) -> crate::sql::Result<FederationWebauthnCeremonyRow> {
     let id_str: String = row.get(0)?;
     let pending_id_str: String = row.get(1)?;
     let provider_id_str: String = row.get(2)?;
     let user_id_str: String = row.get(5)?;
     Ok(FederationWebauthnCeremonyRow {
         id: id_str.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(0, crate::sql::types::Type::Text, Box::new(e))
         })?,
         pending_id: pending_id_str.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(1, crate::sql::types::Type::Text, Box::new(e))
         })?,
         provider_id: provider_id_str.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(2, crate::sql::types::Type::Text, Box::new(e))
         })?,
         provider_config_version: row.get(3)?,
         provider_activation_generation: row.get(4)?,
         user_id: user_id_str.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(5, crate::sql::types::Type::Text, Box::new(e))
         })?,
         ceremony_state_sealed: row.get(6)?,
         rp_id: row.get(7)?,
@@ -99,7 +99,7 @@ pub fn build_aad(
 /// outright, the same way a fresh TOTP code submission does not need
 /// the previous one to be withdrawn first.
 pub fn insert_or_replace_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     row: &FederationWebauthnCeremonyRow,
 ) -> StoreResult<()> {
     conn.execute(
@@ -123,8 +123,8 @@ pub fn insert_or_replace_within_tx(
         ],
     )
     .map_err(|e| match e {
-        rusqlite::Error::SqliteFailure(err, _)
-            if err.code == rusqlite::ErrorCode::ConstraintViolation =>
+        crate::sql::Error::SqliteFailure(err, _)
+            if err.code == crate::sql::ErrorCode::ConstraintViolation =>
         {
             StoreError::Conflict
         }
@@ -151,7 +151,7 @@ pub async fn find_by_pending_id(
             .query_row([id_str], map_row)
         {
             Ok(row) => Ok(Some(row)),
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(crate::sql::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(StoreError::from(e)),
         }
     })
@@ -162,7 +162,7 @@ pub async fn find_by_pending_id(
 /// (F03's own durable recheck — the verifier's earlier read is never
 /// trusted a second time).
 pub fn find_by_pending_id_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     pending_id: FederationMfaPendingId,
 ) -> StoreResult<Option<FederationWebauthnCeremonyRow>> {
     match conn
@@ -172,7 +172,7 @@ pub fn find_by_pending_id_within_tx(
         .query_row([pending_id.to_string()], map_row)
     {
         Ok(row) => Ok(Some(row)),
-        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(crate::sql::Error::QueryReturnedNoRows) => Ok(None),
         Err(e) => Err(StoreError::from(e)),
     }
 }
@@ -185,7 +185,7 @@ pub fn find_by_pending_id_within_tx(
 /// durably re-read, so a ceremony replaced by a concurrent F06 call
 /// between that read and this delete is not the one consumed.
 pub fn consume_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     id: FederationWebauthnCeremonyId,
 ) -> StoreResult<bool> {
     let n = conn.execute(
@@ -207,7 +207,7 @@ pub fn consume_within_tx(
 /// common case of a TOTP/recovery wrong proof with no WebAuthn
 /// ceremony ever created for the row.
 pub fn delete_by_pending_id_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     pending_id: FederationMfaPendingId,
 ) -> StoreResult<bool> {
     let n = conn.execute(
@@ -227,7 +227,7 @@ pub fn delete_by_pending_id_within_tx(
 /// invalidate_for_provider_within_tx`] has to [`federation_mfa_pending::
 /// invalidate_within_tx`]. Returns the count deleted.
 pub fn delete_for_provider_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     provider_id: FederationProviderId,
 ) -> StoreResult<usize> {
     let n = conn.execute(
@@ -252,7 +252,7 @@ pub fn delete_for_provider_within_tx(
 /// row, if it too is stuck under an older key, deletes this row by
 /// cascade on its own — see that table's `reseal_all`).
 pub fn reseal_all(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     old_key: &crate::crypto::MasterKey,
     new_key: &crate::crypto::MasterKey,
 ) -> StoreResult<crate::sealed_columns::ResealCounts> {
@@ -274,7 +274,7 @@ pub fn reseal_all(
                 r.get(6)?,
             ))
         })?
-        .collect::<rusqlite::Result<_>>()?
+        .collect::<crate::sql::Result<_>>()?
     };
     let mut counts = crate::sealed_columns::ResealCounts::default();
     for (
@@ -326,9 +326,9 @@ pub fn reseal_all(
 /// `federation_login_attempt::first_for_key_check`'s doc comment for the
 /// shared rationale.
 pub fn first_for_key_check(
-    conn: &rusqlite::Connection,
-) -> rusqlite::Result<Option<(Vec<u8>, Vec<u8>)>> {
-    use rusqlite::OptionalExtension;
+    conn: &crate::sql::Connection,
+) -> crate::sql::Result<Option<(Vec<u8>, Vec<u8>)>> {
+    use crate::sql::OptionalExtension;
     #[allow(clippy::type_complexity)]
     let row: Option<(String, String, String, i64, i64, String, Vec<u8>)> = conn
         .query_row(

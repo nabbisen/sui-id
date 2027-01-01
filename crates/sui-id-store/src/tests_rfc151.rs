@@ -9,7 +9,7 @@
 //! themselves derive from a Rust constant).
 
 use crate::migrations;
-use rusqlite::Connection;
+use crate::sql::Connection;
 
 fn conn_at_55() -> Connection {
     let mut conn = Connection::open_in_memory().expect("in-memory db");
@@ -37,13 +37,13 @@ fn the_check_refuses_one_below_the_named_floor_and_accepts_the_floor_itself() {
     let err = conn
         .execute(
             "UPDATE server_settings SET password_min_len = ?1 WHERE id = 'singleton'",
-            rusqlite::params![floor - 1],
+            crate::sql::params![floor - 1],
         )
         .expect_err("below the floor must be refused");
     assert!(err.to_string().contains("CHECK constraint failed"), "{err}");
     conn.execute(
         "UPDATE server_settings SET password_min_len = ?1 WHERE id = 'singleton'",
-        rusqlite::params![floor],
+        crate::sql::params![floor],
     )
     .expect("exactly the floor is accepted");
 }
@@ -55,13 +55,13 @@ fn the_check_refuses_one_above_the_named_ceiling_and_accepts_the_ceiling_itself(
     let err = conn
         .execute(
             "UPDATE server_settings SET password_min_len = ?1 WHERE id = 'singleton'",
-            rusqlite::params![ceiling + 1],
+            crate::sql::params![ceiling + 1],
         )
         .expect_err("above the ceiling must be refused");
     assert!(err.to_string().contains("CHECK constraint failed"), "{err}");
     conn.execute(
         "UPDATE server_settings SET password_min_len = ?1 WHERE id = 'singleton'",
-        rusqlite::params![ceiling],
+        crate::sql::params![ceiling],
     )
     .expect("exactly the ceiling is accepted");
 }

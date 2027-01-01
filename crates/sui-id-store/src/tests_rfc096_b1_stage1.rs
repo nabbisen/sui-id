@@ -6,7 +6,7 @@
 //! migrations 0042/0043.
 
 use crate::migrations;
-use rusqlite::Connection;
+use crate::sql::Connection;
 
 fn conn_at(version: i32) -> Connection {
     let mut conn = Connection::open_in_memory().expect("in-memory db");
@@ -44,10 +44,10 @@ fn try_insert(
     browser_binding_sha256: &[u8],
     status: &str,
     claimed_at: Option<&str>,
-) -> rusqlite::Result<usize> {
+) -> crate::sql::Result<usize> {
     conn.execute(
         INSERT_SQL,
-        rusqlite::params![
+        crate::sql::params![
             id,
             provider_config_version,
             provider_activation_generation,
@@ -66,7 +66,7 @@ fn try_insert_valid(
     id: &str,
     status: &str,
     claimed_at: Option<&str>,
-) -> rusqlite::Result<usize> {
+) -> crate::sql::Result<usize> {
     try_insert(
         conn,
         id,

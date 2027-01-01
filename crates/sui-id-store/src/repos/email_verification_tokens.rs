@@ -9,18 +9,18 @@
 
 use crate::{Database, StoreError, StoreResult, models::EmailVerificationTokenRow};
 use chrono::{DateTime, Utc};
-use rusqlite::params;
+use crate::sql::params;
 use sui_id_shared::ids::{EmailVerificationTokenId, UserId};
 
-fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<EmailVerificationTokenRow> {
+fn map_row(row: &crate::sql::Row<'_>) -> crate::sql::Result<EmailVerificationTokenRow> {
     let id_str: String = row.get(0)?;
     let user_id_str: String = row.get(1)?;
     Ok(EmailVerificationTokenRow {
         id: id_str.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(0, crate::sql::types::Type::Text, Box::new(e))
         })?,
         user_id: user_id_str.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(1, crate::sql::types::Type::Text, Box::new(e))
         })?,
         token_hash: row.get(2)?,
         address_normalized: row.get(3)?,
@@ -41,7 +41,7 @@ pub async fn insert(db: &Database, row: &EmailVerificationTokenRow) -> StoreResu
 }
 
 pub fn insert_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     row: &EmailVerificationTokenRow,
 ) -> StoreResult<()> {
     conn.execute(
@@ -62,8 +62,8 @@ pub fn insert_within_tx(
         ],
     )
     .map_err(|e| match e {
-        rusqlite::Error::SqliteFailure(err, _)
-            if err.code == rusqlite::ErrorCode::ConstraintViolation =>
+        crate::sql::Error::SqliteFailure(err, _)
+            if err.code == crate::sql::ErrorCode::ConstraintViolation =>
         {
             StoreError::Conflict
         }
@@ -87,7 +87,7 @@ pub async fn find_by_hash(
         let res = stmt.query_row([token_hash], map_row);
         match res {
             Ok(row) => Ok(Some(row)),
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(crate::sql::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(e.into()),
         }
     })
@@ -104,7 +104,7 @@ pub async fn find_by_hash(
 /// "consumed" rather than "missing" (same reasoning as `password_reset_
 /// tokens::mark_consumed_within_tx`).
 pub fn mark_consumed_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     id: EmailVerificationTokenId,
     user_id: UserId,
     consumed_at: DateTime<Utc>,
@@ -129,7 +129,7 @@ pub fn mark_consumed_within_tx(
 /// step 4): the link must never be presentable again, even though this
 /// request did not consume it.
 pub fn revoke_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     id: EmailVerificationTokenId,
     now: DateTime<Utc>,
 ) -> StoreResult<()> {
@@ -160,7 +160,7 @@ pub async fn revoke(
 /// transaction. `except` spares the token U42 is in the middle of
 /// consuming. Returns how many were revoked.
 pub fn revoke_outstanding_for_user_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     user_id: UserId,
     except: Option<EmailVerificationTokenId>,
     now: DateTime<Utc>,
@@ -169,7 +169,7 @@ pub fn revoke_outstanding_for_user_within_tx(
     Ok(conn.execute(
         "UPDATE email_verification_tokens SET revoked_at = ?1 \
          WHERE user_id = ?2 AND consumed_at IS NULL AND revoked_at IS NULL \
-           AND expires_at > ?1 AND (?3 IS NULL OR id != ?3)",
+           AND expires_at > ?1 AND id <> COALESCE(?3, '')",
         params![now, user_id.to_string(), except],
     )?)
 }

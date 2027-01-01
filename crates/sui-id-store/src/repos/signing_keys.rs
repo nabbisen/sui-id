@@ -9,7 +9,7 @@ use crate::db::Database;
 use crate::errors::{StoreError, StoreResult};
 use crate::models::SigningKeyRow;
 use chrono::{DateTime, Duration, Utc};
-use rusqlite::params;
+use crate::sql::params;
 use sui_id_shared::api::SigningKeyState;
 use sui_id_shared::ids::SigningKeyId;
 
@@ -20,10 +20,10 @@ const AAD: &[u8] = b"sui-id/signing_key/v1";
 /// must still verify before it may be deleted (RFC 152 D5, Q7).
 pub const JWKS_MAX_AGE_SECS: i64 = 300;
 
-fn map(row: &rusqlite::Row<'_>) -> rusqlite::Result<SigningKeyRow> {
+fn map(row: &crate::sql::Row<'_>) -> crate::sql::Result<SigningKeyRow> {
     Ok(SigningKeyRow {
         id: row.get::<_, String>(0)?.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(0, crate::sql::types::Type::Text, Box::new(e))
         })?,
         algorithm: row.get(1)?,
         private_key_enc: row.get(2)?,
@@ -152,7 +152,7 @@ pub const SIGNING_KEY_AAD: &[u8] = AAD;
 /// a `Transaction`. Used by K01 (rotation): insert only — there is no more
 /// "retire the active key" step, since activity is derived, not stored.
 pub fn insert_sealed_on_conn(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     id: SigningKeyId,
     algorithm: &str,
     private_key_sealed: &[u8],
@@ -179,8 +179,8 @@ pub fn insert_sealed_on_conn(
 /// `has_active_within_tx`: with no stored `is_active`, "any key exists"
 /// is the same existence question that check was really asking during
 /// setup, when at most one key has ever been inserted.
-pub fn has_any_within_tx(conn: &rusqlite::Connection) -> StoreResult<bool> {
-    use rusqlite::OptionalExtension;
+pub fn has_any_within_tx(conn: &crate::sql::Connection) -> StoreResult<bool> {
+    use crate::sql::OptionalExtension;
     Ok(conn
         .query_row("SELECT 1 FROM signing_keys LIMIT 1", [], |_| Ok(()))
         .optional()?
@@ -203,7 +203,7 @@ pub async fn list_published(db: &Database) -> StoreResult<Vec<SigningKeyRow>> {
 /// Every signing key, read inside a caller-supplied transaction — used
 /// by K03's own delete guard, which must see the set it is judging
 /// `target` against without a second, possibly-disagreeing read.
-pub fn list_within_tx(tx: &rusqlite::Transaction<'_>) -> StoreResult<Vec<SigningKeyRow>> {
+pub fn list_within_tx(tx: &crate::sql::Transaction<'_>) -> StoreResult<Vec<SigningKeyRow>> {
     let mut stmt = tx.prepare(
         "SELECT id, algorithm, private_key_enc, public_key, created_at FROM signing_keys ORDER BY created_at DESC",
     )?;
@@ -225,7 +225,7 @@ pub async fn signer(db: &Database, now: DateTime<Utc>) -> StoreResult<SigningKey
 /// never a key published but not yet old enough to sign, since it may
 /// become the signer before any newer key does.
 pub fn delete_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     id: SigningKeyId,
     now: DateTime<Utc>,
 ) -> StoreResult<()> {
@@ -253,7 +253,7 @@ pub async fn unseal_private(db: &Database, row: &SigningKeyRow) -> StoreResult<V
 /// master-key rotation. Runs inside the caller's transaction —
 /// the function does not commit.
 pub fn reseal_all(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     old_key: &crate::crypto::MasterKey,
     new_key: &crate::crypto::MasterKey,
 ) -> StoreResult<crate::sealed_columns::ResealCounts> {
@@ -272,7 +272,7 @@ pub fn reseal_all(
         let resealed = crate::crypto::seal(new_key, &plain, AAD)?;
         tx.execute(
             "UPDATE signing_keys SET private_key_enc = ?1 WHERE id = ?2",
-            rusqlite::params![resealed, id],
+            crate::sql::params![resealed, id],
         )?;
         count += 1;
     }
@@ -284,9 +284,9 @@ pub fn reseal_all(
 /// column and [`AAD`] [`reseal_all`] re-seals, read on a read-only
 /// connection with no transaction, since this never writes.
 pub fn first_for_key_check(
-    conn: &rusqlite::Connection,
-) -> rusqlite::Result<Option<(Vec<u8>, Vec<u8>)>> {
-    use rusqlite::OptionalExtension;
+    conn: &crate::sql::Connection,
+) -> crate::sql::Result<Option<(Vec<u8>, Vec<u8>)>> {
+    use crate::sql::OptionalExtension;
     conn.query_row(
         "SELECT private_key_enc FROM signing_keys LIMIT 1",
         [],
@@ -310,7 +310,7 @@ pub fn seal_private_key(db: &Database, private_key_plain: &[u8]) -> StoreResult<
 /// caller doesn't re-derive a slightly different one with a second
 /// `Utc::now()` call.
 pub fn rotate_atomic_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     new_id: SigningKeyId,
     algorithm: &str,
     private_key_sealed: &[u8],

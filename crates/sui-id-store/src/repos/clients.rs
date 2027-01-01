@@ -5,7 +5,7 @@ use crate::errors::{StoreError, StoreResult};
 use crate::models::ClientRow;
 use crate::repos::json_util::require_valid_json;
 use chrono::{DateTime, Utc};
-use rusqlite::params;
+use crate::sql::params;
 use sui_id_shared::ids::ClientId;
 
 /// JSON-array column, nullable, "unrecorded" distinct from "recorded as
@@ -15,25 +15,25 @@ use sui_id_shared::ids::ClientId;
 fn parse_optional_json_array(
     raw: Option<String>,
     col: usize,
-) -> rusqlite::Result<Option<Vec<String>>> {
+) -> crate::sql::Result<Option<Vec<String>>> {
     raw.map(|s| {
         serde_json::from_str(&s).map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(col, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(col, crate::sql::types::Type::Text, Box::new(e))
         })
     })
     .transpose()
 }
 
-fn map(row: &rusqlite::Row<'_>) -> rusqlite::Result<ClientRow> {
+fn map(row: &crate::sql::Row<'_>) -> crate::sql::Result<ClientRow> {
     let uris_json: String = row.get(4)?;
     let redirect_uris: Vec<String> = serde_json::from_str(&uris_json).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(4, rusqlite::types::Type::Text, Box::new(e))
+        crate::sql::Error::FromSqlConversionFailure(4, crate::sql::types::Type::Text, Box::new(e))
     })?;
     let allowed_scopes: String = row.get(7)?;
     let post_logout_json: String = row.get(8)?;
     let post_logout_redirect_uris: Vec<String> =
         serde_json::from_str(&post_logout_json).map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(8, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(8, crate::sql::types::Type::Text, Box::new(e))
         })?;
     let consent_policy_str: String = row.get(11).unwrap_or_else(|_| "none".to_string());
     let registered_via_str: String = row.get(12).unwrap_or_else(|_| "admin".to_string());
@@ -42,7 +42,7 @@ fn map(row: &rusqlite::Row<'_>) -> rusqlite::Result<ClientRow> {
     let response_types = parse_optional_json_array(row.get(19)?, 19)?;
     Ok(ClientRow {
         id: row.get::<_, String>(0)?.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(0, crate::sql::types::Type::Text, Box::new(e))
         })?,
         name: row.get(1)?,
         confidential: row.get::<_, i64>(2)? != 0,
@@ -93,7 +93,7 @@ pub async fn create(db: &Database, c: &ClientRow) -> StoreResult<()> {
 }
 
 /// Same as [`create`], for a caller that already holds a transaction (RFC
-/// 094 C15: the sealed Class-A capability). Takes `&rusqlite::Connection`
+/// 094 C15: the sealed Class-A capability). Takes `&crate::sql::Connection`
 /// rather than `&Transaction` so it accepts either a bare connection
 /// (`create`'s own use, via deref) or a `WriteTx`'s transaction.
 ///
@@ -119,7 +119,7 @@ pub async fn create(db: &Database, c: &ClientRow) -> StoreResult<()> {
 /// `None` writes SQL `NULL`, not a default — the column has none — so a
 /// caller that passes `None` because it genuinely does not know leaves the
 /// row exactly as unrecorded as it should.
-pub fn create_within_tx(conn: &rusqlite::Connection, c: &ClientRow) -> StoreResult<()> {
+pub fn create_within_tx(conn: &crate::sql::Connection, c: &ClientRow) -> StoreResult<()> {
     let uris = serde_json::to_string(&c.redirect_uris)?;
     let post_logout = serde_json::to_string(&c.post_logout_redirect_uris)?;
     // Pre-condition: validate that the serialised JSON round-trips correctly
@@ -181,7 +181,7 @@ pub async fn get(db: &Database, id: ClientId) -> StoreResult<ClientRow> {
         conn.prepare(&format!("{SELECT} WHERE id = ?1"))?
             .query_row([id.to_string()], map)
             .map_err(|e| match e {
-                rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+                crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
                 other => StoreError::from(other),
             })
     })
@@ -233,12 +233,12 @@ pub async fn list_page(db: &Database, offset: i64, limit: i64) -> StoreResult<Ve
 /// caller anywhere in `crates/`, confirmed by a full-workspace grep, and
 /// is removed too) — no test-seeding callers, so it is removed outright
 /// rather than kept alongside this sibling. `commands::update_client_basic`
-/// (C02) is the only caller. Takes `&rusqlite::Connection` rather than
+/// (C02) is the only caller. Takes `&crate::sql::Connection` rather than
 /// `&Transaction` so a future test-seeding caller could reach it via a
 /// bare connection too, the same reasoning [`create_within_tx`]'s doc
 /// comment gives, though none exists today.
 pub fn update_basic_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     id: ClientId,
     name: Option<&str>,
     redirect_uris: Option<&[String]>,
@@ -248,7 +248,7 @@ pub fn update_basic_within_tx(
     let current: ClientRow = conn
         .query_row(&format!("{SELECT} WHERE id = ?1"), [id.to_string()], map)
         .map_err(|e| match e {
-            rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+            crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
             other => StoreError::from(other),
         })?;
     let new_name = name.unwrap_or(&current.name);
@@ -293,7 +293,7 @@ pub async fn set_allowed_scopes(db: &Database, id: ClientId, scopes: &str) -> St
 /// caller-supplied transaction. `commands::update_client_form` (C03) is
 /// the only sealed caller.
 pub fn set_allowed_scopes_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     id: ClientId,
     scopes: &str,
     now: DateTime<Utc>,
@@ -317,7 +317,7 @@ pub fn set_allowed_scopes_within_tx(
 /// stage 1's near-miss established. `commands::update_client_form` (C03)
 /// is the only caller.
 pub fn set_post_logout_redirect_uris_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     id: ClientId,
     uris: &[String],
     now: DateTime<Utc>,
@@ -363,7 +363,7 @@ pub async fn set_disabled(db: &Database, id: ClientId, disabled: bool) -> StoreR
 /// has callers across several e2e suites that only need a client in a
 /// given state, not the audit record).
 pub fn set_disabled_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     id: ClientId,
     disabled: bool,
     now: DateTime<Utc>,
@@ -401,7 +401,7 @@ pub async fn soft_delete(db: &Database, id: ClientId) -> StoreResult<()> {
 /// the only sealed caller; [`soft_delete`] remains for test seeding, same
 /// reasoning as [`set_disabled_within_tx`]'s doc comment.
 pub fn soft_delete_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     id: ClientId,
     now: DateTime<Utc>,
 ) -> StoreResult<()> {
@@ -427,7 +427,7 @@ pub fn soft_delete_within_tx(
 /// — confirmed by a full-workspace grep before deleting it.
 /// `commands::set_dev_client_secret` (C08) is the only caller.
 pub fn set_dev_secret_hash_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     id: ClientId,
     new_hash: Option<&str>,
 ) -> StoreResult<()> {
@@ -456,7 +456,7 @@ pub async fn update_consent_policy(
     db.with_conn(move |conn| {
         conn.execute(
             "UPDATE clients SET consent_policy = ?1, updated_at = ?2 WHERE id = ?3",
-            rusqlite::params![policy.as_str(), now, id.to_string()],
+            crate::sql::params![policy.as_str(), now, id.to_string()],
         )?;
         Ok(())
     })
@@ -473,14 +473,14 @@ pub async fn update_consent_policy(
 /// change that never happened) and asked that every `_within_tx`
 /// primitive this stage adds check it from the start.
 pub fn update_consent_policy_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     id: ClientId,
     policy: crate::models::ConsentPolicy,
     now: chrono::DateTime<chrono::Utc>,
 ) -> StoreResult<()> {
     let n = tx.execute(
         "UPDATE clients SET consent_policy = ?1, updated_at = ?2 WHERE id = ?3",
-        rusqlite::params![policy.as_str(), now, id.to_string()],
+        crate::sql::params![policy.as_str(), now, id.to_string()],
     )?;
     if n == 0 {
         return Err(StoreError::NotFound);
@@ -500,14 +500,14 @@ pub fn update_consent_policy_within_tx(
 /// `NotFound`-guard discipline every `_within_tx` primitive since RFC
 /// 094 M2b wave 4 stage 1's review has carried.
 pub fn set_secret_hash_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     id: ClientId,
     hash: Option<&str>,
     now: chrono::DateTime<chrono::Utc>,
 ) -> StoreResult<()> {
     let n = tx.execute(
         "UPDATE clients SET secret_hash = ?1, updated_at = ?2 WHERE id = ?3",
-        rusqlite::params![hash, now, id.to_string()],
+        crate::sql::params![hash, now, id.to_string()],
     )?;
     if n == 0 {
         return Err(StoreError::NotFound);
@@ -561,7 +561,7 @@ pub struct AppIdentityUris {
 /// than one a caller fetched earlier and could be holding stale (the
 /// class of bug RFC 094 M2b wave 3's `origins_before` had).
 pub fn get_app_identity_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     id: ClientId,
 ) -> StoreResult<AppIdentityUris> {
     tx.query_row(
@@ -577,7 +577,7 @@ pub fn get_app_identity_within_tx(
         },
     )
     .map_err(|e| match e {
-        rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+        crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
         other => StoreError::from(other),
     })
 }
@@ -588,7 +588,7 @@ pub fn get_app_identity_within_tx(
 /// laxer than every caller that reaches it (the admin HTTP handler
 /// validates HTTPS-only, before this ever runs).
 pub fn update_app_identity_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     id: ClientId,
     logo_uri: Option<String>,
     homepage_uri: Option<String>,
@@ -640,7 +640,7 @@ pub async fn set_registered_via(
 /// Same as [`set_registered_via`], for a caller that already holds a
 /// transaction (RFC 094 C15/C11: the sealed Class-A capability).
 pub fn set_registered_via_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     id: ClientId,
     via: crate::models::RegistrationSource,
     now: chrono::DateTime<chrono::Utc>,

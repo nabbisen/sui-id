@@ -17,7 +17,7 @@
 use crate::crypto::{self, MasterKey};
 use crate::errors::StoreResult;
 use chrono::{DateTime, Utc};
-use rusqlite::{Connection, OptionalExtension};
+use crate::sql::{Connection, OptionalExtension};
 
 /// The sentinel's fixed plaintext (RFC 100 §3) and the AAD it is sealed
 /// under. Never anything but this one value — the sentinel identifies
@@ -60,10 +60,10 @@ pub struct SentinelRow {
 /// message text — rusqlite has no dedicated variant for it — against
 /// the exact wording confirmed against the bundled SQLite (3.53.2):
 /// `SqliteFailure(Error { code: Unknown, .. }, Some("no such table: …"))`.
-fn is_missing_table(err: &rusqlite::Error) -> bool {
+fn is_missing_table(err: &crate::sql::Error) -> bool {
     matches!(
         err,
-        rusqlite::Error::SqliteFailure(_, Some(msg)) if msg.starts_with("no such table")
+        crate::sql::Error::SqliteFailure(_, Some(msg)) if msg.starts_with("no such table")
     )
 }
 
@@ -71,7 +71,7 @@ fn is_missing_table(err: &rusqlite::Error) -> bool {
 /// (`open_preview_connection`) connection — this never writes. A
 /// database from before migration 0052 has no `master_key_sentinel`
 /// table at all yet; that is "no sentinel", not an error.
-pub fn read_sentinel(conn: &Connection) -> rusqlite::Result<Option<SentinelRow>> {
+pub fn read_sentinel(conn: &Connection) -> crate::sql::Result<Option<SentinelRow>> {
     match conn
         .query_row(
             "SELECT sealed, key_fingerprint, written_at FROM master_key_sentinel WHERE id = 1",
@@ -111,7 +111,7 @@ pub async fn ensure_sentinel_written(db: &crate::Database, key: &MasterKey) -> S
             tx.execute(
                 "INSERT INTO master_key_sentinel (id, sealed, key_fingerprint, written_at) \
                  VALUES (1, ?1, ?2, ?3)",
-                rusqlite::params![sealed, fingerprint, now],
+                crate::sql::params![sealed, fingerprint, now],
             )?;
             Ok(true)
         })
@@ -155,7 +155,7 @@ pub fn reseal_sentinel_within_tx(
            sealed = excluded.sealed, \
            key_fingerprint = excluded.key_fingerprint, \
            written_at = excluded.written_at",
-        rusqlite::params![sealed, crypto::fingerprint(new_key), Utc::now()],
+        crate::sql::params![sealed, crypto::fingerprint(new_key), Utc::now()],
     )?;
     Ok(())
 }
@@ -168,7 +168,7 @@ pub fn reseal_sentinel_within_tx(
 /// a read-only connection. A database old enough that one of these
 /// tables does not exist yet has no sealed row in it either — treated
 /// the same as an empty table, not an error.
-pub fn first_sealed_row(conn: &Connection) -> rusqlite::Result<Option<(Vec<u8>, Vec<u8>)>> {
+pub fn first_sealed_row(conn: &Connection) -> crate::sql::Result<Option<(Vec<u8>, Vec<u8>)>> {
     for col in crate::sealed_columns::SEALED_COLUMNS {
         match (col.first_for_key_check)(conn) {
             Ok(Some(found)) => return Ok(Some(found)),
@@ -204,7 +204,7 @@ pub enum Inspection {
 /// the sentinel first; only if absent does it probe the registered
 /// sealed columns, since a database recording a sentinel never needs
 /// them read to answer this question.
-pub fn inspect(conn: &Connection) -> rusqlite::Result<Inspection> {
+pub fn inspect(conn: &Connection) -> crate::sql::Result<Inspection> {
     if let Some(row) = read_sentinel(conn)? {
         return Ok(Inspection::Sentinel(row));
     }

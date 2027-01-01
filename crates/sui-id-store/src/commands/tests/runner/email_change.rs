@@ -39,7 +39,7 @@ async fn seed_stepped_up_session_at(
         c.execute(
             "UPDATE sessions SET last_step_up_at = ?1, last_step_up_method = 'password' \
              WHERE id = ?2",
-            rusqlite::params![at, session.to_string()],
+            crate::sql::params![at, session.to_string()],
         )?;
         Ok(())
     })
@@ -222,7 +222,7 @@ async fn u11_refuses_a_stale_session_and_makes_no_change() {
     db.with_conn(move |c| {
         c.execute(
             "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
-            rusqlite::params![
+            crate::sql::params![
                 Utc::now() - TimeDelta::seconds(crate::commands::STEP_UP_FRESHNESS_SECS + 60),
                 session.to_string(),
             ],
@@ -263,7 +263,7 @@ async fn u11_refuses_a_directory_target_inside_its_own_transaction() {
     db.with_conn(move |c| {
         c.execute(
             "UPDATE users SET source = 'ldap' WHERE id = ?1",
-            rusqlite::params![user_id.to_string()],
+            crate::sql::params![user_id.to_string()],
         )?;
         Ok(())
     })

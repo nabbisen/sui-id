@@ -13,7 +13,7 @@ use crate::crypto::MasterKey;
 use crate::migrations;
 use crate::models::{ClientRow, ConsentPolicy, RegistrationSource, TokenEndpointAuthMethod};
 use crate::repos::clients;
-use rusqlite::Connection;
+use crate::sql::Connection;
 use sui_id_shared::ids::ClientId;
 
 fn conn_at(version: i32) -> Connection {
@@ -37,7 +37,7 @@ fn insert_legacy_client(conn: &Connection, id: &str) {
     conn.execute(
         "INSERT INTO clients(id, name, confidential, redirect_uris, created_at, updated_at) \
          VALUES(?1, ?2, 0, '[]', datetime('now'), datetime('now'))",
-        rusqlite::params![id, format!("legacy-{id}")],
+        crate::sql::params![id, format!("legacy-{id}")],
     )
     .expect("seed legacy client row");
 }

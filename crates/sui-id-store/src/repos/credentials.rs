@@ -5,13 +5,13 @@ use crate::db::Database;
 use crate::errors::{StoreError, StoreResult};
 use crate::models::CredentialRow;
 use chrono::{DateTime, Utc};
-use rusqlite::params;
+use crate::sql::params;
 use sui_id_shared::ids::UserId;
 
-fn map(row: &rusqlite::Row<'_>) -> rusqlite::Result<CredentialRow> {
+fn map(row: &crate::sql::Row<'_>) -> crate::sql::Result<CredentialRow> {
     Ok(CredentialRow {
         user_id: row.get::<_, String>(0)?.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(0, crate::sql::types::Type::Text, Box::new(e))
         })?,
         password_hash: row.get(1)?,
         updated_at: row.get::<_, DateTime<Utc>>(2)?,
@@ -39,7 +39,7 @@ pub async fn upsert(db: &Database, cred: &CredentialRow) -> StoreResult<()> {
 }
 
 /// Same as [`upsert`] but runs inside a caller-owned transaction.
-pub fn upsert_within_tx(tx: &rusqlite::Transaction<'_>, cred: &CredentialRow) -> StoreResult<()> {
+pub fn upsert_within_tx(tx: &crate::sql::Transaction<'_>, cred: &CredentialRow) -> StoreResult<()> {
     tx.execute(
         "INSERT INTO credentials(user_id, password_hash, updated_at) \
          VALUES(?1, ?2, ?3) \
@@ -62,7 +62,7 @@ pub async fn get(db: &Database, user_id: UserId) -> StoreResult<CredentialRow> {
         )?
         .query_row([user_id.to_string()], map)
         .map_err(|e| match e {
-            rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+            crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
             other => StoreError::from(other),
         })
     })

@@ -16,7 +16,7 @@ use crate::crypto::{self, MasterKey};
 use crate::migrations;
 use crate::repos::federation_login_attempt;
 use crate::{Database, StoreError};
-use rusqlite::{Connection, OptionalExtension};
+use crate::sql::{Connection, OptionalExtension};
 
 fn conn_at(version: i32) -> Connection {
     let mut conn = Connection::open_in_memory().expect("in-memory db");
@@ -35,7 +35,7 @@ fn seed_user(conn: &Connection, id: &str) {
         "INSERT INTO users(id, username, is_admin, is_disabled, is_deleted, created_at, \
              updated_at, user_uuid, failed_login_count) \
              VALUES(?1,?1,0,0,0,datetime('now'),datetime('now'),?2,0)",
-        rusqlite::params![id, uuid::Uuid::new_v4().to_string()],
+        crate::sql::params![id, uuid::Uuid::new_v4().to_string()],
     )
     .expect("user");
 }
@@ -66,7 +66,7 @@ fn seed_provider(
              provision_mode, enabled, allowed_origins, created_at, updated_at) \
          VALUES (?1, ?2, 'Provider', ?3, ?4, ?5, 'openid email', ?6, ?7, '', \
                   '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-        rusqlite::params![
+        crate::sql::params![
             id,
             slug,
             issuer,
@@ -99,7 +99,7 @@ fn seed_attempt(
              exact_redirect_uri, next_path, created_at, expires_at, status, claimed_at) \
          VALUES (?1, ?2, 0, 0, ?3, ?4, ?5, ?6, 'https://rp.example/cb', NULL, \
                   '2026-01-01T00:00:00Z', '2026-01-01T00:10:00Z', ?7, ?8)",
-        rusqlite::params![
+        crate::sql::params![
             id,
             provider_id,
             hash32(tag),
@@ -130,7 +130,7 @@ fn seed_mfa_pending(
              continuation_sealed, next_path, browser_binding_sha256, csrf_binding_sha256, \
              primary_method, failure_count, status, created_at, expires_at) \
          VALUES (?1, ?2, 0, 0, ?3, ?4, NULL, ?5, ?6, 'fed', 0, ?7, '2026-01-01T00:00:00Z', ?8)",
-        rusqlite::params![
+        crate::sql::params![
             id,
             provider_id,
             user_id,
@@ -151,7 +151,7 @@ fn seed_ceremony(conn: &Connection, id: &str, pending_id: &str, provider_id: &st
              user_id, ceremony_state_sealed, rp_id, origin, created_at, pending_expires_at, expires_at) \
          VALUES (?1, ?2, ?3, 0, 0, ?4, ?5, 'id.example', 'https://id.example', \
                   '2026-01-01T00:00:00Z', ?6, '2026-01-01T00:04:00Z')",
-        rusqlite::params![
+        crate::sql::params![
             id,
             pending_id,
             provider_id,

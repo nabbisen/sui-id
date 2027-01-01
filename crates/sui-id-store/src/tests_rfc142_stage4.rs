@@ -78,7 +78,7 @@ fn migration_names_match_their_files_and_cover_the_directory() {
 #[test]
 fn preview_and_runner_agree_on_every_pending_version() {
     for n in 0..MAX_SCHEMA_VERSION {
-        let mut conn = rusqlite::Connection::open_in_memory().expect("in-memory db");
+        let mut conn = crate::sql::Connection::open_in_memory().expect("in-memory db");
         conn.pragma_update(None, "foreign_keys", "ON")
             .expect("enable FK");
         migrations::run_up_to(&mut conn, n).expect("run_up_to(n)");
@@ -169,7 +169,7 @@ fn preview_reads_the_right_file_whatever_the_directory_is_called() {
         std::fs::create_dir(&dir).expect("create dir");
         let db = dir.join("t.sqlite");
         {
-            let mut conn = rusqlite::Connection::open(&db).expect("open db");
+            let mut conn = crate::sql::Connection::open(&db).expect("open db");
             conn.pragma_update(None, "journal_mode", "WAL")
                 .expect("wal");
             conn.pragma_update(None, "foreign_keys", "ON").expect("fk");

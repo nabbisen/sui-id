@@ -5,7 +5,7 @@
 //! Q6a's own migration test (`tests_rfc152_q6a`'s test 10).
 
 use crate::migrations;
-use rusqlite::Connection;
+use crate::sql::Connection;
 
 fn open_raw_at(path: &std::path::Path, version: i32) -> Connection {
     let mut conn = Connection::open(path).expect("open file-backed db");
@@ -37,7 +37,7 @@ fn table_info(conn: &Connection, table: &str) -> Vec<ColumnInfo> {
         })
     })
     .expect("query table_info")
-    .collect::<rusqlite::Result<Vec<_>>>()
+    .collect::<crate::sql::Result<Vec<_>>>()
     .expect("collect table_info")
 }
 
@@ -47,7 +47,7 @@ fn index_list(conn: &Connection, table: &str) -> Vec<String> {
         .expect("prepare index_list");
     stmt.query_map([], |r| r.get::<_, String>(1))
         .expect("query index_list")
-        .collect::<rusqlite::Result<Vec<_>>>()
+        .collect::<crate::sql::Result<Vec<_>>>()
         .expect("collect index_list")
 }
 

@@ -191,7 +191,7 @@ pub fn step_up_rule(
 /// `StepUpRequired` (freshness lapsed, or never existed, between the gate
 /// and the commit).
 fn session_step_up_evidence_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     session_id: sui_id_shared::ids::SessionId,
     actor: UserId,
     now: chrono::DateTime<chrono::Utc>,
@@ -475,7 +475,7 @@ pub async fn record_login_failure(
                 let lock_until = chrono::Utc::now() + window;
                 tx.tx().execute(
                     "UPDATE users SET locked_until = ?1 WHERE id = ?2",
-                    rusqlite::params![lock_until, user_id.to_string()],
+                    crate::sql::params![lock_until, user_id.to_string()],
                 )?;
                 U22Event::Lockout {
                     user_id,
@@ -1828,7 +1828,7 @@ fn validated_recovery_reason(reason: &str) -> StoreResult<String> {
 /// issuer and any administrator) and `None` on the CLI (whose authority is
 /// not an administrator session).
 fn check_recovery_target(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     target: UserId,
     admin_issuer: Option<UserId>,
 ) -> StoreResult<crate::repos::users::RecoveryTarget> {
@@ -1885,7 +1885,7 @@ fn is_provisioning(t: &crate::repos::users::RecoveryTarget) -> bool {
 /// tail of both U37 entries.
 #[allow(clippy::too_many_arguments)]
 fn revoke_and_insert_recovery_token(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     target: UserId,
     token_hash: Vec<u8>,
     via: crate::models::ResetTokenOrigin,
@@ -4695,7 +4695,7 @@ pub async fn complete_federated_mfa(
 /// `Invalidated` outcome of its own to report one through, and simply
 /// refuses the write.
 fn authority_drift_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     provider_id: sui_id_shared::ids::FederationProviderId,
     user_id: UserId,
 ) -> StoreResult<Option<InvalidatedReason>> {
@@ -4817,7 +4817,7 @@ pub async fn begin_federation_webauthn_ceremony(
 /// already succeeded.
 /// `replaces`: see [`sign_in_with_password`]'s own doc comment.
 fn promote(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     row: &crate::models::FederationMfaPendingRow,
     now: DateTime<Utc>,
     method: sui_id_shared::AuthMethod,
@@ -4885,7 +4885,7 @@ fn promote(
 /// there is at most one ceremony per row, so neither case can
 /// over-reach by deleting one that was not theirs.
 fn reject_or_exhaust(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     pending_id: sui_id_shared::ids::FederationMfaPendingId,
     user_id: UserId,
     reason: MfaRejectionReason,
@@ -5263,7 +5263,7 @@ pub async fn record_second_factor_failure(
             let window = lock_window_for_count(count).unwrap_or(chrono::TimeDelta::seconds(30));
             tx.tx().execute(
                 "UPDATE users SET locked_until = ?1 WHERE id = ?2",
-                rusqlite::params![chrono::Utc::now() + window, user_id.to_string()],
+                crate::sql::params![chrono::Utc::now() + window, user_id.to_string()],
             )?;
             Ok((
                 SecondFactorFailureOutcome {
@@ -5294,7 +5294,7 @@ pub async fn record_second_factor_failure(
 /// caller's transaction, after the new session is inserted, so a committed
 /// sign-in never leaves the user over the cap.
 fn evict_over_cap_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     user_id: UserId,
     now: chrono::DateTime<chrono::Utc>,
 ) -> StoreResult<i64> {
@@ -6217,18 +6217,18 @@ pub async fn revoke_session_idle_timeout(
 /// completing is what proves the identity here, not a separate
 /// authorization check on the session being replaced.
 fn replace_session_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     old_session: SessionId,
     now: DateTime<Utc>,
 ) -> StoreResult<()> {
-    use rusqlite::OptionalExtension;
+    use crate::sql::OptionalExtension;
     // The old session's own owner, read from its row: on an account switch
     // the signing-in user is someone else, and U18's record must name the
     // person whose session ended.
     let row: Option<(String, Option<DateTime<Utc>>, DateTime<Utc>)> = tx
         .query_row(
             "SELECT user_id, revoked_at, expires_at FROM sessions WHERE id = ?1",
-            rusqlite::params![old_session.to_string()],
+            crate::sql::params![old_session.to_string()],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
@@ -8638,7 +8638,7 @@ impl SealedCommandEvent<C03> for C03Event {
 /// established for a sealed command's own validation boundary.
 #[allow(clippy::too_many_arguments)]
 fn update_client_form_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     admin: UserId,
     session_id: sui_id_shared::ids::SessionId,
     target: ClientId,
@@ -8824,7 +8824,7 @@ impl SealedCommandEvent<C10> for C10Event {
 /// wave 3's `origins_before`.
 #[allow(clippy::too_many_arguments)]
 fn update_client_app_identity_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     admin: UserId,
     session_id: sui_id_shared::ids::SessionId,
     target: ClientId,
@@ -9090,7 +9090,7 @@ impl SealedCommandEvent<C02> for C02Event {
 /// [`update_client`]'s merged one (`0.99.0` stage 1 §3.2).
 #[allow(clippy::too_many_arguments)]
 fn update_client_basic_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     admin: UserId,
     session_id: sui_id_shared::ids::SessionId,
     target: ClientId,
@@ -10445,7 +10445,7 @@ pub struct InvalidatedFlowCounts {
 }
 
 fn invalidate_provider_flows_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     provider_id: FederationProviderId,
     now: DateTime<Utc>,
 ) -> StoreResult<InvalidatedFlowCounts> {
@@ -12002,7 +12002,7 @@ impl SealedCommandEvent<C27> for C27Event {
 /// apply_migration` opens it; this never opens one of its own — there is
 /// no `Database` yet for `Database::class_a` to use).
 fn explicit_scope_list_at_migration(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     client_id: String,
     scopes: String,
 ) -> StoreResult<()> {
@@ -12010,7 +12010,7 @@ fn explicit_scope_list_at_migration(
     crate::registry::run_sealed_command_in_tx(tx, &context, move |tx: &mut ClassATx<'_, C27>| {
         let n = tx.tx().execute(
             "UPDATE clients SET allowed_scopes = ?1 WHERE id = ?2",
-            rusqlite::params![scopes, client_id],
+            crate::sql::params![scopes, client_id],
         )?;
         if n != 1 {
             return Err(StoreError::Integrity(format!(
@@ -12102,7 +12102,7 @@ impl SealedCommandEvent<T10> for T10Event {
 /// outstanding (every fresh database, and this crate's own migration
 /// corpus) must not gain an audit row for ending nothing.
 fn end_tokens_without_a_sign_in_time_at_migration(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     now: DateTime<Utc>,
 ) -> StoreResult<()> {
     let context = AuthorizedCommandContext::<T10>::for_system_actor(None);
@@ -12112,7 +12112,7 @@ fn end_tokens_without_a_sign_in_time_at_migration(
         move |tx: &mut ClassATx<'_, T10>| {
             let refresh_tokens_revoked = tx.tx().execute(
                 "UPDATE refresh_tokens SET revoked_at = ?1 WHERE revoked_at IS NULL",
-                rusqlite::params![now],
+                crate::sql::params![now],
             )?;
             let codes_deleted = tx.tx().execute("DELETE FROM auth_codes", [])?;
             if refresh_tokens_revoked == 0 && codes_deleted == 0 {
@@ -12142,13 +12142,13 @@ fn end_tokens_without_a_sign_in_time_at_migration(
 /// audit records through this file's own sealed commands, never by
 /// calling `repos::audit::append_within_tx` directly, per the dispatch's
 /// own rule for this step.
-pub(crate) fn migration_0056_before_sql(tx: &rusqlite::Transaction<'_>) -> StoreResult<()> {
+pub(crate) fn migration_0056_before_sql(tx: &crate::sql::Transaction<'_>) -> StoreResult<()> {
     let now = chrono::Utc::now();
 
     let defined_scopes: Vec<String> = {
         let mut stmt = tx.prepare("SELECT name FROM scope_definition ORDER BY name ASC")?;
         stmt.query_map([], |r| r.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?
+            .collect::<crate::sql::Result<Vec<_>>>()?
     };
     let explicit_list = {
         let mut scopes: Vec<String> = vec!["openid".to_string()];
@@ -12165,7 +12165,7 @@ pub(crate) fn migration_0056_before_sql(tx: &rusqlite::Transaction<'_>) -> Store
     let empty_clients: Vec<String> = {
         let mut stmt = tx.prepare("SELECT id, allowed_scopes FROM clients")?;
         stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-            .collect::<rusqlite::Result<Vec<(String, String)>>>()?
+            .collect::<crate::sql::Result<Vec<(String, String)>>>()?
             .into_iter()
             .filter(|(_, scopes)| scopes.split_whitespace().next().is_none())
             .map(|(id, _)| id)

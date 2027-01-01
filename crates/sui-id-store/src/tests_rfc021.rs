@@ -154,14 +154,14 @@ async fn require_valid_json_rejects_wrong_shape() {
 // in each affected child table, then applies migration 0021 and asserts
 // every row survives.
 
-fn count_rows(conn: &rusqlite::Connection, table: &str) -> i64 {
+fn count_rows(conn: &crate::sql::Connection, table: &str) -> i64 {
     conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
         .expect("count query")
 }
 
 #[tokio::test]
 async fn migration_0021_preserves_all_child_rows_on_upgrade() {
-    use rusqlite::Connection;
+    use crate::sql::Connection;
 
     let mut conn = Connection::open_in_memory().expect("in-memory db");
     conn.pragma_update(None, "foreign_keys", "ON")
@@ -267,7 +267,7 @@ async fn migration_0021_with_invalid_boolean_still_preserves_rows() {
     // The silent-coercion risk: migration 0021 (v0.29.8) no longer
     // rebuilds parent tables, so no coercion occurs and no rows are
     // lost — even rows that would have violated the deferred CHECKs.
-    use rusqlite::Connection;
+    use crate::sql::Connection;
 
     let mut conn = Connection::open_in_memory().expect("in-memory db");
     conn.pragma_update(None, "foreign_keys", "ON")
@@ -305,7 +305,7 @@ async fn migration_0021_with_invalid_boolean_still_preserves_rows() {
 
 #[test]
 fn migration_0022_preserves_all_child_rows_on_upgrade() {
-    use rusqlite::Connection;
+    use crate::sql::Connection;
 
     let mut conn = Connection::open_in_memory().expect("in-memory db");
     conn.pragma_update(None, "foreign_keys", "ON")
@@ -413,7 +413,7 @@ fn migration_0022_preserves_all_child_rows_on_upgrade() {
 
 #[test]
 fn migration_0022_boolean_checks_reject_invalid_values_after_apply() {
-    use rusqlite::Connection;
+    use crate::sql::Connection;
 
     let mut conn = Connection::open_in_memory().expect("in-memory db");
     conn.pragma_update(None, "foreign_keys", "ON")
@@ -460,7 +460,7 @@ fn migration_0022_boolean_checks_reject_invalid_values_after_apply() {
 fn migration_0022_fails_fast_if_existing_row_violates_check() {
     // This test verifies that the migration ABORTS if any existing row would
     // violate a new CHECK constraint — exactly the desired "fail-fast" behaviour.
-    use rusqlite::Connection;
+    use crate::sql::Connection;
 
     let mut conn = Connection::open_in_memory().expect("in-memory db");
     conn.pragma_update(None, "foreign_keys", "ON")
@@ -500,7 +500,7 @@ async fn fk_is_restored_after_fk_disable_migration_failure() {
     // migration fails partway through. Without the closure pattern in
     // apply_migration(), a migration failure would leave FK enforcement
     // OFF for the rest of the connection's lifetime.
-    use rusqlite::Connection;
+    use crate::sql::Connection;
 
     let mut conn = Connection::open_in_memory().expect("in-memory db");
     conn.pragma_update(None, "foreign_keys", "ON")
@@ -554,7 +554,7 @@ async fn run_up_to_handles_fk_disable_migration_same_as_run() {
     // Verify that run_up_to() applies migration 0022 correctly using
     // apply_migration() (FK_DISABLE_REQUIRED handling), not the old
     // bare-transaction path.
-    use rusqlite::Connection;
+    use crate::sql::Connection;
 
     let mut conn = Connection::open_in_memory().expect("in-memory db");
     conn.pragma_update(None, "foreign_keys", "ON")

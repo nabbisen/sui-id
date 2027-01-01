@@ -60,7 +60,7 @@ async fn seed_locked(
     db.with_conn(move |c| {
         c.execute(
             "UPDATE users SET mfa_failure_count = ?1 WHERE id = ?2",
-            rusqlite::params![mfa_failures, id.to_string()],
+            crate::sql::params![mfa_failures, id.to_string()],
         )?;
         Ok(())
     })

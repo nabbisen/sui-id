@@ -24,7 +24,7 @@ pub async fn mark_dev_mode_made(db: &Database) -> StoreResult<()> {
     db.with_conn(|conn| {
         conn.execute(
             "INSERT OR REPLACE INTO sui_meta(key, value) VALUES (?1, ?2)",
-            rusqlite::params![MARK_KEY, MARK_VALUE],
+            crate::sql::params![MARK_KEY, MARK_VALUE],
         )?;
         Ok(())
     })
@@ -43,7 +43,7 @@ pub fn path_has_dev_mode_mark(path: &Path) -> bool {
     };
     conn.query_row(
         "SELECT value FROM sui_meta WHERE key = ?1",
-        rusqlite::params![MARK_KEY],
+        crate::sql::params![MARK_KEY],
         |row| row.get::<_, String>(0),
     )
     .map(|v| v == MARK_VALUE)

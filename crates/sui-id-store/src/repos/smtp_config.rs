@@ -10,7 +10,7 @@ use crate::{
     models::{SmtpConfigRow, SmtpTlsMode},
 };
 use chrono::{DateTime, Utc};
-use rusqlite::params;
+use crate::sql::params;
 
 const SINGLETON_ID: &str = "singleton";
 
@@ -19,12 +19,12 @@ const SINGLETON_ID: &str = "singleton";
 /// different column even if the master key were misused.
 pub const SMTP_PASSWORD_AAD: &[u8] = b"smtp.password";
 
-fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SmtpConfigRow> {
+fn map_row(row: &crate::sql::Row<'_>) -> crate::sql::Result<SmtpConfigRow> {
     let tls_mode_str: String = row.get(3)?;
     let tls_mode = SmtpTlsMode::parse(&tls_mode_str).ok_or_else(|| {
-        rusqlite::Error::FromSqlConversionFailure(
+        crate::sql::Error::FromSqlConversionFailure(
             3,
-            rusqlite::types::Type::Text,
+            crate::sql::types::Type::Text,
             Box::new(StoreError::Integrity(format!(
                 "unknown smtp_config.tls_mode value: {tls_mode_str}"
             ))),
@@ -58,7 +58,7 @@ pub async fn get(db: &Database) -> StoreResult<Option<SmtpConfigRow>> {
         let res = stmt.query_row([SINGLETON_ID], map_row);
         match res {
             Ok(row) => Ok(Some(row)),
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(crate::sql::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(e.into()),
         }
     })
@@ -122,7 +122,7 @@ pub async fn upsert(db: &Database, row: &SmtpConfigRow) -> StoreResult<()> {
 /// round -- the only caller of any kind in production: [`upsert`] has
 /// none, and is kept only for test seeding. Measured before this stage:
 /// no `_within_tx` form existed here at all.
-pub fn upsert_within_tx(tx: &rusqlite::Transaction<'_>, row: &SmtpConfigRow) -> StoreResult<()> {
+pub fn upsert_within_tx(tx: &crate::sql::Transaction<'_>, row: &SmtpConfigRow) -> StoreResult<()> {
     tx.execute(
         "INSERT INTO smtp_config(id, enabled, host, port, tls_mode, username, \
                                   password_enc, from_address, from_name, base_url, \
@@ -181,7 +181,7 @@ pub async fn seal_password(plaintext: &str, master_key: &MasterKey) -> StoreResu
 /// `new_key`. Returns 1 if a password was re-sealed, 0 if none
 /// is configured. Used by master-key rotation; does not commit.
 pub fn reseal_all(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     old_key: &crate::crypto::MasterKey,
     new_key: &crate::crypto::MasterKey,
 ) -> StoreResult<crate::sealed_columns::ResealCounts> {
@@ -192,7 +192,7 @@ pub fn reseal_all(
             |r| r.get::<_, Option<Vec<u8>>>(0),
         )
         .or_else(|e| match e {
-            rusqlite::Error::QueryReturnedNoRows => Ok(None),
+            crate::sql::Error::QueryReturnedNoRows => Ok(None),
             other => Err(other),
         })?;
     let Some(enc) = row else {
@@ -202,7 +202,7 @@ pub fn reseal_all(
     let resealed = crate::crypto::seal(new_key, &plain, SMTP_PASSWORD_AAD)?;
     tx.execute(
         "UPDATE smtp_config SET password_enc = ?1 WHERE id = 'singleton'",
-        rusqlite::params![resealed],
+        crate::sql::params![resealed],
     )?;
     Ok(crate::sealed_columns::ResealCounts::resealed(1))
 }
@@ -215,9 +215,9 @@ pub fn reseal_all(
 /// count as a sealed row — `reseal_all` makes exactly this same
 /// distinction just above.
 pub fn first_for_key_check(
-    conn: &rusqlite::Connection,
-) -> rusqlite::Result<Option<(Vec<u8>, Vec<u8>)>> {
-    use rusqlite::OptionalExtension;
+    conn: &crate::sql::Connection,
+) -> crate::sql::Result<Option<(Vec<u8>, Vec<u8>)>> {
+    use crate::sql::OptionalExtension;
     let row: Option<Option<Vec<u8>>> = conn
         .query_row(
             "SELECT password_enc FROM smtp_config WHERE id = 'singleton'",

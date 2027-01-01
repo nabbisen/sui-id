@@ -66,40 +66,40 @@ use crate::registry::{
     ActorRequirement, AttributeSpec, AuditEventKind, MustAttemptDescriptor, TargetRequirement,
 };
 use chrono::{DateTime, Duration, Utc};
-use rusqlite::params;
+use crate::sql::params;
 use sui_id_shared::ids::{FederationMfaPendingId, FederationProviderId, UserId};
 
 const SELECT_COLUMNS: &str = "id, provider_id, provider_config_version, \
     provider_activation_generation, user_id, continuation_sealed, next_path, \
     browser_binding_sha256, csrf_binding_sha256, failure_count, status, created_at, expires_at";
 
-fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FederationMfaPendingRow> {
+fn map_row(row: &crate::sql::Row<'_>) -> crate::sql::Result<FederationMfaPendingRow> {
     let id_str: String = row.get(0)?;
     let provider_id_str: String = row.get(1)?;
     let user_id_str: String = row.get(4)?;
     let browser_binding_sha256: Vec<u8> = row.get(7)?;
     let csrf_binding_sha256: Vec<u8> = row.get(8)?;
     let status_str: String = row.get(10)?;
-    let fixed = |v: Vec<u8>, col: usize| -> rusqlite::Result<[u8; 32]> {
+    let fixed = |v: Vec<u8>, col: usize| -> crate::sql::Result<[u8; 32]> {
         v.try_into().map_err(|_| {
-            rusqlite::Error::FromSqlConversionFailure(
+            crate::sql::Error::FromSqlConversionFailure(
                 col,
-                rusqlite::types::Type::Blob,
+                crate::sql::types::Type::Blob,
                 "not 32 bytes".into(),
             )
         })
     };
     Ok(FederationMfaPendingRow {
         id: id_str.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(0, crate::sql::types::Type::Text, Box::new(e))
         })?,
         provider_id: provider_id_str.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(1, crate::sql::types::Type::Text, Box::new(e))
         })?,
         provider_config_version: row.get(2)?,
         provider_activation_generation: row.get(3)?,
         user_id: user_id_str.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(4, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(4, crate::sql::types::Type::Text, Box::new(e))
         })?,
         continuation_sealed: row.get(5)?,
         next_path: row.get(6)?,
@@ -107,9 +107,9 @@ fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FederationMfaPendingRow>
         csrf_binding_sha256: fixed(csrf_binding_sha256, 8)?,
         failure_count: row.get(9)?,
         status: status_str.parse().map_err(|_: StoreError| {
-            rusqlite::Error::FromSqlConversionFailure(
+            crate::sql::Error::FromSqlConversionFailure(
                 10,
-                rusqlite::types::Type::Text,
+                crate::sql::types::Type::Text,
                 "unknown federation_mfa_pending status".into(),
             )
         })?,
@@ -161,7 +161,7 @@ pub fn build_aad(
 /// same variant every other constraint-violation recheck in this crate's
 /// federation tables already uses.
 pub fn insert_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     row: &FederationMfaPendingRow,
 ) -> StoreResult<()> {
     conn.execute(
@@ -187,8 +187,8 @@ pub fn insert_within_tx(
         ],
     )
     .map_err(|e| match e {
-        rusqlite::Error::SqliteFailure(err, _)
-            if err.code == rusqlite::ErrorCode::ConstraintViolation =>
+        crate::sql::Error::SqliteFailure(err, _)
+            if err.code == crate::sql::ErrorCode::ConstraintViolation =>
         {
             StoreError::Conflict
         }
@@ -209,7 +209,7 @@ pub fn insert_within_tx(
 /// whether a fresh row is owed (`commands::issue_federated_mfa_pending`'s
 /// own doc explains why those two statuses are excluded).
 pub fn find_active_by_user_id_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     user_id: UserId,
 ) -> StoreResult<Option<FederationMfaPendingRow>> {
     match conn
@@ -220,7 +220,7 @@ pub fn find_active_by_user_id_within_tx(
         .query_row([user_id.to_string()], map_row)
     {
         Ok(row) => Ok(Some(row)),
-        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(crate::sql::Error::QueryReturnedNoRows) => Ok(None),
         Err(e) => Err(StoreError::from(e)),
     }
 }
@@ -264,7 +264,7 @@ pub fn find_active_by_user_id_within_tx(
 /// and stage 12-plus-one's), so nothing reaches this edge today.
 #[allow(clippy::too_many_arguments)]
 pub fn refresh_for_restart_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     id: FederationMfaPendingId,
     provider_id: FederationProviderId,
     provider_config_version: i64,
@@ -318,7 +318,7 @@ pub async fn find_by_id(
             .query_row([id_str], map_row)
         {
             Ok(row) => Ok(Some(row)),
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(crate::sql::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(StoreError::from(e)),
         }
     })
@@ -333,7 +333,7 @@ pub async fn find_by_id(
 /// this read and F03's own guarded write for a concurrent F03 call to
 /// land in).
 pub fn get_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     id: FederationMfaPendingId,
 ) -> StoreResult<Option<FederationMfaPendingRow>> {
     match conn
@@ -343,7 +343,7 @@ pub fn get_within_tx(
         .query_row([id.to_string()], map_row)
     {
         Ok(row) => Ok(Some(row)),
-        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(crate::sql::Error::QueryReturnedNoRows) => Ok(None),
         Err(e) => Err(StoreError::from(e)),
     }
 }
@@ -381,7 +381,7 @@ pub enum FailureIncrement {
 /// repo module this one does not and should not call directly (cross-
 /// repo orchestration is `commands.rs`'s job throughout this crate).
 pub fn increment_failure_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     id: FederationMfaPendingId,
 ) -> StoreResult<Option<FailureIncrement>> {
     let result = conn.query_row(
@@ -399,7 +399,7 @@ pub fn increment_failure_within_tx(
         Ok(new_count) => Ok(Some(FailureIncrement::StillPending {
             failure_count: new_count,
         })),
-        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(crate::sql::Error::QueryReturnedNoRows) => Ok(None),
         Err(e) => Err(StoreError::from(e)),
     }
 }
@@ -413,7 +413,7 @@ pub fn increment_failure_within_tx(
 /// `Ok(false)` means the guard did not hold; the caller re-reads to
 /// learn why, the same as [`increment_failure_within_tx`].
 pub fn complete_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     id: FederationMfaPendingId,
 ) -> StoreResult<bool> {
     let n = conn.execute(
@@ -432,7 +432,7 @@ pub fn complete_within_tx(
 /// `failure_count`), so the only race this one guards against is a
 /// concurrent call that already terminalized the row some other way.
 pub fn invalidate_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     id: FederationMfaPendingId,
 ) -> StoreResult<bool> {
     let n = conn.execute(
@@ -451,7 +451,7 @@ pub fn invalidate_within_tx(
 /// and the event's own count (`federation.link.deleted`'s
 /// `invalidated_continuations`) must match what actually disappears.
 pub fn count_for_pair_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     user_id: UserId,
     provider_id: FederationProviderId,
 ) -> StoreResult<i64> {
@@ -470,7 +470,7 @@ pub fn count_for_pair_within_tx(
 /// match [`invalidate_within_tx`] exactly: `continuation_sealed` cleared,
 /// guarded on `status = 'pending'` alone. Returns the count invalidated.
 pub fn invalidate_for_provider_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     provider_id: FederationProviderId,
 ) -> StoreResult<usize> {
     let n = conn.execute(
@@ -703,7 +703,7 @@ pub static AUDIT_MFA_SUCCESS_DESCRIPTOR: MustAttemptDescriptor = MustAttemptDesc
 /// ceremony row that named it, the same as its own `purge_expired`
 /// would on its regular schedule.
 pub fn reseal_all(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     old_key: &crate::crypto::MasterKey,
     new_key: &crate::crypto::MasterKey,
 ) -> StoreResult<crate::sealed_columns::ResealCounts> {
@@ -724,7 +724,7 @@ pub fn reseal_all(
                 r.get(5)?,
             ))
         })?
-        .collect::<rusqlite::Result<_>>()?
+        .collect::<crate::sql::Result<_>>()?
     };
     let mut counts = crate::sealed_columns::ResealCounts::default();
     for (id_str, provider_id_str, config_version, activation_generation, user_id_str, enc) in rows {
@@ -766,9 +766,9 @@ pub fn reseal_all(
 /// `federation_login_attempt::first_for_key_check`'s doc comment for the
 /// shared rationale.
 pub fn first_for_key_check(
-    conn: &rusqlite::Connection,
-) -> rusqlite::Result<Option<(Vec<u8>, Vec<u8>)>> {
-    use rusqlite::OptionalExtension;
+    conn: &crate::sql::Connection,
+) -> crate::sql::Result<Option<(Vec<u8>, Vec<u8>)>> {
+    use crate::sql::OptionalExtension;
     #[allow(clippy::type_complexity)]
     let row: Option<(String, String, i64, i64, String, Vec<u8>)> = conn
         .query_row(

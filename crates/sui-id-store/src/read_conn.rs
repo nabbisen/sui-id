@@ -1,7 +1,7 @@
 //! `ReadConn` — a typed read-only handle (RFC 096-B1 stage 0, closing RFC 094
 //! `:89-93`'s `ReadConn` prerequisite).
 //!
-//! `Database::with_conn` hands out `&rusqlite::Connection`, and
+//! `Database::with_conn` hands out `&crate::sql::Connection`, and
 //! `Connection::execute` takes `&self` — so a write is reachable from every
 //! `with_conn` call site with nothing in the type to stop it (measured in
 //! `read-path-audit-result-2026-10-09.md`). `ReadConn` closes that for the
@@ -22,7 +22,7 @@
 //! **The per-statement interrogation (RFC 094, 2026-08-12 amendment).** Every
 //! statement reaches SQLite only through [`ReadConn::prepare`], which refuses
 //! anything `sqlite3_stmt_readonly` does not call read-only
-//! (`rusqlite::Statement::readonly`), and refuses, unconditionally and by
+//! (`crate::sql::Statement::readonly`), and refuses, unconditionally and by
 //! leading keyword, every statement `sqlite3_stmt_readonly` is documented to
 //! report read-only despite the statement having an effect:
 //!
@@ -74,7 +74,7 @@
 //! `crates/sui-id-store/tests/compile_fail/rusqlite_*_feature_must_stay_off.rs`.
 
 use crate::errors::{StoreError, StoreResult};
-use rusqlite::Connection;
+use crate::sql::Connection;
 
 /// A read-only handle to a SQLite connection. See the module doc for what
 /// this does and does not guarantee, and why.
@@ -135,31 +135,31 @@ impl<'a> ReadConn<'a> {
 /// and known read-only. Offers `query_row` / `query_map`, the two shapes
 /// every read call site in this crate uses, and nothing execute-shaped.
 pub struct ReadStatement<'a> {
-    stmt: rusqlite::Statement<'a>,
+    stmt: crate::sql::Statement<'a>,
 }
 
 impl ReadStatement<'_> {
-    /// Mirrors `rusqlite::Statement::query_row` exactly (same signature, same
+    /// Mirrors `crate::sql::Statement::query_row` exactly (same signature, same
     /// error type) so converting a call site is a type change, not a
     /// behaviour change.
-    pub fn query_row<T, P, F>(&mut self, params: P, f: F) -> rusqlite::Result<T>
+    pub fn query_row<T, P, F>(&mut self, params: P, f: F) -> crate::sql::Result<T>
     where
-        P: rusqlite::Params,
-        F: FnOnce(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+        P: crate::sql::Params,
+        F: FnOnce(&crate::sql::Row<'_>) -> crate::sql::Result<T>,
     {
         self.stmt.query_row(params, f)
     }
 
-    /// Mirrors `rusqlite::Statement::query_map` exactly, same reason as
+    /// Mirrors `crate::sql::Statement::query_map` exactly, same reason as
     /// `query_row` above.
     pub fn query_map<T, P, F>(
         &mut self,
         params: P,
         f: F,
-    ) -> rusqlite::Result<rusqlite::MappedRows<'_, F>>
+    ) -> crate::sql::Result<crate::sql::MappedRows<'_, F, T>>
     where
-        P: rusqlite::Params,
-        F: FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+        P: crate::sql::Params,
+        F: FnMut(&crate::sql::Row<'_>) -> crate::sql::Result<T>,
     {
         self.stmt.query_map(params, f)
     }

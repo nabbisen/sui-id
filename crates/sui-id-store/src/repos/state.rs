@@ -23,13 +23,13 @@ pub fn mark_initialized(db: &Database) -> StoreResult<()> {
 
 /// Same check as [`is_initialized`], for a caller that already holds a
 /// transaction (RFC 094 cycle I stage 4, S10: the sealed Class-A
-/// capability). Takes `&rusqlite::Connection` rather than `&Transaction`
+/// capability). Takes `&crate::sql::Connection` rather than `&Transaction`
 /// so it accepts either a bare connection or a `WriteTx`'s transaction —
-/// `rusqlite::Transaction` derefs to `Connection`. The durable, inside-the-
+/// `crate::sql::Transaction` derefs to `Connection`. The durable, inside-the-
 /// transaction answer, not the outer wrappers' cheap early check: this is
 /// what closes the race two concurrent first-run submissions could
 /// otherwise both pass.
-pub fn is_initialized_within_tx(conn: &rusqlite::Connection) -> StoreResult<bool> {
+pub fn is_initialized_within_tx(conn: &crate::sql::Connection) -> StoreResult<bool> {
     let v: Option<String> = conn
         .prepare("SELECT value FROM sui_meta WHERE key = ?1")?
         .query_row([META_KEY_INITIALIZED], |r| r.get(0))
@@ -40,7 +40,7 @@ pub fn is_initialized_within_tx(conn: &rusqlite::Connection) -> StoreResult<bool
 /// Same write as [`mark_initialized`], run inside a caller-supplied
 /// transaction. `commands::complete_initial_setup` (S10) is the only
 /// sealed caller.
-pub fn mark_initialized_within_tx(conn: &rusqlite::Connection) -> StoreResult<()> {
+pub fn mark_initialized_within_tx(conn: &crate::sql::Connection) -> StoreResult<()> {
     conn.execute(
         "INSERT OR REPLACE INTO sui_meta(key, value) VALUES(?1, 'true')",
         [META_KEY_INITIALIZED],

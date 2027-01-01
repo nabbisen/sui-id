@@ -14,7 +14,7 @@
 //! have had.
 
 use chrono::{DateTime, Utc};
-use rusqlite::OptionalExtension;
+use crate::sql::OptionalExtension;
 use sui_id_shared::ids::ForgotPasswordRequestId;
 
 use crate::{Database, StoreResult};
@@ -27,10 +27,10 @@ pub struct ForgotPasswordRequestRow {
     pub created_at: DateTime<Utc>,
 }
 
-fn map(row: &rusqlite::Row<'_>) -> rusqlite::Result<ForgotPasswordRequestRow> {
+fn map(row: &crate::sql::Row<'_>) -> crate::sql::Result<ForgotPasswordRequestRow> {
     Ok(ForgotPasswordRequestRow {
         id: row.get::<_, String>(0)?.parse().map_err(|e: uuid::Error| {
-            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(0, crate::sql::types::Type::Text, Box::new(e))
         })?,
         email: row.get(1)?,
         requester_ip: row.get(2)?,
@@ -54,7 +54,7 @@ pub async fn record(
             "INSERT INTO forgot_password_requests \
              (id, state, email, requester_ip, created_at, updated_at) \
              VALUES (?1, 'pending', ?2, ?3, ?4, ?4)",
-            rusqlite::params![id.to_string(), email, requester_ip, now],
+            crate::sql::params![id.to_string(), email, requester_ip, now],
         )?;
         Ok(())
     })
@@ -86,7 +86,7 @@ pub async fn claim_one(
             tx.execute(
                 "UPDATE forgot_password_requests SET state = 'processing', updated_at = ?1 \
                  WHERE id = ?2",
-                rusqlite::params![now, r.id.to_string()],
+                crate::sql::params![now, r.id.to_string()],
             )?;
         }
         tx.commit()?;
@@ -116,7 +116,7 @@ pub async fn requeue_stuck_processing(db: &Database, now: DateTime<Utc>) -> Stor
         Ok(conn.execute(
             "UPDATE forgot_password_requests SET state = 'pending', updated_at = ?1 \
              WHERE state = 'processing'",
-            rusqlite::params![now],
+            crate::sql::params![now],
         )?)
     })
     .await

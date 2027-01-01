@@ -156,7 +156,7 @@ fn every_crypto_seal_and_open_call_site_is_accounted_for() {
 /// own: its column is named `sealed`, with no leading `_`, since it is
 /// resealed unconditionally and is not a registered column at all (see
 /// the module doc) -- no separate exclusion is needed for it.
-fn schema_sealed_columns(conn: &rusqlite::Connection) -> Vec<(String, String)> {
+fn schema_sealed_columns(conn: &crate::sql::Connection) -> Vec<(String, String)> {
     let mut tables: Vec<String> = conn
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
         .expect("prepare table list")
@@ -211,7 +211,7 @@ fn registered_columns() -> Vec<(String, String)> {
 /// not list, by injecting one onto the same migrated schema.
 #[test]
 fn every_enc_or_sealed_column_in_the_schema_is_registered() {
-    let mut conn = rusqlite::Connection::open_in_memory().expect("open in-memory db");
+    let mut conn = crate::sql::Connection::open_in_memory().expect("open in-memory db");
     crate::migrations::run(&mut conn).expect("run migrations");
 
     assert_eq!(
@@ -233,7 +233,7 @@ fn every_enc_or_sealed_column_in_the_schema_is_registered() {
 /// test ran would have noticed this column at all.
 #[test]
 fn schema_scan_catches_an_unregistered_enc_column() {
-    let mut conn = rusqlite::Connection::open_in_memory().expect("open in-memory db");
+    let mut conn = crate::sql::Connection::open_in_memory().expect("open in-memory db");
     crate::migrations::run(&mut conn).expect("run migrations");
     conn.execute(
         "ALTER TABLE smtp_config ADD COLUMN imap_password_enc BLOB",

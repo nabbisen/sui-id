@@ -79,7 +79,7 @@ fn last_used_at(db: &Database, user_id: UserId, client_id: ClientId) -> Option<D
     db.with_conn_sync(move |conn| {
         Ok(conn.query_row(
             "SELECT last_used_at FROM user_consent WHERE user_id = ?1 AND client_id = ?2",
-            rusqlite::params![user_id.to_string(), client_id.to_string()],
+            crate::sql::params![user_id.to_string(), client_id.to_string()],
             |r| r.get(0),
         )?)
     })
@@ -106,7 +106,7 @@ async fn touch_last_used_touches_only_its_own_pair() {
             conn.execute(
                 "INSERT INTO user_consent (user_id, client_id, granted_scopes, granted_at, last_used_at) \
                  VALUES (?1, ?2, 'openid', ?3, NULL)",
-                rusqlite::params![u.to_string(), c.to_string(), Utc::now()],
+                crate::sql::params![u.to_string(), c.to_string(), Utc::now()],
             )?;
             Ok(())
         })

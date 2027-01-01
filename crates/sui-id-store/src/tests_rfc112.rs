@@ -20,7 +20,7 @@ use crate::migrations::{
     self, MAX_SCHEMA_VERSION, SchemaError, StoredVersion, check_supported, last_migrated_by,
     read_stored_version,
 };
-use rusqlite::Connection;
+use crate::sql::Connection;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 

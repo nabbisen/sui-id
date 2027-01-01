@@ -10,33 +10,33 @@ use crate::db::Database;
 use crate::errors::{StoreError, StoreResult};
 use crate::models::{WebauthnPendingKind, WebauthnPendingRow};
 use chrono::{DateTime, Utc};
-use rusqlite::{OptionalExtension, params};
+use crate::sql::{OptionalExtension, params};
 use sui_id_shared::ids::{UserId, WebauthnPendingId};
 
 const SELECT: &str = "SELECT id, kind, user_id, state_json, expires_at, created_at \
                       FROM webauthn_pending";
 
-fn map(row: &rusqlite::Row<'_>) -> rusqlite::Result<WebauthnPendingRow> {
+fn map(row: &crate::sql::Row<'_>) -> crate::sql::Result<WebauthnPendingRow> {
     let id_str: String = row.get(0)?;
     let kind_str: String = row.get(1)?;
     let user_id_str: Option<String> = row.get(2)?;
     Ok(WebauthnPendingRow {
         id: id_str.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(0, crate::sql::types::Type::Text, Box::new(e))
         })?,
         kind: WebauthnPendingKind::parse(&kind_str).ok_or_else(|| {
-            rusqlite::Error::FromSqlConversionFailure(
+            crate::sql::Error::FromSqlConversionFailure(
                 1,
-                rusqlite::types::Type::Text,
+                crate::sql::types::Type::Text,
                 "unknown webauthn_pending kind".into(),
             )
         })?,
         user_id: user_id_str
             .map(|s| {
                 s.parse::<UserId>().map_err(|e| {
-                    rusqlite::Error::FromSqlConversionFailure(
+                    crate::sql::Error::FromSqlConversionFailure(
                         2,
-                        rusqlite::types::Type::Text,
+                        crate::sql::types::Type::Text,
                         Box::new(e),
                     )
                 })
@@ -96,7 +96,7 @@ pub async fn delete(db: &Database, id: WebauthnPendingId) -> StoreResult<()> {
 /// The row must be this user's, of kind `StepUp`, and unexpired at `now`;
 /// otherwise nothing is deleted and the result is `NotFound`.
 pub fn consume_step_up_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     id: WebauthnPendingId,
     user_id: UserId,
     now: DateTime<Utc>,

@@ -42,12 +42,12 @@ use crate::registry::{
     TargetRequirement,
 };
 use chrono::{DateTime, Utc};
-use rusqlite::OptionalExtension;
-use rusqlite::params;
+use crate::sql::OptionalExtension;
+use crate::sql::params;
 use sha2::{Digest, Sha256};
 use sui_id_shared::ids::ClientId;
 
-fn map(row: &rusqlite::Row<'_>) -> rusqlite::Result<AuditLogRow> {
+fn map(row: &crate::sql::Row<'_>) -> crate::sql::Result<AuditLogRow> {
     Ok(AuditLogRow {
         at: row.get::<_, DateTime<Utc>>(0)?,
         actor: row
@@ -55,9 +55,9 @@ fn map(row: &rusqlite::Row<'_>) -> rusqlite::Result<AuditLogRow> {
             .map(|s| s.parse())
             .transpose()
             .map_err(|e: uuid::Error| {
-                rusqlite::Error::FromSqlConversionFailure(
+                crate::sql::Error::FromSqlConversionFailure(
                     1,
-                    rusqlite::types::Type::Text,
+                    crate::sql::types::Type::Text,
                     Box::new(e),
                 )
             })?,
@@ -286,7 +286,7 @@ pub async fn emit_must_attempt(
 /// nor the audit row reaches the database.  This is the intended fail-safe: an
 /// audit subsystem failure becomes an operation failure, not a silent gap (RFC 085
 /// §Security P2).
-pub fn append_within_tx(tx: &rusqlite::Transaction<'_>, row: &AuditLogRow) -> StoreResult<()> {
+pub fn append_within_tx(tx: &crate::sql::Transaction<'_>, row: &AuditLogRow) -> StoreResult<()> {
     let prev_hash: String = tx
         .query_row(
             "SELECT COALESCE((SELECT hash FROM audit_log ORDER BY seq DESC LIMIT 1), '')",
@@ -337,7 +337,7 @@ pub struct AuditLogPageRow {
     pub entry: AuditLogRow,
 }
 
-fn map_page_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AuditLogPageRow> {
+fn map_page_row(row: &crate::sql::Row<'_>) -> crate::sql::Result<AuditLogPageRow> {
     Ok(AuditLogPageRow {
         seq: row.get("seq")?,
         entry: AuditLogRow {
@@ -347,9 +347,9 @@ fn map_page_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AuditLogPageRow> {
                 .map(|s| s.parse())
                 .transpose()
                 .map_err(|e: uuid::Error| {
-                    rusqlite::Error::FromSqlConversionFailure(
+                    crate::sql::Error::FromSqlConversionFailure(
                         1,
-                        rusqlite::types::Type::Text,
+                        crate::sql::types::Type::Text,
                         Box::new(e),
                     )
                 })?,
@@ -425,7 +425,7 @@ pub async fn page_filtered(
             " ORDER BY seq DESC LIMIT ?"
         });
         let mut stmt = conn.prepare(&sql)?;
-        let mut params: Vec<&dyn rusqlite::ToSql> = Vec::new();
+        let mut params: Vec<&dyn crate::sql::ToSql> = Vec::new();
         if let Some(p) = &pattern {
             params.push(p);
         }
@@ -472,7 +472,7 @@ pub async fn recent_filtered(
                     "SELECT at, actor, action, target, result, note                      FROM audit_log WHERE action LIKE ?2 ORDER BY seq DESC LIMIT ?1",
                 )?;
                 let rows = stmt
-                    .query_map(rusqlite::params![limit, pattern], map)?
+                    .query_map(crate::sql::params![limit, pattern], map)?
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(rows)
             }
@@ -546,9 +546,9 @@ pub async fn verify_chain_tail(db: &Database, limit: i64) -> StoreResult<ChainVe
                             .map(|s| s.parse())
                             .transpose()
                             .map_err(|e: uuid::Error| {
-                                rusqlite::Error::FromSqlConversionFailure(
+                                crate::sql::Error::FromSqlConversionFailure(
                                     2,
-                                    rusqlite::types::Type::Text,
+                                    crate::sql::types::Type::Text,
                                     Box::new(e),
                                 )
                             })?,
@@ -691,7 +691,7 @@ pub async fn recent_for_user(
              ORDER BY seq DESC LIMIT ?2",
         )?;
         let rows = stmt
-            .query_map(rusqlite::params![uid, limit], map)?
+            .query_map(crate::sql::params![uid, limit], map)?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     })
@@ -710,7 +710,7 @@ pub async fn most_recent_recovery_event_for_user(
     db: &Database,
     user_id: sui_id_shared::ids::UserId,
 ) -> StoreResult<Option<AuditLogRow>> {
-    use rusqlite::OptionalExtension;
+    use crate::sql::OptionalExtension;
     let uid = user_id.to_string();
     db.with_read(move |conn| {
         Ok(conn
@@ -799,11 +799,11 @@ pub async fn count_by_action_in_window(
         let mut stmt = conn.prepare(&sql)?;
         // rusqlite's params! macro doesn't take a slice directly;
         // we build a Vec<&dyn ToSql> by hand.
-        let mut params: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(2 + actions.len());
+        let mut params: Vec<&dyn crate::sql::ToSql> = Vec::with_capacity(2 + actions.len());
         params.push(&since);
         params.push(&until);
         for a in &actions {
-            params.push(a as &dyn rusqlite::ToSql);
+            params.push(a as &dyn crate::sql::ToSql);
         }
         let rows = stmt
             .query_map(params.as_slice(), |row| {
@@ -812,9 +812,9 @@ pub async fn count_by_action_in_window(
                 let count: i64 = row.get(2)?;
                 let bucket_start = chrono::DateTime::<chrono::Utc>::from_timestamp(bucket_unix, 0)
                     .ok_or_else(|| {
-                        rusqlite::Error::FromSqlConversionFailure(
+                        crate::sql::Error::FromSqlConversionFailure(
                             0,
-                            rusqlite::types::Type::Integer,
+                            crate::sql::types::Type::Integer,
                             Box::new(std::io::Error::new(
                                 std::io::ErrorKind::InvalidData,
                                 "bucket_unix out of range",
@@ -867,13 +867,13 @@ pub async fn recent_important(db: &Database, n: usize) -> StoreResult<Vec<AuditL
     );
     db.with_read(move |conn| {
         let mut stmt = conn.prepare(&sql)?;
-        let mut params: Vec<rusqlite::types::Value> = vec![rusqlite::types::Value::Integer(n_i64)];
+        let mut params: Vec<crate::sql::types::Value> = vec![crate::sql::types::Value::Integer(n_i64)];
         for p in DASHBOARD_IMPORTANT_PREFIXES {
-            params.push(rusqlite::types::Value::Text(format!("{p}%")));
+            params.push(crate::sql::types::Value::Text(format!("{p}%")));
         }
         let rows = stmt
-            .query_map(rusqlite::params_from_iter(params.iter()), map)?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+            .query_map(crate::sql::params_from_iter(params.iter()), map)?
+            .collect::<crate::sql::Result<Vec<_>>>()?;
         Ok(rows)
     })
     .await

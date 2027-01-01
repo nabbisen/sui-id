@@ -6,7 +6,7 @@
 //! configuration, easy to reason about during recovery.
 
 use crate::errors::{StoreError, StoreResult};
-use rusqlite::{Connection, OpenFlags, TransactionBehavior};
+use crate::sql::{Connection, OpenFlags, TransactionBehavior};
 use std::path::Path;
 
 #[derive(Debug)]
@@ -31,7 +31,7 @@ pub struct Migration {
     /// most migrations never will. The step and `sql` share one
     /// transaction (`apply_migration`), so a failure in either rolls back
     /// both.
-    pub(crate) before_sql: Option<fn(&rusqlite::Transaction<'_>) -> StoreResult<()>>,
+    pub(crate) before_sql: Option<fn(&crate::sql::Transaction<'_>) -> StoreResult<()>>,
 }
 
 impl PartialEq for Migration {
@@ -489,7 +489,7 @@ pub enum SchemaError {
     /// Unreadable, or absent from a database that has application tables.
     Invalid { tables: usize, detail: String },
     /// The read itself failed. It is returned, never collapsed to a version.
-    Read(rusqlite::Error),
+    Read(crate::sql::Error),
 }
 
 impl std::fmt::Display for SchemaError {
@@ -526,8 +526,8 @@ impl From<SchemaError> for StoreError {
     }
 }
 
-impl From<rusqlite::Error> for SchemaError {
-    fn from(e: rusqlite::Error) -> Self {
+impl From<crate::sql::Error> for SchemaError {
+    fn from(e: crate::sql::Error) -> Self {
         Self::Read(e)
     }
 }
@@ -555,14 +555,14 @@ pub fn read_stored_version(conn: &Connection) -> Result<StoredVersion, SchemaErr
         |r| r.get::<_, i64>(0),
     )? > 0;
 
-    let raw: Option<rusqlite::types::Value> = if has_meta {
+    let raw: Option<crate::sql::types::Value> = if has_meta {
         match conn.query_row(
             "SELECT value FROM sui_meta WHERE key = ?1",
             [META_KEY_SCHEMA_VERSION],
-            |r| r.get::<_, rusqlite::types::Value>(0),
+            |r| r.get::<_, crate::sql::types::Value>(0),
         ) {
             Ok(v) => Some(v),
-            Err(rusqlite::Error::QueryReturnedNoRows) => None,
+            Err(crate::sql::Error::QueryReturnedNoRows) => None,
             Err(e) => return Err(SchemaError::Read(e)),
         }
     } else {
@@ -573,7 +573,7 @@ pub fn read_stored_version(conn: &Connection) -> Result<StoredVersion, SchemaErr
     match raw {
         None if tables == 0 => Ok(StoredVersion::Fresh),
         None => Err(invalid("no schema version is recorded".into())),
-        Some(rusqlite::types::Value::Text(s)) => {
+        Some(crate::sql::types::Value::Text(s)) => {
             let canonical = !s.is_empty()
                 && s.bytes().all(|b| b.is_ascii_digit())
                 && (s == "0" || !s.starts_with('0'));
@@ -595,11 +595,11 @@ pub fn read_stored_version(conn: &Connection) -> Result<StoredVersion, SchemaErr
         Some(other) => Err(invalid(format!(
             "the recorded version is stored as {}, not text",
             match other {
-                rusqlite::types::Value::Null => "NULL",
-                rusqlite::types::Value::Integer(_) => "an integer",
-                rusqlite::types::Value::Real(_) => "a real",
-                rusqlite::types::Value::Blob(_) => "a BLOB",
-                rusqlite::types::Value::Text(_) => "text",
+                crate::sql::types::Value::Null => "NULL",
+                crate::sql::types::Value::Integer(_) => "an integer",
+                crate::sql::types::Value::Real(_) => "a real",
+                crate::sql::types::Value::Blob(_) => "a BLOB",
+                crate::sql::types::Value::Text(_) => "text",
             }
         ))),
     }
@@ -677,7 +677,7 @@ pub fn check_database_file(path: &Path) -> StoreResult<()> {
 /// Unlike [`check_database_file`], this is the one caller in this module
 /// that does not leave a sibling file behind on the common path — it is
 /// never followed by a write that would otherwise clean one up.
-pub fn open_preview_connection(path: &Path) -> rusqlite::Result<Connection> {
+pub fn open_preview_connection(path: &Path) -> crate::sql::Result<Connection> {
     let mut wal_sibling = path.as_os_str().to_owned();
     wal_sibling.push("-wal");
     if Path::new(&wal_sibling).exists() {

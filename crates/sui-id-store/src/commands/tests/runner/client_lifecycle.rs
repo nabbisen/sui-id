@@ -123,7 +123,7 @@ async fn c05_refuses_a_stale_session_and_makes_no_change() {
     db.with_conn(move |c| {
         c.execute(
             "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
-            rusqlite::params![
+            crate::sql::params![
                 Utc::now() - TimeDelta::seconds(crate::commands::STEP_UP_FRESHNESS_SECS + 60),
                 session.to_string(),
             ],
@@ -225,7 +225,7 @@ async fn c21_refuses_a_stale_session_and_makes_no_change() {
     db.with_conn(move |c| {
         c.execute(
             "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
-            rusqlite::params![
+            crate::sql::params![
                 Utc::now() - TimeDelta::seconds(crate::commands::STEP_UP_FRESHNESS_SECS + 60),
                 session.to_string(),
             ],
@@ -332,7 +332,7 @@ async fn c06_refuses_a_stale_session_and_makes_no_change() {
     db.with_conn(move |c| {
         c.execute(
             "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
-            rusqlite::params![
+            crate::sql::params![
                 Utc::now() - TimeDelta::seconds(crate::commands::STEP_UP_FRESHNESS_SECS + 60),
                 session.to_string(),
             ],

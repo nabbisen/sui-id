@@ -5,7 +5,7 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 pub enum StoreError {
     #[error("database I/O error")]
-    Db(#[from] rusqlite::Error),
+    Db(#[from] crate::sql::Error),
 
     #[error("encryption / decryption failure")]
     Crypto,
@@ -89,7 +89,7 @@ pub enum StoreError {
     AuditChainReadFailed {
         context: &'static str,
         #[source]
-        source: rusqlite::Error,
+        source: crate::sql::Error,
     },
 
     /// RFC 102 B4: a step-up-gated command found, inside its transaction,
@@ -164,7 +164,7 @@ pub enum StoreError {
     MigrationFailed {
         version: i32,
         #[source]
-        source: rusqlite::Error,
+        source: crate::sql::Error,
     },
 
     /// RFC 096-B1 stage 0 / RFC 094's 2026-08-12 amendment: `ReadConn`

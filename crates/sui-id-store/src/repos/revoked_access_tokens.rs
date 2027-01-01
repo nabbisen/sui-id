@@ -3,7 +3,7 @@
 use crate::db::Database;
 use crate::errors::StoreResult;
 use chrono::{DateTime, Utc};
-use rusqlite::params;
+use crate::sql::params;
 use sui_id_shared::ids::{ClientId, UserId};
 
 #[derive(Debug, Clone)]

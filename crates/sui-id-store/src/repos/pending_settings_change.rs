@@ -20,7 +20,7 @@
 //!   callers must never put secret values there.
 
 use chrono::{DateTime, Utc};
-use rusqlite::params;
+use crate::sql::params;
 use sui_id_shared::ids::{PendingChangeId, SessionId, UserId};
 
 use crate::{Database, StoreError, StoreResult};
@@ -52,16 +52,16 @@ pub struct PendingSettingsChangeRow {
     pub created_at: DateTime<Utc>,
 }
 
-fn map(row: &rusqlite::Row<'_>) -> rusqlite::Result<PendingSettingsChangeRow> {
+fn map(row: &crate::sql::Row<'_>) -> crate::sql::Result<PendingSettingsChangeRow> {
     Ok(PendingSettingsChangeRow {
         id: row.get::<_, String>(0)?.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(0, crate::sql::types::Type::Text, Box::new(e))
         })?,
         session_id: row.get::<_, String>(1)?.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(1, crate::sql::types::Type::Text, Box::new(e))
         })?,
         actor_id: row.get::<_, String>(2)?.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(2, crate::sql::types::Type::Text, Box::new(e))
         })?,
         intent: row.get(3)?,
         payload_enc: row.get(4)?,
@@ -116,7 +116,7 @@ pub async fn insert(db: &Database, row: &PendingSettingsChangeRow) -> StoreResul
 /// own audit path (confirmed by its remaining callers before this stage's
 /// `commands.rs` conversion).
 pub fn insert_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     row: &PendingSettingsChangeRow,
 ) -> StoreResult<()> {
     tx.execute(
@@ -174,7 +174,7 @@ pub async fn peek(
             )?
             .query_row([id_str.as_str()], map)
             .map_err(|e| match e {
-                rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+                crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
                 other => StoreError::from(other),
             })?;
         if row.expires_at <= now {
@@ -227,7 +227,7 @@ pub async fn consume(
                 map,
             )
             .map_err(|e| match e {
-                rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+                crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
                 other => StoreError::from(other),
             })?;
 
@@ -278,7 +278,7 @@ pub async fn cancel(db: &Database, id: PendingChangeId) -> StoreResult<()> {
 /// caller-supplied transaction. `commands::cancel_pending_settings_change`
 /// is the only sealed caller; [`cancel`] remains for test seeding, same
 /// reasoning as [`insert_within_tx`]'s doc comment.
-pub fn cancel_within_tx(tx: &rusqlite::Transaction<'_>, id: PendingChangeId) -> StoreResult<()> {
+pub fn cancel_within_tx(tx: &crate::sql::Transaction<'_>, id: PendingChangeId) -> StoreResult<()> {
     tx.execute(
         "DELETE FROM pending_settings_change WHERE id = ?1",
         [id.to_string()],
@@ -313,7 +313,7 @@ pub enum ApplyAttempt {
 /// needs to commit a denial event for it, and a closure returning `Err`
 /// would roll that back along with everything else.
 pub fn apply_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     id: PendingChangeId,
     session_id: SessionId,
     actor_id: UserId,
@@ -329,7 +329,7 @@ pub fn apply_within_tx(
             map,
         )
         .map_err(|e| match e {
-            rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+            crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
             other => StoreError::from(other),
         })?;
     if row.expires_at <= now {
@@ -377,14 +377,14 @@ pub async fn purge_expired(db: &Database, now: DateTime<Utc>) -> StoreResult<usi
 /// row that does not open is deleted rather than propagating
 /// `StoreError::Crypto` and aborting the whole rotation.
 pub fn reseal_all(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     old_key: &crate::crypto::MasterKey,
     new_key: &crate::crypto::MasterKey,
 ) -> StoreResult<crate::sealed_columns::ResealCounts> {
     let rows: Vec<(String, Vec<u8>)> = {
         let mut stmt = tx.prepare("SELECT id, payload_enc FROM pending_settings_change")?;
         stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<rusqlite::Result<_>>()?
+            .collect::<crate::sql::Result<_>>()?
     };
     let mut counts = crate::sealed_columns::ResealCounts::default();
     for (id, enc) in rows {
@@ -415,9 +415,9 @@ pub fn reseal_all(
 /// `signing_keys::first_for_key_check`'s doc comment for the shared
 /// rationale.
 pub fn first_for_key_check(
-    conn: &rusqlite::Connection,
-) -> rusqlite::Result<Option<(Vec<u8>, Vec<u8>)>> {
-    use rusqlite::OptionalExtension;
+    conn: &crate::sql::Connection,
+) -> crate::sql::Result<Option<(Vec<u8>, Vec<u8>)>> {
+    use crate::sql::OptionalExtension;
     conn.query_row(
         "SELECT payload_enc FROM pending_settings_change LIMIT 1",
         [],

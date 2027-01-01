@@ -1017,14 +1017,14 @@ async fn the_flow_invalidation_touches_only_the_named_providers_flows() {
 
     let state = db
         .with_conn(|c| {
-            let attempt = |id: &str| -> rusqlite::Result<String> {
+            let attempt = |id: &str| -> crate::sql::Result<String> {
                 c.query_row(
                     "SELECT status FROM federation_login_attempt WHERE id = ?1",
                     [id],
                     |r| r.get(0),
                 )
             };
-            let pending = |id: &str| -> rusqlite::Result<(String, bool)> {
+            let pending = |id: &str| -> crate::sql::Result<(String, bool)> {
                 c.query_row(
                     "SELECT status, continuation_sealed IS NULL FROM federation_mfa_pending \
                      WHERE id = ?1",
@@ -1032,7 +1032,7 @@ async fn the_flow_invalidation_touches_only_the_named_providers_flows() {
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
             };
-            let ceremony = |id: &str| -> rusqlite::Result<i64> {
+            let ceremony = |id: &str| -> crate::sql::Result<i64> {
                 c.query_row(
                     "SELECT COUNT(*) FROM federation_webauthn_ceremony WHERE id = ?1",
                     [id],
@@ -1432,7 +1432,7 @@ async fn enable_refuses_at_generation_overflow_and_writes_nothing() {
         move |c| {
             Ok(c.execute(
                 "UPDATE federation_provider SET activation_generation = ?1 WHERE id = ?2",
-                rusqlite::params![i64::MAX, id.to_string()],
+                crate::sql::params![i64::MAX, id.to_string()],
             )?)
         }
     })
@@ -1681,7 +1681,7 @@ async fn c17_reads_guard_at_only_after_it_holds_the_write_lock() {
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     let lock_path = path.clone();
     let holder = std::thread::spawn(move || {
-        let conn = rusqlite::Connection::open(&lock_path).expect("second connection");
+        let conn = crate::sql::Connection::open(&lock_path).expect("second connection");
         conn.execute_batch("BEGIN IMMEDIATE;")
             .expect("take the write lock");
         ready_tx.send(()).expect("signal");

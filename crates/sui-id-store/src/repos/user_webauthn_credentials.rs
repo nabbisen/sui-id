@@ -12,20 +12,20 @@ use crate::db::Database;
 use crate::errors::{StoreError, StoreResult};
 use crate::models::UserWebauthnCredentialRow;
 use chrono::{DateTime, Utc};
-use rusqlite::{OptionalExtension, params};
+use crate::sql::{OptionalExtension, params};
 use sui_id_shared::ids::{UserId, WebauthnCredentialId};
 
 const AAD: &[u8] = b"sui-id/user_webauthn_credentials/passkey/v1";
 
-fn map(row: &rusqlite::Row<'_>) -> rusqlite::Result<UserWebauthnCredentialRow> {
+fn map(row: &crate::sql::Row<'_>) -> crate::sql::Result<UserWebauthnCredentialRow> {
     let id_str: String = row.get(0)?;
     let user_id_str: String = row.get(1)?;
     Ok(UserWebauthnCredentialRow {
         id: id_str.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(0, crate::sql::types::Type::Text, Box::new(e))
         })?,
         user_id: user_id_str.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(1, crate::sql::types::Type::Text, Box::new(e))
         })?,
         credential_id: row.get(2)?,
         passkey_enc: row.get(3)?,
@@ -57,7 +57,7 @@ pub async fn list_for_user(
 /// Same as [`list_for_user`], for a caller that already holds a
 /// transaction (RFC 094 U07: the sealed Class-A capability).
 pub fn list_for_user_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     user_id: UserId,
 ) -> StoreResult<Vec<UserWebauthnCredentialRow>> {
     let mut stmt = conn.prepare(&format!(
@@ -105,7 +105,7 @@ pub async fn find_by_credential_id(
 /// mirroring Recovery's own blob-mismatch-is-just-wrong-proof
 /// convention rather than TOTP's row-existence one.
 pub fn current_passkey_enc_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     id: WebauthnCredentialId,
 ) -> StoreResult<Option<Vec<u8>>> {
     match conn.query_row(
@@ -114,7 +114,7 @@ pub fn current_passkey_enc_within_tx(
         |r| r.get(0),
     ) {
         Ok(blob) => Ok(Some(blob)),
-        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(crate::sql::Error::QueryReturnedNoRows) => Ok(None),
         Err(e) => Err(StoreError::from(e)),
     }
 }
@@ -126,7 +126,7 @@ pub fn current_passkey_enc_within_tx(
 /// `if creds.is_empty() { return Err(...) }` guard for the *local*
 /// path (RFC 096-B1 stage 11 dispatch `:64`: "reuse the shape, do not
 /// re-derive it").
-pub fn has_any_within_tx(conn: &rusqlite::Connection, user_id: UserId) -> StoreResult<bool> {
+pub fn has_any_within_tx(conn: &crate::sql::Connection, user_id: UserId) -> StoreResult<bool> {
     let n: i64 = conn.query_row(
         "SELECT COUNT(*) FROM user_webauthn_credentials WHERE user_id = ?1",
         [user_id.to_string()],
@@ -163,8 +163,8 @@ pub async fn create(
             ],
         )
         .map_err(|e| match e {
-            rusqlite::Error::SqliteFailure(err, _)
-                if err.code == rusqlite::ErrorCode::ConstraintViolation =>
+            crate::sql::Error::SqliteFailure(err, _)
+                if err.code == crate::sql::ErrorCode::ConstraintViolation =>
             {
                 StoreError::Conflict
             }
@@ -183,7 +183,7 @@ pub fn seal_passkey(db: &Database, passkey_json_plain: &[u8]) -> StoreResult<Vec
 /// [`create`] inside a caller-owned transaction, with the passkey already
 /// sealed into `row.passkey_enc`.
 pub fn create_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     row: &UserWebauthnCredentialRow,
 ) -> StoreResult<()> {
     tx.execute(
@@ -201,8 +201,8 @@ pub fn create_within_tx(
         ],
     )
     .map_err(|e| match e {
-        rusqlite::Error::SqliteFailure(err, _)
-            if err.code == rusqlite::ErrorCode::ConstraintViolation =>
+        crate::sql::Error::SqliteFailure(err, _)
+            if err.code == crate::sql::ErrorCode::ConstraintViolation =>
         {
             StoreError::Conflict
         }
@@ -255,7 +255,7 @@ pub async fn update_passkey(
 /// `WHERE status = 'pending'` clause already takes even though its
 /// callers also check status first.
 pub fn swap_passkey_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     id: WebauthnCredentialId,
     expected_sealed: &[u8],
     new_sealed: &[u8],
@@ -282,7 +282,7 @@ pub fn swap_passkey_within_tx(
 /// its absence would mean a genuine race, not a routine "nothing to
 /// remove."
 pub fn delete_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     id: WebauthnCredentialId,
     user_id: UserId,
 ) -> StoreResult<()> {
@@ -300,7 +300,7 @@ pub fn delete_within_tx(
 /// master-key rotation. Runs inside the caller's transaction —
 /// the function does not commit.
 pub fn reseal_all(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     old_key: &crate::crypto::MasterKey,
     new_key: &crate::crypto::MasterKey,
 ) -> StoreResult<crate::sealed_columns::ResealCounts> {
@@ -319,7 +319,7 @@ pub fn reseal_all(
         let resealed = crate::crypto::seal(new_key, &plain, AAD)?;
         tx.execute(
             "UPDATE user_webauthn_credentials SET passkey_enc = ?1 WHERE id = ?2",
-            rusqlite::params![resealed, id],
+            crate::sql::params![resealed, id],
         )?;
         count += 1;
     }
@@ -331,8 +331,8 @@ pub fn reseal_all(
 /// `signing_keys::first_for_key_check`'s doc comment for the shared
 /// rationale.
 pub fn first_for_key_check(
-    conn: &rusqlite::Connection,
-) -> rusqlite::Result<Option<(Vec<u8>, Vec<u8>)>> {
+    conn: &crate::sql::Connection,
+) -> crate::sql::Result<Option<(Vec<u8>, Vec<u8>)>> {
     conn.query_row(
         "SELECT passkey_enc FROM user_webauthn_credentials LIMIT 1",
         [],
@@ -350,7 +350,7 @@ pub fn first_for_key_check(
 /// adds the check rather than carrying forward a success report for a
 /// credential id that does not exist or belongs to someone else.
 pub fn update_nickname_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     credential_id: &str,
     user_id: UserId,
     new_nickname: &str,
@@ -359,7 +359,7 @@ pub fn update_nickname_within_tx(
         "UPDATE user_webauthn_credentials \
          SET nickname = ?1 \
          WHERE id = ?2 AND user_id = ?3",
-        rusqlite::params![new_nickname, credential_id, user_id.to_string()],
+        crate::sql::params![new_nickname, credential_id, user_id.to_string()],
     )?;
     if n == 0 {
         return Err(StoreError::NotFound);

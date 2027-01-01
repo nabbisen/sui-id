@@ -39,7 +39,7 @@
 //!   constructor cannot produce a missing actor — enforced by which
 //!   constructors exist, not by a check against the descriptor at
 //!   commit time.
-//! - [`WriteTx`] — wraps the raw `rusqlite::Transaction` behind a
+//! - [`WriteTx`] — wraps the raw `crate::sql::Transaction` behind a
 //!   `pub(crate)` accessor. Only `sui-id-store::repos::*_within_tx`
 //!   functions (same crate) can reach the connection; everything above this
 //!   crate holds `WriteTx<P>` opaquely.
@@ -86,16 +86,16 @@ pub enum Bootstrap {}
 ///
 /// The raw transaction is reachable only via [`WriteTx::tx`], which is
 /// `pub(crate)`: code outside this crate can hold, pass, and store a
-/// `WriteTx<P>`, but cannot extract a `rusqlite::Transaction` from it.
+/// `WriteTx<P>`, but cannot extract a `crate::sql::Transaction` from it.
 /// Repository `*_within_tx` functions (this crate) are the only callers
 /// that ever call `.tx()`.
 pub struct WriteTx<'tx, P> {
-    tx: &'tx rusqlite::Transaction<'tx>,
+    tx: &'tx crate::sql::Transaction<'tx>,
     _policy: PhantomData<P>,
 }
 
 impl<'tx, P> WriteTx<'tx, P> {
-    fn new(tx: &'tx rusqlite::Transaction<'tx>) -> Self {
+    fn new(tx: &'tx crate::sql::Transaction<'tx>) -> Self {
         Self {
             tx,
             _policy: PhantomData,
@@ -104,7 +104,7 @@ impl<'tx, P> WriteTx<'tx, P> {
 
     /// The raw transaction. `pub(crate)`: only `sui-id-store`'s own
     /// `repos::*_within_tx` functions may call this.
-    pub(crate) fn tx(&self) -> &'tx rusqlite::Transaction<'tx> {
+    pub(crate) fn tx(&self) -> &'tx crate::sql::Transaction<'tx> {
         self.tx
     }
 }
@@ -2003,7 +2003,7 @@ pub struct ClassATx<'tx, C: CommandSpec> {
 impl<'tx, C: CommandSpec> ClassATx<'tx, C> {
     /// The raw transaction, for repository `*_within_tx` functions.
     /// `pub(crate)`, same reasoning as [`WriteTx::tx`].
-    pub(crate) fn tx(&self) -> &'tx rusqlite::Transaction<'tx> {
+    pub(crate) fn tx(&self) -> &'tx crate::sql::Transaction<'tx> {
         self.write.tx()
     }
 
@@ -2134,7 +2134,7 @@ impl Database {
         // Q6a's migration step calls that same function synchronously, on
         // a transaction it is given rather than one this runner opens. One
         // copy, never two: see `class_a_body`'s own doc comment.
-        let work = move |tx: &rusqlite::Transaction<'_>| -> StoreResult<T> {
+        let work = move |tx: &crate::sql::Transaction<'_>| -> StoreResult<T> {
             class_a_body(
                 tx,
                 &context_for_closure,
@@ -2191,7 +2191,7 @@ fn attribute_is_required(spec: &AttributeSpec, present: &AuditAttributes) -> boo
 /// itself, under `#[cfg(test)]` — the migration entry has no `Database` to
 /// hold one, and passes `None`.
 fn class_a_body<C, T, E, F>(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     context: &AuthorizedCommandContext<C>,
     build: F,
     domain_error: &std::sync::Mutex<Option<E>>,
@@ -2302,7 +2302,7 @@ where
 /// ([`crate::commands::change_hibp_mode`], RFC 156 D2) that has a
 /// [`Database`] in scope and needs it.
 pub(crate) fn run_sealed_command_in_tx<C, T, E, F>(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     context: &AuthorizedCommandContext<C>,
     build: F,
 ) -> Result<Audited<T>, E>
@@ -2329,7 +2329,7 @@ where
 /// branch that actually writes is covered, same as every `class_a`
 /// command's own exactly-once/rollback pair.
 pub(crate) fn run_sealed_command_in_tx_with_fault_injector<C, T, E, F>(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     context: &AuthorizedCommandContext<C>,
     build: F,
     #[cfg(test)] fault_injector: Option<&crate::backend::FaultInjector>,

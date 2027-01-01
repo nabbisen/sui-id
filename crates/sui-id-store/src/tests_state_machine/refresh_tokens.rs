@@ -239,7 +239,7 @@ fn check_family_active_counts(db: &Database, oracle: &FamilyOracle) {
                     |r| r.get::<_, String>(0),
                 ) {
                     Ok(v) => Ok(Some(v)),
-                    Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+                    Err(crate::sql::Error::QueryReturnedNoRows) => Ok(None),
                     Err(e) => Err(crate::StoreError::from(e)),
                 }
             })

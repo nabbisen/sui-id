@@ -13,7 +13,7 @@
 //! the foreign key refuse.
 
 use crate::migrations;
-use rusqlite::Connection;
+use crate::sql::Connection;
 
 /// `id`, `issued_via`, `issued_by`, `revoked_at`, `consumed_at`.
 type TokenColumns = (
@@ -37,7 +37,7 @@ fn add_user(conn: &Connection, id: &str) {
         "INSERT INTO users(id, username, is_admin, is_disabled, is_deleted, \
                                created_at, updated_at, user_uuid, failed_login_count) \
              VALUES(?1, ?1, 0, 0, 0, datetime('now'), datetime('now'), ?2, 0)",
-        rusqlite::params![id, uuid::Uuid::new_v4().to_string()],
+        crate::sql::params![id, uuid::Uuid::new_v4().to_string()],
     )
     .expect("insert user");
 }
@@ -48,12 +48,12 @@ fn insert_token(
     user: &str,
     via: &str,
     by: Option<&str>,
-) -> rusqlite::Result<usize> {
+) -> crate::sql::Result<usize> {
     conn.execute(
             "INSERT INTO password_reset_tokens(id, user_id, token_hash, issued_at, expires_at, \
                                                issued_via, issued_by) \
              VALUES(?1, ?2, CAST(?1 AS BLOB), datetime('now'), datetime('now', '+30 minutes'), ?3, ?4)",
-            rusqlite::params![id, user, via, by],
+            crate::sql::params![id, user, via, by],
         )
 }
 

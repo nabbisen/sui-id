@@ -99,7 +99,7 @@ async fn with_tx_immediate_waits_for_a_held_write_lock_but_with_tx_does_not() {
     // A second, independent connection to the same file holds an
     // uncommitted write -- the real external lock neither side of this
     // test goes through `Database`'s own single-connection mutex for.
-    let lock_conn = rusqlite::Connection::open(&path).expect("second connection");
+    let lock_conn = crate::sql::Connection::open(&path).expect("second connection");
     lock_conn
         .pragma_update(None, "busy_timeout", 5000)
         .expect("busy_timeout");

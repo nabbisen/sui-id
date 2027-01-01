@@ -18,7 +18,7 @@ pub struct ScopeDefinitionRow {
     pub created_at: DateTime<Utc>,
 }
 
-fn map(row: &rusqlite::Row<'_>) -> rusqlite::Result<ScopeDefinitionRow> {
+fn map(row: &crate::sql::Row<'_>) -> crate::sql::Result<ScopeDefinitionRow> {
     Ok(ScopeDefinitionRow {
         name: row.get(0)?,
         requires_consent: row.get::<_, i64>(1)? != 0,
@@ -35,7 +35,7 @@ pub async fn list(db: &Database) -> StoreResult<Vec<ScopeDefinitionRow>> {
              FROM scope_definition ORDER BY name ASC",
         )?;
         let rows = stmt.query_map([], map)?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()
+        rows.collect::<crate::sql::Result<Vec<_>>>()
             .map_err(StoreError::from)
     })
     .await
@@ -51,7 +51,7 @@ pub async fn get(db: &Database, name: &str) -> StoreResult<ScopeDefinitionRow> {
         )?
         .query_row([&name], map)
         .map_err(|e| match e {
-            rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+            crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
             other => StoreError::from(other),
         })
     })
@@ -65,7 +65,7 @@ pub async fn consented_names(db: &Database) -> StoreResult<std::collections::Has
         let mut stmt =
             conn.prepare("SELECT name FROM scope_definition WHERE requires_consent = 1")?;
         let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
-        rows.collect::<rusqlite::Result<std::collections::HashSet<_>>>()
+        rows.collect::<crate::sql::Result<std::collections::HashSet<_>>>()
             .map_err(StoreError::from)
     })
     .await

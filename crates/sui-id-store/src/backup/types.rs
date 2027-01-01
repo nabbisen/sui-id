@@ -159,17 +159,17 @@ pub enum BackupError {
     #[error("creating temp dir for snapshot")]
     CreateTempDir(#[source] std::io::Error),
     #[error("opening source database for snapshot")]
-    OpenSourceDatabase(#[source] rusqlite::Error),
+    OpenSourceDatabase(#[source] crate::sql::Error),
     #[error("snapshot path must be valid UTF-8")]
     SnapshotPathNotUtf8,
     #[error("VACUUM INTO failed")]
-    VacuumInto(#[source] rusqlite::Error),
+    VacuumInto(#[source] crate::sql::Error),
     #[error("reading database snapshot")]
     ReadSnapshot(#[source] std::io::Error),
     #[error("reading master key file")]
     ReadKeyFile(#[source] std::io::Error),
     #[error("reopening snapshot to read schema_version")]
-    ReopenSnapshot(#[source] rusqlite::Error),
+    ReopenSnapshot(#[source] crate::sql::Error),
     #[error("serialising MANIFEST")]
     SerializeManifest(#[source] serde_json::Error),
     #[error("creating backup file {}", .path.display())]
@@ -366,9 +366,9 @@ pub enum BackupError {
     #[error("staging snapshot for check")]
     StageSnapshot(#[source] std::io::Error),
     #[error("its database cannot be opened or read")]
-    OpenStagedSnapshot(#[source] rusqlite::Error),
+    OpenStagedSnapshot(#[source] crate::sql::Error),
     #[error("running integrity_check")]
-    RunIntegrityCheck(#[source] rusqlite::Error),
+    RunIntegrityCheck(#[source] crate::sql::Error),
     #[error("SQLite integrity_check failed: {0}")]
     IntegrityCheckFailed(String),
     /// RFC 106 fix round 1, F5: the one form every refusal that means the

@@ -14,7 +14,7 @@
 use crate::crypto::MasterKey;
 use crate::errors::{RotationRefusal, StoreError, StoreResult};
 use chrono::{DateTime, Utc};
-use rusqlite::{Connection, OptionalExtension, Row};
+use crate::sql::{Connection, OptionalExtension, Row};
 
 /// The operator's bound choice for the pre-rotation backup of the old
 /// key (RFC 100, *Old-key custody*). RFC 100 `0.94.0` P2 §3 point 4
@@ -98,7 +98,7 @@ pub struct RotationRecord {
     pub disposition: RotationDisposition,
 }
 
-fn disposition_from_row(row: &Row<'_>) -> rusqlite::Result<RotationDisposition> {
+fn disposition_from_row(row: &Row<'_>) -> crate::sql::Result<RotationDisposition> {
     let kind: String = row.get("disposition_kind")?;
     match kind.as_str() {
         "retain_until" => {
@@ -115,9 +115,9 @@ fn disposition_from_row(row: &Row<'_>) -> rusqlite::Result<RotationDisposition> 
                 verification_reference,
             })
         }
-        other => Err(rusqlite::Error::FromSqlConversionFailure(
+        other => Err(crate::sql::Error::FromSqlConversionFailure(
             0,
-            rusqlite::types::Type::Text,
+            crate::sql::types::Type::Text,
             format!("master_key_rotation.disposition_kind holds an unrecognised value: {other:?}")
                 .into(),
         )),
@@ -141,7 +141,7 @@ pub fn read_within_tx(conn: &Connection) -> StoreResult<Option<MasterKeyRotation
                 old_fingerprint: row.get("old_fingerprint")?,
                 new_fingerprint: row.get("new_fingerprint")?,
                 state: RotationState::parse(&state_str)
-                    .map_err(|_| rusqlite::Error::InvalidQuery)?,
+                    .map_err(|_| crate::sql::Error::InvalidQuery)?,
                 prepared_at: row.get("prepared_at")?,
                 committed_at: row.get("committed_at")?,
                 completed_at: row.get("completed_at")?,
@@ -234,7 +234,7 @@ pub(crate) fn insert_pending_within_tx(
            custody_reference = excluded.custody_reference, \
            verification_reference = excluded.verification_reference, \
            backup_removed_at = excluded.backup_removed_at",
-        rusqlite::params![
+        crate::sql::params![
             record.rotation_id,
             old_fingerprint,
             new_fingerprint,
@@ -274,7 +274,7 @@ pub(crate) fn mark_complete_within_tx(
     }
     conn.execute(
         "UPDATE master_key_rotation SET state = ?1, completed_at = ?2 WHERE id = 1",
-        rusqlite::params![RotationState::Complete.as_str(), now],
+        crate::sql::params![RotationState::Complete.as_str(), now],
     )?;
     Ok(true)
 }
@@ -325,7 +325,7 @@ pub(crate) fn mark_backup_removed_within_tx(
     };
     conn.execute(
         "UPDATE master_key_rotation SET backup_removed_at = ?1 WHERE id = 1",
-        rusqlite::params![now],
+        crate::sql::params![now],
     )?;
     Ok(BackupRemoval {
         rotation_id: existing.rotation_id,
@@ -366,7 +366,7 @@ pub(crate) fn renew_backup_within_tx(
     }
     conn.execute(
         "UPDATE master_key_rotation SET review_at = ?1, custody_reference = ?2 WHERE id = 1",
-        rusqlite::params![new_review_at, new_custody_reference],
+        crate::sql::params![new_review_at, new_custody_reference],
     )?;
     Ok(BackupRenewal {
         rotation_id: existing.rotation_id,

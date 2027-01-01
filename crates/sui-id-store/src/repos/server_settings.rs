@@ -16,16 +16,16 @@ use crate::{
     models::{HibpMode, ServerSettingsRow},
 };
 use chrono::{DateTime, Utc};
-use rusqlite::params;
+use crate::sql::params;
 
 const SINGLETON_ID: &str = "singleton";
 
-fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ServerSettingsRow> {
+fn map_row(row: &crate::sql::Row<'_>) -> crate::sql::Result<ServerSettingsRow> {
     let mode_str: String = row.get(2)?;
     let hibp_mode = HibpMode::parse(&mode_str).ok_or_else(|| {
-        rusqlite::Error::FromSqlConversionFailure(
+        crate::sql::Error::FromSqlConversionFailure(
             2,
-            rusqlite::types::Type::Text,
+            crate::sql::types::Type::Text,
             Box::new(StoreError::Integrity(format!(
                 "unknown server_settings.hibp_mode value: {mode_str}"
             ))),
@@ -53,7 +53,7 @@ const SELECT_COLUMNS: &str = "id, default_lang, hibp_mode, \
 pub async fn get(db: &Database) -> StoreResult<ServerSettingsRow> {
     // Not `db.with_read(get_within_tx)`: `get_within_tx` is shared with
     // `change_hibp_mode`/`change_default_lang`'s `with_tx` (write) path and
-    // must keep taking `&rusqlite::Connection`, so its one read is inlined
+    // must keep taking `&crate::sql::Connection`, so its one read is inlined
     // here instead of changing that shared helper's signature.
     db.with_read(|conn| {
         conn.prepare(&format!(
@@ -61,7 +61,7 @@ pub async fn get(db: &Database) -> StoreResult<ServerSettingsRow> {
         ))?
         .query_row([SINGLETON_ID], map_row)
         .map_err(|e| match e {
-            rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+            crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
             other => StoreError::from(other),
         })
     })
@@ -69,14 +69,14 @@ pub async fn get(db: &Database) -> StoreResult<ServerSettingsRow> {
 }
 
 /// Same as [`get`], on a caller-held connection or transaction.
-pub fn get_within_tx(conn: &rusqlite::Connection) -> StoreResult<ServerSettingsRow> {
+pub fn get_within_tx(conn: &crate::sql::Connection) -> StoreResult<ServerSettingsRow> {
     conn.query_row(
         &format!("SELECT {SELECT_COLUMNS} FROM server_settings WHERE id = ?1"),
         [SINGLETON_ID],
         map_row,
     )
     .map_err(|e| match e {
-        rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+        crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
         other => StoreError::from(other),
     })
 }
@@ -112,7 +112,7 @@ pub fn get_within_tx(conn: &rusqlite::Connection) -> StoreResult<ServerSettingsR
 /// application-layer validation should ensure it is one of
 /// `Locale::ALL` before calling.
 pub fn update_default_lang_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     lang: &str,
     now: DateTime<Utc>,
 ) -> StoreResult<String> {
@@ -130,7 +130,7 @@ pub fn update_default_lang_within_tx(
 /// Update the server-wide Pwned Passwords (HIBP) check mode, inside the
 /// caller's transaction. Returns the old mode.
 pub fn update_hibp_mode_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     mode: HibpMode,
     now: DateTime<Utc>,
 ) -> StoreResult<HibpMode> {
@@ -163,7 +163,7 @@ pub async fn update_hibp_mode(
 /// is disabled. Application-layer validation should pin the value to
 /// an operationally sensible range before calling.
 pub fn update_idle_session_timeout_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     secs: i64,
     now: DateTime<Utc>,
 ) -> StoreResult<i64> {
@@ -198,7 +198,7 @@ pub async fn update_idle_session_timeout(
 /// FIFO eviction at login time when the resulting count would exceed
 /// this.
 pub fn update_max_concurrent_sessions_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     cap: i64,
     now: DateTime<Utc>,
 ) -> StoreResult<i64> {
@@ -234,7 +234,7 @@ pub async fn update_max_concurrent_sessions(
 /// holds even if this row's own `CHECK` (migration 0055) were missing
 /// — this function itself validates nothing.
 pub fn update_password_min_len_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     min_len: i64,
     now: DateTime<Utc>,
 ) -> StoreResult<i64> {
@@ -255,7 +255,7 @@ pub fn update_password_min_len_within_tx(
 /// instruction is that neither the new nor the old hash becomes an
 /// audit attribute, so there is no caller that needs the old value.
 pub fn update_metrics_token_hash_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     hash: Option<&str>,
     now: DateTime<Utc>,
 ) -> StoreResult<()> {

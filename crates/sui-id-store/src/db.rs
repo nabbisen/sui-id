@@ -14,7 +14,7 @@ use crate::crypto::MasterKey;
 use crate::errors::{StoreError, StoreResult};
 use crate::migrations;
 use crate::read_conn::ReadConn;
-use rusqlite::Connection;
+use crate::sql::Connection;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -58,6 +58,11 @@ impl Database {
         let mut conn = Connection::open_in_memory()?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         migrations::run(&mut conn)?;
+        #[cfg(feature = "proto-pg")]
+        if std::env::var_os("PROTO_PG").is_some() {
+            // the synchronous client may not start on an async thread
+            conn = std::thread::spawn(move || crate::sql::pg_for_test(&conn)).join().expect("pg");
+        }
         Ok(Self {
             backend: Arc::new(SqliteBackend::new(conn, key)),
         })
@@ -92,7 +97,7 @@ impl Database {
     /// Tokio blocking thread.  Commits on `Ok`; rolls back on `Err`.
     pub async fn with_tx<F, R>(&self, f: F) -> StoreResult<R>
     where
-        F: FnOnce(&rusqlite::Transaction<'_>) -> StoreResult<R> + Send + 'static,
+        F: FnOnce(&crate::sql::Transaction<'_>) -> StoreResult<R> + Send + 'static,
         R: Send + 'static,
     {
         let erased: crate::backend::TxFn = Box::new(move |tx| {
@@ -116,7 +121,7 @@ impl Database {
     /// command keeps calling [`Self::with_tx`]/`class_a` unchanged.
     pub async fn with_tx_immediate<F, R>(&self, f: F) -> StoreResult<R>
     where
-        F: FnOnce(&rusqlite::Transaction<'_>) -> StoreResult<R> + Send + 'static,
+        F: FnOnce(&crate::sql::Transaction<'_>) -> StoreResult<R> + Send + 'static,
         R: Send + 'static,
     {
         let erased: crate::backend::TxFn = Box::new(move |tx| {
@@ -185,7 +190,7 @@ impl Database {
     /// Synchronous `with_tx` — same restrictions as `with_conn_sync`.
     pub fn with_tx_sync<R: 'static>(
         &self,
-        f: impl FnOnce(&rusqlite::Transaction<'_>) -> StoreResult<R>,
+        f: impl FnOnce(&crate::sql::Transaction<'_>) -> StoreResult<R>,
     ) -> StoreResult<R> {
         self.sqlite_backend().with_tx_sync(f)
     }

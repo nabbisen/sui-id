@@ -25,7 +25,7 @@ use crate::{
     crypto::MasterKey,
     errors::{StoreError, StoreResult},
 };
-use rusqlite::Connection;
+use crate::sql::Connection;
 use std::{
     any::Any,
     future::Future,
@@ -38,7 +38,7 @@ use std::{
 pub(crate) type ConnFn = Box<dyn FnOnce(&Connection) -> Box<dyn Any + Send> + Send>;
 pub(crate) type TxFn = Box<
     dyn for<'tx> FnOnce(
-            &rusqlite::Transaction<'tx>,
+            &crate::sql::Transaction<'tx>,
         ) -> crate::errors::StoreResult<Box<dyn Any + Send>>
         + Send,
 >;
@@ -146,7 +146,7 @@ impl SqliteBackend {
 
     pub fn with_tx_sync<R: 'static>(
         &self,
-        f: impl FnOnce(&rusqlite::Transaction<'_>) -> StoreResult<R>,
+        f: impl FnOnce(&crate::sql::Transaction<'_>) -> StoreResult<R>,
     ) -> StoreResult<R> {
         #[allow(clippy::expect_used)]
         let mut guard = self.conn.lock().expect("database mutex poisoned");
@@ -206,7 +206,7 @@ impl Backend for SqliteBackend {
                 #[allow(clippy::expect_used)]
                 let mut guard = conn.lock().expect("database mutex poisoned");
                 let tx = guard
-                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .transaction_immediate()
                     .map_err(StoreError::from)?;
                 let result = f(&tx)?; // propagates Err → rollback (tx dropped)
                 tx.commit().map_err(StoreError::from)?;

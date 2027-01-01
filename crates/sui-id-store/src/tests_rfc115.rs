@@ -8,7 +8,7 @@
 //! provisioning`, D11) and 0043 (`credentials.must_change` dropped, D12).
 
 use crate::migrations;
-use rusqlite::Connection;
+use crate::sql::Connection;
 
 fn conn_at(version: i32) -> Connection {
     let mut conn = Connection::open_in_memory().expect("in-memory db");
@@ -55,7 +55,7 @@ fn add_user(conn: &Connection, id: &str) {
         "INSERT INTO users(id, username, is_admin, is_disabled, is_deleted, created_at, \
                                updated_at, user_uuid, failed_login_count) \
              VALUES(?1,?1,0,0,0,datetime('now'),datetime('now'),?2,0)",
-        rusqlite::params![id, uuid::Uuid::new_v4().to_string()],
+        crate::sql::params![id, uuid::Uuid::new_v4().to_string()],
     )
     .expect("user");
 }

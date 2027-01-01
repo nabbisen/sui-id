@@ -579,7 +579,7 @@ async fn k08_succeeds_despite_a_held_finding_r_row_under_an_even_older_key() {
     db.with_conn(move |conn| {
         conn.execute(
             "UPDATE pending_settings_change SET payload_enc = ?1 WHERE id = ?2",
-            rusqlite::params![payload_enc_ancient, pending_id.to_string()],
+            crate::sql::params![payload_enc_ancient, pending_id.to_string()],
         )?;
         Ok(())
     })
@@ -624,7 +624,7 @@ async fn k08_succeeds_despite_a_held_finding_r_row_under_an_even_older_key() {
     db.with_conn(move |conn| {
         conn.execute(
             "UPDATE federation_provider SET client_secret_enc = ?1 WHERE id = ?2",
-            rusqlite::params![fp_secret_enc_ancient, provider_id.to_string()],
+            crate::sql::params![fp_secret_enc_ancient, provider_id.to_string()],
         )?;
         Ok(())
     })
@@ -680,7 +680,7 @@ async fn k08_succeeds_despite_a_held_finding_r_row_under_an_even_older_key() {
     db.with_conn(move |conn| {
         conn.execute(
             "UPDATE federation_login_attempt SET pkce_verifier_sealed = ?1 WHERE id = ?2",
-            rusqlite::params![login_attempt_enc_ancient, login_attempt_id.to_string()],
+            crate::sql::params![login_attempt_enc_ancient, login_attempt_id.to_string()],
         )?;
         Ok(())
     })
@@ -795,7 +795,7 @@ async fn k08_succeeds_despite_a_held_finding_r_row_under_an_even_older_key() {
             .with_conn(move |conn| {
                 conn.query_row(
                     &format!("SELECT COUNT(*) FROM {table} WHERE {id_col} = ?1"),
-                    rusqlite::params![id_val],
+                    crate::sql::params![id_val],
                     |r| r.get(0),
                 )
                 .map_err(Into::into)
@@ -810,7 +810,7 @@ async fn k08_succeeds_despite_a_held_finding_r_row_under_an_even_older_key() {
         .with_conn(move |conn| {
             conn.query_row(
                 "SELECT COUNT(*) FROM federation_webauthn_ceremony WHERE pending_id = ?1",
-                rusqlite::params![mfa_pending_id.to_string()],
+                crate::sql::params![mfa_pending_id.to_string()],
                 |r| r.get(0),
             )
             .map_err(Into::into)
@@ -866,7 +866,7 @@ async fn k08_still_refuses_an_original_column_row_under_an_even_older_key() {
     db.with_conn(move |conn| {
         conn.execute(
             "UPDATE signing_keys SET private_key_enc = ?1 WHERE id = ?2",
-            rusqlite::params![private_key_enc_ancient, signing_key_id.to_string()],
+            crate::sql::params![private_key_enc_ancient, signing_key_id.to_string()],
         )?;
         Ok(())
     })
@@ -946,7 +946,7 @@ async fn k08_refuses_as_not_durable_when_another_connection_holds_the_wal_open()
     // transaction -- not through `Database`, which serializes every
     // access onto one connection and could not hold this open
     // independently of the call under test.
-    let second = rusqlite::Connection::open(&path).expect("second connection");
+    let second = crate::sql::Connection::open(&path).expect("second connection");
     second
         .execute_batch("BEGIN; SELECT * FROM signing_keys;")
         .expect("open a read transaction on the second connection");

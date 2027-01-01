@@ -616,7 +616,7 @@ async fn set_failure_count_and_status(
              SET failure_count = ?1, status = ?2, \
                  continuation_sealed = CASE WHEN ?2 = 'pending' THEN continuation_sealed ELSE NULL END \
              WHERE id = ?3",
-            rusqlite::params![failure_count, status, id_str],
+            crate::sql::params![failure_count, status, id_str],
         )?;
         Ok(())
     })

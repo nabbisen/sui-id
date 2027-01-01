@@ -9,7 +9,7 @@
 use chrono::{DateTime, Utc};
 use sui_id_shared::ids::EmailOutboxId;
 
-use rusqlite::OptionalExtension;
+use crate::sql::OptionalExtension;
 
 use crate::models::{EmailOutboxRow, EmailOutboxState};
 use crate::{Database, StoreResult};
@@ -21,14 +21,14 @@ pub const PAYLOAD_AAD: &[u8] = b"email_outbox.payload";
 
 // ── private mapper ────────────────────────────────────────────────────────────
 
-fn map(row: &rusqlite::Row<'_>) -> rusqlite::Result<EmailOutboxRow> {
+fn map(row: &crate::sql::Row<'_>) -> crate::sql::Result<EmailOutboxRow> {
     let state_str: String = row.get(1)?;
     let state = state_str.parse::<EmailOutboxState>().map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, Box::new(e))
+        crate::sql::Error::FromSqlConversionFailure(1, crate::sql::types::Type::Text, Box::new(e))
     })?;
     Ok(EmailOutboxRow {
         id: row.get::<_, String>(0)?.parse().map_err(|e: uuid::Error| {
-            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(0, crate::sql::types::Type::Text, Box::new(e))
         })?,
         state,
         template: row.get(2)?,
@@ -60,17 +60,17 @@ pub async fn enqueue(db: &Database, row: EmailOutboxRow) -> StoreResult<EmailOut
 
 /// Same as [`enqueue`], for a caller that already holds a transaction (RFC
 /// 094 O01: the sealed `Operational` capability). Takes
-/// `&rusqlite::Connection` so it accepts a bare connection or, via deref, a
+/// `&crate::sql::Connection` so it accepts a bare connection or, via deref, a
 /// `WriteTx`'s transaction. Does not touch the metrics counter — callers
 /// inside a larger transaction increment it themselves if they want it, to
 /// avoid double-counting on rollback/retry.
-pub fn enqueue_within_tx(conn: &rusqlite::Connection, row: &EmailOutboxRow) -> StoreResult<()> {
+pub fn enqueue_within_tx(conn: &crate::sql::Connection, row: &EmailOutboxRow) -> StoreResult<()> {
     conn.execute(
         "INSERT INTO email_outbox \
          (id, state, template, recipient_enc, payload_enc, attempt_count, \
           next_attempt_at, last_error, locale, created_at, updated_at) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-        rusqlite::params![
+        crate::sql::params![
             row.id.to_string(),
             EmailOutboxState::Queued.as_str(),
             row.template,
@@ -109,7 +109,7 @@ pub async fn claim_one_eligible(
         let claimed = if let Some(mut r) = maybe_row {
             tx.execute(
                 "UPDATE email_outbox SET state = 'sending', updated_at = ?1 WHERE id = ?2",
-                rusqlite::params![now, r.id.to_string()],
+                crate::sql::params![now, r.id.to_string()],
             )?;
             // Reflect the new state in the returned row.
             r.state = EmailOutboxState::Sending;
@@ -129,7 +129,7 @@ pub async fn mark_sent(db: &Database, id: EmailOutboxId, now: DateTime<Utc>) -> 
     db.with_conn(move |conn| {
         conn.execute(
             "UPDATE email_outbox SET state = 'sent', updated_at = ?1 WHERE id = ?2",
-            rusqlite::params![now, id.to_string()],
+            crate::sql::params![now, id.to_string()],
         )?;
         Ok(())
     })
@@ -150,7 +150,7 @@ pub async fn record_failure(
              SET state = 'queued', attempt_count = attempt_count + 1, \
                  last_error = ?1, next_attempt_at = ?2, updated_at = ?3 \
              WHERE id = ?4",
-            rusqlite::params![error, next_attempt_at, now, id.to_string()],
+            crate::sql::params![error, next_attempt_at, now, id.to_string()],
         )?;
         Ok(())
     })
@@ -176,7 +176,7 @@ pub async fn mark_permanently_failed(
              SET state = 'failed', attempt_count = attempt_count + 1, \
                  last_error = ?1, updated_at = ?2 \
              WHERE id = ?3",
-            rusqlite::params![error, now, id.to_string()],
+            crate::sql::params![error, now, id.to_string()],
         )?;
         Ok(())
     })
@@ -202,7 +202,7 @@ pub async fn requeue_stuck_sending(
             "UPDATE email_outbox \
              SET state = 'queued', next_attempt_at = ?1, updated_at = ?2 \
              WHERE state = 'sending' AND updated_at < ?3",
-            rusqlite::params![now, now, threshold],
+            crate::sql::params![now, now, threshold],
         )?;
         Ok(n)
     })
@@ -215,14 +215,14 @@ pub async fn requeue_stuck_sending(
 /// (held finding R) so each registered column has one resealer with a
 /// uniform signature, even though both still live in the same table.
 pub fn reseal_all_recipient(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     old_key: &crate::crypto::MasterKey,
     new_key: &crate::crypto::MasterKey,
 ) -> StoreResult<crate::sealed_columns::ResealCounts> {
     let rows: Vec<(String, Vec<u8>)> = {
         let mut stmt = tx.prepare("SELECT id, recipient_enc FROM email_outbox")?;
         stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<rusqlite::Result<_>>()?
+            .collect::<crate::sql::Result<_>>()?
     };
     let mut count = 0u64;
     for (id, rec_enc) in rows {
@@ -230,7 +230,7 @@ pub fn reseal_all_recipient(
         let resealed = crate::crypto::seal(new_key, &plain, RECIPIENT_AAD)?;
         tx.execute(
             "UPDATE email_outbox SET recipient_enc = ?1 WHERE id = ?2",
-            rusqlite::params![resealed, id],
+            crate::sql::params![resealed, id],
         )?;
         count += 1;
     }
@@ -240,14 +240,14 @@ pub fn reseal_all_recipient(
 /// Re-seal `payload_enc` alone, with a new master key. See
 /// [`reseal_all_recipient`].
 pub fn reseal_all_payload(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     old_key: &crate::crypto::MasterKey,
     new_key: &crate::crypto::MasterKey,
 ) -> StoreResult<crate::sealed_columns::ResealCounts> {
     let rows: Vec<(String, Vec<u8>)> = {
         let mut stmt = tx.prepare("SELECT id, payload_enc FROM email_outbox")?;
         stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<rusqlite::Result<_>>()?
+            .collect::<crate::sql::Result<_>>()?
     };
     let mut count = 0u64;
     for (id, pay_enc) in rows {
@@ -255,7 +255,7 @@ pub fn reseal_all_payload(
         let resealed = crate::crypto::seal(new_key, &plain, PAYLOAD_AAD)?;
         tx.execute(
             "UPDATE email_outbox SET payload_enc = ?1 WHERE id = ?2",
-            rusqlite::params![resealed, id],
+            crate::sql::params![resealed, id],
         )?;
         count += 1;
     }
@@ -267,8 +267,8 @@ pub fn reseal_all_payload(
 /// `signing_keys::first_for_key_check`'s doc comment for the shared
 /// rationale.
 pub fn first_for_key_check_recipient(
-    conn: &rusqlite::Connection,
-) -> rusqlite::Result<Option<(Vec<u8>, Vec<u8>)>> {
+    conn: &crate::sql::Connection,
+) -> crate::sql::Result<Option<(Vec<u8>, Vec<u8>)>> {
     conn.query_row("SELECT recipient_enc FROM email_outbox LIMIT 1", [], |r| {
         r.get::<_, Vec<u8>>(0)
     })
@@ -279,8 +279,8 @@ pub fn first_for_key_check_recipient(
 /// Held finding R: the same probe as [`first_for_key_check_recipient`],
 /// for `payload_enc`.
 pub fn first_for_key_check_payload(
-    conn: &rusqlite::Connection,
-) -> rusqlite::Result<Option<(Vec<u8>, Vec<u8>)>> {
+    conn: &crate::sql::Connection,
+) -> crate::sql::Result<Option<(Vec<u8>, Vec<u8>)>> {
     conn.query_row("SELECT payload_enc FROM email_outbox LIMIT 1", [], |r| {
         r.get::<_, Vec<u8>>(0)
     })
@@ -306,7 +306,7 @@ pub async fn count_stuck_pending(
                 "SELECT COUNT(*) FROM email_outbox \
                  WHERE state = 'queued' AND created_at < ?1",
             )?
-            .query_row(rusqlite::params![cutoff], |row| row.get(0))?;
+            .query_row(crate::sql::params![cutoff], |row| row.get(0))?;
         Ok(n as usize)
     })
     .await

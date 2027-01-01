@@ -1,0 +1,4 @@
+cd /tmp/fr4/crates/sui-id-store; B=$(grep -oE '\(/[^)]*\)' $S/p4.out | tail -1 | tr -d '()'); export PROTO_PG=$S/eng
+podman exec suiid-a4-pg psql -U postgres -qAtc "select format('drop schema %I cascade;',nspname) from pg_namespace where nspname ~ '^t[0-9]+_'" | podman exec -i suiid-a4-pg psql -U postgres -q >/dev/null 2>&1
+(timeout 100 nice -n 19 "$B" commands:: --test-threads 8 > $S/g1.out 2>&1) & (timeout 100 nice -n 19 "$B" repos:: --test-threads 6 > $S/g2.out 2>&1) & (timeout 100 nice -n 19 "$B" --skip commands:: --skip repos:: --test-threads 6 > $S/g3.out 2>&1) & wait
+grep -hE '^test result' $S/g?.out; grep -hA2 'panicked at' $S/g?.out | grep -vE '^--|RUST_BACKTRACE|panicked at|^$' | sed -E 's/[0-9a-f-]{20,}/#/g; s/task [0-9]+/task/g; s/parsed_severity: Some\(Error\), //; s/position: .*//' | cut -c1-260 | sort | uniq -c | sort -rn | head -${1:-45}

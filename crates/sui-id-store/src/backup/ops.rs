@@ -145,7 +145,7 @@ pub fn run_backup(
     let staged = StagedFile::new(ENTRY_DB)?;
     create_snapshot_file(staged.path())?;
     {
-        let conn = rusqlite::Connection::open(db_path).map_err(BackupError::OpenSourceDatabase)?;
+        let conn = crate::sql::Connection::open(db_path).map_err(BackupError::OpenSourceDatabase)?;
         let target = staged
             .path()
             .to_str()
@@ -163,9 +163,9 @@ pub fn run_backup(
     // snapshot that is **newer** than this build is recorded truthfully: taking
     // a backup of a database this binary cannot open is the operator's way out.
     let schema_version: i64 = {
-        let conn = rusqlite::Connection::open_with_flags(
+        let conn = crate::sql::Connection::open_with_flags(
             staged.path(),
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            crate::sql::OpenFlags::SQLITE_OPEN_READ_ONLY,
         )
         .map_err(BackupError::ReopenSnapshot)?;
         match crate::migrations::read_stored_version(&conn) {
@@ -594,12 +594,12 @@ fn check_archive_inner(
     })
 }
 
-fn open_staged_readonly(path: &Path) -> Result<rusqlite::Connection> {
-    rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+fn open_staged_readonly(path: &Path) -> Result<crate::sql::Connection> {
+    crate::sql::Connection::open_with_flags(path, crate::sql::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(BackupError::OpenStagedSnapshot)
 }
 
-fn check_schema_version(conn: &rusqlite::Connection) -> Result<()> {
+fn check_schema_version(conn: &crate::sql::Connection) -> Result<()> {
     let stored = match crate::migrations::read_stored_version(conn) {
         Ok(v) if v.number() == 0 => return Err(BackupError::ArchiveDatabaseEmpty),
         Ok(v) => v,
@@ -625,7 +625,7 @@ fn check_schema_version(conn: &rusqlite::Connection) -> Result<()> {
 /// `candidate_source` so a mismatch against an environment key says so,
 /// rather than reading as if the archive's own key were at fault.
 fn check_key_against_sentinel(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     candidate: &MasterKey,
     candidate_source: &'static str,
 ) -> Result<bool> {
@@ -645,7 +645,7 @@ fn check_key_against_sentinel(
     }
 }
 
-fn run_integrity_check(conn: &rusqlite::Connection) -> Result<()> {
+fn run_integrity_check(conn: &crate::sql::Connection) -> Result<()> {
     let result: String = conn
         .query_row("PRAGMA integrity_check", [], |r| r.get(0))
         .map_err(BackupError::RunIntegrityCheck)?;

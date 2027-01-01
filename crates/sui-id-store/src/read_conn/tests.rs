@@ -223,7 +223,7 @@ async fn begin_immediate_and_exclusive_are_refused_by_the_keyword_list() {
 /// Independent of the keyword list above: `sqlite3_stmt_readonly` itself
 /// already returns `false` for `BEGIN IMMEDIATE`/`BEGIN EXCLUSIVE` (checked
 /// directly against the vendored `rusqlite`), confirmed here by bypassing
-/// the keyword match and calling `rusqlite::Connection::prepare` directly —
+/// the keyword match and calling `crate::sql::Connection::prepare` directly —
 /// so even if the keyword list above were ever narrowed to exclude `BEGIN`
 /// outright, these two would still be refused by `NotReadOnly`.
 #[tokio::test]

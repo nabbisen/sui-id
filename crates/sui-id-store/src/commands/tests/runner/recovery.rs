@@ -95,7 +95,7 @@ pub(super) async fn seed_user(db: &Database, f: impl FnOnce(&mut UserRow)) -> Us
     db.with_conn(move |c| {
         c.execute(
             "UPDATE users SET source = ?1 WHERE id = ?2",
-            rusqlite::params![source, id.to_string()],
+            crate::sql::params![source, id.to_string()],
         )?;
         Ok(())
     })
@@ -416,7 +416,7 @@ async fn u37_web_refuses_an_administrator_that_is_live_by_either_signal() {
     db.with_conn(move |c| {
         c.execute(
             "UPDATE users SET last_login_at = ?1 WHERE id = ?2",
-            rusqlite::params![Utc::now(), signed_in.to_string()],
+            crate::sql::params![Utc::now(), signed_in.to_string()],
         )?;
         Ok(())
     })
@@ -614,7 +614,7 @@ async fn u37_the_sixth_web_issuance_in_an_hour_is_refused_per_issuer() {
     db.with_conn(move |c| {
         c.execute(
             "UPDATE sessions SET expires_at = ?1 WHERE id = ?2",
-            rusqlite::params![much_later + TimeDelta::hours(1), session.to_string()],
+            crate::sql::params![much_later + TimeDelta::hours(1), session.to_string()],
         )?;
         repos::sessions::record_step_up_within_tx(c, session, "totp", much_later)
     })
@@ -684,7 +684,7 @@ async fn u37_issuing_revokes_the_targets_outstanding_links_only() {
     db.with_conn(move |c| {
         c.execute(
             "UPDATE password_reset_tokens SET consumed_at = ?1 WHERE id = ?2",
-            rusqlite::params![Utc::now(), used.to_string()],
+            crate::sql::params![Utc::now(), used.to_string()],
         )?;
         Ok(())
     })
@@ -1123,11 +1123,11 @@ async fn revoke_outstanding_spares_the_excepted_used_and_expired_tokens() {
     db.with_conn(move |c| {
         c.execute(
             "UPDATE password_reset_tokens SET consumed_at = ?1 WHERE id = ?2",
-            rusqlite::params![Utc::now(), used.to_string()],
+            crate::sql::params![Utc::now(), used.to_string()],
         )?;
         c.execute(
             "UPDATE password_reset_tokens SET expires_at = ?1 WHERE id = ?2",
-            rusqlite::params![Utc::now() - TimeDelta::minutes(1), expired.to_string()],
+            crate::sql::params![Utc::now() - TimeDelta::minutes(1), expired.to_string()],
         )?;
         Ok(())
     })

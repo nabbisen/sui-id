@@ -8,18 +8,18 @@ use crate::{
     models::{PasswordResetTokenRow, ResetTokenOrigin},
 };
 use chrono::{DateTime, Utc};
-use rusqlite::params;
+use crate::sql::params;
 use sui_id_shared::ids::{PasswordResetTokenId, UserId};
 
-fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<PasswordResetTokenRow> {
+fn map_row(row: &crate::sql::Row<'_>) -> crate::sql::Result<PasswordResetTokenRow> {
     let id_str: String = row.get(0)?;
     let user_id_str: String = row.get(1)?;
     Ok(PasswordResetTokenRow {
         id: id_str.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(0, crate::sql::types::Type::Text, Box::new(e))
         })?,
         user_id: user_id_str.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(1, crate::sql::types::Type::Text, Box::new(e))
         })?,
         token_hash: row.get(2)?,
         issued_at: row.get::<_, DateTime<Utc>>(3)?,
@@ -29,9 +29,9 @@ fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<PasswordResetTokenRow> {
         issued_via: {
             let s: String = row.get(7)?;
             ResetTokenOrigin::parse(&s).ok_or_else(|| {
-                rusqlite::Error::FromSqlConversionFailure(
+                crate::sql::Error::FromSqlConversionFailure(
                     7,
-                    rusqlite::types::Type::Text,
+                    crate::sql::types::Type::Text,
                     "unknown password_reset_tokens.issued_via".into(),
                 )
             })?
@@ -40,9 +40,9 @@ fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<PasswordResetTokenRow> {
             .get::<_, Option<String>>(8)?
             .map(|s| {
                 s.parse().map_err(|e| {
-                    rusqlite::Error::FromSqlConversionFailure(
+                    crate::sql::Error::FromSqlConversionFailure(
                         8,
-                        rusqlite::types::Type::Text,
+                        crate::sql::types::Type::Text,
                         Box::new(e),
                     )
                 })
@@ -62,7 +62,7 @@ pub async fn insert(db: &Database, row: &PasswordResetTokenRow) -> StoreResult<(
 
 /// [`insert`] on a caller-held connection or transaction (RFC 103 U37).
 pub fn insert_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     row: &PasswordResetTokenRow,
 ) -> StoreResult<()> {
     insert_with_within_tx(conn, row, false)
@@ -72,7 +72,7 @@ pub fn insert_within_tx(
 /// Only U37 passes `true`, from the target's state read in its own
 /// transaction.
 pub fn insert_with_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     row: &PasswordResetTokenRow,
     provisioning: bool,
 ) -> StoreResult<()> {
@@ -96,8 +96,8 @@ pub fn insert_with_within_tx(
         ],
     )
     .map_err(|e| match e {
-        rusqlite::Error::SqliteFailure(err, _)
-            if err.code == rusqlite::ErrorCode::ConstraintViolation =>
+        crate::sql::Error::SqliteFailure(err, _)
+            if err.code == crate::sql::ErrorCode::ConstraintViolation =>
         {
             StoreError::Conflict
         }
@@ -121,7 +121,7 @@ pub async fn find_by_hash(
         let res = stmt.query_row([token_hash], map_row);
         match res {
             Ok(row) => Ok(Some(row)),
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(crate::sql::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(e.into()),
         }
     })
@@ -136,7 +136,7 @@ pub async fn find_by_hash(
 /// no caller anywhere, including tests, so it is deleted rather than
 /// kept alongside this one.
 pub fn mark_consumed_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     id: PasswordResetTokenId,
     consumed_at: DateTime<Utc>,
 ) -> StoreResult<()> {
@@ -176,7 +176,7 @@ pub async fn delete_expired(db: &Database, before: DateTime<Utc>) -> StoreResult
 /// transaction. `except` spares one token: U10 keeps the token it is
 /// consuming. Returns how many were revoked.
 pub fn revoke_outstanding_for_user_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     user_id: UserId,
     except: Option<PasswordResetTokenId>,
     now: DateTime<Utc>,
@@ -185,7 +185,7 @@ pub fn revoke_outstanding_for_user_within_tx(
     Ok(conn.execute(
         "UPDATE password_reset_tokens SET revoked_at = ?1 \
          WHERE user_id = ?2 AND consumed_at IS NULL AND revoked_at IS NULL \
-           AND expires_at > ?1 AND (?3 IS NULL OR id != ?3)",
+           AND expires_at > ?1 AND id <> COALESCE(?3, '')",
         params![now, user_id.to_string(), except],
     )?)
 }
@@ -196,7 +196,7 @@ pub fn revoke_outstanding_for_user_within_tx(
 /// ordinary links (`false`, the five an hour) or the provisioning ones
 /// (`true`, their own ceiling). The two never share a count.
 pub fn count_issued_by_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     admin: UserId,
     since: DateTime<Utc>,
     provisioning: bool,
@@ -213,7 +213,7 @@ pub fn count_issued_by_within_tx(
 /// CLI is a separate process, so the count comes from the database.
 /// `provisioning` as in [`count_issued_by_within_tx`].
 pub fn count_issued_via_cli_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     since: DateTime<Utc>,
     provisioning: bool,
 ) -> StoreResult<i64> {
@@ -228,7 +228,7 @@ pub fn count_issued_via_cli_within_tx(
 /// The origin of token `id`, read on the caller's transaction (RFC 103 U10's
 /// `origin`). `NotFound` if there is no such row.
 pub fn origin_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     id: PasswordResetTokenId,
 ) -> StoreResult<ResetTokenOrigin> {
     let via: String = conn
@@ -238,7 +238,7 @@ pub fn origin_within_tx(
             |row| row.get(0),
         )
         .map_err(|e| match e {
-            rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+            crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
             other => StoreError::from(other),
         })?;
     ResetTokenOrigin::parse(&via)

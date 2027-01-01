@@ -48,7 +48,7 @@ async fn a_user(db: &Database, source: crate::models::UserSource) -> UserId {
         db.with_conn(move |c| {
             c.execute(
                 "UPDATE users SET source = ?1 WHERE id = ?2",
-                rusqlite::params![source.as_str(), id.to_string()],
+                crate::sql::params![source.as_str(), id.to_string()],
             )?;
             Ok(())
         })

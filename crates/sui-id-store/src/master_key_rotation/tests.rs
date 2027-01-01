@@ -2,7 +2,7 @@ use super::*;
 use crate::crypto::MasterKey;
 use crate::migrations::{self, MAX_SCHEMA_VERSION};
 use crate::{Database, errors::StoreError};
-use rusqlite::{Connection, OptionalExtension};
+use crate::sql::{Connection, OptionalExtension};
 
 fn fresh_db() -> Database {
     Database::open_in_memory(MasterKey::generate()).expect("db")
@@ -312,7 +312,7 @@ fn migration_0053_refuses_a_populated_table_and_changes_nothing() {
             |r| {
                 r.get::<_, String>(0)?
                     .parse()
-                    .map_err(|_| rusqlite::Error::InvalidQuery)
+                    .map_err(|_| crate::sql::Error::InvalidQuery)
             },
         )
         .expect("stored version before");
@@ -354,7 +354,7 @@ fn migration_0053_refuses_a_populated_table_and_changes_nothing() {
             |r| {
                 r.get::<_, String>(0)?
                     .parse()
-                    .map_err(|_| rusqlite::Error::InvalidQuery)
+                    .map_err(|_| crate::sql::Error::InvalidQuery)
             },
         )
         .expect("stored version after");

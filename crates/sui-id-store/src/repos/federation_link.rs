@@ -8,18 +8,18 @@ use crate::{
     errors::{StoreError, StoreResult},
     models::FederationLinkRow,
 };
-use rusqlite::{OptionalExtension, params};
+use crate::sql::{OptionalExtension, params};
 use sui_id_shared::ids::{FederationProviderId, UserId};
 
-fn map(row: &rusqlite::Row<'_>) -> rusqlite::Result<FederationLinkRow> {
+fn map(row: &crate::sql::Row<'_>) -> crate::sql::Result<FederationLinkRow> {
     let user_id = row.get::<_, String>(0)?.parse::<UserId>().map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+        crate::sql::Error::FromSqlConversionFailure(0, crate::sql::types::Type::Text, Box::new(e))
     })?;
     let provider_id = row
         .get::<_, String>(1)?
         .parse::<FederationProviderId>()
         .map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(1, crate::sql::types::Type::Text, Box::new(e))
         })?;
     Ok(FederationLinkRow {
         user_id,
@@ -63,7 +63,7 @@ pub async fn list_for_user(db: &Database, user_id: UserId) -> StoreResult<Vec<Fe
     db.with_read(move |conn| {
         let mut stmt = conn.prepare(&format!("{SELECT} WHERE user_id = ?1"))?;
         let rows = stmt.query_map([uid], map)?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()
+        rows.collect::<crate::sql::Result<Vec<_>>>()
             .map_err(StoreError::from)
     })
     .await
@@ -109,7 +109,7 @@ pub async fn upsert(db: &Database, row: FederationLinkRow) -> StoreResult<()> {
 /// exact upstream identity, the race F04's recheck is for) — both map to
 /// [`StoreError::Conflict`], since the caller's response to either is the
 /// same: the write it had planned is no longer safe to make.
-pub fn insert_within_tx(conn: &rusqlite::Connection, row: &FederationLinkRow) -> StoreResult<()> {
+pub fn insert_within_tx(conn: &crate::sql::Connection, row: &FederationLinkRow) -> StoreResult<()> {
     conn.execute(
         "INSERT INTO federation_link \
          (user_id, provider_id, upstream_sub, upstream_email, linked_at, last_seen_at) \
@@ -124,8 +124,8 @@ pub fn insert_within_tx(conn: &rusqlite::Connection, row: &FederationLinkRow) ->
         ],
     )
     .map_err(|e| match e {
-        rusqlite::Error::SqliteFailure(err, _)
-            if err.code == rusqlite::ErrorCode::ConstraintViolation =>
+        crate::sql::Error::SqliteFailure(err, _)
+            if err.code == crate::sql::ErrorCode::ConstraintViolation =>
         {
             StoreError::Conflict
         }
@@ -151,7 +151,7 @@ pub fn insert_within_tx(conn: &rusqlite::Connection, row: &FederationLinkRow) ->
 /// of sync with each other — not for the scenario a correctly
 /// FK-enforced delete already prevents entirely.
 pub fn exists_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     user_id: UserId,
     provider_id: FederationProviderId,
 ) -> StoreResult<bool> {
@@ -171,7 +171,7 @@ pub fn exists_within_tx(
 /// event records that count"). Read before the delete that cascades
 /// these rows away, in the same transaction.
 pub fn count_for_provider_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     provider_id: FederationProviderId,
 ) -> StoreResult<i64> {
     conn.query_row(
@@ -205,7 +205,7 @@ pub async fn count_for_provider(
 /// transaction. Returns the number of rows affected; the caller asserts
 /// exactly 1 or treats 0 as `NotFound`.
 pub fn delete_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     user_id: UserId,
     provider_id: FederationProviderId,
 ) -> StoreResult<usize> {
@@ -228,7 +228,7 @@ pub async fn any_link_exists_for_provider(
         let mut stmt = conn.prepare("SELECT 1 FROM federation_link WHERE provider_id = ?1")?;
         match stmt.query_row([&provider_id_str], |_| Ok(())) {
             Ok(()) => Ok(true),
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(false),
+            Err(crate::sql::Error::QueryReturnedNoRows) => Ok(false),
             Err(e) => Err(StoreError::from(e)),
         }
     })
@@ -245,7 +245,7 @@ pub async fn any_link_exists_for_provider(
 /// no new email to observe here, only the fact of this successful
 /// sign-in.
 pub fn touch_last_seen_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     user_id: UserId,
     provider_id: FederationProviderId,
     now: chrono::DateTime<chrono::Utc>,

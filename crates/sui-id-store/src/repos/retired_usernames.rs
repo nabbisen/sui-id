@@ -7,7 +7,7 @@
 
 use crate::errors::StoreResult;
 use chrono::{DateTime, Utc};
-use rusqlite::{OptionalExtension, params};
+use crate::sql::{OptionalExtension, params};
 use sui_id_shared::ids::UserId;
 
 pub struct RetiredUsernameRow {
@@ -16,18 +16,18 @@ pub struct RetiredUsernameRow {
     pub retired_at: DateTime<Utc>,
 }
 
-fn map(row: &rusqlite::Row<'_>) -> rusqlite::Result<RetiredUsernameRow> {
+fn map(row: &crate::sql::Row<'_>) -> crate::sql::Result<RetiredUsernameRow> {
     Ok(RetiredUsernameRow {
         username: row.get(0)?,
         last_holder_id: row.get::<_, String>(1)?.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(1, crate::sql::types::Type::Text, Box::new(e))
         })?,
         retired_at: row.get(2)?,
     })
 }
 
 pub fn find_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     username: &str,
 ) -> StoreResult<Option<RetiredUsernameRow>> {
     Ok(conn
@@ -42,7 +42,7 @@ pub fn find_within_tx(
 
 /// U40's own retirement of the name it renamed away from.
 pub fn insert_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     username: &str,
     last_holder_id: UserId,
     retired_at: DateTime<Utc>,
@@ -56,7 +56,7 @@ pub fn insert_within_tx(
 }
 
 /// U40 taking back one's own retired name, or U41 releasing one.
-pub fn remove_within_tx(conn: &rusqlite::Connection, username: &str) -> StoreResult<()> {
+pub fn remove_within_tx(conn: &crate::sql::Connection, username: &str) -> StoreResult<()> {
     conn.execute(
         "DELETE FROM retired_usernames WHERE username = ?1",
         [username],

@@ -12,24 +12,24 @@ use crate::db::Database;
 use crate::errors::{StoreError, StoreResult};
 use crate::models::RefreshTokenRow;
 use chrono::{DateTime, Utc};
-use rusqlite::params;
+use crate::sql::params;
 use sui_id_shared::{
     FamilyId, RawRefreshToken, RefreshTokenHash, RefreshTokenId,
     ids::{ClientId, UserId},
 };
 
-fn map(row: &rusqlite::Row<'_>) -> rusqlite::Result<RefreshTokenRow> {
+fn map(row: &crate::sql::Row<'_>) -> crate::sql::Result<RefreshTokenRow> {
     let auth_methods_json: String = row.get(8)?;
     let auth_methods = serde_json::from_str(&auth_methods_json).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(8, rusqlite::types::Type::Text, Box::new(e))
+        crate::sql::Error::FromSqlConversionFailure(8, crate::sql::types::Type::Text, Box::new(e))
     })?;
     Ok(RefreshTokenRow {
         id: RefreshTokenId::from_stored(row.get::<_, String>(0)?),
         user_id: row.get::<_, String>(2)?.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(2, crate::sql::types::Type::Text, Box::new(e))
         })?,
         client_id: row.get::<_, String>(3)?.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(3, crate::sql::types::Type::Text, Box::new(e))
         })?,
         scope: row.get(4)?,
         expires_at: row.get::<_, DateTime<Utc>>(5)?,
@@ -119,7 +119,7 @@ pub async fn find_active(db: &Database, token: &RawRefreshToken) -> StoreResult<
             )?;
             match stmt.query_row(params![hash, now], map) {
                 Ok(row) => Ok(Some(row)),
-                Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+                Err(crate::sql::Error::QueryReturnedNoRows) => Ok(None),
                 Err(e) => Err(StoreError::from(e)),
             }
         })
@@ -191,7 +191,7 @@ pub async fn revoke_all_for_user(db: &Database, user_id: UserId) -> StoreResult<
 /// Same as [`revoke_all_for_user`] but runs inside a caller-owned
 /// transaction, so it participates in the caller's atomicity boundary.
 pub fn revoke_all_for_user_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     user_id: UserId,
     now: chrono::DateTime<chrono::Utc>,
 ) -> StoreResult<usize> {
@@ -210,7 +210,7 @@ pub fn revoke_all_for_user_within_tx(
 /// `commands::disable_client`/`commands::delete_client` are the only
 /// sealed callers.
 pub fn revoke_all_for_client_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     client_id: ClientId,
     now: DateTime<Utc>,
 ) -> StoreResult<usize> {
@@ -272,7 +272,7 @@ pub async fn find_any(db: &Database, token: &RawRefreshToken) -> StoreResult<Ref
             )?;
             match stmt.query_row([hash], map) {
                 Ok(row) => Ok(Some(row)),
-                Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+                Err(crate::sql::Error::QueryReturnedNoRows) => Ok(None),
                 Err(e) => Err(StoreError::from(e)),
             }
         })
@@ -392,7 +392,7 @@ pub async fn begin_rotation(
 ///      IS NULL` to revoke all remaining family members, then return
 ///      `ReuseDetected`.
 pub fn begin_rotation_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     token_hash: &RefreshTokenHash,
     expected_client: &sui_id_shared::ids::ClientId,
     now: DateTime<Utc>,
@@ -408,7 +408,7 @@ pub fn begin_rotation_within_tx(
         map,
     ) {
         Ok(r) => Some(r),
-        Err(rusqlite::Error::QueryReturnedNoRows) => None,
+        Err(crate::sql::Error::QueryReturnedNoRows) => None,
         Err(e) => return Err(StoreError::from(e)),
     };
 
@@ -502,7 +502,7 @@ pub fn prepare_refresh_token(
 /// [`prepare_refresh_token`], so this cannot fail for a secret-handling
 /// reason, only a database one.
 pub fn insert_prepared_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     prepared: &PreparedRefreshToken,
 ) -> StoreResult<()> {
     let methods_json = serde_json::to_string(&prepared.row.auth_methods)?;
@@ -532,7 +532,7 @@ pub fn insert_prepared_within_tx(
 /// master-key rotation. Runs inside the caller's transaction —
 /// the function does not commit.
 pub fn reseal_all(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     old_key: &crate::crypto::MasterKey,
     new_key: &crate::crypto::MasterKey,
 ) -> StoreResult<crate::sealed_columns::ResealCounts> {
@@ -551,7 +551,7 @@ pub fn reseal_all(
         let resealed = crate::crypto::seal(new_key, &plain, AAD)?;
         tx.execute(
             "UPDATE refresh_tokens SET token_enc = ?1 WHERE id = ?2",
-            rusqlite::params![resealed, id],
+            crate::sql::params![resealed, id],
         )?;
         count += 1;
     }
@@ -563,9 +563,9 @@ pub fn reseal_all(
 /// `signing_keys::first_for_key_check`'s doc comment for the shared
 /// rationale.
 pub fn first_for_key_check(
-    conn: &rusqlite::Connection,
-) -> rusqlite::Result<Option<(Vec<u8>, Vec<u8>)>> {
-    use rusqlite::OptionalExtension;
+    conn: &crate::sql::Connection,
+) -> crate::sql::Result<Option<(Vec<u8>, Vec<u8>)>> {
+    use crate::sql::OptionalExtension;
     conn.query_row("SELECT token_enc FROM refresh_tokens LIMIT 1", [], |r| {
         r.get::<_, Vec<u8>>(0)
     })
@@ -632,7 +632,7 @@ pub async fn backfill_token_hashes(db: &Database) -> StoreResult<usize> {
             .with_conn(move |conn| {
                 conn.execute(
                 "UPDATE refresh_tokens SET token_hash = ?1 WHERE id = ?2 AND token_hash IS NULL",
-                rusqlite::params![hash, id],
+                crate::sql::params![hash, id],
             )?;
                 Ok(())
             })

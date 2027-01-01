@@ -59,6 +59,7 @@ pub mod read_conn;
 pub mod registry;
 pub mod repos;
 pub mod sealed_columns;
+pub mod sql;
 
 pub use db::Database;
 pub use errors::{StoreError, StoreResult};

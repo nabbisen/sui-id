@@ -17,7 +17,7 @@
 //! command layer.
 
 use crate::migrations;
-use rusqlite::Connection;
+use crate::sql::Connection;
 
 fn conn_at(version: i32) -> Connection {
     let mut conn = Connection::open_in_memory().expect("in-memory db");
@@ -36,7 +36,7 @@ fn seed_user(conn: &Connection, id: &str) {
         "INSERT INTO users(id, username, is_admin, is_disabled, is_deleted, created_at, \
              updated_at, user_uuid, failed_login_count) \
              VALUES(?1,?1,0,0,0,datetime('now'),datetime('now'),?2,0)",
-        rusqlite::params![id, uuid::Uuid::new_v4().to_string()],
+        crate::sql::params![id, uuid::Uuid::new_v4().to_string()],
     )
     .expect("user");
 }
@@ -93,11 +93,11 @@ fn try_insert_row(
     status: &str,
     failure_count: i64,
     created_at: &str,
-) -> rusqlite::Result<usize> {
+) -> crate::sql::Result<usize> {
     let continuation_sealed: Option<&[u8]> = (status == "pending").then_some(b"sealed");
     conn.execute(
         PENDING_INSERT_SQL,
-        rusqlite::params![
+        crate::sql::params![
             id,
             "p1",
             user_id,
@@ -137,7 +137,7 @@ fn two_pending_rows_for_the_same_user_cannot_coexist() {
     let err = try_insert_row(&conn, "m2", "u1", "pending", 0, T0).unwrap_err();
     assert!(matches!(
         err,
-        rusqlite::Error::SqliteFailure(e, _) if e.code == rusqlite::ErrorCode::ConstraintViolation
+        crate::sql::Error::SqliteFailure(e, _) if e.code == crate::sql::ErrorCode::ConstraintViolation
     ));
 }
 
@@ -149,7 +149,7 @@ fn two_exhausted_rows_for_the_same_user_cannot_coexist() {
     let err = try_insert_row(&conn, "m2", "u1", "exhausted", 5, T0).unwrap_err();
     assert!(matches!(
         err,
-        rusqlite::Error::SqliteFailure(e, _) if e.code == rusqlite::ErrorCode::ConstraintViolation
+        crate::sql::Error::SqliteFailure(e, _) if e.code == crate::sql::ErrorCode::ConstraintViolation
     ));
 }
 
@@ -161,7 +161,7 @@ fn a_pending_row_cannot_coexist_with_an_exhausted_row_for_the_same_user() {
     let err = try_insert_row(&conn, "m2", "u1", "pending", 0, T0).unwrap_err();
     assert!(matches!(
         err,
-        rusqlite::Error::SqliteFailure(e, _) if e.code == rusqlite::ErrorCode::ConstraintViolation
+        crate::sql::Error::SqliteFailure(e, _) if e.code == crate::sql::ErrorCode::ConstraintViolation
     ));
 }
 

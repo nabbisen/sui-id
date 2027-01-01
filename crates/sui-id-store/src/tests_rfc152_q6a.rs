@@ -13,7 +13,7 @@ use crate::crypto::MasterKey;
 use crate::db::Database;
 use crate::migrations::{self, MAX_SCHEMA_VERSION};
 use chrono::{Duration, Utc};
-use rusqlite::Connection;
+use crate::sql::Connection;
 use sui_id_shared::ids::UserId;
 
 // ─── § A: the store-level round trip for L03, L04, F04 ──────────────────
@@ -579,7 +579,7 @@ async fn clients_schema_after_0056_matches_before_apart_from_the_check_and_defau
     let violations = stmt
         .query_map([], |r| r.get::<_, String>(0))
         .expect("query foreign_key_check")
-        .collect::<rusqlite::Result<Vec<_>>>()
+        .collect::<crate::sql::Result<Vec<_>>>()
         .expect("collect foreign_key_check");
     assert!(
         violations.is_empty(),
@@ -609,7 +609,7 @@ fn table_info(conn: &Connection, table: &str) -> Vec<ColumnInfo> {
         })
     })
     .expect("query table_info")
-    .collect::<rusqlite::Result<Vec<_>>>()
+    .collect::<crate::sql::Result<Vec<_>>>()
     .expect("collect table_info")
 }
 
@@ -668,7 +668,7 @@ fn trigger_names(conn: &Connection, table: &str) -> Vec<String> {
         .expect("prepare triggers");
     stmt.query_map([table], |r| r.get::<_, String>(0))
         .expect("query triggers")
-        .collect::<rusqlite::Result<Vec<_>>>()
+        .collect::<crate::sql::Result<Vec<_>>>()
         .expect("collect triggers")
 }
 
@@ -678,7 +678,7 @@ fn index_list(conn: &Connection, table: &str) -> Vec<String> {
         .expect("prepare index_list");
     stmt.query_map([], |r| r.get::<_, String>(1))
         .expect("query index_list")
-        .collect::<rusqlite::Result<Vec<_>>>()
+        .collect::<crate::sql::Result<Vec<_>>>()
         .expect("collect index_list")
 }
 

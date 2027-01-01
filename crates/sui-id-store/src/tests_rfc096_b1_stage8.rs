@@ -12,7 +12,7 @@
 //! exercises migration 0046.
 
 use crate::migrations;
-use rusqlite::Connection;
+use crate::sql::Connection;
 
 fn conn_at(version: i32) -> Connection {
     let mut conn = Connection::open_in_memory().expect("in-memory db");
@@ -31,7 +31,7 @@ fn seed_user(conn: &Connection, id: &str) {
         "INSERT INTO users(id, username, is_admin, is_disabled, is_deleted, created_at, \
              updated_at, user_uuid, failed_login_count) \
              VALUES(?1,?1,0,0,0,datetime('now'),datetime('now'),?2,0)",
-        rusqlite::params![id, uuid::Uuid::new_v4().to_string()],
+        crate::sql::params![id, uuid::Uuid::new_v4().to_string()],
     )
     .expect("user");
 }
@@ -94,10 +94,10 @@ fn try_insert_pending(
     status: &str,
     created_at: &str,
     expires_at: &str,
-) -> rusqlite::Result<usize> {
+) -> crate::sql::Result<usize> {
     conn.execute(
         PENDING_INSERT_SQL,
-        rusqlite::params![
+        crate::sql::params![
             id,
             provider_id,
             provider_config_version,
@@ -130,7 +130,7 @@ fn try_insert_pending_valid(
     provider_id: &str,
     status: &str,
     continuation_sealed: Option<&[u8]>,
-) -> rusqlite::Result<usize> {
+) -> crate::sql::Result<usize> {
     try_insert_pending(
         conn,
         id,
@@ -274,7 +274,7 @@ fn a_text_value_cannot_be_stored_where_a_blob_is_expected() {
                  csrf_binding_sha256, primary_method, failure_count, status, created_at, \
                  expires_at) \
              VALUES ('m1','p1',0,0,'u1',?1, NULL, ?2, ?3, 'fed',0,'pending',?4,?5)",
-            rusqlite::params![
+            crate::sql::params![
                 b"sealed".as_slice(),
                 thirty_two_ascii_bytes,
                 hash32(2),
@@ -703,10 +703,10 @@ fn try_insert_ceremony(
     created_at: &str,
     pending_expires_at: &str,
     expires_at: &str,
-) -> rusqlite::Result<usize> {
+) -> crate::sql::Result<usize> {
     conn.execute(
         CEREMONY_INSERT_SQL,
-        rusqlite::params![
+        crate::sql::params![
             id,
             pending_id,
             provider_id,
@@ -1184,7 +1184,7 @@ fn surviving_chain(conn: &Connection) -> Vec<String> {
         .expect("prepare");
     stmt.query_map([], |r| r.get::<_, String>(0))
         .expect("query")
-        .collect::<rusqlite::Result<Vec<_>>>()
+        .collect::<crate::sql::Result<Vec<_>>>()
         .expect("rows")
 }
 

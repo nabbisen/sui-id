@@ -12,20 +12,20 @@ use crate::db::Database;
 use crate::errors::{StoreError, StoreResult};
 use crate::models::LoginPendingMfaRow;
 use chrono::{DateTime, Utc};
-use rusqlite::{OptionalExtension, params};
+use crate::sql::{OptionalExtension, params};
 use sui_id_shared::ids::PendingMfaId;
 
 const SELECT: &str = "SELECT id, user_id, expires_at, created_at FROM login_pending_mfa";
 
-fn map(row: &rusqlite::Row<'_>) -> rusqlite::Result<LoginPendingMfaRow> {
+fn map(row: &crate::sql::Row<'_>) -> crate::sql::Result<LoginPendingMfaRow> {
     let id_str: String = row.get(0)?;
     let user_id_str: String = row.get(1)?;
     Ok(LoginPendingMfaRow {
         id: id_str.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(0, crate::sql::types::Type::Text, Box::new(e))
         })?,
         user_id: user_id_str.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(1, crate::sql::types::Type::Text, Box::new(e))
         })?,
         expires_at: row.get::<_, DateTime<Utc>>(2)?,
         created_at: row.get::<_, DateTime<Utc>>(3)?,
@@ -52,7 +52,7 @@ pub async fn insert(db: &Database, row: &LoginPendingMfaRow) -> StoreResult<()> 
 
 /// [`insert`] on the caller's transaction (RFC 102 L08, the directory
 /// MFA-required sign-in).
-pub fn insert_within_tx(conn: &rusqlite::Connection, row: &LoginPendingMfaRow) -> StoreResult<()> {
+pub fn insert_within_tx(conn: &crate::sql::Connection, row: &LoginPendingMfaRow) -> StoreResult<()> {
     conn.execute(
         "INSERT INTO login_pending_mfa(id, user_id, expires_at, created_at) \
          VALUES(?1, ?2, ?3, ?4)",
@@ -81,7 +81,7 @@ pub async fn get(db: &Database, id: PendingMfaId) -> StoreResult<Option<LoginPen
 /// otherwise nothing is deleted and the result is `NotFound`. Two
 /// completions of one row cannot both succeed.
 pub fn consume_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     id: PendingMfaId,
     user_id: sui_id_shared::ids::UserId,
     now: DateTime<Utc>,
@@ -99,7 +99,7 @@ pub fn consume_within_tx(
 /// RFC 102 L07: delete every pending-MFA row for a user, inside the
 /// caller's transaction. Returns how many were deleted.
 pub fn delete_all_for_user_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     user_id: sui_id_shared::ids::UserId,
 ) -> StoreResult<usize> {
     Ok(conn.execute(

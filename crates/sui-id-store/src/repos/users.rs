@@ -4,10 +4,10 @@ use crate::db::Database;
 use crate::errors::{StoreError, StoreResult};
 use crate::models::UserRow;
 use chrono::{DateTime, Utc};
-use rusqlite::params;
+use crate::sql::params;
 use sui_id_shared::ids::UserId;
 
-fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<UserRow> {
+fn map_row(row: &crate::sql::Row<'_>) -> crate::sql::Result<UserRow> {
     let user_uuid_str: String = row.get(8)?;
     // Migration 0004 added `user_uuid` with `DEFAULT ''` and immediately
     // backfilled all existing rows. In a correctly-migrated database this
@@ -30,12 +30,12 @@ fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<UserRow> {
         uuid::Uuid::nil()
     } else {
         uuid::Uuid::parse_str(&user_uuid_str).map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(8, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(8, crate::sql::types::Type::Text, Box::new(e))
         })?
     };
     Ok(UserRow {
         id: row.get::<_, String>(0)?.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(0, crate::sql::types::Type::Text, Box::new(e))
         })?,
         username: row.get(1)?,
         display_name: row.get(2)?,
@@ -100,7 +100,7 @@ pub enum UsernameState {
 }
 
 /// RFC 150 R2 review, D7: the one thing a transaction's
-/// `&rusqlite::Connection` and an out-of-transaction
+/// `&crate::sql::Connection` and an out-of-transaction
 /// [`crate::read_conn::ReadConn`] both offer that
 /// [`username_state_query`] needs — an optional single-row read — so
 /// that function can run the one decision against either, instead of
@@ -115,17 +115,17 @@ pub enum UsernameState {
 trait OptionalRow {
     fn query_row_opt<T, P, F>(&self, sql: &str, params: P, f: F) -> StoreResult<Option<T>>
     where
-        P: rusqlite::Params,
-        F: FnOnce(&rusqlite::Row<'_>) -> rusqlite::Result<T>;
+        P: crate::sql::Params,
+        F: FnOnce(&crate::sql::Row<'_>) -> crate::sql::Result<T>;
 }
 
-impl OptionalRow for rusqlite::Connection {
+impl OptionalRow for crate::sql::Connection {
     fn query_row_opt<T, P, F>(&self, sql: &str, params: P, f: F) -> StoreResult<Option<T>>
     where
-        P: rusqlite::Params,
-        F: FnOnce(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+        P: crate::sql::Params,
+        F: FnOnce(&crate::sql::Row<'_>) -> crate::sql::Result<T>,
     {
-        use rusqlite::OptionalExtension;
+        use crate::sql::OptionalExtension;
         Ok(self.query_row(sql, params, f).optional()?)
     }
 }
@@ -133,10 +133,10 @@ impl OptionalRow for rusqlite::Connection {
 impl OptionalRow for crate::read_conn::ReadConn<'_> {
     fn query_row_opt<T, P, F>(&self, sql: &str, params: P, f: F) -> StoreResult<Option<T>>
     where
-        P: rusqlite::Params,
-        F: FnOnce(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+        P: crate::sql::Params,
+        F: FnOnce(&crate::sql::Row<'_>) -> crate::sql::Result<T>,
     {
-        use rusqlite::OptionalExtension;
+        use crate::sql::OptionalExtension;
         Ok(self.prepare(sql)?.query_row(params, f).optional()?)
     }
 }
@@ -152,9 +152,9 @@ fn username_state_query<C: OptionalRow>(conn: &C, username: &str) -> StoreResult
         |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
     )? {
         let id: UserId = id.parse().map_err(|e| {
-            StoreError::from(rusqlite::Error::FromSqlConversionFailure(
+            StoreError::from(crate::sql::Error::FromSqlConversionFailure(
                 0,
-                rusqlite::types::Type::Text,
+                crate::sql::types::Type::Text,
                 Box::new(e),
             ))
         })?;
@@ -175,9 +175,9 @@ fn username_state_query<C: OptionalRow>(conn: &C, username: &str) -> StoreResult
         },
     )? {
         let last_holder_id: UserId = last_holder_id.parse().map_err(|e| {
-            StoreError::from(rusqlite::Error::FromSqlConversionFailure(
+            StoreError::from(crate::sql::Error::FromSqlConversionFailure(
                 0,
-                rusqlite::types::Type::Text,
+                crate::sql::types::Type::Text,
                 Box::new(e),
             ))
         })?;
@@ -195,7 +195,7 @@ fn username_state_query<C: OptionalRow>(conn: &C, username: &str) -> StoreResult
 /// `sui-id` crate) call to decide this — never `find_by_username`
 /// alone, which cannot see `retired_usernames` at all.
 pub fn username_state_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     username: &str,
 ) -> StoreResult<UsernameState> {
     username_state_query(conn, username)
@@ -219,11 +219,11 @@ pub async fn create(db: &Database, user: &UserRow) -> StoreResult<()> {
 }
 
 /// Same as [`create`], for a caller that already holds a transaction (RFC
-/// 094 U01: the sealed Class-A capability). Takes `&rusqlite::Connection`
+/// 094 U01: the sealed Class-A capability). Takes `&crate::sql::Connection`
 /// rather than `&Transaction` so it accepts either a bare connection
 /// (`create`'s own use, via deref) or a `WriteTx`'s transaction —
-/// `rusqlite::Transaction` derefs to `Connection`.
-pub fn create_within_tx(conn: &rusqlite::Connection, user: &UserRow) -> StoreResult<()> {
+/// `crate::sql::Transaction` derefs to `Connection`.
+pub fn create_within_tx(conn: &crate::sql::Connection, user: &UserRow) -> StoreResult<()> {
     // RFC 150 §2: a retired name is reserved, not free -- the UNIQUE
     // constraint below only catches a name a live or deleted row still
     // holds, never one that sits in `retired_usernames` instead.
@@ -260,8 +260,8 @@ pub fn create_within_tx(conn: &rusqlite::Connection, user: &UserRow) -> StoreRes
         ],
     )
     .map_err(|e| match e {
-        rusqlite::Error::SqliteFailure(err, _)
-            if err.code == rusqlite::ErrorCode::ConstraintViolation =>
+        crate::sql::Error::SqliteFailure(err, _)
+            if err.code == crate::sql::ErrorCode::ConstraintViolation =>
         {
             StoreError::Conflict
         }
@@ -300,7 +300,7 @@ pub async fn get(db: &Database, id: UserId) -> StoreResult<UserRow> {
         conn.prepare(&format!("{SELECT_USER} WHERE id = ?1"))?
             .query_row([id.to_string()], map_row)
             .map_err(|e| match e {
-                rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+                crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
                 other => StoreError::from(other),
             })
     })
@@ -313,7 +313,7 @@ pub async fn find_by_username(db: &Database, username: &str) -> StoreResult<User
         conn.prepare(&format!("{SELECT_USER} WHERE username = ?1"))?
             .query_row([username], map_row)
             .map_err(|e| match e {
-                rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+                crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
                 other => StoreError::from(other),
             })
     })
@@ -351,7 +351,7 @@ pub async fn find_by_email_normalized(
         let res = stmt.query_row([normalized], map_row);
         match res {
             Ok(row) => Ok(Some(row)),
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(crate::sql::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(e.into()),
         }
     })
@@ -372,7 +372,7 @@ pub async fn find_by_email(db: &Database, email: &str) -> StoreResult<Option<Use
 /// already rests on; this is its boolean, inside-a-transaction sibling,
 /// cheaper than fetching the row this command never needs.
 pub fn email_normalized_in_use_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     normalized: &str,
 ) -> StoreResult<bool> {
     let n: i64 = conn.query_row(
@@ -388,7 +388,7 @@ pub fn email_normalized_in_use_within_tx(
 /// a caller read earlier -- the same "ask the database" authority its
 /// in-use check already follows).
 pub fn source_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     user_id: UserId,
 ) -> StoreResult<crate::models::UserSource> {
     conn.query_row(
@@ -400,7 +400,7 @@ pub fn source_within_tx(
         },
     )
     .map_err(|e| match e {
-        rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+        crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
         other => StoreError::from(other),
     })
 }
@@ -415,7 +415,7 @@ pub async fn find_by_id_opt(db: &Database, id: UserId) -> StoreResult<Option<Use
         let res = stmt.query_row([id.to_string()], map_row);
         match res {
             Ok(row) => Ok(Some(row)),
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(crate::sql::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(e.into()),
         }
     })
@@ -487,7 +487,7 @@ pub async fn set_disabled(db: &Database, id: UserId, disabled: bool) -> StoreRes
 /// Same as [`set_disabled`] but runs inside a caller-owned transaction
 /// (RFC 094 U02/U03: the sealed Class-A capability).
 pub fn set_disabled_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     id: UserId,
     disabled: bool,
 ) -> StoreResult<()> {
@@ -524,7 +524,7 @@ pub async fn soft_delete(db: &Database, id: UserId) -> StoreResult<()> {
 
 /// Same as [`soft_delete`] but runs inside a caller-owned transaction
 /// (RFC 094 U04: the sealed Class-A capability).
-pub fn soft_delete_within_tx(conn: &rusqlite::Connection, id: UserId) -> StoreResult<()> {
+pub fn soft_delete_within_tx(conn: &crate::sql::Connection, id: UserId) -> StoreResult<()> {
     let n = conn.execute(
         "UPDATE users SET is_deleted = 1, is_disabled = 1, updated_at = ?1 WHERE id = ?2",
         params![Utc::now(), id.to_string()],
@@ -554,7 +554,7 @@ pub fn soft_delete_within_tx(conn: &rusqlite::Connection, id: UserId) -> StoreRe
 /// different function sharing the name, `use super::*`-imported by its
 /// own tests) — so it is deleted rather than kept alongside this one.
 pub fn record_login_failure_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     id: UserId,
     lock_until: Option<DateTime<Utc>>,
 ) -> StoreResult<i64> {
@@ -565,7 +565,7 @@ pub fn record_login_failure_within_tx(
             |r| r.get(0),
         )
         .map_err(|e| match e {
-            rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+            crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
             other => StoreError::from(other),
         })?;
     let new_count = count + 1;
@@ -599,7 +599,7 @@ pub async fn clear_lockout(db: &Database, id: UserId) -> StoreResult<()> {
 /// Otherwise clears the failure counter and a stale lock, and sets
 /// `last_login_at`.
 pub fn record_password_login_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     id: UserId,
     now: chrono::DateTime<chrono::Utc>,
 ) -> StoreResult<()> {
@@ -610,7 +610,7 @@ pub fn record_password_login_within_tx(
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .map_err(|e| match e {
-            rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+            crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
             other => StoreError::from(other),
         })?;
     if disabled || deleted || locked_until.is_some_and(|until| until > now) {
@@ -674,7 +674,7 @@ impl PasswordLockoutCleared {
 /// Returns what was found, so U10 can hand its caller a pre-clear snapshot.
 /// `NotFound` if the user does not exist.
 pub fn clear_password_lockout_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     id: UserId,
     now: DateTime<Utc>,
 ) -> StoreResult<PasswordLockoutCleared> {
@@ -685,7 +685,7 @@ pub fn clear_password_lockout_within_tx(
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .map_err(|e| match e {
-            rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+            crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
             other => StoreError::from(other),
         })?;
     let second_factor_may_hold_it = mfa_failures >= crate::commands::MFA_FAILURE_LOCKOUT_THRESHOLD;
@@ -719,7 +719,7 @@ pub fn clear_password_lockout_within_tx(
 /// otherwise `NotFound`), then clears the password counter, a stale lock
 /// and the second-factor failure count, and sets `last_login_at`.
 pub fn record_second_factor_login_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     id: UserId,
     now: chrono::DateTime<chrono::Utc>,
 ) -> StoreResult<()> {
@@ -734,7 +734,7 @@ pub fn record_second_factor_login_within_tx(
 /// RFC 102 L07: add one to the user's consecutive second-factor failure
 /// count and return the new value. `NotFound` if the user does not exist.
 pub fn increment_mfa_failure_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     id: UserId,
 ) -> StoreResult<i64> {
     conn.query_row(
@@ -744,7 +744,7 @@ pub fn increment_mfa_failure_within_tx(
         |r| r.get(0),
     )
     .map_err(|e| match e {
-        rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+        crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
         other => StoreError::from(other),
     })
 }
@@ -781,7 +781,7 @@ pub async fn admin_unlock(db: &Database, id: UserId) -> StoreResult<()> {
 
 /// Same as [`admin_unlock`], for a caller that already holds a
 /// transaction (RFC 094 U08: the sealed Class-A capability).
-pub fn admin_unlock_within_tx(conn: &rusqlite::Connection, id: UserId) -> StoreResult<()> {
+pub fn admin_unlock_within_tx(conn: &crate::sql::Connection, id: UserId) -> StoreResult<()> {
     let n = conn.execute(
         "UPDATE users SET failed_login_count = 0, mfa_failure_count = 0, locked_until = NULL, \
              updated_at = ?1 WHERE id = ?2",
@@ -841,18 +841,18 @@ pub async fn resolve_account_names(
     let id_strings: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
     db.with_read(move |conn| {
         let mut stmt = conn.prepare(&sql)?;
-        let params: Vec<rusqlite::types::Value> = id_strings
+        let params: Vec<crate::sql::types::Value> = id_strings
             .iter()
-            .map(|s| rusqlite::types::Value::Text(s.clone()))
+            .map(|s| crate::sql::types::Value::Text(s.clone()))
             .collect();
         let rows = stmt
-            .query_map(rusqlite::params_from_iter(params.iter()), |row| {
+            .query_map(crate::sql::params_from_iter(params.iter()), |row| {
                 let id_str: String = row.get(0)?;
                 let username: String = row.get(1)?;
                 let is_deleted: i64 = row.get(2)?;
                 Ok((id_str, username, is_deleted != 0))
             })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+            .collect::<crate::sql::Result<Vec<_>>>()?;
         let mut map = std::collections::HashMap::new();
         for (id_str, username, is_deleted) in rows {
             if let Ok(uid) = id_str.parse::<UserId>() {
@@ -944,7 +944,7 @@ pub fn holds_a_factor(totp_enabled: bool, passkey_count: usize) -> bool {
 /// `user_totp`/`user_webauthn_credentials` SQL appears anywhere else
 /// under `crates/*/src/`.
 pub fn holds_second_factor_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     user_id: UserId,
 ) -> StoreResult<bool> {
     let (totp_enabled, passkey_count): (bool, i64) = conn.query_row(
@@ -992,7 +992,7 @@ pub async fn holds_second_factor(db: &Database, user_id: UserId) -> StoreResult<
 /// one caller (`commands::consume_and_reset_password`, U10/D13's own
 /// completion recheck), which is why the federation check lives here
 /// rather than in a sibling function.
-pub fn is_active_local_within_tx(conn: &rusqlite::Connection, id: UserId) -> StoreResult<bool> {
+pub fn is_active_local_within_tx(conn: &crate::sql::Connection, id: UserId) -> StoreResult<bool> {
     let (disabled, deleted, source, has_federation_link): (i64, i64, String, i64) = conn
         .query_row(
             "SELECT is_disabled, is_deleted, source, \
@@ -1002,7 +1002,7 @@ pub fn is_active_local_within_tx(conn: &rusqlite::Connection, id: UserId) -> Sto
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .map_err(|e| match e {
-            rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+            crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
             other => StoreError::from(other),
         })?;
     Ok(disabled == 0
@@ -1016,7 +1016,7 @@ pub fn is_active_local_within_tx(conn: &rusqlite::Connection, id: UserId) -> Sto
 /// federated user, whether F04-provisioned or an existing local account
 /// with a link, is "active" the same way — not disabled, not deleted.
 /// `NotFound` if the user no longer exists at all.
-pub fn is_active_within_tx(conn: &rusqlite::Connection, id: UserId) -> StoreResult<bool> {
+pub fn is_active_within_tx(conn: &crate::sql::Connection, id: UserId) -> StoreResult<bool> {
     let (disabled, deleted): (i64, i64) = conn
         .query_row(
             "SELECT is_disabled, is_deleted FROM users WHERE id = ?1",
@@ -1024,7 +1024,7 @@ pub fn is_active_within_tx(conn: &rusqlite::Connection, id: UserId) -> StoreResu
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .map_err(|e| match e {
-            rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+            crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
             other => StoreError::from(other),
         })?;
     Ok(disabled == 0 && deleted == 0)
@@ -1076,7 +1076,7 @@ pub async fn other_sign_in_methods(
                 (SELECT source FROM users WHERE id = ?1) \
              FROM users WHERE id = ?1",
         )?
-        .query_row(rusqlite::params![uid, except], |row| {
+        .query_row(crate::sql::params![uid, except], |row| {
             let password: i64 = row.get(0)?;
             let passkeys: i64 = row.get(1)?;
             let other_links: i64 = row.get(2)?;
@@ -1089,7 +1089,7 @@ pub async fn other_sign_in_methods(
             })
         })
         .map_err(|e| match e {
-            rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+            crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
             other => StoreError::from(other),
         })
     })
@@ -1108,7 +1108,7 @@ pub async fn other_sign_in_methods(
 /// had no caller anywhere, including tests, so it is deleted rather
 /// than kept alongside this one.
 pub fn set_role_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     user_id: UserId,
     role: crate::models::Role,
 ) -> StoreResult<()> {
@@ -1167,7 +1167,7 @@ pub struct RecoveryTarget {
 /// U37 refuses explicitly rather than reporting as unknown). `NotFound` if
 /// there is no such user.
 pub fn recovery_target_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     user_id: UserId,
 ) -> StoreResult<RecoveryTarget> {
     conn.query_row(
@@ -1208,13 +1208,13 @@ pub fn recovery_target_within_tx(
         },
     )
     .map_err(|e| match e {
-        rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+        crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
         other => StoreError::from(other),
     })
 }
 
 pub fn get_role_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     user_id: UserId,
 ) -> StoreResult<crate::models::Role> {
     conn.query_row(
@@ -1234,7 +1234,7 @@ pub fn get_role_within_tx(
         },
     )
     .map_err(|e| match e {
-        rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+        crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
         other => StoreError::from(other),
     })
 }
@@ -1245,7 +1245,7 @@ pub fn get_role_within_tx(
 /// count is derived from this read), but the shape matches it, so U38's
 /// directory refusal and old-value attribute come from one query.
 pub fn get_display_name_and_source_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     user_id: UserId,
 ) -> StoreResult<(Option<String>, crate::models::UserSource)> {
     conn.query_row(
@@ -1261,7 +1261,7 @@ pub fn get_display_name_and_source_within_tx(
         },
     )
     .map_err(|e| match e {
-        rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+        crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
         other => StoreError::from(other),
     })
 }
@@ -1270,7 +1270,7 @@ pub fn get_display_name_and_source_within_tx(
 /// caller's job (`crate::commands::change_user_display_name`), matching
 /// `CreateUserSpec`'s own contract — this just writes what it is given.
 pub fn set_display_name_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     user_id: UserId,
     display_name: Option<&str>,
 ) -> StoreResult<()> {
@@ -1289,7 +1289,7 @@ pub fn set_display_name_within_tx(
 /// same transaction the change runs in, so old/new are attributed from
 /// one consistent snapshot.
 pub fn get_preferred_lang_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     user_id: UserId,
 ) -> StoreResult<Option<String>> {
     conn.query_row(
@@ -1298,14 +1298,14 @@ pub fn get_preferred_lang_within_tx(
         |row| row.get(0),
     )
     .map_err(|e| match e {
-        rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+        crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
         other => StoreError::from(other),
     })
 }
 
 /// RFC 150 U39, the sealed-transaction form of [`set_preferred_lang`].
 pub fn set_preferred_lang_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     user_id: UserId,
     lang: Option<&str>,
 ) -> StoreResult<()> {
@@ -1325,7 +1325,7 @@ pub fn set_preferred_lang_within_tx(
 /// [`get_display_name_and_source_within_tx`], for the same reason (the
 /// directory refusal and the old-value attribute come from one query).
 pub fn get_username_and_source_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     user_id: UserId,
 ) -> StoreResult<(String, crate::models::UserSource)> {
     conn.query_row(
@@ -1341,7 +1341,7 @@ pub fn get_username_and_source_within_tx(
         },
     )
     .map_err(|e| match e {
-        rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+        crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
         other => StoreError::from(other),
     })
 }
@@ -1350,7 +1350,7 @@ pub fn get_username_and_source_within_tx(
 /// by the caller (`crate::commands::change_username`); this just writes
 /// what it is given.
 pub fn set_username_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     user_id: UserId,
     new_username: &str,
 ) -> StoreResult<()> {
@@ -1382,7 +1382,7 @@ pub fn set_username_within_tx(
 /// outside this transaction (mirroring `email_verification_tokens::
 /// revoke`'s relationship to `U42`/`U43`).
 pub fn set_email_change_confirmed_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     user_id: UserId,
     new_address: &str,
     new_address_normalized: &str,
@@ -1400,8 +1400,8 @@ pub fn set_email_change_confirmed_within_tx(
             ],
         )
         .map_err(|e| match e {
-            rusqlite::Error::SqliteFailure(err, _)
-                if err.code == rusqlite::ErrorCode::ConstraintViolation =>
+            crate::sql::Error::SqliteFailure(err, _)
+                if err.code == crate::sql::ErrorCode::ConstraintViolation =>
             {
                 StoreError::Conflict
             }
@@ -1423,7 +1423,7 @@ pub fn set_email_change_confirmed_within_tx(
 /// the two columns agree by construction instead of by two callers
 /// staying in sync.
 pub fn set_email_verified_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     user_id: UserId,
     verified_at: chrono::DateTime<chrono::Utc>,
 ) -> StoreResult<()> {
@@ -1445,7 +1445,7 @@ pub fn set_email_verified_within_tx(
 /// a real request and never needs releasing itself. Only ever applied
 /// to a row `username_state_within_tx` already found deleted.
 pub fn release_deleted_users_name_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     user_id: UserId,
 ) -> StoreResult<()> {
     let rows = conn.execute(
@@ -1485,7 +1485,7 @@ pub async fn another_admin_can_sign_in(db: &Database, excluding: UserId) -> Stor
 /// pre-transaction snapshot — see [`get_role_within_tx`]'s doc
 /// comment).
 pub fn another_admin_can_sign_in_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     excluding: UserId,
 ) -> StoreResult<bool> {
     let exists: bool = conn.query_row(
@@ -1514,9 +1514,9 @@ pub async fn find_by_external_stable_id(
         conn.prepare(&format!(
             "{SELECT_USER} WHERE source = ?1 AND external_stable_id = ?2"
         ))?
-        .query_row(rusqlite::params![source_str, eid], map_row)
+        .query_row(crate::sql::params![source_str, eid], map_row)
         .map_err(|e| match e {
-            rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+            crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
             other => StoreError::from(other),
         })
     })
@@ -1558,7 +1558,7 @@ pub async fn upsert_ldap_shadow(
 /// sign-in's actor). An existing shadow row with another id is `NotFound`,
 /// and a new row is created with exactly that id.
 pub fn upsert_ldap_shadow_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     data: &LdapShadowData,
     id: UserId,
     now: chrono::DateTime<chrono::Utc>,
@@ -1570,18 +1570,18 @@ pub fn upsert_ldap_shadow_within_tx(
 /// upsert, whose callers (the directory MFA branch, federation
 /// provisioning) do not resolve an id first.
 fn upsert_shadow(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     data: &LdapShadowData,
     expected_id: Option<UserId>,
     now: chrono::DateTime<chrono::Utc>,
 ) -> StoreResult<UserId> {
-    use rusqlite::OptionalExtension;
+    use crate::sql::OptionalExtension;
     let source_str = crate::models::UserSource::Ldap.as_str();
     let existing: Option<(String, Option<String>, Option<String>)> = conn
         .query_row(
             "SELECT id, display_name, email FROM users \
              WHERE source = ?1 AND external_stable_id = ?2",
-            rusqlite::params![source_str, data.external_stable_id],
+            crate::sql::params![source_str, data.external_stable_id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?;
@@ -1599,7 +1599,7 @@ fn upsert_shadow(
                 conn.execute(
                     "UPDATE users SET display_name = ?1, email = ?2, \
                      email_normalized = ?3, updated_at = ?4 WHERE id = ?5",
-                    rusqlite::params![data.display_name, data.email, email_norm, now, id_str],
+                    crate::sql::params![data.display_name, data.email, email_norm, now, id_str],
                 )?;
             }
             Ok(id)
@@ -1628,7 +1628,7 @@ fn upsert_shadow(
                   user_uuid, failed_login_count, email, email_normalized, \
                   source, external_stable_id, created_at, updated_at) \
                  VALUES (?1, ?2, ?3, 0, 'user', 0, 0, ?4, 0, ?5, ?6, ?7, ?8, ?9, ?10)",
-                rusqlite::params![
+                crate::sql::params![
                     new_id.to_string(),
                     data.username,
                     data.display_name,
@@ -1650,14 +1650,14 @@ fn upsert_shadow(
 /// transaction. Re-reads the user as active (not disabled, not deleted;
 /// otherwise `NotFound`, nothing written) and sets `last_login_at`.
 pub fn record_federated_login_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     id: UserId,
     now: chrono::DateTime<chrono::Utc>,
 ) -> StoreResult<()> {
     let n = conn.execute(
         "UPDATE users SET last_login_at = ?1 \
          WHERE id = ?2 AND is_disabled = 0 AND is_deleted = 0",
-        rusqlite::params![now, id.to_string()],
+        crate::sql::params![now, id.to_string()],
     )?;
     if n == 0 {
         return Err(StoreError::NotFound);

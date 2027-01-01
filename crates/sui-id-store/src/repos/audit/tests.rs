@@ -701,7 +701,7 @@ async fn append_within_tx_still_chains_from_empty_prev_hash_on_a_truly_empty_tab
 }
 
 /// Fault table item 4: the fix's own error message names the record it
-/// could not read -- not a generic `rusqlite::Error` display, so an
+/// could not read -- not a generic `crate::sql::Error` display, so an
 /// operator reading the log can tell this failure apart from any other
 /// database error without decoding it.
 #[tokio::test]
@@ -905,11 +905,11 @@ async fn two_connections_on_one_file_cannot_fork_the_chain() {
     // both raced connections below are on equal footing.
     drop(Database::open(&path, MasterKey::from_bytes(key_bytes)).expect("create the file"));
 
-    let conn_a = rusqlite::Connection::open(&path).expect("open A");
+    let conn_a = crate::sql::Connection::open(&path).expect("open A");
     conn_a
         .pragma_update(None, "journal_mode", "WAL")
         .expect("wal A");
-    let conn_b = rusqlite::Connection::open(&path).expect("open B");
+    let conn_b = crate::sql::Connection::open(&path).expect("open B");
     conn_b
         .pragma_update(None, "journal_mode", "WAL")
         .expect("wal B");

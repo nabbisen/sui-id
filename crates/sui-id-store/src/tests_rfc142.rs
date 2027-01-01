@@ -879,7 +879,7 @@ fn analyze_migration_ignores_create_index_and_updates() {
 // relying on a default that stops existing partway through the chain
 // the fixture is about to replay.
 
-use rusqlite::Connection;
+use crate::sql::Connection;
 
 fn uuid36() -> String {
     uuid::Uuid::new_v4().to_string()

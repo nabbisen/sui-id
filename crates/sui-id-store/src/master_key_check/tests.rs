@@ -194,7 +194,7 @@ async fn inspect_sees_a_sealed_row_with_no_sentinel_as_the_upgrade_case() {
             conn.execute(
                 "INSERT INTO signing_keys (id, algorithm, private_key_enc, public_key, created_at) \
                  VALUES ('k1', 'Ed25519', ?1, X'00', '2026-01-01T00:00:00Z')",
-                rusqlite::params![sealed],
+                crate::sql::params![sealed],
             )?;
             Ok(())
         }
@@ -226,7 +226,7 @@ async fn first_sealed_row_stops_at_the_first_table_in_its_fixed_order() {
                   next_attempt_at, created_at, updated_at) \
                  VALUES ('e1', 'queued', 'test', ?1, ?2, 0, \
                   '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-                rusqlite::params![rec, pay],
+                crate::sql::params![rec, pay],
             )?;
             Ok(())
         }

@@ -13,6 +13,7 @@ categories.workspace    = true
 keywords.workspace      = true
 
 [features]
+proto-pg = ["dep:postgres", "dep:bytes"]
 ldap = ["dep:ldap3"]
 # RFC 142 stage 5: lets `sui-id`'s own `tests/e2e/*.rs` build a database at a
 # known intermediate schema version through the real binary, the same way
@@ -22,6 +23,8 @@ ldap = ["dep:ldap3"]
 test-support = []
 
 [dependencies]
+postgres = { version = "=0.19.14", optional = true }
+bytes = { version = "1", optional = true }
 sui-id-shared               = { workspace = true }
 
 argon2                      = { workspace = true }

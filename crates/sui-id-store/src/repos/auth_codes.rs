@@ -9,21 +9,21 @@ use crate::db::Database;
 use crate::errors::{StoreError, StoreResult};
 use crate::models::AuthorizationCodeRow;
 use chrono::{DateTime, Utc};
-use rusqlite::params;
+use crate::sql::params;
 use sui_id_shared::{CodeHash, ids::UserId};
 
-fn map(row: &rusqlite::Row<'_>) -> rusqlite::Result<AuthorizationCodeRow> {
+fn map(row: &crate::sql::Row<'_>) -> crate::sql::Result<AuthorizationCodeRow> {
     let auth_methods_json: String = row.get(11)?;
     let auth_methods = serde_json::from_str(&auth_methods_json).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(11, rusqlite::types::Type::Text, Box::new(e))
+        crate::sql::Error::FromSqlConversionFailure(11, crate::sql::types::Type::Text, Box::new(e))
     })?;
     Ok(AuthorizationCodeRow {
         code_hash: CodeHash::from_stored(row.get(0)?),
         client_id: row.get::<_, String>(1)?.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(1, crate::sql::types::Type::Text, Box::new(e))
         })?,
         user_id: row.get::<_, String>(2)?.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(2, crate::sql::types::Type::Text, Box::new(e))
         })?,
         redirect_uri: row.get(3)?,
         scope: row.get(4)?,
@@ -128,7 +128,7 @@ pub async fn invalidate_all_for_user(db: &Database, user_id: UserId) -> StoreRes
 /// Same as [`invalidate_all_for_user`] but runs inside a caller-owned
 /// transaction, so it participates in the caller's atomicity boundary.
 pub fn invalidate_all_for_user_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     user_id: UserId,
 ) -> StoreResult<usize> {
     let n = tx.execute(

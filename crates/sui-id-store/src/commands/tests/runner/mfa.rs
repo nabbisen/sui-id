@@ -279,7 +279,7 @@ async fn u12_refuses_a_stale_session_and_makes_no_change() {
     db.with_conn(move |c| {
         c.execute(
             "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
-            rusqlite::params![
+            crate::sql::params![
                 Utc::now() - TimeDelta::seconds(STEP_UP_FRESHNESS_SECS + 60),
                 session.to_string(),
             ],
@@ -333,7 +333,7 @@ async fn user_with_confirmed_totp_and_session(
     db.with_conn(move |c| {
         c.execute(
             "UPDATE sessions SET last_step_up_at = ?1, last_step_up_method = 'totp' WHERE id = ?2",
-            rusqlite::params![Utc::now(), session.to_string()],
+            crate::sql::params![Utc::now(), session.to_string()],
         )?;
         Ok(())
     })
@@ -403,7 +403,7 @@ async fn u14_refuses_a_stale_session_and_makes_no_change() {
     db.with_conn(move |c| {
         c.execute(
             "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
-            rusqlite::params![
+            crate::sql::params![
                 Utc::now() - TimeDelta::seconds(STEP_UP_FRESHNESS_SECS + 60),
                 session.to_string(),
             ],
@@ -482,7 +482,7 @@ async fn u15_refuses_a_stale_session_and_registers_no_passkey() {
     db.with_conn(move |c| {
         c.execute(
             "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
-            rusqlite::params![
+            crate::sql::params![
                 Utc::now() - TimeDelta::seconds(STEP_UP_FRESHNESS_SECS + 60),
                 session.to_string(),
             ],
@@ -593,7 +593,7 @@ async fn u13_refuses_a_stale_session_and_makes_no_change() {
     db.with_conn(move |c| {
         c.execute(
             "UPDATE sessions SET last_step_up_at = ?1 WHERE id = ?2",
-            rusqlite::params![
+            crate::sql::params![
                 Utc::now() - TimeDelta::seconds(STEP_UP_FRESHNESS_SECS + 60),
                 session.to_string(),
             ],
@@ -645,7 +645,7 @@ async fn u16_injected_failure_before_append_leaves_the_passkey_in_place() {
     db.with_conn(move |c| {
         c.execute(
             "UPDATE sessions SET last_step_up_method = 'webauthn' WHERE id = ?1",
-            rusqlite::params![session.to_string()],
+            crate::sql::params![session.to_string()],
         )?;
         Ok(())
     })
@@ -745,7 +745,7 @@ async fn u16_refuses_a_stale_session_and_makes_no_change() {
     db.with_conn(move |c| {
         c.execute(
             "UPDATE sessions SET last_step_up_at = ?1, last_step_up_method = 'webauthn' WHERE id = ?2",
-            rusqlite::params![
+            crate::sql::params![
                 Utc::now() - TimeDelta::seconds(STEP_UP_FRESHNESS_SECS + 60),
                 session.to_string(),
             ],

@@ -4,20 +4,20 @@ use crate::db::Database;
 use crate::errors::{StoreError, StoreResult};
 use crate::models::{SessionRow, SignInTimeSource};
 use chrono::{DateTime, Utc};
-use rusqlite::params;
+use crate::sql::params;
 use sui_id_shared::ids::{SessionId, UserId};
 
-fn map(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRow> {
+fn map(row: &crate::sql::Row<'_>) -> crate::sql::Result<SessionRow> {
     let auth_methods_json: String = row.get(5)?;
     let auth_methods = serde_json::from_str(&auth_methods_json).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(e))
+        crate::sql::Error::FromSqlConversionFailure(5, crate::sql::types::Type::Text, Box::new(e))
     })?;
     Ok(SessionRow {
         id: row.get::<_, String>(0)?.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(0, crate::sql::types::Type::Text, Box::new(e))
         })?,
         user_id: row.get::<_, String>(1)?.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(1, crate::sql::types::Type::Text, Box::new(e))
         })?,
         expires_at: row.get::<_, DateTime<Utc>>(2)?,
         created_at: row.get::<_, DateTime<Utc>>(3)?,
@@ -27,26 +27,26 @@ fn map(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRow> {
         last_step_up_method: row.get::<_, Option<String>>(10)?,
         last_used_at: row.get::<_, Option<DateTime<Utc>>>(7)?,
         authenticated_at: row.get::<_, Option<DateTime<Utc>>>(8)?.ok_or_else(|| {
-            rusqlite::Error::FromSqlConversionFailure(
+            crate::sql::Error::FromSqlConversionFailure(
                 8,
-                rusqlite::types::Type::Text,
+                crate::sql::types::Type::Text,
                 "sessions.authenticated_at is missing".into(),
             )
         })?,
         authenticated_by: row
             .get::<_, Option<String>>(9)?
             .ok_or_else(|| {
-                rusqlite::Error::FromSqlConversionFailure(
+                crate::sql::Error::FromSqlConversionFailure(
                     9,
-                    rusqlite::types::Type::Text,
+                    crate::sql::types::Type::Text,
                     "sessions.authenticated_by is missing".into(),
                 )
             })
             .and_then(|s| {
                 s.parse::<SignInTimeSource>().map_err(|e| {
-                    rusqlite::Error::FromSqlConversionFailure(
+                    crate::sql::Error::FromSqlConversionFailure(
                         9,
-                        rusqlite::types::Type::Text,
+                        crate::sql::types::Type::Text,
                         Box::new(e),
                     )
                 })
@@ -69,7 +69,7 @@ pub(crate) async fn insert(db: &Database, s: &SessionRow) -> StoreResult<()> {
 
 /// Same as [`insert`], for a sign-in command that already holds its Class-A
 /// transaction. Crate-private for the same reason (RFC 102 A4).
-pub(crate) fn insert_within_tx(conn: &rusqlite::Connection, s: &SessionRow) -> StoreResult<()> {
+pub(crate) fn insert_within_tx(conn: &crate::sql::Connection, s: &SessionRow) -> StoreResult<()> {
     // RFC 152 D2: `auth_time` may be older than the truth, never newer. A
     // sign-in cannot have happened after the session it created, so a row
     // whose `authenticated_at` is later than its own `created_at` is a
@@ -109,7 +109,7 @@ pub async fn get(db: &Database, id: SessionId) -> StoreResult<SessionRow> {
         conn.prepare(&format!("SELECT {SELECT_COLS} FROM sessions WHERE id = ?1"))?
             .query_row([id.to_string()], map)
             .map_err(|e| match e {
-                rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+                crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
                 other => StoreError::from(other),
             })
     })
@@ -133,7 +133,7 @@ pub async fn get_with_user_active(db: &Database, id: SessionId) -> StoreResult<(
             Ok((map(row)?, row.get::<_, bool>(11)?))
         })
         .map_err(|e| match e {
-            rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+            crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
             other => StoreError::from(other),
         })
     })
@@ -173,7 +173,7 @@ pub async fn revoke_all_for_user(db: &Database, user_id: UserId) -> StoreResult<
 /// Same as [`revoke_all_for_user`] but runs inside a caller-owned
 /// transaction, so it participates in the caller's atomicity boundary.
 pub fn revoke_all_for_user_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     user_id: UserId,
     now: chrono::DateTime<chrono::Utc>,
 ) -> StoreResult<usize> {
@@ -187,7 +187,7 @@ pub fn revoke_all_for_user_within_tx(
 /// Revoke one session inside a caller-owned transaction. Returns the
 /// number of rows changed: 0 when the session is already revoked.
 pub fn revoke_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     id: SessionId,
     now: chrono::DateTime<chrono::Utc>,
 ) -> StoreResult<usize> {
@@ -202,7 +202,7 @@ pub fn revoke_within_tx(
 /// the new value (RFC 102 L06). The session must exist, belong to
 /// `user_id` and be unrevoked; otherwise `NotFound`.
 pub fn increment_step_up_failure_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     id: SessionId,
     user_id: UserId,
 ) -> StoreResult<i64> {
@@ -274,7 +274,7 @@ pub async fn revoke_all_for_user_except(
 /// Same as [`revoke_all_for_user_except`] but runs inside a caller-owned
 /// transaction, so it participates in the caller's atomicity boundary.
 pub fn revoke_all_for_user_except_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     user_id: UserId,
     keep: SessionId,
     now: chrono::DateTime<chrono::Utc>,
@@ -299,7 +299,7 @@ pub fn revoke_all_for_user_except_within_tx(
 /// RFC 102 L02: record which factor made a new session fresh, inside the
 /// caller's transaction.
 pub(crate) fn set_step_up_method_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     id: SessionId,
     method: &str,
 ) -> StoreResult<()> {
@@ -314,7 +314,7 @@ pub(crate) fn set_step_up_method_within_tx(
 /// transaction. It must exist, belong to `user_id`, be unrevoked and
 /// unexpired at `now`, and its user must be active; otherwise `NotFound`.
 pub fn require_live_session_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     id: SessionId,
     user_id: UserId,
     now: DateTime<Utc>,
@@ -329,7 +329,7 @@ pub fn require_live_session_within_tx(
         )
         .map(Some)
         .or_else(|e| match e {
-            rusqlite::Error::QueryReturnedNoRows => Ok(None),
+            crate::sql::Error::QueryReturnedNoRows => Ok(None),
             other => Err(other),
         })?
         .unwrap_or(false);
@@ -346,7 +346,7 @@ pub fn require_live_session_within_tx(
 /// code or a passkey) is itself a fresh sign-in, so `auth_time` moves
 /// with it.
 pub(crate) fn record_step_up_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     id: SessionId,
     method: &str,
     at: DateTime<Utc>,
@@ -408,7 +408,7 @@ pub async fn count_active_for_user(
 /// Same as [`count_active_for_user`], on a caller-held connection or
 /// transaction (RFC 102 L01's in-transaction eviction).
 pub fn count_active_for_user_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     user_id: UserId,
     now: DateTime<Utc>,
 ) -> StoreResult<i64> {
@@ -453,7 +453,7 @@ pub async fn oldest_active_for_user(
 /// Same as [`oldest_active_for_user`], on a caller-held connection or
 /// transaction (RFC 102 L01's in-transaction eviction).
 pub fn oldest_active_for_user_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     user_id: UserId,
     now: DateTime<Utc>,
     limit: i64,

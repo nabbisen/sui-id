@@ -2,7 +2,7 @@
 //! RFC 152 D2 (Q6b): migration `0057`'s backfill, test 11.
 
 use crate::migrations;
-use rusqlite::Connection;
+use crate::sql::Connection;
 
 fn open_raw_at(path: &std::path::Path, version: i32) -> Connection {
     let mut conn = Connection::open(path).expect("open file-backed db");

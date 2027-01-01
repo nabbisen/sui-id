@@ -11,7 +11,7 @@
 
 use crate::{Database, StoreResult, errors::StoreError};
 use chrono::{DateTime, Utc};
-use rusqlite::params;
+use crate::sql::params;
 use sui_id_shared::ids::RegistrationTokenId;
 
 #[derive(Debug, Clone)]
@@ -29,10 +29,10 @@ pub struct RegistrationTokenRow {
     pub updated_at: DateTime<Utc>,
 }
 
-fn map(row: &rusqlite::Row<'_>) -> rusqlite::Result<RegistrationTokenRow> {
+fn map(row: &crate::sql::Row<'_>) -> crate::sql::Result<RegistrationTokenRow> {
     Ok(RegistrationTokenRow {
         id: row.get::<_, String>(0)?.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(0, crate::sql::types::Type::Text, Box::new(e))
         })?,
         token_hash: row.get(1)?,
         max_uses: row.get(2)?,
@@ -61,7 +61,7 @@ pub async fn create(db: &Database, row: &RegistrationTokenRow) -> StoreResult<()
 /// transaction. `commands::issue_registration_token` (C14) is the only
 /// sealed caller.
 pub fn create_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     row: &RegistrationTokenRow,
 ) -> StoreResult<()> {
     conn.execute(
@@ -89,7 +89,7 @@ pub async fn list(db: &Database) -> StoreResult<Vec<RegistrationTokenRow>> {
     db.with_read(|conn| {
         let mut stmt = conn.prepare(&format!("{SELECT} ORDER BY created_at DESC"))?;
         let rows = stmt.query_map([], map)?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()
+        rows.collect::<crate::sql::Result<Vec<_>>>()
             .map_err(StoreError::from)
     })
     .await
@@ -102,7 +102,7 @@ pub async fn get(db: &Database, id: RegistrationTokenId) -> StoreResult<Registra
         conn.prepare(&format!("{SELECT} WHERE id = ?1"))?
             .query_row([&id_str], map)
             .map_err(|e| match e {
-                rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+                crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
                 other => StoreError::from(other),
             })
     })
@@ -171,11 +171,11 @@ pub async fn consume(db: &Database, token_hash: &str, now: DateTime<Utc>) -> Sto
 }
 
 /// Same as [`consume`], for a caller that already holds a transaction (RFC
-/// 094 C15: the sealed Class-A capability). Takes `&rusqlite::Connection`
+/// 094 C15: the sealed Class-A capability). Takes `&crate::sql::Connection`
 /// rather than `&Transaction` so it accepts either a bare connection
 /// (`consume`'s own use, via deref) or a `WriteTx`'s transaction.
 pub fn consume_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     token_hash: &str,
     now: DateTime<Utc>,
 ) -> StoreResult<bool> {
@@ -220,7 +220,7 @@ pub async fn revoke(db: &Database, id: RegistrationTokenId, now: DateTime<Utc>) 
 /// transaction. `commands::revoke_registration_token` (C22) is the only
 /// sealed caller.
 pub fn revoke_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     id: RegistrationTokenId,
     now: DateTime<Utc>,
 ) -> StoreResult<()> {

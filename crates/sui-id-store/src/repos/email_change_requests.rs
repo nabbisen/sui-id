@@ -10,19 +10,19 @@
 
 use crate::{Database, StoreError, StoreResult, models::EmailChangeRequestRow};
 use chrono::{DateTime, Utc};
-use rusqlite::params;
+use crate::sql::params;
 use sui_id_shared::ids::{EmailChangeRequestId, UserId};
 
-fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<EmailChangeRequestRow> {
+fn map_row(row: &crate::sql::Row<'_>) -> crate::sql::Result<EmailChangeRequestRow> {
     let id_str: String = row.get(0)?;
     let user_id_str: String = row.get(1)?;
     let initiated_by_str: Option<String> = row.get(6)?;
     Ok(EmailChangeRequestRow {
         id: id_str.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(0, crate::sql::types::Type::Text, Box::new(e))
         })?,
         user_id: user_id_str.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(1, crate::sql::types::Type::Text, Box::new(e))
         })?,
         new_address: row.get(2)?,
         new_address_normalized: row.get(3)?,
@@ -31,9 +31,9 @@ fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<EmailChangeRequestRow> {
         initiated_by: initiated_by_str
             .map(|s| {
                 s.parse().map_err(|e| {
-                    rusqlite::Error::FromSqlConversionFailure(
+                    crate::sql::Error::FromSqlConversionFailure(
                         6,
-                        rusqlite::types::Type::Text,
+                        crate::sql::types::Type::Text,
                         Box::new(e),
                     )
                 })
@@ -57,7 +57,7 @@ pub async fn insert(db: &Database, row: &EmailChangeRequestRow) -> StoreResult<(
 }
 
 pub fn insert_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     row: &EmailChangeRequestRow,
 ) -> StoreResult<()> {
     conn.execute(
@@ -82,8 +82,8 @@ pub fn insert_within_tx(
         ],
     )
     .map_err(|e| match e {
-        rusqlite::Error::SqliteFailure(err, _)
-            if err.code == rusqlite::ErrorCode::ConstraintViolation =>
+        crate::sql::Error::SqliteFailure(err, _)
+            if err.code == crate::sql::ErrorCode::ConstraintViolation =>
         {
             StoreError::Conflict
         }
@@ -110,7 +110,7 @@ pub async fn find_by_hash(
         let res = stmt.query_row([token_hash], map_row);
         match res {
             Ok(row) => Ok(Some(row)),
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(crate::sql::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(e.into()),
         }
     })
@@ -135,7 +135,7 @@ pub async fn find_live_for_user(
         let res = stmt.query_row(params![user_id.to_string(), now], map_row);
         match res {
             Ok(row) => Ok(Some(row)),
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(crate::sql::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(e.into()),
         }
     })
@@ -147,7 +147,7 @@ pub async fn find_live_for_user(
 /// A plain write — there is at most one live row per user by the time
 /// `U11` calls this, so no guard beyond "still live" is needed.
 pub fn cancel_live_for_user_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     user_id: UserId,
     now: DateTime<Utc>,
 ) -> StoreResult<()> {
@@ -177,7 +177,7 @@ pub fn cancel_live_for_user_within_tx(
 /// from the row this statement just locked, not from a value the
 /// caller read earlier and could pass mismatched.
 pub fn mark_consumed_within_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     id: EmailChangeRequestId,
     user_id: UserId,
     consumed_at: DateTime<Utc>,
@@ -200,9 +200,9 @@ pub fn mark_consumed_within_tx(
             let initiated_by = initiated_by_str
                 .map(|s| {
                     s.parse().map_err(|e| {
-                        rusqlite::Error::FromSqlConversionFailure(
+                        crate::sql::Error::FromSqlConversionFailure(
                             2,
-                            rusqlite::types::Type::Text,
+                            crate::sql::types::Type::Text,
                             Box::new(e),
                         )
                     })
@@ -214,7 +214,7 @@ pub fn mark_consumed_within_tx(
                 initiated_by,
             })
         }
-        Err(rusqlite::Error::QueryReturnedNoRows) => Err(StoreError::NotFound),
+        Err(crate::sql::Error::QueryReturnedNoRows) => Err(StoreError::NotFound),
         Err(e) => Err(e.into()),
     }
 }
@@ -235,11 +235,11 @@ pub struct ConsumedRequest {
 /// signal `U45`'s own wrapper reads as "not an error, nothing written"
 /// (dispatch §3.5), not propagated to the caller.
 pub fn cancel_live_request_for_user_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     user_id: UserId,
     now: DateTime<Utc>,
 ) -> StoreResult<EmailChangeRequestId> {
-    use rusqlite::OptionalExtension;
+    use crate::sql::OptionalExtension;
     let id: Option<String> = conn
         .query_row(
             "SELECT id FROM email_change_requests \
@@ -275,7 +275,7 @@ pub fn cancel_live_request_for_user_within_tx(
 /// nothing is not an error" (dispatch §3.5); the caller decides whether a
 /// no-op still deserves its own event.
 pub fn cancel_one_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     id: EmailChangeRequestId,
     user_id: UserId,
     now: DateTime<Utc>,

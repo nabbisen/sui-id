@@ -31,7 +31,7 @@ use crate::models::{
     FederationLoginAttemptPurpose, FederationLoginAttemptRow, FederationLoginAttemptStatus,
 };
 use chrono::{DateTime, Duration, Utc};
-use rusqlite::params;
+use crate::sql::params;
 use sui_id_shared::ids::{FederationLoginAttemptId, FederationProviderId, SessionId, UserId};
 
 const SELECT_COLUMNS: &str = "id, provider_id, provider_config_version, \
@@ -39,28 +39,28 @@ const SELECT_COLUMNS: &str = "id, provider_id, provider_config_version, \
     pkce_verifier_sealed, exact_redirect_uri, next_path, created_at, expires_at, status, \
     claimed_at, fresh_requested_at, purpose, step_up_session_id, step_up_user_id";
 
-fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FederationLoginAttemptRow> {
+fn map_row(row: &crate::sql::Row<'_>) -> crate::sql::Result<FederationLoginAttemptRow> {
     let id_str: String = row.get(0)?;
     let provider_id_str: String = row.get(1)?;
     let state_sha256: Vec<u8> = row.get(4)?;
     let nonce_sha256: Vec<u8> = row.get(5)?;
     let browser_binding_sha256: Vec<u8> = row.get(6)?;
     let status_str: String = row.get(12)?;
-    let fixed = |v: Vec<u8>, col: usize| -> rusqlite::Result<[u8; 32]> {
+    let fixed = |v: Vec<u8>, col: usize| -> crate::sql::Result<[u8; 32]> {
         v.try_into().map_err(|_| {
-            rusqlite::Error::FromSqlConversionFailure(
+            crate::sql::Error::FromSqlConversionFailure(
                 col,
-                rusqlite::types::Type::Blob,
+                crate::sql::types::Type::Blob,
                 "not 32 bytes".into(),
             )
         })
     };
     Ok(FederationLoginAttemptRow {
         id: id_str.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(0, crate::sql::types::Type::Text, Box::new(e))
         })?,
         provider_id: provider_id_str.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(1, crate::sql::types::Type::Text, Box::new(e))
         })?,
         provider_config_version: row.get(2)?,
         provider_activation_generation: row.get(3)?,
@@ -73,9 +73,9 @@ fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FederationLoginAttemptRo
         created_at: row.get(10)?,
         expires_at: row.get(11)?,
         status: status_str.parse().map_err(|_: StoreError| {
-            rusqlite::Error::FromSqlConversionFailure(
+            crate::sql::Error::FromSqlConversionFailure(
                 12,
-                rusqlite::types::Type::Text,
+                crate::sql::types::Type::Text,
                 "unknown federation_login_attempt status".into(),
             )
         })?,
@@ -84,9 +84,9 @@ fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FederationLoginAttemptRo
         purpose: {
             let purpose_str: String = row.get(15)?;
             purpose_str.parse().map_err(|_: StoreError| {
-                rusqlite::Error::FromSqlConversionFailure(
+                crate::sql::Error::FromSqlConversionFailure(
                     15,
-                    rusqlite::types::Type::Text,
+                    crate::sql::types::Type::Text,
                     "unknown federation_login_attempt purpose".into(),
                 )
             })?
@@ -95,9 +95,9 @@ fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FederationLoginAttemptRo
             .get::<_, Option<String>>(16)?
             .map(|s| {
                 s.parse().map_err(|e| {
-                    rusqlite::Error::FromSqlConversionFailure(
+                    crate::sql::Error::FromSqlConversionFailure(
                         16,
-                        rusqlite::types::Type::Text,
+                        crate::sql::types::Type::Text,
                         Box::new(e),
                     )
                 })
@@ -107,9 +107,9 @@ fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FederationLoginAttemptRo
             .get::<_, Option<String>>(17)?
             .map(|s| {
                 s.parse().map_err(|e| {
-                    rusqlite::Error::FromSqlConversionFailure(
+                    crate::sql::Error::FromSqlConversionFailure(
                         17,
-                        rusqlite::types::Type::Text,
+                        crate::sql::types::Type::Text,
                         Box::new(e),
                     )
                 })
@@ -351,7 +351,7 @@ pub async fn find_by_state_sha256(
         ))?
         .query_row([state_sha256.as_slice()], map_row)
         .map_err(|e| match e {
-            rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+            crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
             other => StoreError::from(other),
         })
     })
@@ -423,7 +423,7 @@ pub async fn claim(
                 ))?
                 .query_row([id_str], map_row)
                 .map_err(|e| match e {
-                    rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+                    crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
                     other => StoreError::from(other),
                 })
             }
@@ -624,7 +624,7 @@ pub async fn terminalize_failed(
 /// [`StoreError::Conflict`], the same shape `terminalize_failed` already
 /// uses for its own "cannot be moved" cases.
 pub fn complete_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     id: FederationLoginAttemptId,
 ) -> StoreResult<()> {
     let affected = conn.execute(
@@ -655,7 +655,7 @@ pub fn complete_within_tx(
 /// mirroring how sign-in pairs its own `exchanging -> completed` with
 /// session creation (L04) rather than running it as a separate step.
 pub fn require_step_up_attempt_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     id: FederationLoginAttemptId,
     session_id: SessionId,
     user_id: UserId,
@@ -666,7 +666,7 @@ pub fn require_step_up_attempt_within_tx(
         ))?
         .query_row(params![id.to_string()], map_row)
         .map_err(|e| match e {
-            rusqlite::Error::QueryReturnedNoRows => StoreError::NotFound,
+            crate::sql::Error::QueryReturnedNoRows => StoreError::NotFound,
             other => StoreError::from(other),
         })?;
 
@@ -694,7 +694,7 @@ pub fn require_step_up_attempt_within_tx(
 /// untouched. Returns the count of rows moved, for the caller's event
 /// attributes.
 pub fn terminalize_failed_for_provider_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     provider_id: FederationProviderId,
     now: DateTime<Utc>,
 ) -> StoreResult<usize> {
@@ -721,7 +721,7 @@ pub fn terminalize_failed_for_provider_within_tx(
 /// has long since expired, and `federation_login_attempt::purge_
 /// expired` would remove it on its own schedule regardless.
 pub fn reseal_all(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &crate::sql::Transaction<'_>,
     old_key: &crate::crypto::MasterKey,
     new_key: &crate::crypto::MasterKey,
 ) -> StoreResult<crate::sealed_columns::ResealCounts> {
@@ -734,7 +734,7 @@ pub fn reseal_all(
         stmt.query_map([], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
         })?
-        .collect::<rusqlite::Result<_>>()?
+        .collect::<crate::sql::Result<_>>()?
     };
     let mut counts = crate::sealed_columns::ResealCounts::default();
     for (id_str, provider_id_str, config_version, activation_generation, enc) in rows {
@@ -770,9 +770,9 @@ pub fn reseal_all(
 /// rationale (that one AAD is a fixed constant; this one is rebuilt from
 /// the same row the ciphertext came from).
 pub fn first_for_key_check(
-    conn: &rusqlite::Connection,
-) -> rusqlite::Result<Option<(Vec<u8>, Vec<u8>)>> {
-    use rusqlite::OptionalExtension;
+    conn: &crate::sql::Connection,
+) -> crate::sql::Result<Option<(Vec<u8>, Vec<u8>)>> {
+    use crate::sql::OptionalExtension;
     let row: Option<(String, String, i64, i64, Vec<u8>)> = conn
         .query_row(
             "SELECT id, provider_id, provider_config_version, \

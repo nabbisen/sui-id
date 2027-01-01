@@ -7,13 +7,13 @@ use crate::db::Database;
 use crate::errors::{StoreError, StoreResult};
 use crate::models::UserConsentRow;
 
-fn map(row: &rusqlite::Row<'_>) -> rusqlite::Result<UserConsentRow> {
+fn map(row: &crate::sql::Row<'_>) -> crate::sql::Result<UserConsentRow> {
     Ok(UserConsentRow {
         user_id: row.get::<_, String>(0)?.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(0, crate::sql::types::Type::Text, Box::new(e))
         })?,
         client_id: row.get::<_, String>(1)?.parse().map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, Box::new(e))
+            crate::sql::Error::FromSqlConversionFailure(1, crate::sql::types::Type::Text, Box::new(e))
         })?,
         granted_scopes: row.get(2)?,
         granted_at: row.get(3)?,
@@ -46,12 +46,12 @@ pub async fn list_for_user(db: &Database, user_id: UserId) -> StoreResult<Vec<Co
              WHERE uc.user_id = ?1 AND c.is_deleted = 0 \
              ORDER BY uc.granted_at DESC",
         )?;
-        let rows = stmt.query_map(rusqlite::params![uid], |row| {
+        let rows = stmt.query_map(crate::sql::params![uid], |row| {
             Ok(ConsentGrantView {
                 client_id: row.get::<_, String>(0)?.parse().map_err(|e| {
-                    rusqlite::Error::FromSqlConversionFailure(
+                    crate::sql::Error::FromSqlConversionFailure(
                         0,
-                        rusqlite::types::Type::Text,
+                        crate::sql::types::Type::Text,
                         Box::new(e),
                     )
                 })?,
@@ -61,7 +61,7 @@ pub async fn list_for_user(db: &Database, user_id: UserId) -> StoreResult<Vec<Co
                 last_used_at: row.get(4)?,
             })
         })?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()
+        rows.collect::<crate::sql::Result<Vec<_>>>()
             .map_err(crate::errors::StoreError::from)
     })
     .await
@@ -82,7 +82,7 @@ pub async fn list_for_user(db: &Database, user_id: UserId) -> StoreResult<Vec<Co
 /// no grant to revoke**, which is `NotFound`, not a silent no-op — U17's
 /// lesson, applied only to the row that actually means "nothing to do."
 pub fn revoke_with_tokens_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     user_id: UserId,
     client_id: ClientId,
 ) -> StoreResult<()> {
@@ -90,11 +90,11 @@ pub fn revoke_with_tokens_within_tx(
     let cid = client_id.to_string();
     conn.execute(
         "DELETE FROM refresh_tokens WHERE user_id = ?1 AND client_id = ?2",
-        rusqlite::params![uid.clone(), cid.clone()],
+        crate::sql::params![uid.clone(), cid.clone()],
     )?;
     let n = conn.execute(
         "DELETE FROM user_consent WHERE user_id = ?1 AND client_id = ?2",
-        rusqlite::params![uid, cid],
+        crate::sql::params![uid, cid],
     )?;
     if n == 0 {
         return Err(StoreError::NotFound);
@@ -116,7 +116,7 @@ pub async fn touch_last_used(
         conn.execute(
             "UPDATE user_consent SET last_used_at = ?3 \
              WHERE user_id = ?1 AND client_id = ?2",
-            rusqlite::params![uid, cid, now],
+            crate::sql::params![uid, cid, now],
         )?;
         Ok(())
     })
@@ -137,12 +137,12 @@ pub async fn get(
                  FROM user_consent WHERE user_id = ?1 AND client_id = ?2",
             )?
             .query_row(
-                rusqlite::params![user_id.to_string(), client_id.to_string()],
+                crate::sql::params![user_id.to_string(), client_id.to_string()],
                 map,
             );
         match r {
             Ok(row) => Ok(Some(row)),
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(crate::sql::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(e.into()),
         }
     })
@@ -178,19 +178,19 @@ impl ConsentGrantOutcome {
 /// the only way to tell insert from update is the cheap existence read
 /// this does first, in the same transaction.
 pub fn upsert_within_tx(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     user_id: UserId,
     client_id: ClientId,
     granted_scopes: &str,
     now: DateTime<Utc>,
 ) -> StoreResult<ConsentGrantOutcome> {
-    use rusqlite::OptionalExtension;
+    use crate::sql::OptionalExtension;
     let uid = user_id.to_string();
     let cid = client_id.to_string();
     let existed = conn
         .query_row(
             "SELECT 1 FROM user_consent WHERE user_id = ?1 AND client_id = ?2",
-            rusqlite::params![uid.clone(), cid.clone()],
+            crate::sql::params![uid.clone(), cid.clone()],
             |_| Ok(()),
         )
         .optional()?
@@ -201,7 +201,7 @@ pub fn upsert_within_tx(
          ON CONFLICT(user_id, client_id) DO UPDATE SET \
            granted_scopes = excluded.granted_scopes, \
            granted_at     = excluded.granted_at",
-        rusqlite::params![uid, cid, granted_scopes, now],
+        crate::sql::params![uid, cid, granted_scopes, now],
     )?;
     Ok(if existed {
         ConsentGrantOutcome::Updated

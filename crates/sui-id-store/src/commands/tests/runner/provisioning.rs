@@ -63,7 +63,7 @@ async fn a_live_account_can_never_be_provisioning() {
     db.with_conn(move |c| {
         c.execute(
             "UPDATE users SET last_login_at = ?1 WHERE id = ?2",
-            rusqlite::params![Utc::now(), signed_in_no_credential.to_string()],
+            crate::sql::params![Utc::now(), signed_in_no_credential.to_string()],
         )?;
         Ok(())
     })

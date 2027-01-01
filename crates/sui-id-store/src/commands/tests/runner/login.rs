@@ -286,7 +286,7 @@ async fn l01_replacing_an_expired_session_records_nothing() {
     db.with_conn(move |c| {
         c.execute(
             "UPDATE sessions SET expires_at = ?1 WHERE id = ?2",
-            rusqlite::params![past, expired.to_string()],
+            crate::sql::params![past, expired.to_string()],
         )?;
         Ok(())
     })

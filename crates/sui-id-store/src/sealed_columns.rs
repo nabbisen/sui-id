@@ -32,7 +32,7 @@ use crate::repos::{
 /// it was sealed under — a fixed constant for most columns, rebuilt
 /// from the row's own identifiers for the three federation tables
 /// whose AAD is per-row.
-type FirstForKeyCheckResult = rusqlite::Result<Option<(Vec<u8>, Vec<u8>)>>;
+type FirstForKeyCheckResult = crate::sql::Result<Option<(Vec<u8>, Vec<u8>)>>;
 
 /// What one column's `reseal_all` did with its rows — three disjoint
 /// counts, review fix round 1 (H1). Before this, `reseal_all` returned
@@ -82,12 +82,12 @@ pub struct SealedColumn {
     /// policy (see [`ResealCounts`]). Runs inside the caller's
     /// transaction; does not commit.
     pub reseal_all:
-        fn(&rusqlite::Transaction<'_>, &MasterKey, &MasterKey) -> StoreResult<ResealCounts>,
+        fn(&crate::sql::Transaction<'_>, &MasterKey, &MasterKey) -> StoreResult<ResealCounts>,
     /// One sealed value from this column, with its AAD. `None` if the
     /// column has no row (table empty, this column entirely `NULL`, or
     /// the table does not exist yet on a database old enough to
     /// predate its migration).
-    pub first_for_key_check: fn(&rusqlite::Connection) -> FirstForKeyCheckResult,
+    pub first_for_key_check: fn(&crate::sql::Connection) -> FirstForKeyCheckResult,
 }
 
 /// Every sealed column, in a fixed order (unrelated to any priority —
