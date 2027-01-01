@@ -624,7 +624,7 @@ jobs:
             i=$((i+1)); sleep 1
           done
 
-          curl -s -c "$JAR" -b "$JAR" -o /dev/null "$BASE/setup/admin"
+          curl -s -c "$JAR" -b "$JAR" -o /dev/null "$BASE/setup/admin?token=__TOKEN__"
           curl -s -c "$JAR" -b "$JAR" -o /dev/null "$BASE/setup/admin" \
             --data-urlencode "setup_token=__TOKEN__" \
             --data-urlencode "username=release-check-admin" \
@@ -667,14 +667,50 @@ jobs:
           csrf=$(curl -s -c "$JAR" -b "$JAR" "$BASE/admin/settings/email" \
             | grep -o 'name="_csrf"[^>]*value="[^"]*"' | head -1 \
             | sed -E 's/.*value="([^"]*)".*/\1/')
-          curl -s -c "$JAR" -b "$JAR" -o /dev/null "$BASE/admin/settings/email" \
+          # The first configuration waits for a confirmation, and the
+          # confirmation for a fresh proof of identity: enrolling the
+          # authenticator above is not one. So: save, confirm, prove, and
+          # confirm again, checking each answer -- a step that is skipped
+          # must fail here, not as a missing mail at the end.
+          confirm_url=$(curl -s -c "$JAR" -b "$JAR" -o /dev/null -w '%{redirect_url}' "$BASE/admin/settings/email" \
             --data-urlencode "_csrf=$csrf" \
             --data-urlencode "enabled=true" \
             --data-urlencode "host=sui-id-release-smtp" \
             --data-urlencode "port=1025" \
             --data-urlencode "tls_mode=starttls" \
             --data-urlencode "from_address=release-check@example.org" \
-            --data-urlencode "base_url=$BASE"
+            --data-urlencode "base_url=$BASE")
+          change_id=${confirm_url##*pending_change_id=}
+          confirm_path="/admin/settings/email/confirm?pending_change_id=$change_id"
+          if [ "$confirm_url" != "$BASE$confirm_path" ]; then
+            echo "::error::saving the mail settings expected a redirect to their confirmation, got '$confirm_url'" >&2
+            exit 1
+          fi
+          confirm() {
+            curl -s -c "$JAR" -b "$JAR" -o /dev/null -w '%{http_code} %{redirect_url}' \
+              "$BASE/admin/settings/email/confirm" \
+              --data-urlencode "_csrf=$csrf" \
+              --data-urlencode "pending_change_id=$change_id"
+          }
+          first=$(confirm)
+          case "$first" in
+            "303 $BASE/me/security/step-up?"*) ;;
+            *) echo "::error::the confirmation expected a request for a fresh proof, got '$first'" >&2; exit 1 ;;
+          esac
+          proved=$(curl -s -c "$JAR" -b "$JAR" -o /dev/null -w '%{http_code} %{redirect_url}' \
+            "$BASE/me/security/step-up" \
+            --data-urlencode "_csrf=$csrf" \
+            --data-urlencode "code=$(cat /state/code2.txt)" \
+            --data-urlencode "return_to=$confirm_path")
+          if [ "$proved" != "303 $BASE$confirm_path" ]; then
+            echo "::error::the proof expected to return to the confirmation, got '$proved'" >&2
+            exit 1
+          fi
+          second=$(confirm)
+          if [ "$second" != "200 " ]; then
+            echo "::error::confirming the mail settings expected 200, got '$second'" >&2
+            exit 1
+          fi
 
           # Prove alice, who is not an administrator, actually signs in to
           # her own account page -- next=/me/security sends her there, not
@@ -722,7 +758,7 @@ jobs:
           fi
           # The setup token is lowercase hex (0-9a-f), so `|` as the sed
           # delimiter is just the usual habit here, not a requirement.
-          sed -i "s|__TOKEN__|$token|" check1.sh
+          sed -i "s|__TOKEN__|$token|g" check1.sh
 
           docker run --rm --network sui-id-release-check-net \
             -v "$PWD/check1.sh":/check.sh:ro \
@@ -730,7 +766,20 @@ jobs:
             --entrypoint sh curlimages/curl@sha256:3b8fde20978e330b401837f24b871ebe2c8d14ff7f07b87990bcd832588a1a75 \
             /check.sh
 
-          python3 -c "import base64, hashlib, hmac, struct, time; secret = base64.b32decode(open('state/secret.txt', 'rb').read()); step = int(time.time()) // 30; digest = hmac.new(secret, struct.pack('>Q', step), hashlib.sha1).digest(); offset = digest[-1] & 0x0f; code = (struct.unpack('>I', digest[offset:offset + 4])[0] & 0x7fffffff) % 1000000; open('state/code.txt', 'w').write(f'{code:06d}')"
+          # Two codes: this 30-second step's for the enrolment, the next
+          # step's for the proof -- one code is never accepted twice, and
+          # sui-id accepts one step ahead.
+          python3 - <<'CODES'
+          import base64, hashlib, hmac, struct, time
+          secret = base64.b32decode(open("state/secret.txt", "rb").read())
+          now = int(time.time()) // 30
+          for name, step in (("code", now), ("code2", now + 1)):
+              digest = hmac.new(secret, struct.pack(">Q", step), hashlib.sha1).digest()
+              offset = digest[-1] & 0x0F
+              code = (struct.unpack(">I", digest[offset:offset + 4])[0] & 0x7FFFFFFF) % 1000000
+              with open(f"state/{name}.txt", "w") as f:
+                  f.write(f"{code:06d}")
+          CODES
 
           docker run --rm --network sui-id-release-check-net \
             -v "$PWD/check2.sh":/check.sh:ro \
