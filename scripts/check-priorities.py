@@ -86,6 +86,12 @@ class PriorityRow:
                     f"not exactly one backticked version: {next_release_cell!r}"
                 )
             self.next_release = m.group(1)
+            if semver_key(self.next_release) < min(self.releases_versions):
+                raise UnreadableTableError(
+                    f"priority {number} (ROADMAP.md:{line}): Next release "
+                    f"{self.next_release!r} is before its own Releases range even "
+                    f"starts ({releases_cell!r}) -- the row contradicts itself"
+                )
 
     @property
     def range_start(self) -> tuple[int, int, int]:

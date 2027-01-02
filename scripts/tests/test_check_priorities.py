@@ -118,6 +118,20 @@ class MalformedTable(unittest.TestCase):
         )
         self.assertEqual(run(gap, "0.103.0"), 2)
 
+    def test_a_next_release_before_its_own_range_start_is_unreadable(self) -> None:
+        # "current release" (or any release earlier than the row's own
+        # Releases range) in the Next release cell: internally
+        # contradictory on its own, regardless of which release is
+        # being checked -- caught even for a release that would
+        # otherwise take the pre-programme exit (0.103.0, before
+        # priority 1's own `0.104.0` start).
+        contradictory = table(
+            "| **1** | Storage | `0.104.0` to `0.110.0` | `0.103.0` | a |\n"
+            "| **2** | Embeddable | `0.111.0` to `0.113.0` | `0.111.0` | b |\n"
+            "| **3** | Multi-tenancy | `0.107.0` (db), `0.114.0` and `0.115.0` | `0.107.0` | c |"
+        )
+        self.assertEqual(run(contradictory, "0.103.0"), 2)
+
     def test_a_non_version_next_release_cell_is_unreadable(self) -> None:
         garbled = table(
             "| **1** | Storage | `0.104.0` to `0.110.0` | later | a |\n"
