@@ -57,6 +57,7 @@ mod key_rotation;
 mod ldap_returning_signin;
 mod lockout;
 mod logout_jwks;
+mod make_0_103_0_dependency_fixture;
 mod me_security;
 mod metrics_boundary;
 mod metrics_listener;

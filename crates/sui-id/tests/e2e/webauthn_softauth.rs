@@ -36,6 +36,28 @@ impl SoftPasskey {
         Self { key, credential_id }
     }
 
+    /// PKCS#8 PEM for this key pair -- 0.103.0 stage 1 Part A: the
+    /// dependency-upgrade fixture registers a real passkey and then
+    /// must authenticate with the *same* key again, in a later test
+    /// run, after `webauthn-rs` has been upgraded. The fixture commits
+    /// this text (never the `EcKey` itself, which has no `Serialize`)
+    /// and [`Self::from_pkcs8_pem`] rebuilds an identical `SoftPasskey`
+    /// from it.
+    pub fn to_pkcs8_pem(&self) -> String {
+        let pkey = PKey::from_ec_key(self.key.clone()).expect("EC PKey");
+        let pem = pkey.private_key_to_pem_pkcs8().expect("PKCS#8 PEM");
+        String::from_utf8(pem).expect("PEM is ASCII")
+    }
+
+    /// The inverse of [`Self::to_pkcs8_pem`]: the same key pair, paired
+    /// with whatever `credential_id` the caller already has on record
+    /// for it (the fixture's own sidecar, not re-derived here).
+    pub fn from_pkcs8_pem(pem: &str, credential_id: Vec<u8>) -> Self {
+        let pkey = PKey::private_key_from_pem(pem.as_bytes()).expect("parse PKCS#8 PEM");
+        let key = pkey.ec_key().expect("EC key");
+        Self { key, credential_id }
+    }
+
     /// The public key's X/Y coordinates, each left-padded to exactly
     /// 32 bytes -- `COSEEC2Key`'s own `ECDSACurve::coordinate_size`
     /// check refuses anything shorter.
