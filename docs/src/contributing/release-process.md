@@ -50,24 +50,35 @@ is not something to depend on.
 
 **What runs, in order:**
 
-1. **`verify` — Level B and release identity.**
-   `scripts/check-publish-preconditions.py` checks five independent
+1. **`audit` — a fresh `Security audit` scan of this exact commit**
+   (0.103.0 stage 1 Part C). Runs `.github/workflows/audit.yml` itself,
+   as a `workflow_call`: a reusable-workflow run checks out the same
+   commit this run was dispatched against, so this is always a scan of
+   the commit being published, never a lookup that could name a stale
+   run or find none at all for a commit nothing had ever pushed (the
+   gap the earlier, API-lookup-based check had). `verify` below
+   `needs:` this job, so Level B is not even checked until a fresh scan
+   of this commit has already concluded `success`.
+2. **`verify` — Level B and release identity.**
+   `scripts/check-publish-preconditions.py` checks four independent
    conditions and reports all of them rather than stopping at the
    first: this run was itself dispatched against the tag (its own ref
    type, ref name and commit all match); the tag is **annotated** and
    its commit is an ancestor of
-   `main`; the six `Cargo.toml` version fields equal the tag; the most
+   `main`; the six `Cargo.toml` version fields equal the tag; and the most
    recent `CI` run of event `workflow_dispatch` **on that exact
-   commit** concluded `success` with **0 skipped**; and the most recent
-   `Security audit` run on the same commit concluded `success`. It
-   distinguishes *refused* (exit 1) from *could not be checked*
-   (exit 2) — "verified and it says no" and "the network failed" must
-   never read the same to whoever is watching the job.
-2. **`build-artifacts` — builds, checks and attests the static release
+   commit** concluded `success` with **0 skipped**. (A fifth condition,
+   a `Security audit` run on the same commit, was checked here via a
+   GitHub API lookup until 0.103.0 stage 1 Part C; it is now the
+   `audit` job above, which this job `needs:`.) It distinguishes
+   *refused* (exit 1) from *could not be checked* (exit 2) — "verified
+   and it says no" and "the network failed" must never read the same
+   to whoever is watching the job.
+3. **`build-artifacts` — builds, checks and attests the static release
    binaries** (RFC 143 stage 2), calling `release-artifacts.yml` as a
    reusable workflow on the exact commit `verify` vouched for. A build
    failure here costs nothing: nothing has been published yet.
-3. **The `release` environment — no approval pause, by decision.** The
+4. **The `release` environment — no approval pause, by decision.** The
    `publish` job runs in the `release` environment, which **has no required
    reviewer**: `@nabbisen`, 2026-11-08: *"Denied. It is for release stability and treated as a future improvement, for the configuration harms productivity now."*
    So `publish` starts as soon as `verify` and `build-artifacts` pass. **The
@@ -75,7 +86,7 @@ is not something to depend on.
    publish.yml --ref <tag> -f tag=<tag>` is approving the release, and should
    do it only after the step 5 reading below. A required reviewer remains the
    intended shape (RFC 141 §2), deferred as a future improvement.
-4. **Six publishes**, written as six named steps in the order below,
+5. **Six publishes**, written as six named steps in the order below,
    each preceded by its own token mint. `cargo publish` waits for the
    crate to reach the **index** before returning, but **not** for the
    download CDN that the next crate's verification fetches from. So after
@@ -84,7 +95,7 @@ is not something to depend on.
    time, and fails with the URL and status if the CDN never answers.
    *(Added in `0.91.1`, after `0.91.0`'s publish stopped on a cached 404 for
    a crate published seconds before.)*
-5. **A partial-publish report, on failure**, naming exactly which
+6. **A partial-publish report, on failure**, naming exactly which
    crates already reached the registry. That is the state `cargo yank`
    cannot undo and the one a retry must not repeat — retry from the
    next crate, never from the first. Also says, now, that no GitHub
@@ -96,7 +107,7 @@ is not something to depend on.
    - **or by a patch release that supersedes it**, published whole through
      the workflow, with the stopped version recorded in `CHANGELOG.md` as
      *never published in full; superseded* (as `0.91.0` was, by `0.91.1`).
-6. **`github-release` — creates the Release** (RFC 143 stage 3), after
+7. **`github-release` — creates the Release** (RFC 143 stage 3), after
    `publish` succeeds, in the `release` environment, with `contents:
    write` and nothing else. Downloads the artifacts `build-artifacts`
    already attested (re-checking `sha256sum -c SHA256SUMS` before
@@ -134,7 +145,7 @@ repository:
   workflow filename `publish.yml` and the environment `release`.
 - **The `release` GitHub Environment.** It exists, and Trusted Publishing
   names it, so it must not be renamed or removed. **It has no required
-  reviewer**, by the decision quoted in step 3. If one is added later, add it
+  reviewer**, by the decision quoted in step 4. If one is added later, add it
   before a dispatch, never during one: a job that names an environment picks
   up its protection rules when the job starts.
 
@@ -288,13 +299,14 @@ states exactly what was not run.
 **Read `Security audit` on `main` before writing a single line of the
 preparation**, and treat a denied advisory as a blocker on *starting*, not on
 tagging. Step 5 below still requires the lane green on the exact commit being
-tagged; this is an earlier, cheaper reading of the same lane, and both are
-needed. They answer different questions. The late one asks *may this commit
-ship*. The early one asks *what does this release contain* — because a
-dependency fix found at step 0 belongs in the release being prepared, with its
-own `CHANGELOG` entry, while the same fix found at step 5 arrives after the
-version is bumped, the `CHANGELOG` is promoted and the package is built, and
-invalidates all three.
+tagged (since 0.103.0 stage 1 Part C, `publish.yml` enforces that half
+automatically, by running `audit.yml` itself before `verify`); this is an
+earlier, cheaper reading of the same lane, and both are needed. They answer
+different questions. The late one asks *may this commit ship*. The early one
+asks *what does this release contain* — because a dependency fix found at
+step 0 belongs in the release being prepared, with its own `CHANGELOG` entry,
+while the same fix found at step 5 arrives after the version is bumped, the
+`CHANGELOG` is promoted and the package is built, and invalidates all three.
 
 A local `cargo audit` is not a substitute. The lane's invocation carries flags
 a bare local run does not (`.github/workflows/audit.yml`, the `Run cargo audit`
@@ -340,6 +352,17 @@ Before tagging, in addition to Level B on the commit being tagged:
    in full and still ship on a commit whose advisory scan was failing. Same
    shape as the publish gap D7 exists for, and the same fix: bind the check to
    the moment attention is already there.
+
+   **Since 0.103.0 stage 1 Part C, `publish.yml` also runs `audit.yml`
+   itself**, as a `workflow_call` job its own `verify` job `needs:` — a
+   fresh scan of the exact commit the workflow was dispatched against,
+   automatically, on every publish. A denied advisory now stops the
+   workflow before `verify` even runs, not merely a reading this step
+   asks a person to perform. This step is not therefore redundant: it
+   is still the **early** look at that automatic gate, before the
+   dispatch that starts minting tokens — reading the result here, before
+   dispatching `publish.yml`, costs nothing and catches a denied
+   advisory before a partial publish is even possible, rather than after.
 
    **This is a release-time step and nothing else.** It is **not** a `[gates]`
    lane, **not** part of Level B, and **not** evidence any RFC, dispatch,

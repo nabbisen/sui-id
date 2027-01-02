@@ -52,6 +52,14 @@ on:
     # avoid a thundering herd of GitHub-scheduled jobs.
     - cron: "13 6 * * 3"
   workflow_dispatch:
+  # 0.103.0 stage 1 Part C: `publish.yml` calls this workflow directly
+  # (`uses: ./.github/workflows/audit.yml`) instead of asking the GitHub
+  # API for "the most recent Security audit run on this SHA" -- a lookup
+  # that can name a stale run, or none at all, for a commit nothing ever
+  # pushed. A `workflow_call` run checks out the same commit the caller
+  # was dispatched against, so `publish.yml`'s `verify` job can depend
+  # on a scan of the exact commit being published, not a search.
+  workflow_call:
 
 jobs:
   openssl-freshness:

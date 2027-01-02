@@ -9,10 +9,12 @@ name: Publish to crates.io
 # workflow that minted tokens without that check would *weaken* RFC
 # 131 D2 by removing the person who was reading it, not strengthen it.
 #
-# Four jobs, in order: `verify` (Level B and release identity, RFC
-# 141 §3), `build-artifacts` (builds, checks and attests the static
-# release binaries, RFC 143 stage 2, calling release-artifacts.yml),
-# `publish` (the six crates.io mints and publishes, RFC 141 §4), and
+# Five jobs, in order: `audit` (a fresh Security audit scan of this
+# exact commit, 0.103.0 stage 1 Part C, calling audit.yml), `verify`
+# (Level B and release identity, RFC 141 §3, depends on `audit`),
+# `build-artifacts` (builds, checks and attests the static release
+# binaries, RFC 143 stage 2, calling release-artifacts.yml), `publish`
+# (the six crates.io mints and publishes, RFC 141 §4), and
 # `github-release` (creates the Release from what `build-artifacts`
 # already attested, RFC 143 stage 3). See release-process.md's own
 # "What runs, in order" for what each refuses and how to recover.
@@ -49,8 +51,23 @@ on:
         type: string
 
 jobs:
+  audit:
+    name: Security audit (this commit)
+    # 0.103.0 stage 1 Part C: calls `audit.yml` directly rather than
+    # `verify` asking the GitHub API for "the most recent Security audit
+    # run on this SHA" (the staleness check-publish-preconditions.py's
+    # own `check_audit`/`audit_run_for_sha` used to perform) -- a
+    # `workflow_call` run checks out the same commit this run was
+    # dispatched against, so this is always a scan of the exact commit
+    # being published, never a search that could name a stale run or
+    # find none at all.
+    uses: ./.github/workflows/audit.yml
+    permissions:
+      contents: read
+
   verify:
     name: Verify Level B and release identity
+    needs: audit
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -70,12 +87,14 @@ jobs:
 
       # RFC 141 §3 + RFC 143 stage 2 fix round 2b: refuses before
       # crates-io-auth-action ever runs, in the `publish` job below,
-      # unless all five conditions hold -- a CI workflow_dispatch run on
-      # this exact commit concluded success with 0 skipped jobs, a
-      # Security audit run on the same commit concluded success, the tag
+      # unless all four conditions hold -- a CI workflow_dispatch run on
+      # this exact commit concluded success with 0 skipped jobs, the tag
       # is annotated and on `main`, the six Cargo.toml version fields
       # equal it, and *this run itself* was dispatched directly against
       # the tag (not a branch with the tag as a mere string input) --
+      # (the fifth condition, a Security audit run on the same commit,
+      # is now `needs: audit` above -- a fresh scan of this exact
+      # commit, not a lookup this script performs)
       # the condition that makes `github.sha`, used below, provably the
       # tagged commit rather than a value that merely usually agrees
       # with it. The tag input and the run's ref type, ref name and

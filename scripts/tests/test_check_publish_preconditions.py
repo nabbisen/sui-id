@@ -3,8 +3,8 @@
 Run as: python3.14 -m unittest scripts.tests.test_check_publish_preconditions
 
 Four required fixtures, one per RFC 141 §3 bullet -- tag identity, the six
-Cargo.toml version fields, the CI run, the Security audit run -- each
-proving the refusal its own bullet exists for. A fifth group of extra
+Cargo.toml version fields, the CI run, the workflow run's own identity --
+each proving the refusal its own bullet exists for. A fifth group of extra
 fixtures pins the CI job-counting rigor specifically (RFC 141 dispatch §2:
 "a job still running has conclusion null, which is not skipped"), since
 that is the one carried mistake this round exists to not repeat. A sixth
@@ -15,12 +15,18 @@ must have been dispatched against the tag.
 Tag identity and the Cargo.toml read are tested against a real throwaway
 git repository (this project's own convention for anything whose
 correctness depends on real git behaviour -- see
-test_compute_changed_scope.py's own reasoning). The CI and Security audit
-checks instead `unittest.mock.patch.object` the four network-facing
-functions (`ci_run_for_sha`, `jobs_for_run`, `audit_run_for_sha`), the same
-shape `test_check_published_versions.py` already uses for
+test_compute_changed_scope.py's own reasoning). The CI check instead
+`unittest.mock.patch.object`s the two network-facing functions
+(`ci_run_for_sha`, `jobs_for_run`), the same shape
+`test_check_published_versions.py` already uses for
 `registry_max_version` -- the one other live-network call among this
 project's own checkers.
+
+A fifth bullet -- a Security audit run on the same commit, checked here
+via `audit_run_for_sha` -- was removed in 0.103.0 stage 1 Part C along
+with its own `AuditCheck` test class: `publish.yml` now runs `audit.yml`
+itself as a `workflow_call` that its `verify` job `needs:`, so that gate
+is enforced by the workflow's job graph, not by this script.
 """
 
 from __future__ import annotations
@@ -261,30 +267,6 @@ class CiCheck(unittest.TestCase):
         self.assertEqual(errors, [])
 
 
-class AuditCheck(unittest.TestCase):
-    """RFC 141 §3 bullet 2: a Security audit run on the same commit
-    concluded success. Required fixture 4 of 4."""
-
-    def test_no_matching_run_is_refused(self) -> None:
-        with mock.patch.object(cpp, "audit_run_for_sha", return_value=None):
-            errors = cpp.check_audit("o/r", "deadbeef", "tok", 1.0)
-        self.assertTrue(any("no Security audit run found" in e for e in errors))
-
-    def test_a_failed_run_is_refused(self) -> None:
-        with mock.patch.object(
-            cpp, "audit_run_for_sha", return_value={"id": 2, "conclusion": "failure"}
-        ):
-            errors = cpp.check_audit("o/r", "deadbeef", "tok", 1.0)
-        self.assertTrue(any("concluded 'failure'" in e for e in errors))
-
-    def test_a_successful_run_is_accepted(self) -> None:
-        with mock.patch.object(
-            cpp, "audit_run_for_sha", return_value={"id": 2, "conclusion": "success"}
-        ):
-            errors = cpp.check_audit("o/r", "deadbeef", "tok", 1.0)
-        self.assertEqual(errors, [])
-
-
 class RunIdentity(unittest.TestCase):
     """RFC 143 stage 2 fix round 2b: the workflow run itself -- its own
     `github.ref_type`/`github.ref_name`/`github.sha` -- must be the tag
@@ -347,16 +329,14 @@ class MainIntegration(unittest.TestCase):
     # exercises only the condition it names -- the run-identity
     # condition itself is `RunIdentity`'s to test, in isolation.
 
-    def test_all_five_satisfied_exits_zero(self) -> None:
+    def test_all_four_satisfied_exits_zero(self) -> None:
         # Confirms the three new arguments are wired through `main()`
         # itself, not only through `check_run_identity` -- this call
         # would refuse (exit 1) if they were missing, ignored, or
         # mismatched, since `main` is required to pass them on.
         with mock.patch.object(
             cpp, "ci_run_for_sha", return_value={"id": 1, "conclusion": "success"}
-        ), mock.patch.object(cpp, "jobs_for_run", return_value=[{"conclusion": "success"}]), mock.patch.object(
-            cpp, "audit_run_for_sha", return_value={"id": 2, "conclusion": "success"}
-        ):
+        ), mock.patch.object(cpp, "jobs_for_run", return_value=[{"conclusion": "success"}]):
             code = cpp.main(
                 [
                     "--root", str(self.root),
@@ -374,8 +354,6 @@ class MainIntegration(unittest.TestCase):
     def test_a_refusal_exits_one_not_two(self) -> None:
         with mock.patch.object(
             cpp, "ci_run_for_sha", return_value={"id": 1, "conclusion": "failure"}
-        ), mock.patch.object(
-            cpp, "audit_run_for_sha", return_value={"id": 2, "conclusion": "success"}
         ):
             code = cpp.main(
                 [
@@ -392,11 +370,7 @@ class MainIntegration(unittest.TestCase):
         self.assertEqual(code, 1, "a refusal (checked, and it says no) must be exit 1, not exit 2")
 
     def test_an_api_error_exits_two_not_one(self) -> None:
-        with mock.patch.object(
-            cpp, "ci_run_for_sha", side_effect=cpp.ApiError("boom")
-        ), mock.patch.object(
-            cpp, "audit_run_for_sha", return_value={"id": 2, "conclusion": "success"}
-        ):
+        with mock.patch.object(cpp, "ci_run_for_sha", side_effect=cpp.ApiError("boom")):
             code = cpp.main(
                 [
                     "--root", str(self.root),

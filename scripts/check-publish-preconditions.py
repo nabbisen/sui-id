@@ -12,9 +12,8 @@ action` mints a token, so a failure here stops the job before that
 step ever runs (a nonzero exit from this step fails the job outright;
 no later step executes).
 
-Five things, independent, all checked and reported together rather
-than stopping at the first (RFC 141 §3's own four bullets, plus one
-added in RFC 143 stage 2 fix round 2b):
+Four things, independent, all checked and reported together rather
+than stopping at the first (RFC 141 §3's own four bullets):
 
   1. the tag resolves to a commit in this checkout, is an **annotated**
      tag (not lightweight), and that commit is an ancestor of `main`;
@@ -30,9 +29,7 @@ added in RFC 143 stage 2 fix round 2b):
      130 D7 makes `workflow_dispatch` run the complete matrix
      regardless of what changed, so a skip on this trigger means
      something is wrong, not that a path filter correctly excluded it;
-  4. the most recent `Security audit` workflow run (any trigger) on
-     that same commit concluded `success`;
-  5. **this workflow run itself** -- not merely some later step's
+  4. **this workflow run itself** -- not merely some later step's
      `actions/checkout` `ref:` -- was dispatched directly against the
      tag: its own ref type is `tag`, its own ref name equals the tag
      being published, and its own commit equals the tag's resolved
@@ -42,16 +39,25 @@ added in RFC 143 stage 2 fix round 2b):
      naming a different tag as a mere string input would attest the
      wrong commit -- and would still verify, silently.
 
-Checks 1 and 2 are local (git, and a local file); checks 3 and 4 read
-the GitHub REST API via the four `*_for_sha`/`jobs_for_run` functions
+A fifth condition -- a Security audit run on this same commit --
+existed here until 0.103.0 stage 1 Part C, checked by asking the
+GitHub API for "the most recent Security audit run on this SHA": a
+lookup that could name a stale run, or find none at all for a commit
+nothing had ever pushed. `publish.yml` now runs `audit.yml` itself, as
+a `workflow_call`, in a job its own `verify` job `needs:` -- always a
+fresh scan of the exact commit being published, never a search. That
+gate is enforced by the workflow's job graph now, not by this script.
+
+Checks 1 and 2 are local (git, and a local file); check 3 reads the
+GitHub REST API via the `ci_run_for_sha`/`jobs_for_run` functions
 below, each one wrapping exactly one API call so a test can replace it
 with `unittest.mock.patch.object` (the same shape
 `check-published-versions.py`'s own `registry_max_version` already
 uses for the one other network call this project's own checkers make).
-Check 5 is local too (three strings the workflow passes in, compared
+Check 4 is local too (three strings the workflow passes in, compared
 against the tag input and check 1's own resolved commit).
 
-Exit 0 = all five conditions satisfied. Exit 1 = at least one refused
+Exit 0 = all four conditions satisfied. Exit 1 = at least one refused
 the publish (every refusal reported, not only the first). Exit 2 = a
 condition could not be checked at all (network error, malformed API
 response, unreadable file) -- distinct from a refusal, because "could
@@ -128,22 +134,6 @@ def jobs_for_run(repo: str, run_id: int, token: str, timeout: float) -> list[dic
     return data.get("jobs") or []
 
 
-def audit_run_for_sha(repo: str, sha: str, token: str, timeout: float) -> dict | None:
-    """The most recent `Security audit` workflow run on this exact commit,
-    any trigger event, or `None` if there is none. Unlike the CI check,
-    RFC 141 §3's second bullet names no event restriction -- `audit.yml`
-    already runs on every push to `main`, and `release-process.md`'s own
-    step 0/step 5 readings take whichever run is current, not only a
-    manually dispatched one."""
-    data = gh_api(
-        f"repos/{repo}/actions/workflows/audit.yml/runs?head_sha={sha}&per_page=1",
-        token,
-        timeout,
-    )
-    runs = data.get("workflow_runs") or []
-    return runs[0] if runs else None
-
-
 def check_ci(repo: str, sha: str, token: str, timeout: float) -> list[str]:
     run = ci_run_for_sha(repo, sha, token, timeout)
     if run is None:
@@ -185,18 +175,6 @@ def check_ci(repo: str, sha: str, token: str, timeout: float) -> list[str]:
     return errors
 
 
-def check_audit(repo: str, sha: str, token: str, timeout: float) -> list[str]:
-    run = audit_run_for_sha(repo, sha, token, timeout)
-    if run is None:
-        return [f"no Security audit run found for {sha}"]
-    if run.get("conclusion") != "success":
-        return [
-            f"Security audit run {run.get('html_url', run.get('id'))} "
-            f"concluded {run.get('conclusion')!r}, not success"
-        ]
-    return []
-
-
 def git(root: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
         ["git", "-C", str(root), *args], capture_output=True, text=True
@@ -207,7 +185,7 @@ def check_tag_identity(root: Path, tag: str, main_ref: str) -> tuple[list[str], 
     """Returns `(errors, resolved_commit_sha)`. `sha` is `None` only when
     the tag could not be resolved to a commit at all -- an ancestry
     failure still returns the resolved `sha` alongside its own error, so
-    the CI/audit checks below can still report on that commit."""
+    the CI check below can still report on that commit."""
     kind = git(root, "cat-file", "-t", tag)
     if kind.returncode != 0:
         return ([f"tag {tag!r} does not exist in this checkout"], None)
@@ -326,13 +304,9 @@ def main(argv: list[str]) -> int:
             refusals.extend(check_ci(args.repo, sha, args.token, args.timeout))
         except ApiError as exc:
             problems.append(f"CI check: {exc}")
-        try:
-            refusals.extend(check_audit(args.repo, sha, args.token, args.timeout))
-        except ApiError as exc:
-            problems.append(f"Security audit check: {exc}")
     else:
         problems.append(
-            "Cargo.toml / CI / Security audit checks skipped: tag could not be resolved to a commit"
+            "Cargo.toml / CI checks skipped: tag could not be resolved to a commit"
         )
 
     if problems:
@@ -351,7 +325,7 @@ def main(argv: list[str]) -> int:
             print(f"  - {r}", file=sys.stderr)
         return 1
 
-    print(f"check-publish-preconditions: {args.tag} ({sha}) satisfies all five preconditions")
+    print(f"check-publish-preconditions: {args.tag} ({sha}) satisfies all four preconditions")
     return 0
 
 
