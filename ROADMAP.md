@@ -54,7 +54,7 @@ What `0.101.0` carried:
 | **4. [Closure repairs](rfcs/handoffs/144-legible-to-older-eyes/0.101.0-closure-repairs-2026-12-24.md)**: two dead ends, two measured misses of RFC 144, the tests that missed them, and outdated words | [landed](rfcs/handoffs/144-legible-to-older-eyes/0.101.0-stage-4-accepted-2026-12-26.md) 2026-12-26 (`6d1b76b1`), after one fix round |
 
 **Whose turn it is:**
-- **The dev team's, now:** [`0.103.0` stage 1](rfcs/handoffs/141-publishing-is-a-workflow-not-a-credential/0.103.0-stage-1-dependencies-2027-01-02.md), the dependencies.
+- **The dev team's, now:** [fix round 1](rfcs/handoffs/141-publishing-is-a-workflow-not-a-credential/0.103.0-stage-1-review-2027-01-02.md) of `0.103.0`'s stage 1. Its updates are accepted; its two checks are not yet.
 - **The architect's, now:** the dispatches for `0.103.0`'s stages 2 to 4, and the design for tenants in the database. [RFC 140](rfcs/handoffs/140-application-identity-the-operator-vouches-for/closure-assessment-2026-12-24.md) waits for its second stage.
 
 ## Next
