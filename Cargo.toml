@@ -74,9 +74,9 @@ toml                        = "1.1"
 # proc-macro ecosystem; depending on it directly reuses that locked version
 # rather than introducing `syn` 3.x (also already present transitively) as a
 # second major version this workspace depends on directly.
-syn                         = { version = "2", features = ["full", "visit"] }
+syn                         = { version = "3", features = ["full", "visit"] }
 regex                       = "1"
-walkdir                     = "2"
+walkdir                     = "3"
 
 # Storage
 rusqlite                    = { version = "0.44", features = ["bundled", "chrono"] }
@@ -123,7 +123,7 @@ chacha20poly1305            = "0.11"
 ed25519-dalek               = { version = "3.0", features = ["rand_core", "pkcs8"] }
 sha2                        = "0.11"
 sha1                        = { version = "0.11", default-features = false }
-qrcode                      = { version = "0.14", default-features = false, features = ["svg"] }
+qrcode                      = { version = "0.15", default-features = false, features = ["svg"] }
 # WebAuthn / passkey support. We use the high-level safe wrapper from
 # webauthn-rs; the lower-level webauthn-rs-core has explicit warnings
 # in its docs not to use it directly. Pinned to 0.5.x.

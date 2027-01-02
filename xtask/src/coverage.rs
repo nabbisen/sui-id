@@ -121,8 +121,13 @@ fn is_name_signature(sig: &Signature) -> bool {
     if sig.ident != "name" {
         return false;
     }
-    let takes_self_ref =
-        matches!(sig.inputs.first(), Some(FnArg::Receiver(r)) if r.reference.is_some());
+    // `syn` 3: `Receiver::reference` (an `Option`, present for `&self`) was
+    // replaced by `Receiver::kind`, an enum spelling out `&self` as its own
+    // `Reference` variant -- same question, different shape.
+    let takes_self_ref = matches!(
+        sig.inputs.first(),
+        Some(FnArg::Receiver(r)) if matches!(r.kind, syn::ReceiverKind::Reference(..))
+    );
     let returns_str_ref = matches!(
         &sig.output,
         ReturnType::Type(_, ty) if matches!(&**ty, Type::Reference(r) if matches!(&*r.elem, Type::Path(p) if path_last_ident(&p.path).as_deref() == Some("str")))
