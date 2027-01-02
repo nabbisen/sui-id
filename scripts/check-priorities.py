@@ -21,9 +21,13 @@ The check, for `--release X`:
      no gaps -- the mechanical trace of "only the owner removes a
      row": a row deleted from the middle breaks the sequence.
   2. Find the first row, in table order, whose `Next release` cell is
-     non-empty ("the first unfinished one" -- every other row either
-     precedes it or is already done). If every row is done, there is
-     nothing to check: exit 0.
+     non-empty and not `` `done` `` (a row that priority's own
+     governing RFC has closed, per the dispatch's own table: "`done`,
+     with a link to an RFC in `rfcs/done/`" -- the link itself is not
+     re-verified here; G11/G14 already hold RFC and link integrity)
+     ("the first unfinished one" -- every other row either precedes it
+     or is already done). If every row is done, there is nothing to
+     check: exit 0.
   3. If `X` is *before* that row's own `Releases` range even starts,
      `X` precedes the priorities programme entirely (sui-id's own
      `0.103.0` is exactly this case, ahead of priority 1's `0.104.0`)
@@ -59,6 +63,7 @@ HEADING_RE = re.compile(r"^##\s+The owner's priorities\s*$", re.MULTILINE)
 NEXT_HEADING_RE = re.compile(r"^##\s+", re.MULTILINE)
 VERSION_RE = re.compile(r"`(\d+\.\d+\.\d+)`")
 PRIORITY_CELL_RE = re.compile(r"^\*\*(\d+)\*\*$")
+DONE_RE = re.compile(r"^`done`")
 
 
 class UnreadableTableError(Exception):
@@ -78,7 +83,7 @@ class PriorityRow:
             )
         next_release_cell = next_release_cell.strip()
         self.next_release: str | None = None
-        if next_release_cell:
+        if next_release_cell and not DONE_RE.match(next_release_cell):
             m = VERSION_RE.fullmatch(next_release_cell)
             if not m:
                 raise UnreadableTableError(

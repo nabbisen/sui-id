@@ -103,6 +103,26 @@ class NextReleaseAgreement(unittest.TestCase):
         )
         self.assertEqual(run(all_done, "9.9.9"), 0)
 
+    def test_a_literal_done_cell_with_an_rfc_link_means_that_row_is_done(self) -> None:
+        # The dispatch's own table names this exact cell shape as a
+        # pass: "`done`, with a link to an RFC in `rfcs/done/`".
+        first_done = table(
+            "| **1** | Storage | `0.104.0` to `0.110.0` |"
+            " `done`, [RFC 009](rfcs/done/009-sql-backends.md) | a |\n"
+            "| **2** | Embeddable | `0.111.0` to `0.113.0` | `0.111.0` | b |\n"
+            "| **3** | Multi-tenancy | `0.107.0` (db), `0.114.0` and `0.115.0` | `0.107.0` | c |"
+        )
+        self.assertEqual(run(first_done, "0.104.0"), 0)
+        self.assertEqual(run(first_done, "0.111.0"), 1)
+
+    def test_a_bare_literal_done_cell_means_that_row_is_done(self) -> None:
+        first_done = table(
+            "| **1** | Storage | `0.104.0` to `0.110.0` | `done` | a |\n"
+            "| **2** | Embeddable | `0.111.0` to `0.113.0` | `0.111.0` | b |\n"
+            "| **3** | Multi-tenancy | `0.107.0` (db), `0.114.0` and `0.115.0` | `0.107.0` | c |"
+        )
+        self.assertEqual(run(first_done, "0.104.0"), 0)
+
 
 class MalformedTable(unittest.TestCase):
     """Each is the mechanical trace of a specific way the table could
