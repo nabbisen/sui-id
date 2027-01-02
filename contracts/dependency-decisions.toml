@@ -1,0 +1,45 @@
+# 0.103.0 stage 1 Part C item 2: every direct [workspace.dependencies]
+# crate this project has deliberately left below crates.io's newest
+# published version, and why.
+#
+# Read by scripts/check-direct-dependencies.py, which queries crates.io
+# fresh every run (the same `max_version` lookup
+# scripts/check-published-versions.py already uses) and flags a
+# decision recorded here as stale once the reason it names no longer
+# holds -- either this project's own pin has moved past
+# `pinned_version` without this file being updated (the decision is
+# resolved; remove the row), or crates.io has published something new
+# in between `newest_at_recording` and now (worth a fresh look, not
+# necessarily a new decision). Not a CI lane (0.103.0 stage 1 Part C
+# item 2's own instruction): run by hand, at release time or whenever a
+# dependency bump is being considered, alongside
+# check-openssl-freshness.py and check-published-versions.py.
+#
+# A crate that simply has not been bumped yet needs no row here -- this
+# file is for a version gap this project chose to leave open, not an
+# inventory of every dependency that is not at head.
+
+version = 1
+
+[[decision]]
+crate = "mail-builder"
+# The version root Cargo.toml's [workspace.dependencies] pins today.
+pinned_version = "0.5"
+# crates.io's max_version for this crate when the decision below was
+# recorded -- not re-derived each run, so a check against the live
+# registry can tell "still the same gap" from "crates.io moved again
+# since this was last looked at".
+newest_at_recording = "2.1.0"
+recorded = "2027-01-02"
+reason = """
+wasm-smtp 0.18.0's own Cargo.toml requires mail-builder "0.5", and its
+send_message takes a mail_builder::MessageBuilder by that exact type
+identity. mail-builder 0.5's MessageBuilder and 2.x's MessageBuilder
+are different types despite sharing a name, so pinning mail-builder to
+2 here while using wasm-smtp 0.18 does not compile (E0308, "multiple
+different versions of crate `mail_builder` in the dependency graph").
+0.103.0 stage 1 Part B item 6 bumped wasm-smtp/wasm-smtp-tokio 0.15 ->
+0.18 as asked and left mail-builder at 0.5, tracking wasm-smtp's own
+requirement, rather than at the 2 the same dispatch line named.
+"""
+look_again_when = "wasm-smtp publishes a version whose own Cargo.toml requires mail-builder 2 (or drops the dependency)"
