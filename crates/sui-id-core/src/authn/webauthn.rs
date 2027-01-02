@@ -204,7 +204,11 @@ pub async fn finish_registration(
     let passkey = webauthn
         .finish_passkey_registration(credential, &reg_state)
         .map_err(|_| CoreError::BadRequest("WebAuthn registration verification failed".into()))?;
-    let credential_id_bytes: Vec<u8> = passkey.cred_id().as_ref().to_vec();
+    // `CredentialID` is `Vec<u8>` itself as of `webauthn-rs` 0.6 (it was a
+    // wrapper type with its own unambiguous `AsRef<[u8]>` in 0.5) -- plain
+    // `.clone()`, not `.as_ref().to_vec()`, which is now ambiguous between
+    // `Vec<u8>`'s own `AsRef<[u8]>` and `AsRef<Vec<u8>>` impls.
+    let credential_id_bytes: Vec<u8> = passkey.cred_id().clone();
     let passkey_json = serde_json::to_vec(&passkey).map_err(|_| CoreError::Internal)?;
     let now = clock.now();
     let nickname = if nickname.trim().is_empty() {

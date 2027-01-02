@@ -134,7 +134,7 @@ qrcode                      = { version = "0.14", default-features = false, feat
 # state escape the trust boundary. We never expose it over the wire —
 # it stays on the server, behind the master key boundary like any other
 # row.
-webauthn-rs                 = { version = "0.5", features = ["danger-allow-state-serialisation"] }
+webauthn-rs                 = { version = "0.6", features = ["danger-allow-state-serialisation"] }
 # Property-based testing. Dev-only — never reaches production builds.
 proptest                    = "1.5"
 # Compile-fail fixtures (RFC 094 registry: proving a sealed type genuinely
