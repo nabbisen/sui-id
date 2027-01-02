@@ -1001,4 +1001,63 @@ mod recipient_validation {
         assert!(sent_text.contains("RCPT"), "{sent_text}");
         assert!(sent_text.contains("DATA"), "{sent_text}");
     }
+
+    /// 0.103.0 stage 1 Part B item 6: a mail with a Japanese subject and
+    /// body, sent to the same scripted SMTP stand-in the CRLF-refusal
+    /// test above uses -- the test server completes the whole dialogue
+    /// (through `250 OK: queued` and `QUIT`), so the mail is received,
+    /// and decoding the wire bytes (`mail-builder` 2's own RFC 2047
+    /// `=?utf-8?B?...?=` encoded-word for the subject, base64
+    /// `Content-Transfer-Encoding` for the body) recovers exactly the
+    /// original UTF-8 text.
+    #[tokio::test]
+    async fn a_japanese_subject_and_body_are_received_intact() {
+        use base64ct::{Base64, Encoding};
+
+        let transport = ScriptedTransport::new(FULL_DIALOGUE);
+        let written = transport.clone();
+        let client = SmtpClient::connect(transport, "sui-id-test")
+            .await
+            .expect("connect");
+        let subject = "日本語の件名";
+        let body = "本文です。こんにちは。";
+        let mail = OutgoingMail {
+            to: "clean@sui-id.test".into(),
+            subject: subject.into(),
+            text_body: body.into(),
+            html_body: None,
+            locale: None,
+        };
+        authenticate_and_dispatch(client, &cfg(), None, Some(&mail))
+            .await
+            .expect("a Japanese-language mail must be sent like any other");
+        let sent = written.written_bytes().await;
+        let sent_text = String::from_utf8_lossy(&sent);
+        assert!(sent_text.contains("DATA"), "{sent_text}");
+        assert!(sent_text.contains("QUIT"), "{sent_text}");
+
+        let subject_line = sent_text
+            .lines()
+            .find(|l| l.starts_with("Subject: "))
+            .expect("Subject header present");
+        let encoded_word = subject_line
+            .strip_prefix("Subject: =?utf-8?B?")
+            .and_then(|rest| rest.strip_suffix("?="))
+            .unwrap_or_else(|| panic!("expected an RFC 2047 utf-8/B encoded-word, got: {subject_line}"));
+        let decoded_subject_bytes = Base64::decode_vec(encoded_word).expect("decode subject base64");
+        assert_eq!(
+            String::from_utf8(decoded_subject_bytes).expect("utf-8 subject"),
+            subject
+        );
+
+        let data_start = sent_text.find("\r\n\r\n").expect("header/body separator") + 4;
+        let data_end = sent_text[data_start..]
+            .find("\r\n.\r\n")
+            .expect("DATA terminator");
+        let body_b64: String = sent_text[data_start..data_start + data_end]
+            .split("\r\n")
+            .collect();
+        let decoded_body_bytes = Base64::decode_vec(&body_b64).expect("decode body base64");
+        assert_eq!(String::from_utf8(decoded_body_bytes).expect("utf-8 body"), body);
+    }
 }

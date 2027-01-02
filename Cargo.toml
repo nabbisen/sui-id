@@ -187,9 +187,9 @@ time                        = "0.3"
 #     `getrandom_backend="wasm_js"` cfg).
 # - `mail-builder` is a small, no-required-deps RFC 5322 / MIME composer
 #   from Stalwart Labs. `wasm-smtp`'s docs explicitly recommend it.
-wasm-smtp                   = { version = "0.15", features = ["mail-builder"] }
-wasm-smtp-tokio             = "0.15"
-mail-builder                = "0.4"
+wasm-smtp                   = { version = "0.18", features = ["mail-builder"] }
+wasm-smtp-tokio             = "0.18"
+mail-builder                = "0.5"
 
 # Outbound HTTP — used for the optional Pwned Passwords (HIBP)
 # breach check. reqwest (async, rustls) replaces the former ureq
