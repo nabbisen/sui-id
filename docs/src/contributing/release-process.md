@@ -73,7 +73,12 @@ is not something to depend on.
    `audit` job above, which this job `needs:`.) It distinguishes
    *refused* (exit 1) from *could not be checked* (exit 2) — "verified
    and it says no" and "the network failed" must never read the same
-   to whoever is watching the job.
+   to whoever is watching the job. A separate step
+   (`scripts/check-priorities.py`, Part D) then checks the same tagged
+   commit's `ROADMAP.md`, "The owner's priorities" table: once a
+   release is inside the priorities programme's active range, its own
+   `ROADMAP.md` must already show the table moved on past it, per that
+   table's own rule.
 3. **`build-artifacts` — builds, checks and attests the static release
    binaries** (RFC 143 stage 2), calling `release-artifacts.yml` as a
    reusable workflow on the exact commit `verify` vouched for. A build
@@ -316,6 +321,16 @@ step 5 believing the lane was clean. **Anyone asked to run this check locally
 must be told to copy the flags from that step**, not to run `cargo audit`. The
 reliable form is to dispatch the workflow (`gh workflow run audit.yml --ref
 main`) and read its result, as step 5 does.
+
+**Also at step 0, before writing a single line**: run
+`scripts/check-priorities.py --release <the version being prepared>` (Part D,
+0.103.0 stage 1). It reads `ROADMAP.md`'s "The owner's priorities" table the
+same way `verify` does on the tagged commit, but early enough to matter —
+finding out *before* the preparation starts that the version under
+consideration is inside the priorities programme's active range and does not
+yet carry the stage the table expects is a scoping question, the same shape as
+step 0's advisory reading above: it changes what the preparation should
+contain, not merely whether the finished commit may ship.
 
 Level B covers compilation, tests and lints; it does not cover packaging.
 Before tagging, in addition to Level B on the commit being tagged:

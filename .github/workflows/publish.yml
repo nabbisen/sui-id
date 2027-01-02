@@ -123,6 +123,16 @@ jobs:
           # the check above rather than assumed -- not re-resolved via a
           # second `git rev-parse`, so there is exactly one value for
           # "the commit this release is", not two that happen to agree.
+
+      # Part D: this run's own checkout is already the tagged commit
+      # (the step above having just vouched for that), so ROADMAP.md
+      # here is read at the exact same point `check-publish-
+      # preconditions.py`'s own checks were -- no second checkout, no
+      # second resolution of "which commit".
+      - name: Verify the release respects ROADMAP's priorities
+        env:
+          TAG: ${{ inputs.tag }}
+        run: python3.14 scripts/check-priorities.py --release "$TAG" --roadmap ROADMAP.md
           echo "sha=$RUN_SHA" >> "$GITHUB_OUTPUT"
 
   build-artifacts:
