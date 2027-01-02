@@ -75,10 +75,10 @@ is not something to depend on.
    and it says no" and "the network failed" must never read the same
    to whoever is watching the job. A separate step
    (`scripts/check-priorities.py`, Part D) then checks the same tagged
-   commit's `ROADMAP.md`, "The owner's priorities" table: once a
+   commit's `ROADMAP.md`, "The owner's priorities" table. Once a
    release is inside the priorities programme's active range, its own
-   `ROADMAP.md` must already show the table moved on past it, per that
-   table's own rule.
+   `ROADMAP.md` must already show the table moved on past it, as that
+   table's own heading explains.
 3. **`build-artifacts` — builds, checks and attests the static release
    binaries** (RFC 143 stage 2), calling `release-artifacts.yml` as a
    reusable workflow on the exact commit `verify` vouched for. A build
