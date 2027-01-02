@@ -8,6 +8,20 @@ async fn hash_then_verify_roundtrips() {
     verify_password(pw, &phc).await.expect("verify");
 }
 
+/// 0.103.0 stage 1 Part B item 5: a new hash keeps the same Argon2id
+/// parameters as before the `argon2` 0.5 -> 0.6 bump -- 64 MiB, 2
+/// passes, 1 lane, spelled out in the PHC string itself.
+#[tokio::test]
+async fn a_new_hash_keeps_its_argon2id_parameters() {
+    let phc = hash_password("correct horse battery staple")
+        .await
+        .expect("hash");
+    assert!(
+        phc.starts_with("$argon2id$v=19$m=65536,t=2,p=1$"),
+        "unexpected Argon2id parameters in {phc}"
+    );
+}
+
 #[tokio::test]
 async fn wrong_password_is_rejected() {
     let phc = hash_password("a-very-strong-password").await.expect("hash");

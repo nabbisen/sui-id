@@ -17,7 +17,8 @@
 //! this RFC exists to fix.
 
 use crate::errors::{CoreError, CoreResult};
-use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use argon2::password_hash::phc::PasswordHash;
+use argon2::password_hash::{PasswordHasher, PasswordVerifier};
 use argon2::{Algorithm, Argon2, Params, Version};
 use std::sync::OnceLock;
 use tokio::sync::Semaphore;
@@ -78,14 +79,16 @@ pub async fn hash_password(password: &str) -> CoreResult<String> {
 }
 
 fn hash_password_sync(password: &str) -> CoreResult<String> {
-    // RFC 069: generate salt via getrandom (16 bytes = 128 bits, then B64-encode
-    // for argon2/password-hash). Replaces SaltString::generate(&mut OsRng) which
-    // required rand_core 0.6's CryptoRng trait, incompatible with rand_core 0.10.
+    // RFC 069: generate salt via getrandom (16 bytes = 128 bits), not the
+    // crate's own RNG-based salt generation, which required rand_core 0.6's
+    // CryptoRng trait, incompatible with rand_core 0.10. `argon2` 0.6's
+    // `hash_password_with_salt` takes the raw bytes directly -- no
+    // `SaltString` wrapper needed any more (it left the public API in this
+    // version).
     let mut salt_bytes = [0u8; 16];
     getrandom::fill(&mut salt_bytes).map_err(|_| CoreError::Internal)?;
-    let salt = SaltString::encode_b64(&salt_bytes).map_err(|_| CoreError::Password)?;
     let phc = argon2()
-        .hash_password(password.as_bytes(), &salt)
+        .hash_password_with_salt(password.as_bytes(), &salt_bytes)
         .map_err(|_| CoreError::Password)?;
     Ok(phc.to_string())
 }

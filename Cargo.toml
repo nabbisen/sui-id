@@ -115,7 +115,7 @@ futures-util                = { version = "0.3.34", default-features = false, fe
 bytes                       = { version = "1.12.1", default-features = false }
 
 # Crypto / hashing
-argon2                      = "0.5"
+argon2                      = "0.6"
 getrandom                   = "0.4"
 rand                        = "0.10"
 rand_core                   = { version = "0.10" }
