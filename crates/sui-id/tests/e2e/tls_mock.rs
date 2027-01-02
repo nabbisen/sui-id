@@ -61,13 +61,19 @@ fn tls_acceptor() -> tokio_rustls::TlsAcceptor {
     // client side. Idempotent.
     sui_id::startup::install_rustls_crypto_provider();
     let cert = mock_cert();
-    let mut server_config = rustls::ServerConfig::builder()
-        .with_no_client_auth()
-        .with_single_cert(
-            vec![cert.cert_der.clone()],
-            rustls::pki_types::PrivateKeyDer::from(cert.key_der.clone_key()),
-        )
-        .expect("build rustls ServerConfig");
+    let mut server_config = rustls::ServerConfig::builder_with_provider(
+        rustls::crypto::CryptoProvider::get_default()
+            .expect("a default provider was installed above")
+            .clone(),
+    )
+    .with_safe_default_protocol_versions()
+    .expect("default protocol versions are always valid")
+    .with_no_client_auth()
+    .with_single_cert(
+        vec![cert.cert_der.clone()],
+        rustls::pki_types::PrivateKeyDer::from(cert.key_der.clone_key()),
+    )
+    .expect("build rustls ServerConfig");
     // The real federation egress client is `.http1_only()` (RFC 134 D1); match that
     // in ALPN so there is no h2-vs-h1 mismatch to debug.
     server_config.alpn_protocols = vec![b"http/1.1".to_vec()];

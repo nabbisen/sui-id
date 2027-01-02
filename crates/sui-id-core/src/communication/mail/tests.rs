@@ -571,17 +571,23 @@ mod relay_authenticity {
 
         let cert = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()])
             .expect("generate self-signed cert");
-        let mut server_config = tokio_rustls::rustls::ServerConfig::builder()
-            .with_no_client_auth()
-            .with_single_cert(
-                vec![cert.cert.der().clone()],
-                tokio_rustls::rustls::pki_types::PrivateKeyDer::from(
-                    tokio_rustls::rustls::pki_types::PrivatePkcs8KeyDer::from(
-                        cert.signing_key.serialize_der(),
-                    ),
+        let mut server_config = tokio_rustls::rustls::ServerConfig::builder_with_provider(
+            tokio_rustls::rustls::crypto::CryptoProvider::get_default()
+                .expect("a default provider was installed above")
+                .clone(),
+        )
+        .with_safe_default_protocol_versions()
+        .expect("default protocol versions are always valid")
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![cert.cert.der().clone()],
+            tokio_rustls::rustls::pki_types::PrivateKeyDer::from(
+                tokio_rustls::rustls::pki_types::PrivatePkcs8KeyDer::from(
+                    cert.signing_key.serialize_der(),
                 ),
-            )
-            .expect("build rustls ServerConfig");
+            ),
+        )
+        .expect("build rustls ServerConfig");
         server_config.alpn_protocols = vec![b"smtp".to_vec()];
         let acceptor = tokio_rustls::TlsAcceptor::from(std::sync::Arc::new(server_config));
 
@@ -644,17 +650,23 @@ mod relay_authenticity {
 
         let cert = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()])
             .expect("generate self-signed cert");
-        let mut server_config = tokio_rustls::rustls::ServerConfig::builder()
-            .with_no_client_auth()
-            .with_single_cert(
-                vec![cert.cert.der().clone()],
-                tokio_rustls::rustls::pki_types::PrivateKeyDer::from(
-                    tokio_rustls::rustls::pki_types::PrivatePkcs8KeyDer::from(
-                        cert.signing_key.serialize_der(),
-                    ),
+        let mut server_config = tokio_rustls::rustls::ServerConfig::builder_with_provider(
+            tokio_rustls::rustls::crypto::CryptoProvider::get_default()
+                .expect("a default provider was installed above")
+                .clone(),
+        )
+        .with_safe_default_protocol_versions()
+        .expect("default protocol versions are always valid")
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![cert.cert.der().clone()],
+            tokio_rustls::rustls::pki_types::PrivateKeyDer::from(
+                tokio_rustls::rustls::pki_types::PrivatePkcs8KeyDer::from(
+                    cert.signing_key.serialize_der(),
                 ),
-            )
-            .expect("build rustls ServerConfig");
+            ),
+        )
+        .expect("build rustls ServerConfig");
         server_config.alpn_protocols = vec![b"smtp".to_vec()];
         let acceptor = tokio_rustls::TlsAcceptor::from(std::sync::Arc::new(server_config));
 
@@ -1043,8 +1055,11 @@ mod recipient_validation {
         let encoded_word = subject_line
             .strip_prefix("Subject: =?utf-8?B?")
             .and_then(|rest| rest.strip_suffix("?="))
-            .unwrap_or_else(|| panic!("expected an RFC 2047 utf-8/B encoded-word, got: {subject_line}"));
-        let decoded_subject_bytes = Base64::decode_vec(encoded_word).expect("decode subject base64");
+            .unwrap_or_else(|| {
+                panic!("expected an RFC 2047 utf-8/B encoded-word, got: {subject_line}")
+            });
+        let decoded_subject_bytes =
+            Base64::decode_vec(encoded_word).expect("decode subject base64");
         assert_eq!(
             String::from_utf8(decoded_subject_bytes).expect("utf-8 subject"),
             subject
@@ -1058,6 +1073,9 @@ mod recipient_validation {
             .split("\r\n")
             .collect();
         let decoded_body_bytes = Base64::decode_vec(&body_b64).expect("decode body base64");
-        assert_eq!(String::from_utf8(decoded_body_bytes).expect("utf-8 body"), body);
+        assert_eq!(
+            String::from_utf8(decoded_body_bytes).expect("utf-8 body"),
+            body
+        );
     }
 }

@@ -113,8 +113,12 @@ async fn open_fresh_on_disk(dir: &std::path::Path) -> (Database, AppState) {
     let _ = std::fs::remove_file(&key_path);
 
     let resolved = sui_id::keyring::resolve(&key_path).expect("create key file");
-    let db = sui_id::database::open(&db_path, resolved.key, sui_id::database::PreMigrationBackup::Declined)
-        .expect("create database");
+    let db = sui_id::database::open(
+        &db_path,
+        resolved.key,
+        sui_id::database::PreMigrationBackup::Declined,
+    )
+    .expect("create database");
 
     let cfg = sui_id::config::Config {
         server: sui_id::config::ServerConfig {
@@ -178,8 +182,12 @@ async fn open_existing_on_disk(
     std::fs::copy(dir.join("fixture.sqlite"), &db_path).expect("copy fixture db");
     std::fs::copy(dir.join("fixture.key"), &key_path).expect("copy fixture key");
     let resolved = sui_id::keyring::resolve(&key_path).expect("read key file");
-    let db = sui_id::database::open(&db_path, resolved.key, sui_id::database::PreMigrationBackup::Declined)
-        .expect("open fixture database");
+    let db = sui_id::database::open(
+        &db_path,
+        resolved.key,
+        sui_id::database::PreMigrationBackup::Declined,
+    )
+    .expect("open fixture database");
 
     let cfg = sui_id::config::Config {
         server: sui_id::config::ServerConfig {
@@ -426,9 +434,12 @@ async fn regenerate() {
     // are driven through the real OAuth2 flow, against the admin's
     // password-only session. ----------
     let redirect_uri = "https://rp.test/cb".to_owned();
-    let (client_id, client_secret) =
-        create_client_with_scopes(&state, &admin_session, "openid profile email offline_access")
-            .await;
+    let (client_id, client_secret) = create_client_with_scopes(
+        &state,
+        &admin_session,
+        "openid profile email offline_access",
+    )
+    .await;
     let (verifier, challenge) = pkce_pair();
     let auth_url = format!(
         "/oauth2/authorize?client_id={client_id}&redirect_uri={}\
@@ -478,7 +489,10 @@ async fn regenerate() {
     assert_eq!(resp.status(), StatusCode::OK, "token exchange");
     let json: serde_json::Value =
         serde_json::from_slice(&read_body(resp.into_body()).await).expect("token json");
-    let access_token = json["access_token"].as_str().expect("access_token").to_owned();
+    let access_token = json["access_token"]
+        .as_str()
+        .expect("access_token")
+        .to_owned();
     let id_token = json["id_token"].as_str().expect("id_token").to_owned();
     let refresh_token = json["refresh_token"]
         .as_str()
@@ -503,7 +517,11 @@ async fn regenerate() {
         )
         .await
         .expect("login post");
-    assert_eq!(resp.status(), StatusCode::SEE_OTHER, "passkey account must be asked for MFA");
+    assert_eq!(
+        resp.status(),
+        StatusCode::SEE_OTHER,
+        "passkey account must be asked for MFA"
+    );
     let pending_mfa_cookie =
         extract_set_cookie(resp.headers(), "sui_id_pending_mfa").expect("pending_mfa cookie");
     let pending_mfa_next_cookie = extract_set_cookie(resp.headers(), "sui_id_pending_mfa_next")
@@ -611,9 +629,12 @@ async fn the_fixture_still_works() {
     let origin = "https://idp.test";
 
     // 1. The password account signs in.
-    let session =
-        login_again_for_self_service(&state, &fixture.password_username, &fixture.password_password)
-            .await;
+    let session = login_again_for_self_service(
+        &state,
+        &fixture.password_username,
+        &fixture.password_password,
+    )
+    .await;
     assert!(!session.is_empty());
 
     // 2. The TOTP account signs in with its stored secret, and its
@@ -658,7 +679,8 @@ async fn the_fixture_still_works() {
         .await
         .expect("login post");
     assert_eq!(resp.status(), StatusCode::SEE_OTHER);
-    let pending_mfa = extract_set_cookie(resp.headers(), "sui_id_pending_mfa").expect("pending_mfa");
+    let pending_mfa =
+        extract_set_cookie(resp.headers(), "sui_id_pending_mfa").expect("pending_mfa");
     let pending_mfa_next =
         extract_set_cookie(resp.headers(), "sui_id_pending_mfa_next").expect("pending_mfa_next");
     let mfa_page = build_router(state.clone())
@@ -743,22 +765,15 @@ async fn the_fixture_still_works() {
 
     // 4. The access token, ID token and refresh token the fixture
     // stored are all still accepted at `created_at + 5s`.
-    let access_claims = sui_id_core::tokens::verify_access_token(
-        &state.db,
-        &state.clock,
-        &fixture.access_token,
-    )
-    .await
-    .expect("stored access token must still verify");
+    let access_claims =
+        sui_id_core::tokens::verify_access_token(&state.db, &state.clock, &fixture.access_token)
+            .await
+            .expect("stored access token must still verify");
     assert_eq!(access_claims.aud, fixture.client_id);
-    let id_claims = sui_id_core::tokens::verify_id_token(
-        &state.db,
-        &state.clock,
-        &fixture.id_token,
-        false,
-    )
-    .await
-    .expect("stored id token must still verify, unexpired");
+    let id_claims =
+        sui_id_core::tokens::verify_id_token(&state.db, &state.clock, &fixture.id_token, false)
+            .await
+            .expect("stored id token must still verify, unexpired");
     assert_eq!(id_claims.aud, fixture.client_id);
     let refresh_body = format!(
         "grant_type=refresh_token&refresh_token={}&client_id={}&client_secret={}",
